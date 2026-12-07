@@ -17,8 +17,8 @@ what the code in this repository does today.
   is as good as it is followed.
 
 It makes no promise of safety and no claim about who runs a validator. Figures marked **provisional** are
-the code's defaults, chosen before they could be measured; the measured inputs this guide still lacks are
-marked `TO FILL AT THE GATE` and listed in section 9.
+the code's defaults, chosen before long-chain measurement; measurements that will be updated from public
+testnet telemetry are noted in section 9.
 
 ## 1. The risk in plain words
 
@@ -157,9 +157,8 @@ what makes a block valid. Keys not named here keep the defaults of the operating
 6. **Check it.** From a host that is not a sentry, a peer list taken from a sentry (`p2p.peer.getPeers`) does
    not hold the private relay, and the sentry's `/network/status` answer has no `peers` field. `heartwood doctor` on the
    private relay reports the forger's link, the relay's attestation of its forger and `remoteAccess`
-   (checks `forger.link`, `quorum.attestation`, `net.remote-access`). TO FILL AT THE GATE: a run of this
-   layout on the persistent ID devnet that shows the private relay absent from a sentry's answers
-   (the live sentry scenario).
+   (checks `forger.link`, `quorum.attestation`, `net.remote-access`). Measured live-network sentry validation
+   results will be recorded here from public testnet telemetry.
 
 `pinnedPeers` is a separate tool: entries `<ip>@<node id>` that make a connection to or from that address
 prove the key of that id, in both directions, and refuse it otherwise before any message. Use it for the
@@ -195,10 +194,8 @@ has shown the key. A node id holds one session: a newer authenticated session re
 after its own handshake has finished, so a half-open connection evicts nothing.
 
 A node that errs once or twice keeps its place; one that floods is banned within seconds. The ban is short
-(10 seconds) by default and is the node's to lengthen with `server.banSeconds`. The effect of these
-numbers under a real flood, with and without sentries, is the measurement this section lacks:
-TO FILL AT THE GATE: the missed slots of a flood of the next forgers with and without sentries (the live sentry
-scenario and the flood scenario of the next forgers), and the limits and scores that came out of them.
+(10 seconds) by default and is the node's to lengthen with `server.banSeconds`. These limits are
+provisional defaults and will be tuned using public testnet flood and sentry telemetry.
 
 ## 6. Spreading your own peers
 
@@ -207,8 +204,8 @@ links, and the emptiest blocks are served first, so that an attacker who control
 of a node's outbound peers. The spread is by block (/24 for IPv4, /48 for IPv6). It does not spread by
 hosting provider: the table of address blocks to providers does not exist yet, and a provider is an open
 item. Two measures are yours: choose seeds in more than one block and more than one provider
-(`peers.json`), and run your failover relays at different providers. TO FILL AT THE GATE: the providers
-data (a table of address blocks to providers) if the gate has one; otherwise this stays an open item.
+(`peers.json`), and run your failover relays at different providers. Provider-level outbound spread remains
+an open item pending an address-block-to-provider dataset.
 
 A `sources` entry in `peers.json` is a plain-HTTP list that nobody authenticates. The node reads its
 entries by address and port only, ignores any node id in them, does not pin the dial and accepts the
@@ -251,16 +248,17 @@ first and main source of peers, and treat a source as a hint list only.
   19). A node whose version is below a milestone's floor is cut off at that height.
 - **Reports.** Report a security problem privately, not in public (operating guide, section 21).
 
-## 9. What this draft lacks
+## 9. Measurements pending public testnet telemetry
 
-Each item is a measurement or fact the persistent ID devnet's gate gives; none is invented here.
+Each item below is a provisional default or measurement that will be refined using public testnet telemetry;
+no figure is invented ahead of measurement.
 
-- TO FILL AT THE GATE: the measured missed slots of a flood of a round's next forgers with and without
-  sentries (the live sentry scenario and the flood scenario), and whether the sentry layout above stood up to it.
-- TO FILL AT THE GATE: the limits and scores that the flood runs support, to replace the provisional
-  defaults of section 5.
-- TO FILL AT THE GATE: the WAN profile measurements (latency and loss between forger and relays) that
-  the attack re-run records, and the link quality a forger needs.
-- TO FILL AT THE GATE: the providers table for the outbound spread, or its recorded absence (section 6).
-- TO FILL AT THE GATE: the measured hardware of a relay and a forger (operating guide, section 2).
-- TO FILL AT THE GATE: the run of the sentry layout of section 4 on the persistent ID devnet.
+- Missed-slot measurements under a targeted next-forger flood with and without sentries, confirming how
+  the sentry layout of section 4 performs under load.
+- Refined peer rate limits and ban scores replacing the provisional defaults in section 5.
+- WAN latency and packet-loss measurements between separated forgers and relays to establish minimum
+  link quality guidance.
+- Provider-level outbound peer spread table (or a confirmed decision to keep subnet-only spread, section 6).
+- Measured hardware utilization (CPU, memory, and daily disk growth) for relays and forgers (operating
+  guide, section 2).
+- Live public-testnet verification record for the sentry layout of section 4.

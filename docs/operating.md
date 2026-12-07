@@ -7,14 +7,15 @@ forger in one process, and the local practice devnet of a development build. It 
 code in this repository does today. The rules of the chain are in the [specification](spec/README.md);
 this guide does not repeat them.
 
-- No binaries are published yet; build from source. When releases exist, their release pages will
-  carry SHA-256 checksums. TO FILL AT THE GATE: where the first ID release is published and the
-  checksums of its files (the persistent ID devnet's release).
+- Prebuilt Linux x86-64 binaries for the public testnet (`v0.1.0-testnet.1`) are published on
+  [GitHub Releases](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.1)
+  with SHA-256 checksums (`SHA256SUMS`) and GPG signatures (`SHA256SUMS.asc`, `signing-key.asc`), or you
+  can build from source as shown below.
 - Heartwood nodes run on Linux only. Every command here is for Linux.
-- No public network runs on these formats yet. The guide teaches the flows with a throwaway
-  development network that a development build makes, and says where the persistent ID devnet's
-  own facts go: TO FILL AT THE GATE: the persistent ID devnet's network name, its release, its seed
-  entries and its published files.
+- For step-by-step instructions to join the live public testnet (`chain_id: 17668`), see
+  [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) and the published seed list
+  at `https://iceroot.com/seeds.json`. The commands in this reference guide teach every operational flow
+  locally using a throwaway development network so every `sh` block can be reproduced offline.
 - What is not built yet is marked **Not built yet** and listed in the last section.
 - Every block in the language `sh` runs as written on a Linux machine with a release build:
   `make ops-doc-check` builds the release binary and runs those blocks in order on two private
@@ -53,18 +54,19 @@ every node. It checks the relay's key against the node id you configured before 
 the relay admits the forger's internal routes only to a connection that presents the registered
 consensus key of a validator it hosts and whose address is in the relay's `remoteAccess` list (the
 rules are in [wire.md](spec/wire.md), "The forger link"). A forger on another machine is therefore a
-supported shape; section 9 shows it. TO FILL AT THE GATE: the record of a two-machine forger run on the
-persistent ID devnet (this guide's section 9 has not been run on a live ID chain).
+supported shape; section 9 shows it. Long-running two-machine forger telemetry will be updated from
+public testnet operation.
 
 ## 2. Requirements
 
-These are planning figures, not measured minimums. TO FILL AT THE GATE: the measured minimums of a
-relay and a forger on the persistent ID devnet (CPU, memory, and the disk a node uses per day).
+These are planning figures; measured minimums (CPU, memory, and daily disk growth) will be updated from
+public testnet telemetry.
 
 | Role | CPU | Memory | Disk | Network |
 | --- | --- | --- | --- | --- |
-| Relay | 4 vCPU, dedicated preferred | 8 GB | 250 GB NVMe SSD to start | 1 Gbit/s port |
-| Forger | 2 vCPU | 2 GB | 20 GB | A private link to two or three relays |
+| Testnet / devnet relay | 4 vCPU | 8 GB | 250 GB local NVMe SSD | 1 Gbit/s port |
+| Mainnet relay | 8 vCPU | 16 GB | Local NVMe SSD | 1 Gbit/s port |
+| Forger | 2 vCPU | 2 GB | 20 GB local NVMe SSD | A private link to two or three relays |
 
 If one machine runs both roles, add the figures and still run two processes.
 
@@ -197,8 +199,10 @@ directory and the genesis block is checked against that hash. Before tagging the
 strict schema, checks that the network is named `testnet` and that `genesisHash` is there, and fails
 when a file is refused), then a start on `testnet` from a directory that holds only the genesis block
 and exceptions must get past the network files. The binary of the release before genesis and the launch
-binary then differ by those files only. Mainnet has no such directory: it is always refused. TO FILL AT THE GATE: the name of the persistent ID devnet (it must begin with
-`devnet`, or the node will not start on it) and where its four files are published.
+binary then differ by those files only. Mainnet has no such directory: it is always refused. For the
+public testnet (`testnet`, `chain_id: 17668`), the sealed `join-bundle.tar.gz` containing the four
+network files is published with the
+[v0.1.0-testnet.1 release](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.1).
 
 - A component in `app.json` is named `heartwood-<crate>` (`heartwood-p2p`, `heartwood-api`, and so on).
   A package under the earlier scope (`@solar-network/...`) stops the start and names the new name.
@@ -628,7 +632,8 @@ learned: a dial pinned to one that fails drops it), it never changes or removes 
 fetch is one debug line and nothing else. When the release carries seeds for the network (the `peers.json` of
 the build's data, above), a relay of that network lists them first, then the entries of its own `peers.json`
 that do not repeat a seed's address and port, and it needs no `peers.json` of its own. A development network fetches nothing from the web.
-TO FILL AT THE GATE: the seed entries (address and node id) of the persistent ID devnet.
+Current public testnet seed entries (address, port `17668`, and pinned 64-hex `nodeId`) are published at
+`https://iceroot.com/seeds.json` and in [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/).
 
 On a second machine of its own, with a separate token so that it does not collide with the first
 machine's instance, the follower's steps are: `config publish --token follower --network devnet-guide`,
@@ -1092,9 +1097,9 @@ directory of every node of the network, with the four `crypto` files: a node tha
 place it in every node directory themselves.
 
 Seal the two seed files with `key encrypt` and delete the plain files, then register the keys with
-`config forger --consensus-keystore` and `config node-key --keystore`. TO FILL AT THE GATE: who
-coordinates the persistent ID devnet's genesis, where request files are sent, and the dates; today the
-persistent devnet uses the development profile and needs no request files.
+`config forger --consensus-keystore` and `config node-key --keystore`. Genesis ceremony coordination and
+request submission windows for future network ceremonies are announced via
+[Network status](https://docs.iceroot.com/network/status/).
 
 ## 14. Running under systemd
 
@@ -1201,8 +1206,9 @@ address and port are the `server.http.host` and `server.http.port` options of th
 entry in `app.json`; no environment variable sets them (the variables `HEARTWOOD_API_HOST` and
 `HEARTWOOD_API_PORT` are accepted without a warning and not read). Without the options the API listens
 on `127.0.0.1` at the network's API port (`ports.api` of `network.json`). There is no plaintext P2P
-transport: `server.transport` is refused as not an option. The ports of the persistent ID devnet:
-TO FILL AT THE GATE (hosts, P2P and API ports, and which of them its firewall opens).
+transport: `server.transport` is refused as not an option. On the public testnet (`chain_id: 17668`), the
+default ports are `17668` (P2P, open inbound on public relays), `17669` (API, loopback or behind a TLS
+reverse proxy), and `17670` (indexer, loopback or behind a TLS reverse proxy).
 
 - On a validator's relay, leave `server.http.host` unset (the default is `127.0.0.1`) or set it to
   `127.0.0.1`, so the API answers on the machine only, or turn the API off (section 16). The API limits
@@ -1268,8 +1274,8 @@ server signs before it learns who the client is, so the id cannot be refused ear
 one signature is bounded by the limits above. The addresses in `remoteAccess` are never banned and are
 exempt from the ordinary socket caps. A devnet that puts many nodes in one /24 (the
 default devnet block does) should raise `maxSubnetHandshakes` to the node count if it starts them all at
-once. The measured effect of these limits under a flood: TO FILL AT THE GATE (the attack re-run's
-numbers; [hardening.md](hardening.md) marks the same gap).
+once. These limits are provisional defaults and will be tuned using public testnet flood telemetry (see
+[hardening.md](hardening.md)).
 
 A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
@@ -1348,11 +1354,11 @@ are the oldest and go first.
 **Sentries.** A relay that proves a validator's registered node key can stay private behind public
 sentry relays that carry no validator identity: see [hardening.md](hardening.md).
 
-**Joining the persistent ID devnet.** TO FILL AT THE GATE: the steps with the devnet's real values
-(network name, release, seed entries, ports). The steps then are: build or download the release and
-check its checksum (section 3); `config publish` the instance and place the network's `crypto` files
-and its peers; make and seal the node key (section 8); start the relay and wait until it is in sync
-(`relay status`, and the API's `/api/network/status`); check the machine with
+**Joining the public testnet.** See [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/)
+for the exact release URL, checksums, and seed entries. The workflow is: download or build the release and
+verify its checksum and GPG signature (section 3); `config publish` the instance and unpack the network's
+`crypto` files and `peers.json`; make and seal the node key (section 8); start the relay and wait until it
+is in sync (`relay status`, and the API's `/api/network/status`); check the machine with
 `heartwood doctor --profile onboarding` (section 21); then, for a validator, start the forger.
 
 ## 17. Starting and stopping
@@ -1472,8 +1478,8 @@ version that the rule in force at each height accepts. The rule is the `p2p.mini
 
 To upgrade:
 
-1. Read the announcement and note every activation height it lists. TO FILL AT THE GATE: where the
-   announcements of the persistent ID devnet's releases appear.
+1. Read the release announcement at [Network status](https://docs.iceroot.com/network/status/#release-announcements)
+   and note every activation height it lists.
 2. Get the new file: build the release tag, or download it and check its checksum (section 3).
 3. Stop the forger, then the relay. Before the first start of a release that steps the store from schema version 3
    to 4, copy `<data>/database` (the note below).
@@ -1811,5 +1817,5 @@ reporting form, or by email to legal@mono-labs.org.
 | `service install` with a systemd credential | Not built: edit the unit by hand to add `--passphrase-file` |
 | Confirmation before forging with a missing or old signing record | Not built; a missing record is created empty |
 | Service units for anything but systemd | None: nodes run on Linux only |
-| Measured hardware minimums | Not measured; the figures are planning estimates (section 2) |
-| The persistent ID devnet's facts (hosts, ports, seeds, release, announcements) | TO FILL AT THE GATE; see the placeholders above |
+| Measured hardware minimums | Planning estimates (section 2); updated from public testnet telemetry |
+| Public testnet network facts (ports, seeds, release, announcements) | Published at [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) and `https://iceroot.com/seeds.json` |
