@@ -1,0 +1,17 @@
+{
+  "name": "testnet",
+  "chainId": 17668,
+  "hrp": "tice",
+  "genesisHash": "355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454",
+  "epoch": "2026-12-11T18:00:00Z",
+  "token": {
+    "symbol": "ROOT",
+    "decimals": 18
+  },
+  "slip44": 1,
+  "ports": {
+    "p2p": 17668,
+    "api": 17669,
+    "indexer": 17670
+  }
+}
