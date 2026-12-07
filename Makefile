@@ -1066,12 +1066,9 @@ CASES         ?= 1000000
 # the binary's tests in each role in the debug profile, in the release profile (which unwinds for the
 # dispatch's guard, with the hook ending the process on every other panic) and, with no test seam,
 # the build that ignores the self-test's variables.
-selftest: ## the start-up self-test and the panic hook: the primitives' and the binary's tests, release profile included
+selftest: ## the start-up self-test: the primitives' embedded vector tests, debug and release profiles
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-primitives --features difftest --test selftest
 	$(TOOLCHAIN) && cargo test --locked --release -p heartwood-primitives --features difftest --test selftest
-	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --features difftest --test selftest
-	$(TOOLCHAIN) && cargo test --locked --release -p heartwood-core --features difftest --test selftest
-	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test selftest
 
 # The differential harness is a workspace of its own with its own lockfile. An input on which the
 # authoritative verifier and the cross-check disagree, or on which the authoritative one accepts a

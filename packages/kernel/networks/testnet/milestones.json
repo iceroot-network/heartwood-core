@@ -1,0 +1,107 @@
+{
+  "milestones": [
+    {
+      "height": 1,
+      "block.headerVersions": [
+        1
+      ],
+      "transaction.formats": [
+        1
+      ],
+      "activeValidators": 53,
+      "blockTime": 8,
+      "reward.tiers": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "reward.secondary": "0",
+      "donations": [
+        {
+          "address": "tice1pasmy4t9zzaw4az9wnws69ryzzu3g8lmw8vx6z5v05529caccuyqs4w0gz",
+          "basisPoints": 500
+        },
+        {
+          "address": "tice1m9wm88uw5g7g9dxxr3yyqm2r6rxc455ed35ns72r8xenuj2srspscu45ls",
+          "basisPoints": 500
+        }
+      ],
+      "feeBasisPoints": 9000,
+      "dynamicFees.minFee": "31250000000000",
+      "dynamicFees.witnessAllowance": {
+        "ml-dsa-65": 3000
+      },
+      "dynamicFees.addonBytes": {
+        "transfer": 85,
+        "secondKeyRegister": 99,
+        "keyRotate": 99,
+        "multiSignature": 16,
+        "vote": 98,
+        "validatorUpdate": 0,
+        "validatorRegistration": 8000000,
+        "nameRegister": 4000000,
+        "nameClaim": 4000000,
+        "shareDeclare": 800000,
+        "assetCreate": 2400000,
+        "assetMetadataUpdate": 32000,
+        "authorityPropose": 32000,
+        "authorityAccept": 32000,
+        "authorityCancel": 32000,
+        "authorityRenounce": 32000,
+        "timeLockTransfer": 32000,
+        "timeLockClaim": 0,
+        "htlcLock": 32000,
+        "htlcClaim": 0,
+        "htlcRefund": 0,
+        "swap": 0,
+        "assetExit": 0
+      },
+      "burn.minimumAmount": "20000000000000000",
+      "validator.revokeDelay": 106,
+      "vote": {
+        "minEntries": 0,
+        "maxEntries": 53,
+        "maxBasisPointsPerValidator": 500,
+        "maxContentBytes": 1280
+      },
+      "voteWeight.supplyThresholdBasisPoints": 500,
+      "names.listVersion": 1,
+      "block.maxTransactions": 150,
+      "block.maxPayload": 4194304,
+      "block.maxTransactionBytes": 32768,
+      "multisig.maxKeys": 5,
+      "seedbed.assets": true,
+      "seedbed.timeLocks": true,
+      "seedbed.htlc": true,
+      "seedbed.swaps": true,
+      "timeLocks.maxEntries": 256,
+      "timeLocks.minEntryWholeUnits": 1,
+      "htlc.minLockBlocks": 900,
+      "p2p.minimumVersions": [
+        ">=0.1.0"
+      ],
+      "protocolVersion": 2,
+      "finality.roundsBySlot": true,
+      "finality.fieldsFrom": true,
+      "finality.rulesFrom": true,
+      "finality.electionCheckRounds": 24,
+      "finality.stallAlertRounds": 4,
+      "finality.stallPauseRounds": 24,
+      "finality.jailElectionChecks": 8,
+      "finality.withheldRounds": 128
+    },
+    {
+      "height": 32437,
+      "reward.tiers": [
+        "1800000000000000000",
+        "1900000000000000000",
+        "2000000000000000000",
+        "2100000000000000000",
+        "2200000000000000000"
+      ],
+      "reward.secondary": "1800000000000000000"
+    }
+  ]
+}

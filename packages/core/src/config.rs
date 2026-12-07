@@ -608,13 +608,31 @@ mod tests {
     #[test]
     fn the_public_networks_do_not_start_until_a_release_carries_their_genesis() {
         let dir = Scratch::new("embedded-public");
-        for network in ["testnet", "mainnet"] {
-            let refused = load_crypto(network, dir.path()).unwrap_err();
-            assert!(
-                refused.contains(network) && refused.contains("has not started"),
-                "{refused}"
-            );
-        }
+        let refused = load_crypto("mainnet", dir.path()).unwrap_err();
+        assert!(
+            refused.contains("mainnet") && refused.contains("has not started"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn the_embedded_testnet_loads_with_pinned_genesis_and_delayed_rewards() {
+        let dir = Scratch::new("embedded-testnet");
+        write(dir.path(), "genesisBlock.json", "{}");
+        write(dir.path(), "exceptions.json", "{}");
+        let files = load_crypto("testnet", dir.path()).expect("testnet loads from embedded config");
+        assert_eq!(files.network.name, "testnet");
+        assert_eq!(files.network.chain_id, 17668);
+        assert_eq!(
+            files.network.genesis_hash.map(hex::encode),
+            Some("355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454".to_owned())
+        );
+        assert_eq!(files.milestones.at(1).active_validators, Some(53));
+        assert_eq!(files.milestones.at(1).reward_secondary, Some(0));
+        assert_eq!(
+            files.milestones.at(32437).reward_secondary,
+            Some(1_800_000_000_000_000_000)
+        );
     }
 
     #[test]
