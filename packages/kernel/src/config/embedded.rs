@@ -400,6 +400,37 @@ mod tests {
         }
     }
 
+    #[cfg(embedded_testnet)]
+    #[test]
+    fn the_shipped_testnet_genesis_is_embedded_while_mainnet_still_refuses() {
+        assert_eq!(embedded("mainnet"), None);
+        assert_eq!(embedded("devnet"), None);
+        let mainnet_err = source("mainnet").unwrap_err();
+        assert_eq!(
+            mainnet_err,
+            EmbeddedError::NoGenesis {
+                network: "mainnet".to_owned()
+            }
+        );
+
+        let net = embedded("testnet").expect("shipped testnet is embedded");
+        assert_eq!(source("testnet"), Ok(Source::Embedded(net)));
+        assert_eq!(
+            heartwood_primitives::hex::encode(&net.genesis_hash),
+            "355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454"
+        );
+        let texts = resolve("testnet", &genesis_only()).expect("testnet resolves");
+        let files = crypto::parse(&texts).expect("testnet files pass strict schema");
+        assert_eq!(files.network.name, "testnet");
+        assert_eq!(files.network.chain_id, 17668);
+        assert_eq!(files.milestones.at(1).active_validators, Some(53));
+        assert_eq!(files.milestones.at(1).reward_secondary, Some(0));
+        assert_eq!(
+            files.milestones.at(32437).reward_secondary,
+            Some(1_800_000_000_000_000_000)
+        );
+    }
+
     #[test]
     fn a_development_network_reads_its_files_from_the_directory() {
         for name in ["devnet", "devnet-lab"] {
