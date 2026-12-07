@@ -1,0 +1,45 @@
+{
+  "format": "heartwood-fin-twotip/1",
+  "id": "TT-01",
+  "title": "Fifty-three seats, five rounds: a pair of siblings without a child, a pair of siblings whose second gets the next block, a second header on the parent's parent with and without a child, and a pair on the second of a pair (both taken back)",
+  "rounds": 5,
+  "seats": 53,
+  "twotips": [
+    {
+      "slot": 60,
+      "producer": 8,
+      "sibling": true,
+      "child_on_second": false
+    },
+    {
+      "slot": 75,
+      "producer": 23,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 120,
+      "producer": 15,
+      "sibling": false,
+      "child_on_second": false
+    },
+    {
+      "slot": 140,
+      "producer": 35,
+      "sibling": false,
+      "child_on_second": true
+    },
+    {
+      "slot": 200,
+      "producer": 42,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 201,
+      "producer": 43,
+      "sibling": true,
+      "child_on_second": false
+    }
+  ]
+}

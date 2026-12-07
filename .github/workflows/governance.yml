@@ -1,0 +1,34 @@
+name: Governance checks
+
+# Offline check of the governance files (governance/check-governance.sh). A pull request that changes a
+# governance file or a workflow also needs the label `governance-approved`, which a maintainer sets.
+# This is a tripwire, not a lock: real enforcement needs CODEOWNERS plus branch protection or a ruleset
+# (governance/policy-persistence.md).
+
+on:
+  pull_request:
+    branches: [dev, prod]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: governance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  governance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the governance files
+        env:
+          GOVERNANCE_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'governance-approved') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: sh governance/check-governance.sh --pr "$BASE_SHA" "$HEAD_SHA"

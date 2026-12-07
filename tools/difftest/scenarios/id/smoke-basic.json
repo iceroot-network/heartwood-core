@@ -1,0 +1,145 @@
+{
+  "format": "heartwood-n1-scenario/1",
+  "name": "smoke-basic",
+  "seed": "smoke1",
+  "rounds": 1,
+  "tier": "rounds",
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "a2",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 6,
+      "kind": "burn",
+      "sender": "a1",
+      "amount": "100000000"
+    },
+    {
+      "at": 8,
+      "kind": "rotate",
+      "sender": "a2"
+    },
+    {
+      "at": 10,
+      "kind": "update",
+      "sender": "v7",
+      "role": "node"
+    },
+    {
+      "at": 12,
+      "kind": "update",
+      "sender": "v8",
+      "role": "consensus"
+    },
+    {
+      "at": 14,
+      "kind": "transfer",
+      "sender": "a2",
+      "to": [
+        [
+          "a1",
+          "50000000"
+        ]
+      ]
+    }
+  ]
+}

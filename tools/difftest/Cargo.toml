@@ -1,0 +1,306 @@
+[package]
+name = "heartwood-difftest"
+description = "Test harness of Heartwood Core: runs the specification vectors of the IceRoot formats against the production code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# The tests of the earlier levels (tests/*.rs) read crates that return at later milestones; only the
+# tests named below build.
+autotests = false
+
+# Test seam of the migration drill (`drill`): the test-only milestone key and header version 2 of the
+# crates below. Off by default; no release build enables it (`make release-check`).
+[features]
+migration-drill = ["heartwood-crypto/migration-drill", "heartwood-state/migration-drill"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "difftest"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "api_v2_corpus"
+path = "tests/api_v2_corpus.rs"
+
+[[test]]
+name = "api_v2_slot_round"
+path = "tests/api_v2_slot_round.rs"
+
+[[test]]
+name = "api_v2_core"
+path = "tests/api_v2_core.rs"
+
+[[test]]
+name = "gate"
+path = "tests/gate.rs"
+
+[[test]]
+name = "fin_vectors"
+path = "tests/fin_vectors.rs"
+
+[[test]]
+name = "fin2_fields_identity"
+path = "tests/fin2_fields_identity.rs"
+
+[[test]]
+name = "fin24_records_identity"
+path = "tests/fin24_records_identity.rs"
+
+[[test]]
+name = "fin3_lifted_identity"
+path = "tests/fin3_lifted_identity.rs"
+
+[[test]]
+name = "fin_gate_vectors"
+path = "tests/fin_gate_vectors.rs"
+
+[[test]]
+name = "fin_gate_worlds"
+path = "tests/fin_gate_worlds.rs"
+
+# The proofs a relay served, judged in Rust and by the reference (`difftest finality proof-real`).
+[[test]]
+name = "fin_proof_real"
+path = "tests/fin_proof_real.rs"
+
+# The reference's proofs judged by the proof rules on plain values (`difftest finality compare proof`).
+[[test]]
+name = "fin_proof_compare"
+path = "tests/fin_proof_compare.rs"
+
+[[test]]
+name = "fin2_vf2"
+path = "tests/fin2_vf2.rs"
+
+# The forger's chain with the finality fields, forged through the production forger over the
+# forger's test relay, replayed by the finality reference.
+[[test]]
+name = "fin2_forge_replay"
+path = "tests/fin2_forge_replay.rs"
+
+# The same on a chain that enforces finality from the lift (`finality.rulesFrom`).
+[[test]]
+name = "fin37_enforced_replay"
+path = "tests/fin37_enforced_replay.rs"
+
+[[test]]
+name = "fin_lockstep"
+path = "tests/fin_lockstep.rs"
+
+[[test]]
+name = "fin_scenarios"
+path = "tests/fin_scenarios.rs"
+
+# The chains the state machine leads (the gated set change), judged by the finality reference.
+[[test]]
+name = "fin_rust_led"
+path = "tests/fin_rust_led.rs"
+
+[[test]]
+name = "finality_twotip"
+path = "tests/finality_twotip.rs"
+
+# The two-tips at the state level: the double sign, the evidence and the penalties, judged by the finality reference.
+[[test]]
+name = "fin_twotip_state"
+path = "tests/fin_twotip_state.rs"
+
+[[test]]
+name = "finality_compare"
+path = "tests/finality_compare.rs"
+
+[[test]]
+name = "fin36_stall_compare"
+path = "tests/fin36_stall_compare.rs"
+
+[[test]]
+name = "id_vectors"
+path = "tests/id_vectors.rs"
+
+# The candidate vectors of the asset layer: the files against their manifest, and the table of
+# operations against the manifest.
+[[test]]
+name = "ac_vectors_files"
+path = "tests/ac_vectors_files.rs"
+
+[[test]]
+name = "ac_vectors_table"
+path = "tests/ac_vectors_table.rs"
+
+# The decode classes of the asset vectors against the production code; the test runs the vector
+# tests of heartwood-crypto that judge most of their records.
+[[test]]
+name = "ac_vectors_decode"
+path = "tests/ac_vectors_decode.rs"
+
+# The world builder of the rule records: the ledger a setup's plain steps build.
+[[test]]
+name = "ac_world"
+path = "tests/ac_world.rs"
+
+# The rule classes run through the node on their signed twins, and the entry points alone.
+[[test]]
+name = "ac_vectors_staged"
+path = "tests/ac_vectors_staged.rs"
+
+# The block at which a milestone entry takes effect, against the finality reference's stored
+# records, and the milestone member of a replay record asked of the node.
+[[test]]
+name = "ac_activation"
+path = "tests/ac_activation.rs"
+
+# The state-level replay refuses a context no chain can produce.
+[[test]]
+name = "ac_injection_guard"
+path = "tests/ac_injection_guard.rs"
+
+# The key pool the model asks for keys and signatures on its pipe: equal on two runs, every
+# signature verifies, and a creation the model builds with it decodes and its witness verifies.
+[[test]]
+name = "ac_key_pool"
+path = "tests/ac_key_pool.rs"
+
+# The model judges the signatures of stored bytes through the production verifier on the pipe.
+[[test]]
+name = "ac_model_verified"
+path = "tests/ac_model_verified.rs"
+
+# The strategies of the differential level against the model alone: every class draws what the
+# model can build, and the model accepts and refuses it.
+[[test]]
+name = "ac_l1d_dry"
+path = "tests/ac_l1d_dry.rs"
+
+# The reference model of the asset layer as a subject over JSON lines (python3), and the corpus
+# replay through its decoder.
+[[test]]
+name = "ac_model_subject"
+path = "tests/ac_model_subject.rs"
+
+# ac-trace: the escrow model's traces through the production hash-lock handlers.
+[[test]]
+name = "ac_trace"
+path = "tests/ac_trace.rs"
+
+[[test]]
+name = "id_nfmt"
+path = "tests/id_nfmt.rs"
+
+[[test]]
+name = "id_assertions"
+path = "tests/id_assertions.rs"
+
+[[test]]
+name = "id_model"
+path = "tests/id_model.rs"
+
+[[test]]
+name = "id_state_vectors"
+path = "tests/id_state_vectors.rs"
+
+[[test]]
+name = "id_explore"
+path = "tests/id_explore.rs"
+
+[[test]]
+name = "id_drill"
+path = "tests/id_drill.rs"
+required-features = ["migration-drill"]
+
+[[test]]
+name = "id_flood_loopback"
+path = "tests/id_flood_loopback.rs"
+
+[[test]]
+name = "doctor_api_loopback"
+path = "tests/doctor_api_loopback.rs"
+
+[[test]]
+name = "doctor_checks_loopback"
+path = "tests/doctor_checks_loopback.rs"
+
+[[test]]
+name = "id_resources_real"
+path = "tests/id_resources_real.rs"
+
+[dependencies]
+heartwood-api.workspace = true
+heartwood-blockchain.workspace = true
+heartwood-cli.workspace = true
+heartwood-crypto.workspace = true
+heartwood-database.workspace = true
+# `difftest finality compare` runs the finality crate's tally beside the finality reference's.
+heartwood-finality.workspace = true
+# The record, restart and confirmation rules of the forger run the vectors of the signing record.
+heartwood-forger.workspace = true
+heartwood-kernel.workspace = true
+# The attestation operations of the specification vectors judge objects with the node's own
+# attestation store (`heartwood-p2p`, whose `difftest` feature adds the fake chain the store reads
+# its tip from) and read the consensus key of a validator with the node's key rule
+# (`heartwood-core`).
+heartwood-core.workspace = true
+heartwood-p2p = { workspace = true, features = ["difftest"] }
+heartwood-p2p-wire.workspace = true
+heartwood-pool.workspace = true
+# `mldsa-deterministic` (a test seam; no release build has it) makes the signatures of the model's
+# scenarios repeat byte for byte
+heartwood-primitives = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+proptest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+zeroize.workspace = true
+
+# The route corpus calls the node API's router in process through `heartwood_api::seam` (plain
+# values; no axum or HTTP type is named here).
+#
+# `api_v2_core` runs the same corpus against the views of `heartwood-core` over a real node: a node
+# thread and a store in a temporary directory, fed the stored chain.
+#
+# `doctor_api_loopback` starts the same server and reads it with the doctor's API reader;
+# `doctor_checks_loopback` runs the doctor's checks over that server.
+#
+# `id_flood_loopback` starts the API's real server on a loopback socket and asks it as the flood,
+# the run's reads and the transaction generator do (the generator's client is a development
+# dependency only: no release or library code of the harness links it).
+[dev-dependencies]
+heartwood-txgen = { path = "../txgen" }
+# `fin_proof_real` builds a chain with the blockchain tests' builders, whose development genesis signs
+# deterministically (a test seam, never a regular dependency).
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+# The doctor's test support (`doctor_checks_loopback`) drives the doctor's clock with the kernel's
+# manual clock, which the kernel offers behind this feature; the cli's own tests enable it alike.
+heartwood-kernel = { workspace = true, features = ["difftest"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "time"] }
+
+# fin41x: the chains across a recovery record, judged by the finality reference.
+[[test]]
+name = "fin_recover"
+path = "tests/fin_recover.rs"
+
+# aclive: the tests of the asset release's live runs: the scenario files and recipes, and the judge of the route corpus.
+[[test]]
+name = "ac_scenarios"
+path = "tests/ac_scenarios.rs"
+
+[[test]]
+name = "ac_exec"
+path = "tests/ac_exec.rs"
+
+[[test]]
+name = "ac_recipe_entries"
+path = "tests/ac_recipe_entries.rs"
+
+[[test]]
+name = "ac_api_judge"
+path = "tests/ac_api_judge.rs"

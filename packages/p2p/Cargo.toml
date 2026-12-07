@@ -1,0 +1,346 @@
+[package]
+name = "heartwood-p2p"
+description = "The peer-to-peer network of Heartwood Core: nes sessions over WebSocket, peers and their acceptance, the communicator, status attestations, peer verification, the network monitor, and the server with its controllers and the forger's attestation session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Only the integration tests listed below are built: every file of tests/ that is a test has its
+# entry, and the directories (chain_support, peer_fakes, server_support, attestation_support) are the
+# modules they share.
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["node"]
+# Everything but the nes client session and its transport: peers, the communicator, the verifier,
+# the monitor, the rules and the server. A node builds the crate with it; heartwood-forger builds
+# it without, so that it can reach nothing but the session and the transport. The `testing` module
+# compiles without it.
+node = []
+# A devnet node's addressing read from the options (`devnet`). Off by default: release artefacts
+# are built without it.
+devnet = ["node"]
+# The TLS 1.3 transport profile (module `tls`) is always built: there is no build without it and no
+# plaintext transport. The feature is kept empty so that a feature list that names it still resolves.
+tls = []
+# Test seam: a sampling generator with a fixed seed, and the scripted mock peer with its
+# `mock-peer` binary. Only test code enables it (the harness, the fuzz targets and tests); a
+# release build never does.
+difftest = []
+
+# The client and the server reach the node's chain, store, pool and online record only through
+# the traits of `view` and `node_services`, so the crate's edges are the crypto crate, the kernel
+# (without its event bus) and the wire codec. Every reply and request is untrusted input. The
+# server's sessions wait on their sockets, timers and shutdown at once (tokio's `macros`).
+[dependencies]
+futures-util.workspace = true
+heartwood-crypto.workspace = true
+heartwood-kernel.workspace = true
+heartwood-p2p-wire.workspace = true
+heartwood-primitives.workspace = true
+indexmap.workspace = true
+rand.workspace = true
+rustls.workspace = true
+rustls-webpki.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+
+# The tests drive time with tokio's paused clock and the kernel's manual clock.
+[dev-dependencies]
+zeroize.workspace = true
+# The verifier's tests sign blocks of the committed devnet chain with its derived validator keys.
+# The key tests count how often a seed derives its public key (the `difftest` call counters).
+heartwood-crypto = { workspace = true, features = ["difftest"] }
+heartwood-kernel = { workspace = true, features = ["difftest"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
+# Counts the live bytes and live allocations of the leak test's process at the allocator, which no
+# process-level memory reading can (MIT, no dependencies; test builds only).
+stats_alloc = "=0.1.10"
+# The tests of the forger links read the warnings a relay writes when it refuses a link.
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# A listener, a dialler and a handshake benchmark over the TLS profile, for interop and measurement
+# runs (OpenSSL interop, handshake time and bytes).
+[[example]]
+name = "wire_probe"
+required-features = ["node"]
+
+[[test]]
+name = "connector"
+required-features = ["node", "difftest"]
+
+# The session's readiness and the bound dial, which the forger uses without `node`.
+[[test]]
+name = "forger_link"
+required-features = ["difftest"]
+
+# The TLS profile over loopback connections: the negotiated parameters, the refusals, the key file.
+[[test]]
+name = "tls"
+required-features = ["node"]
+
+# Each side verifies the other's signature: the count of accepted signatures moves by two.
+[[test]]
+name = "tls_verified"
+required-features = ["node"]
+
+# What a handshake signs: the CertificateVerify input in the layout of the wire specification.
+[[test]]
+name = "tls_payload"
+required-features = ["node"]
+
+# No configuration before the self-test has passed.
+[[test]]
+name = "tls_selftest"
+required-features = ["node"]
+
+# The server and the client over wss:// on loopback, the handshake time limit and rate limits.
+[[test]]
+name = "wss"
+required-features = ["node", "difftest"]
+
+# The node id a handshake derives, the operator's pins on the dial and on the listener, and a dial
+# that is never made in the clear.
+[[test]]
+name = "pinning"
+required-features = ["node", "difftest"]
+
+# A banned address is refused before any signature work. Alone in its file: the count of accepted
+# signatures is the process's.
+# Five relays with their own keys and addresses dial each other over real TLS, pinned by node id.
+[[test]]
+name = "mesh"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "wss_banned"
+required-features = ["node", "difftest"]
+
+# The server's side of the sanction of a peer whose chain conflicts with local finality: the
+# minute, the close at its end and the refusal in the period. Alone in its file: the count of
+# accepted signatures is the process's.
+[[test]]
+name = "wss_conflict"
+required-features = ["node", "difftest"]
+
+# Framing at every route's byte limit and a synthetic catch-up of full blocks, over the TLS profile
+# in memory (`make id-wire-codec`).
+[[test]]
+name = "wire_codec"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "await_block"
+
+[[test]]
+name = "bans"
+
+[[test]]
+name = "devnet"
+
+# The deny file that partitions a devnet: accept, dial, the sweep of open sessions, the forger.
+[[test]]
+name = "devnet_partition"
+required-features = ["devnet", "difftest"]
+
+# The frozen devnet relay: no block, tip or page taken from a peer, no posted block or transaction
+# handed on, its store served as it is.
+[[test]]
+name = "devnet_frozen"
+required-features = ["devnet", "difftest"]
+
+# The same key in a build without `devnet` (a release build's features): the entry parses and the
+# relay takes a posted block as without the key. Built by the plain workspace test run; empty with
+# `devnet`.
+[[test]]
+name = "devnet_freeze_ignored"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "limits"
+
+[[test]]
+name = "limits_wss"
+
+[[test]]
+name = "reference_clients"
+
+[[test]]
+name = "server"
+
+# The judgement of attestation objects, the newest-per-validator store and the vectors of class I11.
+[[test]]
+name = "attestation"
+required-features = ["node", "difftest"]
+
+# The forging gate over validators found online by attestation or by a linked forger.
+[[test]]
+name = "quorum"
+required-features = ["node", "difftest"]
+
+# One session per node id over wss://: replacement after the handshake, no eviction before it,
+# several ids at one address, bans by address and by node id.
+[[test]]
+name = "sessions"
+required-features = ["node", "difftest"]
+
+# The forger links of a relay: admission by the consensus key a link presents, one link per key,
+# the attestation requests once a round, and what the links post, in memory and over wss://.
+[[test]]
+name = "links"
+required-features = ["node", "difftest"]
+
+# The first flight of a dial, decoded from the bytes our own client writes: the offered versions,
+# group, key share, scheme, certificate types, and the extensions it leaves out.
+[[test]]
+name = "client_hello"
+required-features = ["node"]
+
+# A panic in the verifier during a handshake is caught and refused; a panic outside the dispatch
+# ends the process once the hook is installed. Alone in its file: the panic count is the process's.
+[[test]]
+name = "tls_panic"
+required-features = ["node", "difftest"]
+
+# Connect cycles over real TLS on loopback: no socket, task or memory left behind (`make
+# id-wire-sessions CYCLES=n`). Alone in its file: the counts are the process's.
+[[test]]
+name = "wire_cycles"
+required-features = ["node", "difftest"]
+
+# The memory curve of the same cycles, printed at checkpoints (`--nocapture`); fails only on a
+# socket or a task left behind.
+[[test]]
+name = "wire_curve"
+required-features = ["node", "difftest"]
+
+# The leak gate over the node's own hello path: live bytes and live allocations at the allocator after
+# `CYCLES` connections (default 60; the long run is 4000). Alone in its file: the allocator is the
+# process's.
+[[test]]
+name = "wire_leak"
+required-features = ["node", "difftest"]
+
+# Five relays and two sentries over real TLS on loopback: the private relay admits its sentries and
+# signs for no one else (`make id-wire-loopback`).
+[[test]]
+name = "wire_loopback"
+required-features = ["node", "difftest"]
+
+# Our client against stock `openssl s_server` programs that cannot speak the profile (skipped when
+# the program is not installed).
+[[test]]
+name = "stock_servers"
+required-features = ["node"]
+
+# The dependency graph enables no `tls12` feature of the TLS library.
+[[test]]
+name = "build_features"
+required-features = ["node"]
+
+# The blocks controller behind the server over TLS: a reply of the largest blocks is cut by the
+# byte limit.
+[[test]]
+name = "controller_blocks"
+required-features = ["node", "difftest"]
+
+# The hello of a node over its chain, and the judgement of a peer's hello and validator claim.
+[[test]]
+name = "hello_judge"
+required-features = ["node", "difftest"]
+
+# The hello exchange over TLS on loopback: both sides state and judge it, a refusal is scored, and
+# a refused handshake is scored.
+[[test]]
+name = "wire_hello"
+required-features = ["node", "difftest"]
+
+# Two nodes of different chains on loopback over TLS: each node's peer record of the other shows
+# the code of the refused hello.
+[[test]]
+name = "hello_refusal_record"
+required-features = ["node", "difftest"]
+
+# The peer verifier over chains of ID blocks with real witnesses: forks, a short chain, a stalled
+# peer, the keys the chain expects.
+[[test]]
+name = "verifier"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "verifier_places"
+required-features = ["node", "difftest"]
+
+# The peer verifier on a chain whose rounds are counted by slot.
+[[test]]
+name = "verifier_slot"
+required-features = ["node", "difftest"]
+
+# The admission of a forger link on a chain whose rounds are counted by slot.
+[[test]]
+name = "forger_link_slot"
+required-features = ["node", "difftest"]
+
+# The block head reader over signed blocks above the genesis.
+[[test]]
+name = "block_head"
+required-features = ["node", "difftest"]
+
+# The real client (connector, communicator, verifier, monitor) against the production server over
+# real TLS, with a served chain of ID blocks.
+[[test]]
+name = "client_sync"
+required-features = ["node", "difftest"]
+
+# The sanction of a peer whose chain conflicts with local finality, as the fork choice's claims drive
+# it, over the real client and the production server with real signatures.
+[[test]]
+name = "finality_sanction"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "client_rules"
+required-features = ["node", "difftest"]
+
+# The server's controllers over a node that stores a chain of ID blocks: the answers, the limits of
+# the wire specification on both sides, the scoring of a post's failures, two sessions over TLS.
+[[test]]
+name = "server_controllers"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "scoring"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "acceptance"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "communicator"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "download_rate"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "monitor"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "session"
+required-features = ["node", "difftest"]
+
+[[test]]
+name = "inbound"
+required-features = ["node", "difftest"]

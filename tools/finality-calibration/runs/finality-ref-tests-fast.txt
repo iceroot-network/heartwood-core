@@ -1,0 +1,88 @@
+finality-ref unit suite (FINALITY_FAST=1: the mutation test is run separately below)
+date 2026-11-05T06:33:59Z  python Python 3.12.3  tools commit cddea2be5310d56df6d7e99d445c71610f2db69f
+test_precommit_range_end_does_not_matter_on_valid_chains (tests.test_equivalences.Equivalences.test_precommit_range_end_does_not_matter_on_valid_chains)
+Ending step 2 at h-1 (filtered on T prevotes) or at the header's own MHP gives the ... ok
+test_every_mutation_applies_exactly_once (tests.test_mutation_score.MutationScore.test_every_mutation_applies_exactly_once) ... ok
+test_the_vectors_catch_every_mutation (tests.test_mutation_score.MutationScore.test_the_vectors_catch_every_mutation) ... skipped 'FINALITY_FAST=1'
+test_cold_start_is_exact (tests.test_proofchain.ColdStart.test_cold_start_is_exact) ... ok
+test_a_proof_for_another_chain_is_refused (tests.test_proofchain.HonestProofs.test_a_proof_for_another_chain_is_refused) ... ok
+test_a_rotation_hidden_from_the_proof_is_a_hash_mismatch (tests.test_proofchain.HonestProofs.test_a_rotation_hidden_from_the_proof_is_a_hash_mismatch) ... ok
+test_headers_of_two_forks_do_not_make_one_proof (tests.test_proofchain.HonestProofs.test_headers_of_two_forks_do_not_make_one_proof) ... ok
+test_honest_proofs_equal_the_full_replay_and_every_edit_is_refused (tests.test_proofchain.HonestProofs.test_honest_proofs_equal_the_full_replay_and_every_edit_is_refused) ... ok
+test_the_effect_cannot_be_read_before_the_election_block_is_final (tests.test_proofchain.HonestProofs.test_the_effect_cannot_be_read_before_the_election_block_is_final) ... ok
+test_the_verdict_names_the_target_block (tests.test_proofchain.HonestProofs.test_the_verdict_names_the_target_block) ... ok
+test_two_elections_while_one_is_pending_are_skipped_by_the_chain (tests.test_proofchain.HonestProofs.test_two_elections_while_one_is_pending_are_skipped_by_the_chain) ... ok
+test_confirmation_keeps_the_block_and_raises_the_bound (tests.test_reliability_record.Record.test_confirmation_keeps_the_block_and_raises_the_bound) ... ok
+test_conversion_refuses_two_blocks_for_one_slot_and_lists_unseated_keys (tests.test_reliability_record.Record.test_conversion_refuses_two_blocks_for_one_slot_and_lists_unseated_keys) ... ok
+test_encode_decode_round_trip (tests.test_reliability_record.Record.test_encode_decode_round_trip) ... ok
+test_text_that_is_not_a_record_is_refused (tests.test_reliability_record.Record.test_text_that_is_not_a_record_is_refused) ... ok
+test_before_the_activation_an_empty_slot_follows_the_order_of_the_later_blocks_round (tests.test_reliability_record.Reliability.test_before_the_activation_an_empty_slot_follows_the_order_of_the_later_blocks_round) ... ok
+test_one_slot_per_validator_in_every_complete_round_after_the_activation (tests.test_reliability_record.Reliability.test_one_slot_per_validator_in_every_complete_round_after_the_activation) ... ok
+test_the_figure_is_the_floor_and_absent_without_slots (tests.test_reliability_record.Reliability.test_the_figure_is_the_floor_and_absent_without_slots) ... ok
+test_an_empty_round_records_no_election_and_applies_no_effect (tests.test_review_round.EmptyRounds.test_an_empty_round_records_no_election_and_applies_no_effect) ... ok
+test_the_effect_waits_for_a_round_with_an_opening_block (tests.test_review_round.EmptyRounds.test_the_effect_waits_for_a_round_with_an_opening_block) ... ok
+test_a_non_zero_set_hash_alone_is_not_zero (tests.test_review_round.FieldsZero.test_a_non_zero_set_hash_alone_is_not_zero) ... ok
+test_every_committed_verdict_matches_the_reference_check (tests.test_review_round.FieldsZero.test_every_committed_verdict_matches_the_reference_check) ... ok
+test_boundaries (tests.test_review_round.HeaderValidity.test_boundaries) ... ok
+test_rule_3_reads_the_chain_not_the_tally (tests.test_review_round.HeaderValidity.test_rule_3_reads_the_chain_not_the_tally) ... ok
+test_a_weakened_gate_is_reported (tests.test_review_round.OneSeat.test_a_weakened_gate_is_reported) ... ok
+test_mhpf_equal_to_the_height_is_refused (tests.test_review_round.Overflows.test_mhpf_equal_to_the_height_is_refused) ... ok
+test_penalty_rounds_and_sequence (tests.test_review_round.Overflows.test_penalty_rounds_and_sequence) ... ok
+test_tally_refuses_heights_past_u32 (tests.test_review_round.Overflows.test_tally_refuses_heights_past_u32) ... ok
+test_a_record_at_the_finalized_height_is_not_overtaken (tests.test_review_round.RecoveryOvertaken.test_a_record_at_the_finalized_height_is_not_overtaken) ... ok
+test_an_overtaken_record_is_void_whatever_its_sequence (tests.test_review_round.RecoveryOvertaken.test_an_overtaken_record_is_void_whatever_its_sequence) ... ok
+test_sequence_is_zero_until_enforcement (tests.test_review_round.SetHashSequence.test_sequence_is_zero_until_enforcement) ... ok
+test_codec_roundtrip_and_refusals (tests.test_rules.EvidenceTests.test_codec_roundtrip_and_refusals) ... ok
+test_equal_ids_and_other_producers_are_not_evidence (tests.test_rules.EvidenceTests.test_equal_ids_and_other_producers_are_not_evidence) ... ok
+test_honest_sequences_never_contradict (tests.test_rules.EvidenceTests.test_honest_sequences_never_contradict) ... ok
+test_kinds (tests.test_rules.EvidenceTests.test_kinds) ... ok
+test_same_height_always_contradicts (tests.test_rules.EvidenceTests.test_same_height_always_contradicts) ... ok
+test_antisymmetric (tests.test_rules.ForkChoiceTests.test_antisymmetric) ... ok
+test_demotion (tests.test_rules.ForkChoiceTests.test_demotion) ... ok
+test_prefer (tests.test_rules.ForkChoiceTests.test_prefer) ... ok
+test_decode_refusals (tests.test_rules.HeaderTests.test_decode_refusals) ... ok
+test_ids_and_messages (tests.test_rules.HeaderTests.test_ids_and_messages) ... ok
+test_offsets (tests.test_rules.HeaderTests.test_offsets) ... ok
+test_sizes_and_replay (tests.test_rules.ProofTests.test_sizes_and_replay) ... ok
+test_forger_rules (tests.test_rules.RecoveryTests.test_forger_rules) ... ok
+test_hashes_depend_on_every_field (tests.test_rules.RecoveryTests.test_hashes_depend_on_every_field) ... ok
+test_install_refusals (tests.test_rules.RecoveryTests.test_install_refusals) ... ok
+test_activation_takes_effect_at_the_first_round_start_at_or_after (tests.test_rules.RoundTests.test_activation_takes_effect_at_the_first_round_start_at_or_after) ... ok
+test_attestation_window (tests.test_rules.RoundTests.test_attestation_window) ... ok
+test_fresh_genesis_first_round_has_52_forged_blocks (tests.test_rules.RoundTests.test_fresh_genesis_first_round_has_52_forged_blocks) ... ok
+test_genesis_opens_the_first_round (tests.test_rules.RoundTests.test_genesis_opens_the_first_round) ... ok
+test_height_rounds_match_the_node (tests.test_rules.RoundTests.test_height_rounds_match_the_node) ... ok
+test_in_place_transition_continues_round_numbers (tests.test_rules.RoundTests.test_in_place_transition_continues_round_numbers) ... ok
+test_origin_round_is_a_parameter (tests.test_rules.RoundTests.test_origin_round_is_a_parameter) ... ok
+test_round_opens_at_first_block_past_the_boundary (tests.test_rules.RoundTests.test_round_opens_at_first_block_past_the_boundary) ... ok
+test_effect_and_penalty_rounds (tests.test_rules.SetChangeTests.test_effect_and_penalty_rounds) ... ok
+test_jailed_first_and_no_replacement (tests.test_rules.SetChangeTests.test_jailed_first_and_no_replacement) ... ok
+test_one_seat_swap_lowest_leaves_highest_enters (tests.test_rules.SetChangeTests.test_one_seat_swap_lowest_leaves_highest_enters) ... ok
+test_only_on_check_rounds_and_without_pending (tests.test_rules.SetChangeTests.test_only_on_check_rounds_and_without_pending) ... ok
+test_world_one_seat_bound_holds (tests.test_rules.SetChangeTests.test_world_one_seat_bound_holds) ... ok
+test_levels_and_filter (tests.test_rules.StallTests.test_levels_and_filter) ... ok
+test_evidence_table (tests.test_spec_examples.SpecExamples.test_evidence_table) ... ok
+test_floor_examples (tests.test_spec_examples.SpecExamples.test_floor_examples) ... ok
+test_penalty_examples (tests.test_spec_examples.SpecExamples.test_penalty_examples) ... ok
+test_sizes (tests.test_spec_examples.SpecExamples.test_sizes) ... ok
+test_sticky_example (tests.test_spec_examples.SpecExamples.test_sticky_example) ... ok
+test_sticky_example_other_survivors (tests.test_spec_examples.SpecExamples.test_sticky_example_other_survivors) ... ok
+test_anchor_below_the_tip (tests.test_tally.TallyTests.test_anchor_below_the_tip) ... ok
+test_apply_revert_equality_random (tests.test_tally.TallyTests.test_apply_revert_equality_random) ... ok
+test_best_case_is_2t_minus_1 (tests.test_tally.TallyTests.test_best_case_is_2t_minus_1) ... ok
+test_every_validators_own_list_is_pruned (tests.test_tally.TallyTests.test_every_validators_own_list_is_pruned) ... ok
+test_expected_mhp_is_sticky_across_a_stall_longer_than_the_reach (tests.test_tally.TallyTests.test_expected_mhp_is_sticky_across_a_stall_longer_than_the_reach) ... ok
+test_floor_walk_across_a_branch_switch (tests.test_tally.TallyTests.test_floor_walk_across_a_branch_switch) ... ok
+test_mutations_change_results (tests.test_tally.TallyTests.test_mutations_change_results) ... ok
+test_precommits_after_prevotes_drops_best_case_to_70 (tests.test_tally.TallyTests.test_precommits_after_prevotes_drops_best_case_to_70) ... ok
+test_prevotes_reach_threshold_at_block_36 (tests.test_tally.TallyTests.test_prevotes_reach_threshold_at_block_36) ... ok
+test_rule_one_and_contiguity (tests.test_tally.TallyTests.test_rule_one_and_contiguity) ... ok
+test_seat_change_and_revert (tests.test_tally.TallyTests.test_seat_change_and_revert) ... ok
+test_threshold (tests.test_tally.TallyTests.test_threshold) ... ok
+test_committed_vectors_are_byte_exact (tests.test_vectors.VectorTests.test_committed_vectors_are_byte_exact) ... ok
+test_generation_is_deterministic (tests.test_vectors.VectorTests.test_generation_is_deterministic) ... ok
+
+----------------------------------------------------------------------
+Ran 80 tests in 32.451s
+
+OK (skipped=1)

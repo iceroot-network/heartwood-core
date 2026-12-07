@@ -1,0 +1,19 @@
+{
+  "title": "Malformed and oversized P2P frames",
+  "family": "network",
+  "topology": "mixed-3-2",
+  "rounds": 2,
+  "seeds": [1, 2, 3],
+  "victims": ["t1", "h1"],
+  "expectedHits": ["live::violation::ProtocolViolation"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "attack", "args": ["frames", "--kind", "garbage", "--count", "20", "--rate", "10"],
+     "from": "attacker-1", "victims": ["t1", "h1"], "minDelivered": 1},
+    {"step": "attack", "args": ["frames", "--kind", "oversize", "--count", "5", "--rate", "2"],
+     "from": "attacker-2", "victims": ["t1", "h1"], "minDelivered": 1},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "inQuorum", "delegates": "every-forger", "observers": "every-other-relay"},
+    {"check": "noCrash"}
+  ]
+}

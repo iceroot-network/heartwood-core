@@ -1,0 +1,15 @@
+{
+  "id": "first-use-carries-its-key",
+  "title": "The first transaction of an address carries its key, a key carried by a later transaction or for another address is refused, and a transaction that carries no key is refused at the first use",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"first": {"seed": 1}, "second": {"seed": 2}, "third": {"seed": 3}, "fourth": {"seed": 4}, "payee": {"seed": 5}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["first", "100000000000"], ["second", "100000000000"], ["third", "100000000000"], ["fourth", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "first uses", "at": {"height": 56}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "first-use", "type": "transfer", "from": "first", "nonce": 1, "to": [["payee", "100000000"]]}, {"ref": "first-use-no-key", "type": "transfer", "from": "second", "nonce": 1, "to": [["payee", "100000000"]], "asset": {"carryKey": false}}, {"ref": "first-use-of-another-key", "type": "transfer", "from": "third", "nonce": 1, "to": [["payee", "100000000"]], "asset": {"carryKey": "fourth"}}], "check": {"accept": ["first-use"], "invalid": ["first-use-no-key", "first-use-of-another-key"]}},
+    {"name": "later transactions", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "second-use", "type": "transfer", "from": "first", "nonce": 2, "to": [["payee", "100000000"]]}, {"ref": "second-use-carrying-the-key", "type": "transfer", "from": "first", "nonce": 3, "to": [["payee", "200000000"]], "asset": {"carryKey": true}}], "check": {"accept": ["second-use"], "invalid": ["second-use-carrying-the-key"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["first-use", "second-use"], "absent": ["first-use-no-key", "first-use-of-another-key", "second-use-carrying-the-key"], "api": {"projection": "wallets"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}}
+  ]
+}

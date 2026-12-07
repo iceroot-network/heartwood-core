@@ -1,0 +1,55 @@
+{
+  "id": "S-AC2-01",
+  "title": "The cast is paid in round 1, its multisig account registered, and the voter votes",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "height": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-setup",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ]
+    },
+    {
+      "name": "vote",
+      "at": {
+        "height": 10
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-vote",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "vote"
+        }
+      ]
+    }
+  ]
+}

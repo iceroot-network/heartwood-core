@@ -1,0 +1,73 @@
+# cargo-deny for the differential tool and its WebAssembly check (tools/mldsa-diff and
+# tools/mldsa-diff/wasm-check, workspaces of their own with lockfiles of their own).
+#
+#   make deny
+#
+# The same advisory, licence and source rules as deny.toml. The bans differ: this graph is where the
+# two other ML-DSA-65 libraries (libcrux-ml-dsa, fips204) are allowed, and only here. Fetches the
+# RustSec advisory database, so it needs the network.
+
+[graph]
+# Every feature of every workspace crate, so the test seams' and the tools' dependencies are in
+# the graph too; every target platform.
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+# A vulnerability is always an error. Unmaintained and unsound advisories are errors for every
+# crate in the graph, and so is a yanked version in a lockfile.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# An advisory is ignored only when it cannot affect Heartwood. Each entry names the advisory, the
+# reason, and a review date by which it is checked again or removed:
+#   { id = "RUSTSEC-YYYY-NNNN", reason = "why Heartwood cannot reach the affected code; review by YYYY-MM-DD" },
+ignore = [
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is unmaintained and reaches only the build-time macros of hax-lib, under libcrux-ml-dsa, in the differential tool; nothing of it is in any node or library build; review by 2027-06-01" },
+]
+
+[licenses]
+# The licences the dependencies use today, each compatible with the project's own Apache-2.0.
+# A crate offered under a choice of licences needs only one of them here.
+allow = [
+    "Apache-2.0",   # the project's own licence, and most dependencies
+    "MIT",          # most dependencies
+    "BSD-3-Clause", # subtle; matchit (MIT and BSD-3-Clause)
+    "ISC",          # aws-lc-rs and aws-lc-sys (ISC AND (Apache-2.0 OR ISC) AND ...), untrusted
+    "CC0-1.0",      # public-domain dependencies
+    "Unicode-3.0",  # unicode-ident ((MIT or Apache-2.0) and Unicode-3.0)
+    "Zlib",         # foldhash
+]
+exceptions = []
+confidence-threshold = 0.8
+# One list serves two graphs, so a licence that only one of them uses is not reported as unused.
+unused-allowed-license = "allow"
+unused-license-exception = "allow"
+
+[licenses.private]
+# The workspace's own crates are checked too: each must declare Apache-2.0.
+ignore = false
+
+[bans]
+# Two versions of a crate are reported, not refused.
+multiple-versions = "warn"
+# A dependency without a version requirement is refused; the workspace's own path dependencies
+# are exempt.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # The root workspace's libraries stay out of the tool: it reads the verifier through
+    # heartwood-primitives' public surface only, and has no use for these.
+    { crate = "openssl-sys", reason = "no OpenSSL" },
+    { crate = "reqwest", reason = "a large HTTP client with a TLS stack of its own" },
+]
+
+[sources]
+# crates.io only: no other registry and no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

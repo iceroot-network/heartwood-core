@@ -1,0 +1,20 @@
+{
+  "title": "A block with a bad signature, posted through postBlock",
+  "family": "blocks",
+  "topology": "mixed-3-2",
+  "rounds": 2,
+  "seeds": [1],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "sanctions": [
+    {"input": "bad-signature/postBlock", "ref": "none", "hwPre": "none", "hw": "none"},
+    {"input": "bad-signature/getBlocks", "ref": "none", "hwPre": "violation", "hw": "violation"}
+  ],
+  "steps": [
+    {"step": "attack", "args": ["block", "--fault", "bad-signature"],
+     "from": "attacker-1", "victims": ["t1", "h1"], "minDelivered": 1},
+    {"check": "verdictsAgree", "input": "lastAttack"},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "noCrash"}
+  ]
+}

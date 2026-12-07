@@ -1,0 +1,17 @@
+{
+  "id": "multisig-one-of-many",
+  "title": "A 1-of-3 multisig account is paid from by each member alone and an unsigned payment is refused; a re-registration replaces a member, after which the dropped member's payment is refused and the new member's is valid",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"pool-account": {"seed": 1}, "payee": {"seed": 2}, "n1": {"seed": 3}, "n2": {"seed": 4}, "n3": {"seed": 5}, "n4": {"seed": 6}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["pool-account", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "the conversion", "at": {"height": 165}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "register-1-of-3", "type": "multisigRegister", "from": "pool-account", "nonce": 1, "asset": {"threshold": 1, "members": ["n1", "n2", "n3"]}}], "check": {"accept": ["register-1-of-3"]}},
+    {"name": "each member alone", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "pay-by-n1", "type": "transfer", "from": "pool-account", "nonce": 2, "to": [["payee", "100000000"]], "asset": {"signers": ["n1"]}}, {"ref": "pay-by-n2", "type": "transfer", "from": "pool-account", "nonce": 3, "to": [["payee", "200000000"]], "asset": {"signers": ["n2"]}}, {"ref": "pay-by-n3", "type": "transfer", "from": "pool-account", "nonce": 4, "to": [["payee", "300000000"]], "asset": {"signers": ["n3"]}}, {"ref": "pay-by-nobody", "type": "transfer", "from": "pool-account", "nonce": 5, "to": [["payee", "400000000"]], "asset": {"signers": []}}], "check": {"accept": ["pay-by-n1", "pay-by-n2", "pay-by-n3"], "invalid": ["pay-by-nobody"]}},
+    {"name": "the replacement of n3 by n4", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "replace-n3", "type": "multisigRegister", "from": "pool-account", "nonce": 5, "asset": {"threshold": 1, "members": ["n1", "n2", "n4"], "signers": ["n1"]}}], "check": {"accept": ["replace-n3"]}},
+    {"name": "after the replacement", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "pay-by-dropped-n3", "type": "transfer", "from": "pool-account", "nonce": 6, "to": [["payee", "500000000"]], "asset": {"signers": ["n3"], "generation": "previous"}}, {"ref": "pay-by-n4", "type": "transfer", "from": "pool-account", "nonce": 6, "to": [["payee", "600000000"]], "asset": {"signers": ["n4"]}}], "check": {"accept": ["pay-by-n4"], "invalid": ["pay-by-dropped-n3"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["register-1-of-3", "pay-by-n1", "pay-by-n2", "pay-by-n3", "replace-n3", "pay-by-n4"], "absent": ["pay-by-nobody", "pay-by-dropped-n3"], "api": {"projection": "wallets"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}}
+  ]
+}

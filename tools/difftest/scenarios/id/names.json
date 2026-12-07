@@ -1,0 +1,32 @@
+{
+  "format": "heartwood-n1-scenario/1",
+  "name": "names",
+  "seed": "nm1",
+  "rounds": 1,
+  "tier": "rounds",
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "name_register",
+      "sender": "a1",
+      "name": "alice",
+      "pq": "absent",
+      "sanctioned": "S-ID-08"
+    },
+    {
+      "at": 5,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "1000000"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,154 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-73",
+  "title": "A stall and a record: eighteen validators stop at the first slot of round 2, nothing finalizes, and a record for round 3 seats the thirty-five survivors, a validator registered in round 1 and seventeen of the absent ones; the crossing block is judged free of the pause",
+  "gate": "FIN4-REC",
+  "leader": "rust",
+  "seed": "fin73",
+  "rounds": 5,
+  "accounts": [
+    "c1",
+    "a1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "c1": "1000000000000",
+    "a1": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v36",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v37",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v38",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v39",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v40",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v41",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v42",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v43",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v44",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v45",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v46",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v47",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v48",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v49",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v50",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v51",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v52",
+      "from": 53,
+      "to": 264
+    },
+    {
+      "validator": "v53",
+      "from": 53,
+      "to": 264
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    }
+  ],
+  "recovery": [
+    {
+      "afterHeight": 88,
+      "round": 3,
+      "setId": 2,
+      "anchorHeight": 53,
+      "validators": [
+        "v1-v35",
+        "c1",
+        "v36-v52"
+      ]
+    }
+  ],
+  "expect": {
+    "recoveries": {
+      "applied": {
+        "min": 1,
+        "max": 1
+      },
+      "void": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "setSequence": {
+      "min": 2,
+      "max": 2
+    }
+  },
+  "note": "Led by the state machine. 36 of the record's 53 validators are live (the threshold of 53 seats is 36). The release follows the last block of round 2 (height 88, 35 live validators forged one block each); the anchor is the last block of round 1, at or above every height prevoted before the stall. The scale differs from the design's N = 7 (STOP-W03-fin41x)."
+}

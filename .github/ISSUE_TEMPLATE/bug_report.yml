@@ -1,0 +1,83 @@
+name: Bug report
+description: An ordinary defect with no security effect. Security problems go to SECURITY.md, never here.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not use this form for a security problem.** If the bug could affect consensus, signatures, keys,
+        funds, supply, or could crash or stall a node from the network, stop and read `SECURITY.md`.
+        Report it privately. Do not post details here.
+
+        Read `governance/bug-reporting.md` first. Do not paste keys, seeds, passphrases or private addresses.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: This has no security effect that I can see, and I read SECURITY.md.
+          required: true
+        - label: I read the code and the documentation, and this is not intended or listed as not built yet.
+          required: true
+        - label: I searched open and closed issues and found no duplicate.
+          required: true
+        - label: I reproduced it myself, on my own machine or a local devnet, not on a public network.
+          required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Affected commit or version
+      description: The full commit id and the branch. Output of `heartwood version --verbose` if you have a build.
+    validations:
+      required: true
+  - type: input
+    id: component
+    attributes:
+      label: Component
+      description: Crate, command or document, for example `packages/p2p` or `docs/operating.md`.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands, from a clean local state.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What the specification, guide or code comment says, with its source.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Output and logs, redacted. No secrets.
+  - type: textarea
+    id: cause
+    attributes:
+      label: Root cause, if known
+      description: Say what you know and what you only suspect. Do not guess.
+  - type: textarea
+    id: limits
+    attributes:
+      label: What you could not check
+  - type: dropdown
+    id: ai
+    attributes:
+      label: Was an AI tool used to find or write this report?
+      options:
+        - "No"
+        - "Yes, and a person checked it"
+    validations:
+      required: true

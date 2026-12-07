@@ -1,0 +1,84 @@
+{
+  "id": "S-ID-L07",
+  "title": "A validator registration with two keys and proofs; a registration while voting refused; temporary and permanent resignation and a revoke; a VALIDATOR_UPDATE of a consensus key and of a node key of the registered candidates",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "registrations",
+      "at": {
+        "height": 70
+      },
+      "check": [
+        {
+          "kind": "chain-has",
+          "types": [
+            "VALIDATOR_REGISTER",
+            "VALIDATOR_UPDATE",
+            "VALIDATOR_RESIGN"
+          ],
+          "min": 1
+        },
+        {
+          "kind": "validator",
+          "ref": {
+            "posted": "VALIDATOR_REGISTER",
+            "index": 0
+          },
+          "status": "active"
+        },
+        {
+          "kind": "validator",
+          "ref": {
+            "posted": "VALIDATOR_REGISTER",
+            "index": 1
+          },
+          "status": "resigned_temporary"
+        },
+        {
+          "kind": "validator",
+          "ref": {
+            "posted": "VALIDATOR_REGISTER",
+            "index": 2
+          },
+          "status": "resigned_permanent"
+        }
+      ]
+    },
+    {
+      "name": "fund",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "regs"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "registration-edge",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "registration-edge",
+        "node": 1,
+        "part": "regs"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "registration-edge"
+        }
+      ]
+    }
+  ]
+}

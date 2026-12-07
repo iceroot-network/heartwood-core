@@ -1,0 +1,144 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-19",
+  "title": "Two forgers on one key: the evidence of the pair across slots, refused while the accused is jailed, is offered again after the release, carried, and a second penalty applies",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin17",
+  "rounds": 5,
+  "accounts": [
+    "c1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1",
+    "1:finality.jailElectionChecks=1",
+    "1:finality.withheldRounds=2"
+  ],
+  "funding": {
+    "c1": "1000000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    }
+  ],
+  "twotips": [
+    {
+      "slot": 10,
+      "producer": 11,
+      "sibling": false,
+      "child_on_second": false,
+      "second_forger": true,
+      "offered_again": true
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 263,
+      "max": 263
+    },
+    "missedSlots": {
+      "min": 1,
+      "max": 1
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 80,
+      "max": 80
+    },
+    "levels": {
+      "ok": {
+        "min": 263,
+        "max": 263
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 209,
+        "max": 209
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 4,
+        "leaving": "v16",
+        "entering": "c1"
+      },
+      {
+        "electionRound": 5,
+        "effectRound": null,
+        "leaving": "v39",
+        "entering": "v16"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    },
+    "jailed": [
+      {
+        "validator": "v16",
+        "slot": 10,
+        "round": 1,
+        "height": 11,
+        "jailEnd": 3,
+        "withheldUntil": 3
+      },
+      {
+        "validator": "v16",
+        "slot": 69,
+        "round": 3,
+        "height": 107,
+        "jailEnd": 5,
+        "withheldUntil": 5
+      }
+    ],
+    "evidence": {
+      "carried": {
+        "min": 2,
+        "max": 2
+      },
+      "refused": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    "withheldBlocks": {
+      "min": 2,
+      "max": 2
+    }
+  },
+  "note": "Led by the state machine, J 1 check and R 2 rounds. As S-FIN-17, with the two-tip's member offered_again: the observer is the relay's, which keeps an evidence refused only because its accused is jailed or withheld and offers it again after the release. The validator at forging index 10 in round 1 (v16) runs its key in two forgers. In slot 10 the first forger signs the slot's block (height 11); the second signs a block on the parent's parent under a record of its own (height 10). The node demotes the first, the next block carries the EVIDENCE of the pair and v16 is jailed in rounds 1 and 2 and withheld until round 3. Its next slot (69, round 2) is signed by the second forger with MHPF 10, one below the first block: a pair across slots (overlapping votes), found by the node's detector. Its EVIDENCE is offered to the next block and the state refuses it (evidence_accused_jailed). Nothing is offered in the rest of round 2. The block after the first block of round 3 (height 107) has the same EVIDENCE among its candidates again: v16 is neither jailed nor withheld in round 3 and the later header's round (2) is above the round of the first penalty (1), so the block carries it and a second penalty applies (round 3, jailed until round 5, withheld until round 5). The reference judges every record: the refusal in round 2 and the carrying in round 3 of the one pair. The validator's block of round 2 burns its share under the first penalty and its block of round 3 (slot 145, above height 107) under the second. Round 2's check records v16 leaving for c1 (in effect from round 4); its return is recorded at round 5's check, when the second jail has ended. No vote is cast, so the seated list keeps one order and the shuffle of each round's number places v16."
+}

@@ -1,0 +1,23 @@
+{
+  "id": "S-ID-L09",
+  "title": "A second key, a key rotation, a 2-of-3 multisig payment",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "keys",
+      "at": {
+        "height": 72
+      },
+      "check": [
+        {
+          "kind": "chain-has",
+          "types": [
+            "SECOND_KEY_REGISTER",
+            "KEY_ROTATE",
+            "MULTISIG_REGISTER"
+          ]
+        }
+      ]
+    }
+  ]
+}

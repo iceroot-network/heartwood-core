@@ -1,0 +1,74 @@
+{
+  "format": "heartwood-ac-recipe/1",
+  "run": "ac-2",
+  "gate": "AC2-LIVE",
+  "title": "Time-locked transfers: 3 rounds, the release at round 2's first block, claims in rounds 2 and 3",
+  "rounds": 3,
+  "topology": {
+    "nodes": 5,
+    "validators": 53,
+    "seatSplit": [
+      11,
+      11,
+      11,
+      10,
+      10
+    ],
+    "separateRelayAndForger": true
+  },
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "2:seedbed.assets=true",
+    "--milestone-entry",
+    "2:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "2:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "2:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "2:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0}"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "late-entry",
+      "what": "devnet init writes a milestone entry above height 1 on a chain by slot (check_entry_scope refuses it today); the entry at height 2 takes effect at round 2's first block"
+    },
+    {
+      "token": "start-time-locks",
+      "what": "a node starts with seedbed.timeLocks"
+    },
+    {
+      "token": "txgen-locks",
+      "what": "the generator's lock stages (lock-setup to lock-near)"
+    },
+    {
+      "token": "txgen-assets",
+      "what": "the generator's asset stages (asset-setup and asset-create make the token of S-AC2-06)"
+    },
+    {
+      "token": "txgen-ladder-mix",
+      "what": "the ladder stages that give, lock, refuse and exit the token (ladder-give, ladder-timelock, ladder-revoke, ladder-claimed-exit)"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan: the process that starts the devnet from the printed words, fires the steps of the scenario files, reads the nodes through AcReads and writes the record"
+    }
+  ]
+}

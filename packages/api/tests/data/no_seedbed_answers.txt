@@ -1,0 +1,204 @@
+plain /network/list {}
+  -> 200 {"network_identifiers":[{"blockchain":"iceroot","network":"iceroot-devnet"}]}
+plain /network/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"current_block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"current_block_timestamp":1767225600000,"genesis_block_identifier":{"index":1,"hash":"abababababababababababababababababababababababababababababababab"},"sync_status":{"current_index":1,"stage":"idle","synced":true},"metadata":{"chain_id":27668,"protocol_version":1,"software_version":"0.1.0","round":1,"seats":1}}
+plain /network/options {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"version":{"api_version":"2","node_version":"0.1.0"},"allow":{"operation_statuses":[{"status":"SUCCESS","successful":true}],"operation_types":["GENESIS_ISSUE","SECOND_KEY_REGISTER","VALIDATOR_REGISTER","TRANSFER","VALIDATOR_RESIGN","BURN","VOTE","KEY_ROTATE","VALIDATOR_UPDATE","MULTISIG_REGISTER","NAME_REGISTER","NAME_CLAIM","SHARE_DECLARE","FEE","REWARD","DONATION"],"errors":[{"code":1000,"message":"invalid_request","retriable":false},{"code":1001,"message":"network_mismatch","retriable":false},{"code":1002,"message":"unsupported_media_type","retriable":false},{"code":1003,"message":"payload_too_large","retriable":false},{"code":1004,"message":"block_identifier_conflict","retriable":false},{"code":1005,"message":"currency_unknown","retriable":false},{"code":1006,"message":"currency_mismatch","retriable":false},{"code":1007,"message":"sub_account_unknown","retriable":false},{"code":1008,"message":"historical_lookup_unsupported","retriable":false},{"code":2000,"message":"block_not_found","retriable":true},{"code":2001,"message":"transaction_not_found","retriable":true},{"code":2002,"message":"validator_not_found","retriable":false},{"code":2003,"message":"name_not_found","retriable":false},{"code":2004,"message":"asset_not_found","retriable":false},{"code":2005,"message":"round_not_found","retriable":false},{"code":3000,"message":"transaction_refused","retriable":false},{"code":4000,"message":"node_syncing","retriable":true},{"code":4001,"message":"indexer_behind","retriable":true},{"code":5000,"message":"rate_limited","retriable":true},{"code":5001,"message":"route_not_found","retriable":false},{"code":5002,"message":"method_not_allowed","retriable":false},{"code":5003,"message":"not_supported","retriable":false},{"code":6000,"message":"internal_error","retriable":false},{"code":6001,"message":"unavailable","retriable":true}],"historical_balance_lookup":false,"call_methods":[],"balance_exemptions":[],"mempool_coins":false,"block_hash_case":"lower_case","transaction_hash_case":"lower_case"},"metadata":{"transaction_formats":[],"header_versions":[],"operations":[{"type_group":0,"type":0,"type_name":"GENESIS_ISSUE"},{"type_group":1,"type":1,"type_name":"SECOND_KEY_REGISTER"},{"type_group":1,"type":2,"type_name":"VALIDATOR_REGISTER"},{"type_group":1,"type":6,"type_name":"TRANSFER"},{"type_group":1,"type":7,"type_name":"VALIDATOR_RESIGN"},{"type_group":2,"type":0,"type_name":"BURN"},{"type_group":2,"type":2,"type_name":"VOTE"},{"type_group":2,"type":3,"type_name":"KEY_ROTATE"},{"type_group":2,"type":4,"type_name":"VALIDATOR_UPDATE"},{"type_group":2,"type":5,"type_name":"MULTISIG_REGISTER"},{"type_group":4,"type":0,"type_name":"NAME_REGISTER"},{"type_group":4,"type":1,"type_name":"NAME_CLAIM"},{"type_group":4,"type":2,"type_name":"SHARE_DECLARE"}]}}
+plain /network/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"chain_id":27668,"network":"iceroot-devnet","hrp":"tice","epoch":"2026-01-01T00:00:00Z","epoch_unix":1767225600,"genesis_hash":"0707070707070707070707070707070707070707070707070707070707070707","ceremony_id":"0000000000000000000000000000000000000000000000000000000000000000","token":{"symbol":"ROOT","decimals":18},"crypto":{"signature_scheme":"ml-dsa-65","scheme_id":2,"public_key_bytes":1952,"signature_bytes":3309,"address_bytes":32},"milestones":[{"height":1,"fingerprint":"e7202bcb4904680db91f293d91146f32a1efa1d66451b726d5224c2f115f5f45"}],"milestone":{"activeValidators":1,"blockTime":8}}
+plain /network/fees {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+plain /network/fees {"estimates":[{"operation":"TRANSFER","size":100,"signatures":1}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+plain /block {"block_identifier":{"index":1},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block":{"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"parent_block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"transactions":[],"metadata":{"header_version":1,"timestamp_seconds":0,"previous_block":"0000000000000000000000000000000000000000000000000000000000000000","number_of_transactions":0,"total_fee":"0","reward":"0","burned_fees":"0","forger_payout":"0","payload_length":0,"payload_root":"0000000000000000000000000000000000000000000000000000000000000000","witness_root":"0000000000000000000000000000000000000000000000000000000000000000","economics_hash":"0000000000000000000000000000000000000000000000000000000000000000","producer":"tice1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6mcvt","round":1,"confirmations":1,"size":252}}}
+plain /block {"block_identifier":{"index":5},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2000,"message":"block_not_found","retriable":true}
+plain /block/transaction {"block_identifier":{"index":1},"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1000,"message":"invalid_request","retriable":false,"details":{"refusal":"missing_field","field":"block_identifier.hash"}}
+plain /mempool {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"transaction_identifiers":[],"total_count":0}
+plain /mempool/transaction {"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2001,"message":"transaction_not_found","retriable":true}
+plain /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{"nonce":"0","exists":false}}
+plain /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"currencies":[{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1005,"message":"currency_unknown","retriable":false}
+plain /account/all-balances {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"account_balances":[{"balance_type":"spendable","balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{}}]}
+plain /account/details {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9","exists":false,"nonce":"0","mempool_nonce":"0","authentication":{"state":"none"},"ever_validator":false}
+plain /transaction/submit {"transactions":[{"signed_transaction":"00"}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 422 {"accepted":[],"broadcast":[],"excess":[],"invalid":[{"index":0,"error":{"code":3000,"message":"transaction_refused","retriable":false,"details":{"refusal":"format_unlisted"}}}]}
+plain /validator/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"validators":[]}
+plain /validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+plain /validator/voters {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+plain /round/validators {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+plain /finality/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+plain /finality/stall {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"enforced":false}
+plain /finality/validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+plain /finality/evidence {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+plain /finality/election {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"enforced":false}
+plain /finality/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"rules_from":false,"rules_from_height":null}
+plain /name {"name":"alice","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2003,"message":"name_not_found","retriable":false}
+plain /asset/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+plain /asset/list {"offset":0,"limit":1,"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+plain /asset {"asset_id":"0000000000000000000000000000000000000000000000000000000000000000","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+plain /asset {"asset_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+plain /api.json {}
+  -> 200 text 139678 871c6f9c74321570762609084be64982ed9836f180aba18deef68220f1edcbd2
+plain /account/coins {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false}
+plain /search/blocks {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false,"details":{"served_by":"indexer"}}
+finality /network/list {}
+  -> 200 {"network_identifiers":[{"blockchain":"iceroot","network":"iceroot-devnet"}]}
+finality /network/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /network/options {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"version":{"api_version":"2","node_version":"0.1.0"},"allow":{"operation_statuses":[{"status":"SUCCESS","successful":true}],"operation_types":["GENESIS_ISSUE","EVIDENCE","SECOND_KEY_REGISTER","VALIDATOR_REGISTER","TRANSFER","VALIDATOR_RESIGN","BURN","VOTE","KEY_ROTATE","VALIDATOR_UPDATE","MULTISIG_REGISTER","NAME_REGISTER","NAME_CLAIM","SHARE_DECLARE","FEE","REWARD","DONATION"],"errors":[{"code":1000,"message":"invalid_request","retriable":false},{"code":1001,"message":"network_mismatch","retriable":false},{"code":1002,"message":"unsupported_media_type","retriable":false},{"code":1003,"message":"payload_too_large","retriable":false},{"code":1004,"message":"block_identifier_conflict","retriable":false},{"code":1005,"message":"currency_unknown","retriable":false},{"code":1006,"message":"currency_mismatch","retriable":false},{"code":1007,"message":"sub_account_unknown","retriable":false},{"code":1008,"message":"historical_lookup_unsupported","retriable":false},{"code":2000,"message":"block_not_found","retriable":true},{"code":2001,"message":"transaction_not_found","retriable":true},{"code":2002,"message":"validator_not_found","retriable":false},{"code":2003,"message":"name_not_found","retriable":false},{"code":2004,"message":"asset_not_found","retriable":false},{"code":2005,"message":"round_not_found","retriable":false},{"code":3000,"message":"transaction_refused","retriable":false},{"code":4000,"message":"node_syncing","retriable":true},{"code":4001,"message":"indexer_behind","retriable":true},{"code":5000,"message":"rate_limited","retriable":true},{"code":5001,"message":"route_not_found","retriable":false},{"code":5002,"message":"method_not_allowed","retriable":false},{"code":5003,"message":"not_supported","retriable":false},{"code":6000,"message":"internal_error","retriable":false},{"code":6001,"message":"unavailable","retriable":true}],"historical_balance_lookup":false,"call_methods":[],"balance_exemptions":[],"mempool_coins":false,"block_hash_case":"lower_case","transaction_hash_case":"lower_case"},"metadata":{"transaction_formats":[],"header_versions":[],"operations":[{"type_group":0,"type":0,"type_name":"GENESIS_ISSUE"},{"type_group":0,"type":1,"type_name":"EVIDENCE"},{"type_group":1,"type":1,"type_name":"SECOND_KEY_REGISTER"},{"type_group":1,"type":2,"type_name":"VALIDATOR_REGISTER"},{"type_group":1,"type":6,"type_name":"TRANSFER"},{"type_group":1,"type":7,"type_name":"VALIDATOR_RESIGN"},{"type_group":2,"type":0,"type_name":"BURN"},{"type_group":2,"type":2,"type_name":"VOTE"},{"type_group":2,"type":3,"type_name":"KEY_ROTATE"},{"type_group":2,"type":4,"type_name":"VALIDATOR_UPDATE"},{"type_group":2,"type":5,"type_name":"MULTISIG_REGISTER"},{"type_group":4,"type":0,"type_name":"NAME_REGISTER"},{"type_group":4,"type":1,"type_name":"NAME_CLAIM"},{"type_group":4,"type":2,"type_name":"SHARE_DECLARE"}]}}
+finality /network/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"chain_id":27668,"network":"iceroot-devnet","hrp":"tice","epoch":"2026-01-01T00:00:00Z","epoch_unix":1767225600,"genesis_hash":"0707070707070707070707070707070707070707070707070707070707070707","ceremony_id":"0000000000000000000000000000000000000000000000000000000000000000","token":{"symbol":"ROOT","decimals":18},"crypto":{"signature_scheme":"ml-dsa-65","scheme_id":2,"public_key_bytes":1952,"signature_bytes":3309,"address_bytes":32},"milestones":[{"height":1,"fingerprint":"756e3d31a2017e552e0019f629d08c9d15e2da8edc8f3816f4b0ac90972ef630"}],"milestone":{"activeValidators":1,"blockTime":8,"finality.roundsBySlot":true}}
+finality /network/fees {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+finality /network/fees {"estimates":[{"operation":"TRANSFER","size":100,"signatures":1}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+finality /block {"block_identifier":{"index":1},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /block {"block_identifier":{"index":5},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /block/transaction {"block_identifier":{"index":1},"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1000,"message":"invalid_request","retriable":false,"details":{"refusal":"missing_field","field":"block_identifier.hash"}}
+finality /mempool {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"transaction_identifiers":[],"total_count":0}
+finality /mempool/transaction {"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2001,"message":"transaction_not_found","retriable":true}
+finality /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{"nonce":"0","exists":false}}
+finality /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"currencies":[{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1005,"message":"currency_unknown","retriable":false}
+finality /account/all-balances {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"account_balances":[{"balance_type":"spendable","balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{}}]}
+finality /account/details {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9","exists":false,"nonce":"0","mempool_nonce":"0","authentication":{"state":"none"},"ever_validator":false}
+finality /transaction/submit {"transactions":[{"signed_transaction":"00"}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 422 {"accepted":[],"broadcast":[],"excess":[],"invalid":[{"index":0,"error":{"code":3000,"message":"transaction_refused","retriable":false,"details":{"refusal":"format_unlisted"}}}]}
+finality /validator/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"validators":[]}
+finality /validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+finality /validator/voters {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+finality /round/validators {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /finality/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /finality/stall {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /finality/validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /finality/evidence {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+finality /finality/election {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+finality /finality/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"rules_from":true,"rules_from_height":1,"threshold":1,"implied_vote_reach":2,"seats_per_change":1,"election_check_rounds":24,"stall_alert_rounds":4,"stall_pause_rounds":24,"jail_election_checks":8,"withheld_rounds":128}
+finality /name {"name":"alice","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2003,"message":"name_not_found","retriable":false}
+finality /asset/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+finality /asset/list {"offset":0,"limit":1,"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+finality /asset {"asset_id":"0000000000000000000000000000000000000000000000000000000000000000","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+finality /asset {"asset_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+finality /api.json {}
+  -> 200 text 139678 871c6f9c74321570762609084be64982ed9836f180aba18deef68220f1edcbd2
+finality /account/coins {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false}
+finality /search/blocks {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false,"details":{"served_by":"indexer"}}
+fees /network/list {}
+  -> 200 {"network_identifiers":[{"blockchain":"iceroot","network":"iceroot-devnet"}]}
+fees /network/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"current_block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"current_block_timestamp":1767225600000,"genesis_block_identifier":{"index":1,"hash":"abababababababababababababababababababababababababababababababab"},"sync_status":{"current_index":1,"stage":"idle","synced":true},"metadata":{"chain_id":27668,"protocol_version":1,"software_version":"0.1.0","round":1,"seats":1}}
+fees /network/options {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"version":{"api_version":"2","node_version":"0.1.0"},"allow":{"operation_statuses":[{"status":"SUCCESS","successful":true}],"operation_types":["GENESIS_ISSUE","SECOND_KEY_REGISTER","VALIDATOR_REGISTER","TRANSFER","VALIDATOR_RESIGN","BURN","VOTE","KEY_ROTATE","VALIDATOR_UPDATE","MULTISIG_REGISTER","NAME_REGISTER","NAME_CLAIM","SHARE_DECLARE","FEE","REWARD","DONATION"],"errors":[{"code":1000,"message":"invalid_request","retriable":false},{"code":1001,"message":"network_mismatch","retriable":false},{"code":1002,"message":"unsupported_media_type","retriable":false},{"code":1003,"message":"payload_too_large","retriable":false},{"code":1004,"message":"block_identifier_conflict","retriable":false},{"code":1005,"message":"currency_unknown","retriable":false},{"code":1006,"message":"currency_mismatch","retriable":false},{"code":1007,"message":"sub_account_unknown","retriable":false},{"code":1008,"message":"historical_lookup_unsupported","retriable":false},{"code":2000,"message":"block_not_found","retriable":true},{"code":2001,"message":"transaction_not_found","retriable":true},{"code":2002,"message":"validator_not_found","retriable":false},{"code":2003,"message":"name_not_found","retriable":false},{"code":2004,"message":"asset_not_found","retriable":false},{"code":2005,"message":"round_not_found","retriable":false},{"code":3000,"message":"transaction_refused","retriable":false},{"code":4000,"message":"node_syncing","retriable":true},{"code":4001,"message":"indexer_behind","retriable":true},{"code":5000,"message":"rate_limited","retriable":true},{"code":5001,"message":"route_not_found","retriable":false},{"code":5002,"message":"method_not_allowed","retriable":false},{"code":5003,"message":"not_supported","retriable":false},{"code":6000,"message":"internal_error","retriable":false},{"code":6001,"message":"unavailable","retriable":true}],"historical_balance_lookup":false,"call_methods":[],"balance_exemptions":[],"mempool_coins":false,"block_hash_case":"lower_case","transaction_hash_case":"lower_case"},"metadata":{"transaction_formats":[],"header_versions":[],"operations":[{"type_group":0,"type":0,"type_name":"GENESIS_ISSUE"},{"type_group":1,"type":1,"type_name":"SECOND_KEY_REGISTER"},{"type_group":1,"type":2,"type_name":"VALIDATOR_REGISTER"},{"type_group":1,"type":6,"type_name":"TRANSFER"},{"type_group":1,"type":7,"type_name":"VALIDATOR_RESIGN"},{"type_group":2,"type":0,"type_name":"BURN"},{"type_group":2,"type":2,"type_name":"VOTE"},{"type_group":2,"type":3,"type_name":"KEY_ROTATE"},{"type_group":2,"type":4,"type_name":"VALIDATOR_UPDATE"},{"type_group":2,"type":5,"type_name":"MULTISIG_REGISTER"},{"type_group":4,"type":0,"type_name":"NAME_REGISTER"},{"type_group":4,"type":1,"type_name":"NAME_CLAIM"},{"type_group":4,"type":2,"type_name":"SHARE_DECLARE"}]}}
+fees /network/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"chain_id":27668,"network":"iceroot-devnet","hrp":"tice","epoch":"2026-01-01T00:00:00Z","epoch_unix":1767225600,"genesis_hash":"0707070707070707070707070707070707070707070707070707070707070707","ceremony_id":"0000000000000000000000000000000000000000000000000000000000000000","token":{"symbol":"ROOT","decimals":18},"crypto":{"signature_scheme":"ml-dsa-65","scheme_id":2,"public_key_bytes":1952,"signature_bytes":3309,"address_bytes":32},"milestones":[{"height":1,"fingerprint":"9487c0bdbf3d4d33478e2ee0e408ac45c793490f4747e50f1cdd2488e5f7cc3f"}],"milestone":{"activeValidators":1,"blockTime":8,"dynamicFees.minFee":"31250000000000","dynamicFees.witnessAllowance":{"ml-dsa-65":3000},"dynamicFees.addonBytes":{"transfer":85}}}
+fees /network/fees {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+fees /network/fees {"estimates":[{"operation":"TRANSFER","size":100,"signatures":1}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 500 {"code":6000,"message":"internal_error","retriable":false}
+fees /block {"block_identifier":{"index":1},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block":{"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"parent_block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"transactions":[],"metadata":{"header_version":1,"timestamp_seconds":0,"previous_block":"0000000000000000000000000000000000000000000000000000000000000000","number_of_transactions":0,"total_fee":"0","reward":"0","burned_fees":"0","forger_payout":"0","payload_length":0,"payload_root":"0000000000000000000000000000000000000000000000000000000000000000","witness_root":"0000000000000000000000000000000000000000000000000000000000000000","economics_hash":"0000000000000000000000000000000000000000000000000000000000000000","producer":"tice1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6mcvt","round":1,"confirmations":1,"size":252}}}
+fees /block {"block_identifier":{"index":5},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2000,"message":"block_not_found","retriable":true}
+fees /block/transaction {"block_identifier":{"index":1},"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1000,"message":"invalid_request","retriable":false,"details":{"refusal":"missing_field","field":"block_identifier.hash"}}
+fees /mempool {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"transaction_identifiers":[],"total_count":0}
+fees /mempool/transaction {"transaction_identifier":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2001,"message":"transaction_not_found","retriable":true}
+fees /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{"nonce":"0","exists":false}}
+fees /account/balance {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"currencies":[{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 400 {"code":1005,"message":"currency_unknown","retriable":false}
+fees /account/all-balances {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"account_balances":[{"balance_type":"spendable","balances":[{"value":"0","currency":{"symbol":"ROOT","decimals":18,"metadata":{"asset_id":"0000000000000000000000000000000000000000000000000000000000000000"}}}],"metadata":{}}]}
+fees /account/details {"account_identifier":{"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"address":"tice1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsm0h4x9","exists":false,"nonce":"0","mempool_nonce":"0","authentication":{"state":"none"},"ever_validator":false}
+fees /transaction/submit {"transactions":[{"signed_transaction":"00"}],"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 422 {"accepted":[],"broadcast":[],"excess":[],"invalid":[{"index":0,"error":{"code":3000,"message":"transaction_refused","retriable":false,"details":{"refusal":"format_unlisted"}}}]}
+fees /validator/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"validators":[]}
+fees /validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+fees /validator/voters {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+fees /round/validators {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+fees /finality/status {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 503 {"code":6001,"message":"unavailable","retriable":true}
+fees /finality/stall {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"enforced":false}
+fees /finality/validator {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+fees /finality/evidence {"validator_identifier":{"name":"alice"},"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2002,"message":"validator_not_found","retriable":false}
+fees /finality/election {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"enforced":false}
+fees /finality/configuration {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"rules_from":false,"rules_from_height":null}
+fees /name {"name":"alice","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2003,"message":"name_not_found","retriable":false}
+fees /asset/list {"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+fees /asset/list {"offset":0,"limit":1,"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 200 {"block_identifier":{"index":1,"hash":"0707070707070707070707070707070707070707070707070707070707070707"},"timestamp":1767225600000,"total_count":0,"assets":[]}
+fees /asset {"asset_id":"0000000000000000000000000000000000000000000000000000000000000000","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+fees /asset {"asset_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}}
+  -> 404 {"code":2004,"message":"asset_not_found","retriable":false}
+fees /api.json {}
+  -> 200 text 139678 871c6f9c74321570762609084be64982ed9836f180aba18deef68220f1edcbd2
+fees /account/coins {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false}
+fees /search/blocks {}
+  -> 501 {"code":5003,"message":"not_supported","retriable":false,"details":{"served_by":"indexer"}}

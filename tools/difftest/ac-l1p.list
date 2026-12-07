@@ -1,0 +1,39 @@
+# The properties inside the crates (the L1-P half of `make l1-ac`), one row each:
+#
+#   id | crate | cargo test arguments | milestone | kind | status
+#
+# `kind` is `cases` (the property prints `L1-P <id> cases=<n> seed=<s> failures=<f>`) or `exhaustive`
+# (it prints `L1-P <id> states=<n> exhaustive`, the count of states it reached). `status` is `on`
+# when the owning group's code is on the tree and `off` before: the integrator switches a row on at
+# the group's merge. A row that is off is listed and not run; a milestone with no row on is NOT
+# RUNNABLE, never a pass. Run by `tools/difftest/ac-targets.py l1p` through the caller's runner
+# (`HW_RUNNER`), in a release build, with L1_CASES and L1_SEED exported and `--nocapture`.
+#
+# AC-1, the state crate: the six properties of the layer's state and the authority search.
+state_apply          | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+state_revert         | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+state_stored_undo    | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+state_restart        | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+state_nesting        | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+state_restore_twice  | heartwood-state        | --lib -- asset_properties  | 1 | cases      | on
+authority_search     | heartwood-state        | --lib -- assets::authority | 1 | exhaustive | on
+# AC-1, the rules (the handler group's properties).
+rules_invariant         | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_issued_fixed      | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_exit_counters     | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_create_conserves  | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_apply_revert      | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_edges             | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+rules_pool_equals_block | heartwood-transactions | --test ac1_properties | 1 | cases      | on
+authority_search_rules  | heartwood-transactions | --test ac1_properties | 1 | exhaustive | on
+# AC-2 to AC-4: the escrow properties of the time-lock, hash-lock and swap rules.
+escrow_invariant                    | heartwood-transactions | --test ac234_properties | 2 | cases | on
+escrow_apply_revert                 | heartwood-transactions | --test ac234_properties | 2 | cases | on
+escrow_total_equals_the_open_entries | heartwood-transactions | --test ac234_properties | 2 | cases | on
+escrow_conserves_the_asset          | heartwood-transactions | --test ac234_properties | 2 | cases | on
+# AC-1, the store group: a drawn chain over a real store, closed and opened again after every block, and
+# taken back block by block with the store opened again after every revert. A case is one height checked.
+store_restart | heartwood-blockchain | --test ac1_store_properties -- l1p_store | 1 | cases | on
+store_revert  | heartwood-blockchain | --test ac1_store_properties -- l1p_store | 1 | cases | on
+# AC-1, the API group: the JSON forms of the asset members and bodies round-trip.
+json_forms_round_trip | heartwood-crypto | --test ac_json_props | 1 | cases | on

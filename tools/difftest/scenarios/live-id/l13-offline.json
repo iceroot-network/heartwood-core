@@ -1,0 +1,42 @@
+{
+  "id": "S-ID-L13",
+  "title": "ERR_OFFLINE: a vote for an unattested validator refused, then a vote for an attested one admitted",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "offline-vote",
+      "at": {
+        "height": 74
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "offline-vote",
+        "node": 1,
+        "part": "main"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "offline-vote"
+        },
+        {
+          "kind": "validator",
+          "ref": {
+            "posted": "VALIDATOR_REGISTER",
+            "step": "offline-vote",
+            "index": 0
+          },
+          "attested": false
+        },
+        {
+          "kind": "validator",
+          "ref": {
+            "node": 1,
+            "index": 0
+          },
+          "attested": true
+        }
+      ]
+    }
+  ]
+}

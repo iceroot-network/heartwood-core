@@ -1,0 +1,42 @@
+[package]
+name = "heartwood-blockchain"
+description = "The blockchain component of Heartwood Core: the block processor, the commit of applied and reverted blocks to the store, the start that restores the state from it, and the node thread that applies, commits and publishes blocks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test seam: `NodeParts::without_recorder`, a node thread whose shadow recorder is inert on a chain
+# with the finality fields key, so a test can show that the recorder's hooks change nothing the
+# node stores or accepts. Only test code enables it (`cargo test --all-features`); a release build
+# never does.
+[features]
+default = []
+recorder-switch = []
+
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-database.workspace = true
+heartwood-finality.workspace = true
+heartwood-kernel = { workspace = true, features = ["bus"] }
+heartwood-pool.workspace = true
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+# The tests build chains with the production builders and sign blocks with real keys; neither
+# crate is a dependency of the library.
+[dev-dependencies]
+# The development genesis of the builder signs with the deterministic seam; the block tests sign
+# with the ordinary (hedged) signer, which the seam does not change.
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-kernel = { workspace = true, features = ["bus", "difftest"] }
+heartwood-primitives.workspace = true
+proptest.workspace = true
+zeroize.workspace = true

@@ -1,0 +1,2 @@
+101 validators, threshold 68: best case ref 135 lisk 135 | first block of a round: ref 151.8 +- 0.1, lisk 151.8 | all blocks: ref 154.2, lisk 154.2 | identical True (400 runs)
+53 validators, threshold 36: best case ref 71 lisk 71 | first block of a round: ref 79.7 +- 0.1, lisk 79.7 | all blocks: ref 81.1, lisk 81.1 | identical True (400 runs)

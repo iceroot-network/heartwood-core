@@ -1,0 +1,121 @@
+{
+  "id": "S-AC2-07",
+  "title": "Equal entries and equal bodies get six ids; a 256-entry transfer under its floor is refused and at its floor admitted; thirty-two one-entry transfers at the floor are priced and sized",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "equal",
+      "at": {
+        "activation": 5
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-equal",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@round-end",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "equal"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-a-0",
+          "state": "open"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-a-1",
+          "state": "open"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-a-2",
+          "state": "open"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-b-0",
+          "state": "open"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-b-1",
+          "state": "open"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:equal-b-2",
+          "state": "open"
+        }
+      ],
+      "att": [
+        "ATT-13"
+      ],
+      "after": [
+        "S-AC2-04/lock"
+      ]
+    },
+    {
+      "name": "fee",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-fee",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@round-end",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fee"
+        }
+      ],
+      "att": [
+        "ATT-14"
+      ]
+    },
+    {
+      "name": "spam",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-spam",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@round-end",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "spam"
+        }
+      ],
+      "att": [
+        "ATT-17"
+      ]
+    }
+  ]
+}

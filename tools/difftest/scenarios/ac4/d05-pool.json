@@ -1,0 +1,307 @@
+{
+  "id": "S-AC4-05",
+  "title": "The pool cases of the swaps: a pending swap evicted by the maker's own transaction, two takers racing for one offer, a higher-fee swap replacing the reserved one, a flood of swaps of one maker, and a reserving taker whose swap is displaced ten times by a swap of the same offer at a higher fee, the second taker being refused in between, until the second taker outbids the last and its swap is forged within three blocks",
+  "run": "ac-4",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "activation": 4
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-setup",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "after": [
+        "S-AC4-01/setup",
+        "S-AC2-05/back-5"
+      ]
+    },
+    {
+      "name": "evict",
+      "at": {
+        "afterBlocks": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-evict",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "evict"
+        },
+        {
+          "kind": "tx-absent",
+          "tx": "@fact:tx:pool-evict-swap"
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:pool-evict-own"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-15"
+      ]
+    },
+    {
+      "name": "race",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-race",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "race"
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:pool-race-first"
+        },
+        {
+          "kind": "tx-absent",
+          "tx": "@fact:tx:pool-race-second"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-01",
+        "ATT-02"
+      ]
+    },
+    {
+      "name": "replace",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-replace",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation",
+          "--post-only"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "replace"
+        },
+        {
+          "kind": "pool-dump",
+          "label": "after-post",
+          "txs": [
+            "@fact:tx:pool-replace-first",
+            "@fact:tx:pool-replace-second"
+          ],
+          "names": [
+            "first",
+            "second"
+          ]
+        }
+      ],
+      "att": [
+        "ATT-01"
+      ]
+    },
+    {
+      "name": "replace-mined",
+      "at": {
+        "afterBlocks": 0
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-replace",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation",
+          "--wait-only"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "replace-mined"
+        },
+        {
+          "kind": "pool-dump",
+          "label": "mined",
+          "txs": [
+            "@fact:tx:pool-replace-first",
+            "@fact:tx:pool-replace-second"
+          ],
+          "names": [
+            "first",
+            "second"
+          ]
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:pool-replace-second"
+        }
+      ],
+      "att": [
+        "ATT-01"
+      ]
+    },
+    {
+      "name": "replace-after",
+      "at": {
+        "afterBlocks": 1
+      },
+      "check": [
+        {
+          "kind": "pool-dump",
+          "label": "mined+1",
+          "txs": [
+            "@fact:tx:pool-replace-first",
+            "@fact:tx:pool-replace-second"
+          ],
+          "names": [
+            "first",
+            "second"
+          ]
+        },
+        {
+          "kind": "pool-clean",
+          "txs": [
+            "@fact:tx:pool-replace-first",
+            "@fact:tx:pool-replace-second"
+          ],
+          "names": [
+            "first",
+            "second"
+          ]
+        },
+        {
+          "kind": "tx-absent",
+          "tx": "@fact:tx:pool-replace-first"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-01"
+      ]
+    },
+    {
+      "name": "flood",
+      "at": {
+        "afterBlocks": 2
+      },
+      "after": [
+        "S-AC3-03/claim-d-final"
+      ],
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-flood",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "flood"
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:pool-flood-first"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-15"
+      ]
+    },
+    {
+      "name": "griefing",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-pool-griefing",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "griefing"
+        },
+        {
+          "kind": "tx-absent",
+          "tx": "@fact:tx:pool-grief-first"
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:pool-grief-second"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-22"
+      ]
+    }
+  ]
+}

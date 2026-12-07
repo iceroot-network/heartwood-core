@@ -1,0 +1,158 @@
+name: Heartwood production checks
+
+on:
+  push:
+    branches: [prod]
+  pull_request:
+    branches: [dev, prod]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: production-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production-merge:
+    if: github.event_name == 'push' && github.event.created == false && vars.REQUIRE_PR_MERGE != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require the merged dev to prod pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls?per_page=100" --jq '[.[] | select(.merged_at != null and .merge_commit_sha == env.GITHUB_SHA and .base.ref == "prod" and .head.ref == "dev" and .base.repo.full_name == env.GITHUB_REPOSITORY and .head.repo.full_name == env.GITHUB_REPOSITORY)] | length')
+            if [ "$count" -gt 0 ]; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::Production CI requires this exact commit to be a merged dev to prod PR in this repository."
+          exit 1
+
+  # The ML-DSA-65 checks outside `make check`: the start-up self-test, the masked-CPU KAT and a short
+  # differential run. Each runs on its own runner. The matrix key is `command`, not `targets`, so the
+  # lint part's coverage check of `make check` does not read these.
+  pq-crypto:
+    needs: production-merge
+    if: ${{ !cancelled() && (needs.production-merge.result == 'success' || needs.production-merge.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: selftest
+            command: make selftest
+          # OPENSSL_ia32cap masks the CPU features aws-lc chooses its code by: the known answers run
+          # again on its portable C path, with the cross-check on that path too.
+          - part: kat-masked
+            command: cargo test --locked -p heartwood-primitives --all-features -- kat
+            masked: true
+          # 20,000 cases; a million take about 70 minutes and run by hand (make mldsa-diff).
+          - part: mldsa-diff
+            command: make mldsa-diff CASES=20000
+          # The vendored-crate check downloads the published crates itself; its tests plant each
+          # defect in a scratch copy of the repository and expect it to be caught.
+          - part: check-vendor
+            command: make check-vendor-test
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    name: pq-crypto (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: '1.98.0'
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: pq-${{ matrix.part }}
+          workspaces: |
+            . -> target
+      - name: ${{ matrix.command }}
+        if: ${{ !matrix.masked }}
+        run: ${{ matrix.command }}
+      # The variable is set for this step only, so the build before it and the other parts run unmasked.
+      - name: ${{ matrix.command }} (OPENSSL_ia32cap masked)
+        if: ${{ matrix.masked }}
+        env:
+          OPENSSL_ia32cap: '~0x0:~0x20'
+        run: ${{ matrix.command }}
+
+  verify:
+    needs: production-merge
+    if: ${{ !cancelled() && (needs.production-merge.result == 'success' || needs.production-merge.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Together the parts run every prerequisite of `make check`; the lint part fails if one is
+        # missing. Each part runs on its own runner, so each has the runner's whole disk.
+        include:
+          - part: lint
+            targets: fmt-check clippy layers stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test lines-if-tokei check-vendor
+          - part: docs
+            targets: build doc release-check
+          - part: unit
+            targets: test test-memlock test-keystore
+          - part: integration
+            targets: test-integration
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    name: verify (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The hosted image ships toolchains these checks never use; the build needs their space.
+      - name: Free the runner's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+      - name: Every prerequisite of make check is in a part
+        if: matrix.part == 'lint'
+        run: |
+          set -euo pipefail
+          wanted=$({ make -p -n -q check 2>/dev/null || true; } | awk '/^check:/ { sub(/^check:[ ]*/, ""); print }' \
+            | tr ' ' '\n' | grep -v '^$' | sort -u)
+          covered=$(grep -E '^ +targets:' .github/workflows/ci.yml | sed 's/.*targets://' | tr ' ' '\n' \
+            | grep -v '^$' | sort -u)
+          missing=$(comm -23 <(echo "$wanted") <(echo "$covered"))
+          if [ -n "$missing" ]; then
+            echo "::error::make check needs targets no part runs: $(echo $missing)"
+            exit 1
+          fi
+          echo "The parts cover: $(echo $wanted)"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: '1.98.0'
+          components: rustfmt,clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: ${{ matrix.part }}
+          workspaces: |
+            . -> target
+            fuzz -> target
+      # tokei counts the code lines that make check holds against each crate's review ceiling.
+      - name: Install the line counter
+        if: matrix.part == 'lint'
+        run: cargo install tokei --version 15.0.0 --locked
+      - name: make ${{ matrix.targets }}
+        run: make ${{ matrix.targets }}
+      # cargo-deny holds every dependency to deny.toml: advisories, licences, sources and bans.
+      - name: Install the dependency checker
+        if: matrix.part == 'lint'
+        run: cargo install cargo-deny --version 0.20.2 --locked
+      - name: make deny
+        if: matrix.part == 'lint'
+        run: make deny
+      # CI never replaces stored vectors.

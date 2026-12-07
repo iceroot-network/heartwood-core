@@ -1,0 +1,538 @@
+[
+ {
+  "name": "pq/wallets/show-by-address",
+  "path": "/api/wallets/${rotator}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/show-by-rotated-key-it-no-longer-holds",
+  "path": "/api/wallets/${rotatedKey}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/show-by-ml-dsa-key",
+  "path": "/api/wallets/${pqKey}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/criteria-address",
+  "path": "/api/wallets",
+  "query": "address=${rotator}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/criteria-rotated-key-it-no-longer-holds",
+  "path": "/api/wallets",
+  "query": "publicKey=${rotatedKey}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/criteria-public-key",
+  "path": "/api/wallets",
+  "query": "publicKey=${pqKey}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/criteria-public-key-prefix",
+  "path": "/api/wallets",
+  "query": "publicKey=${pqKey|head:40}%25",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/second-key-holder",
+  "path": "/api/wallets/${secondHolder}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/transactions",
+  "path": "/api/wallets/${rotator}/transactions",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/transactions-sent",
+  "path": "/api/wallets/${rotator}/transactions/sent",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/delegates/voters-of-the-most-voted",
+  "path": "/api/delegates/${mostVoted}/voters",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/delegates/voters-of-the-most-voted-by-balance",
+  "path": "/api/delegates/${mostVoted}/voters",
+  "query": "orderBy=balance:asc",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/votes",
+  "path": "/api/wallets/${pqSender}/votes",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/transactions-received",
+  "path": "/api/wallets/${rotator}/transactions/received",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/transactions-by-rotated-key-it-no-longer-holds",
+  "path": "/api/wallets/${rotatedKey}/transactions",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/wallets/transactions-by-key",
+  "path": "/api/wallets/${pqKey}/transactions",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/by-sender",
+  "path": "/api/transactions",
+  "query": "senderId=${pqSender}&orderBy=nonce:asc",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/by-sender-key",
+  "path": "/api/transactions",
+  "query": "senderPublicKey=${pqKey}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-transfer",
+  "path": "/api/transactions/${pqTx}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-transfer-raw",
+  "path": "/api/transactions/${pqTx}",
+  "query": "transform=false",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-rotation",
+  "path": "/api/transactions/${rotationTx}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-rotation-raw",
+  "path": "/api/transactions/${rotationTx}",
+  "query": "transform=false",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-second-key",
+  "path": "/api/transactions/${secondTx}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/show-second-key-raw",
+  "path": "/api/transactions/${secondTx}",
+  "query": "transform=false",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/rotations",
+  "path": "/api/transactions",
+  "query": "typeGroup=2&type=3&orderBy=timestamp:asc",
+  "documented": "tieOrder",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/version-4",
+  "path": "/api/transactions",
+  "query": "version=4&limit=30&orderBy=timestamp:desc",
+  "documented": "tieOrder",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/version-4-raw",
+  "path": "/api/transactions",
+  "query": "version=4&limit=30&transform=false&orderBy=sequence:asc",
+  "when": "pqChain=4",
+  "documented": "tieOrder"
+ },
+ {
+  "name": "pq/transactions/of-the-rotation-block",
+  "path": "/api/blocks/${rotationHeight}/transactions",
+  "query": "orderBy=sequence:asc",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/of-the-rotation-block-raw",
+  "path": "/api/blocks/${rotationHeight}/transactions",
+  "query": "transform=false&orderBy=sequence:asc",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/transactions/search-by-id",
+  "path": "/api/blockchain/search/${rotationTx|head:24}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/last",
+  "path": "/api/blocks/last",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/first",
+  "path": "/api/blocks/${v1First}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/first-raw",
+  "path": "/api/blocks/${v1First}",
+  "query": "transform=false",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/by-id",
+  "path": "/api/blocks/${v1LastId}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/list",
+  "path": "/api/blocks",
+  "query": "version=1&limit=10&orderBy=height:asc",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "pq/blocks/list-raw",
+  "path": "/api/blocks",
+  "query": "version=1&limit=10&transform=false&orderBy=height:asc",
+  "when": "pqChain=4",
+  "documented": "estimatedCount"
+ },
+ {
+  "name": "pq/blocks/search",
+  "path": "/api/blockchain/search/${v1LastId|head:24}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-unfunded-sender",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-unfunded-burn",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 2,
+     "type": 0,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ],
+     "amount": "100000000"
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-wrong-network",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 30,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-twice-in-one-request",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    },
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "150000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-bad-signature-width",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-unknown-scheme",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "ed25519",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-no-signatures",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 4,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": []
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-version-3-below-the-activation-is-refused",
+  "method": "POST",
+  "path": "/api/transactions",
+  "body": {
+   "transactions": [
+    {
+     "headerType": 0,
+     "version": 3,
+     "network": 90,
+     "typeGroup": 1,
+     "type": 6,
+     "nonce": "1",
+     "sender": "dXhsrBcxmJuagJbwgdX8gufxnzkEXwivxc",
+     "fee": "100000000",
+     "assetId": "0000000000000000000000000000000000000000000000000000000000000000",
+     "asset": {
+      "transfers": [
+       {
+        "amount": "100000000",
+        "recipientId": "dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2"
+       }
+      ]
+     },
+     "signatures": [
+      {
+       "scheme": "secp256k1-bip340",
+       "member": 0,
+       "publicKey": "02e10f29edb08b9de9b9f9266c93b0dcd078c64879ef4c2a59e3f8a108d259fbd2",
+       "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+     ]
+    }
+   ]
+  },
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-funded-bad-ml-dsa-signature",
+  "method": "POST",
+  "path": "/api/transactions",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "text": "{\"transactions\":[{\"headerType\":0,\"version\":4,\"network\":90,\"typeGroup\":1,\"type\":6,\"nonce\":\"${pqNonce+1}\",\"sender\":\"${pqSender}\",\"fee\":\"100000000\",\"assetId\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"asset\":{\"transfers\":[{\"amount\":\"100000000\",\"recipientId\":\"dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2\"}]},\"signatures\":[{\"scheme\":\"ml-dsa-65\",\"member\":0,\"signature\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}]}]}",
+  "when": "pqChain=4"
+ },
+ {
+  "name": "submit/v4-funded-bad-secp256k1-signature",
+  "method": "POST",
+  "path": "/api/transactions",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "text": "{\"transactions\":[{\"headerType\":0,\"version\":4,\"network\":90,\"typeGroup\":1,\"type\":6,\"nonce\":\"${pqNonce+1}\",\"sender\":\"${pqSender}\",\"fee\":\"100000000\",\"assetId\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"asset\":{\"transfers\":[{\"amount\":\"100000000\",\"recipientId\":\"dNkDoLLMAzV8xUtxjjkmY9WG5qwA3Gxki2\"}]},\"signatures\":[{\"scheme\":\"secp256k1-bip340\",\"member\":0,\"signature\":\"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}]}]}",
+  "when": "pqChain=4"
+ }
+]

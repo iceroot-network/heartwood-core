@@ -1,0 +1,5076 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "IceRoot node API",
+    "version": "2",
+    "description": "The read and submit interface of a relay, in the style of Mesh 1.5.1 and not compatible with it. Routes marked as served by the indexer are answered by the relay with `not_supported`. The Mesh routes `/account/coins`, `/call` and `/construction/*` are not served."
+  },
+  "servers": [
+    {
+      "url": "/api"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Network"
+    },
+    {
+      "name": "Blocks"
+    },
+    {
+      "name": "Transactions"
+    },
+    {
+      "name": "Accounts"
+    },
+    {
+      "name": "Validators"
+    },
+    {
+      "name": "Rounds"
+    },
+    {
+      "name": "Finality"
+    },
+    {
+      "name": "Names"
+    },
+    {
+      "name": "Assets"
+    },
+    {
+      "name": "Indexer"
+    }
+  ],
+  "paths": {
+    "/network/list": {
+      "post": {
+        "summary": "The network the relay serves",
+        "tags": [
+          "Network"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/network/status": {
+      "post": {
+        "summary": "The tip, the genesis block, the sync status",
+        "tags": [
+          "Network"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/network/options": {
+      "post": {
+        "summary": "What the node allows",
+        "tags": [
+          "Network"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkOptionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkOptionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/network/configuration": {
+      "post": {
+        "summary": "The network's identity and the consensus values in force",
+        "tags": [
+          "Network"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkConfigurationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkConfigurationResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/network/fees": {
+      "post": {
+        "summary": "The fee parameters and estimates",
+        "tags": [
+          "Network"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkFeesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkFeesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/block": {
+      "post": {
+        "summary": "A block of the chain",
+        "tags": [
+          "Blocks"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/block/transaction": {
+      "post": {
+        "summary": "A transaction of a block",
+        "tags": [
+          "Blocks"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockTransactionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockTransactionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mempool": {
+      "post": {
+        "summary": "The transactions in the pool",
+        "tags": [
+          "Transactions"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MempoolRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MempoolResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mempool/transaction": {
+      "post": {
+        "summary": "A transaction in the pool",
+        "tags": [
+          "Transactions"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MempoolTransactionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MempoolTransactionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/balance": {
+      "post": {
+        "summary": "The balances of an account",
+        "tags": [
+          "Accounts"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountBalanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBalanceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/all-balances": {
+      "post": {
+        "summary": "Every balance of an account",
+        "tags": [
+          "Accounts"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountAllBalancesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAllBalancesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/details": {
+      "post": {
+        "summary": "What a signer reads before it builds a transaction",
+        "tags": [
+          "Accounts"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDetailsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDetailsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transaction/submit": {
+      "post": {
+        "summary": "Submit transactions to the pool",
+        "tags": [
+          "Transactions"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionSubmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No transaction was accepted; the body has the form of the 200 answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/list": {
+      "post": {
+        "summary": "The validators",
+        "tags": [
+          "Validators"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidatorListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidatorListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator": {
+      "post": {
+        "summary": "One validator",
+        "tags": [
+          "Validators"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidatorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidatorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/voters": {
+      "post": {
+        "summary": "The voters of a validator",
+        "tags": [
+          "Validators"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidatorVotersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VotersResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/round/validators": {
+      "post": {
+        "summary": "The validators seated in the current round",
+        "tags": [
+          "Rounds"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundValidatorsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundValidatorsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/status": {
+      "post": {
+        "summary": "The figures of the node's finality tally, in the shadow or the enforced mode",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/stall": {
+      "post": {
+        "summary": "The stall rule's level at the tip, on a network that enforces finality",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityStallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityStallResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/validator": {
+      "post": {
+        "summary": "A validator's seat, ranks, eligibility, jail and pending change under enforced finality",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityValidatorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityValidatorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/evidence": {
+      "post": {
+        "summary": "The EVIDENCE recorded against a validator under enforced finality",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityEvidenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityEvidenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/election": {
+      "post": {
+        "summary": "The election check of the tip's round, with its ranking, paged",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityElectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityElectionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/configuration": {
+      "post": {
+        "summary": "The values of the finality rules in force",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityConfigurationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityConfigurationResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/proof": {
+      "post": {
+        "summary": "A proof that a block is final, for a verifier that trusts an earlier final block",
+        "tags": [
+          "Finality"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalityProofRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalityProofResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/name": {
+      "post": {
+        "summary": "A name",
+        "tags": [
+          "Names"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/asset/list": {
+      "post": {
+        "summary": "The assets",
+        "tags": [
+          "Assets"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/asset": {
+      "post": {
+        "summary": "One asset",
+        "tags": [
+          "Assets"
+        ],
+        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/blocks": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerEventsBlocksRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/transactions": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerSearchTransactionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/blocks": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerSearchBlocksRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/missed-slots": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerSearchMissedSlotsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/votes": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerSearchVotesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/received": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerAccountReceivedRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/keys": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerAccountKeysRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/rounds": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorRoundsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/terms": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorTermsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/sharing": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorSharingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/declarations": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorDeclarationsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/funding": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorFundingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/reliability": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorReliabilityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/snapshot": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorSnapshotRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/indexer/status": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerIndexerStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validator/penalties": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerValidatorPenaltiesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finality/rounds": {
+      "post": {
+        "summary": "Served by the indexer",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerFinalityRoundsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "summary": "The event stream",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer; a server-sent event stream (`docs/spec/indexer.md`).",
+        "responses": {
+          "200": {
+            "description": "A stream of events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api.json": {
+      "get": {
+        "summary": "This document",
+        "tags": [
+          "Network"
+        ],
+        "description": "The OpenAPI 3.0 document of this version of the API: the same for every network and every height.",
+        "responses": {
+          "200": {
+            "description": "The document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "NetworkIdentifier": {
+        "type": "object",
+        "properties": {
+          "blockchain": {
+            "type": "string",
+            "enum": [
+              "iceroot"
+            ]
+          },
+          "network": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$"
+          }
+        },
+        "required": [
+          "blockchain",
+          "network"
+        ]
+      },
+      "Currency": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "decimals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "asset_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "asset_id"
+            ]
+          }
+        },
+        "required": [
+          "symbol",
+          "decimals",
+          "metadata"
+        ]
+      },
+      "Amount": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Decimal string of base units; an operation amount may begin with one minus sign."
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          }
+        },
+        "required": [
+          "value",
+          "currency"
+        ]
+      },
+      "BlockIdentifier": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "index",
+          "hash"
+        ]
+      },
+      "PartialBlockIdentifier": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "TransactionIdentifier": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "hash"
+        ]
+      },
+      "OperationIdentifier": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "index"
+        ]
+      },
+      "AccountIdentifier": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Bech32m text with the network's prefix."
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
+      "ValidatorIdentifier": {
+        "type": "object",
+        "description": "Exactly one of name and address.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        }
+      },
+      "Operation": {
+        "type": "object",
+        "properties": {
+          "operation_identifier": {
+            "$ref": "#/components/schemas/OperationIdentifier"
+          },
+          "related_operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationIdentifier"
+            }
+          },
+          "type": {
+            "type": "string",
+            "description": "One of the operation types of `/network/options`; `EVIDENCE` only on a network that enforces finality.",
+            "enum": [
+              "GENESIS_ISSUE",
+              "EVIDENCE",
+              "SECOND_KEY_REGISTER",
+              "VALIDATOR_REGISTER",
+              "TRANSFER",
+              "VALIDATOR_RESIGN",
+              "BURN",
+              "VOTE",
+              "KEY_ROTATE",
+              "VALIDATOR_UPDATE",
+              "MULTISIG_REGISTER",
+              "NAME_REGISTER",
+              "NAME_CLAIM",
+              "SHARE_DECLARE",
+              "FEE",
+              "REWARD",
+              "DONATION"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SUCCESS"
+            ]
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "operation_identifier",
+          "type",
+          "account"
+        ]
+      },
+      "Transaction": {
+        "type": "object",
+        "properties": {
+          "transaction_identifier": {
+            "$ref": "#/components/schemas/TransactionIdentifier"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            }
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "transaction_identifier",
+          "operations",
+          "metadata"
+        ]
+      },
+      "Block": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "parent_block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transaction"
+            }
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "block_identifier",
+          "parent_block_identifier",
+          "timestamp",
+          "transactions",
+          "metadata"
+        ]
+      },
+      "Peer": {
+        "type": "object",
+        "properties": {
+          "peer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "required": [
+          "peer_id",
+          "metadata"
+        ]
+      },
+      "SyncStatus": {
+        "type": "object",
+        "properties": {
+          "current_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "syncing"
+            ]
+          },
+          "synced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "current_index",
+          "stage",
+          "synced"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              1000,
+              1001,
+              1002,
+              1003,
+              1004,
+              1005,
+              1006,
+              1007,
+              1008,
+              2000,
+              2001,
+              2002,
+              2003,
+              2004,
+              2005,
+              3000,
+              4000,
+              4001,
+              5000,
+              5001,
+              5002,
+              5003,
+              6000,
+              6001
+            ]
+          },
+          "message": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "network_mismatch",
+              "unsupported_media_type",
+              "payload_too_large",
+              "block_identifier_conflict",
+              "currency_unknown",
+              "currency_mismatch",
+              "sub_account_unknown",
+              "historical_lookup_unsupported",
+              "block_not_found",
+              "transaction_not_found",
+              "validator_not_found",
+              "name_not_found",
+              "asset_not_found",
+              "round_not_found",
+              "transaction_refused",
+              "node_syncing",
+              "indexer_behind",
+              "rate_limited",
+              "route_not_found",
+              "method_not_allowed",
+              "not_supported",
+              "internal_error",
+              "unavailable"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "retriable": {
+            "type": "boolean"
+          },
+          "details": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retriable"
+        ],
+        "x-errors": [
+          {
+            "code": 1000,
+            "message": "invalid_request",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1001,
+            "message": "network_mismatch",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1002,
+            "message": "unsupported_media_type",
+            "status": 415,
+            "retriable": false
+          },
+          {
+            "code": 1003,
+            "message": "payload_too_large",
+            "status": 413,
+            "retriable": false
+          },
+          {
+            "code": 1004,
+            "message": "block_identifier_conflict",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1005,
+            "message": "currency_unknown",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1006,
+            "message": "currency_mismatch",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1007,
+            "message": "sub_account_unknown",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 1008,
+            "message": "historical_lookup_unsupported",
+            "status": 400,
+            "retriable": false
+          },
+          {
+            "code": 2000,
+            "message": "block_not_found",
+            "status": 404,
+            "retriable": true
+          },
+          {
+            "code": 2001,
+            "message": "transaction_not_found",
+            "status": 404,
+            "retriable": true
+          },
+          {
+            "code": 2002,
+            "message": "validator_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 2003,
+            "message": "name_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 2004,
+            "message": "asset_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 2005,
+            "message": "round_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 3000,
+            "message": "transaction_refused",
+            "status": 422,
+            "retriable": false
+          },
+          {
+            "code": 4000,
+            "message": "node_syncing",
+            "status": 503,
+            "retriable": true
+          },
+          {
+            "code": 4001,
+            "message": "indexer_behind",
+            "status": 503,
+            "retriable": true
+          },
+          {
+            "code": 5000,
+            "message": "rate_limited",
+            "status": 429,
+            "retriable": true
+          },
+          {
+            "code": 5001,
+            "message": "route_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
+            "code": 5002,
+            "message": "method_not_allowed",
+            "status": 405,
+            "retriable": false
+          },
+          {
+            "code": 5003,
+            "message": "not_supported",
+            "status": 501,
+            "retriable": false
+          },
+          {
+            "code": 6000,
+            "message": "internal_error",
+            "status": 500,
+            "retriable": false
+          },
+          {
+            "code": 6001,
+            "message": "unavailable",
+            "status": 503,
+            "retriable": true
+          }
+        ]
+      },
+      "FeeEstimateRequest": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "signatures": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "operation",
+          "size",
+          "signatures"
+        ]
+      },
+      "Submission": {
+        "type": "object",
+        "description": "Exactly one of signed_transaction (the whole transaction in hexadecimal) and transaction (the typed form).",
+        "properties": {
+          "signed_transaction": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{2})*$"
+          },
+          "transaction": {
+            "type": "object"
+          }
+        }
+      },
+      "Asset": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "counters": {
+            "type": "object",
+            "properties": {
+              "issued": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "burned": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "migrated_out": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "hosted": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "issued",
+              "burned",
+              "migrated_out",
+              "hosted"
+            ]
+          },
+          "supply": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "root": {
+            "type": "object",
+            "properties": {
+              "block_rewards": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "burned_fees": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "donations": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "block_rewards",
+              "burned_fees",
+              "donations"
+            ]
+          }
+        },
+        "required": [
+          "currency",
+          "counters",
+          "supply"
+        ]
+      },
+      "Validator": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "registration_height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "keys": {
+            "$ref": "#/components/schemas/ValidatorKeys"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/ValidatorTerms"
+          },
+          "ranking": {
+            "$ref": "#/components/schemas/ValidatorRanking"
+          },
+          "attestation": {
+            "$ref": "#/components/schemas/ValidatorAttestation"
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "status",
+          "registration_height",
+          "keys",
+          "ranking"
+        ]
+      },
+      "NetworkListResponse": {
+        "type": "object",
+        "properties": {
+          "network_identifiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkIdentifier"
+            }
+          }
+        },
+        "required": [
+          "network_identifiers"
+        ]
+      },
+      "NetworkStatusResponse": {
+        "type": "object",
+        "properties": {
+          "current_block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "current_block_timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "genesis_block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "sync_status": {
+            "$ref": "#/components/schemas/SyncStatus"
+          },
+          "peers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Peer"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "chain_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "protocol_version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "software_version": {
+                "type": "string"
+              },
+              "round": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "seats": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "finalized_height": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "On a network that enforces finality: the finalized height of the answering process at the tip; absent on every other network."
+              }
+            },
+            "required": [
+              "chain_id",
+              "protocol_version",
+              "software_version",
+              "round",
+              "seats"
+            ]
+          }
+        },
+        "required": [
+          "current_block_identifier",
+          "current_block_timestamp",
+          "genesis_block_identifier",
+          "sync_status",
+          "metadata"
+        ]
+      },
+      "NetworkOptionsResponse": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "object",
+            "properties": {
+              "api_version": {
+                "type": "string"
+              },
+              "node_version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "api_version",
+              "node_version"
+            ]
+          },
+          "allow": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "version",
+          "allow",
+          "metadata"
+        ]
+      },
+      "NetworkConfigurationResponse": {
+        "type": "object",
+        "properties": {
+          "chain_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "network": {
+            "type": "string"
+          },
+          "hrp": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "string"
+          },
+          "epoch_unix": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "genesis_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "ceremony_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "token": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "decimals": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "symbol",
+              "decimals"
+            ]
+          },
+          "crypto": {
+            "type": "object"
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "height",
+                "fingerprint"
+              ]
+            }
+          },
+          "next_milestone": {
+            "type": "object",
+            "properties": {
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "height"
+            ]
+          },
+          "milestone": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "chain_id",
+          "network",
+          "hrp",
+          "epoch",
+          "epoch_unix",
+          "genesis_hash",
+          "ceremony_id",
+          "token",
+          "crypto",
+          "milestones",
+          "milestone"
+        ]
+      },
+      "NetworkFeesResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fees": {
+            "type": "object",
+            "properties": {
+              "min_fee": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "witness_allowance": {
+                "type": "object",
+                "properties": {
+                  "ml-dsa-65": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "ml-dsa-65"
+                ]
+              },
+              "fee_basis_points": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "burn_minimum": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "add_on_bytes": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "min_fee",
+              "witness_allowance",
+              "fee_basis_points",
+              "burn_minimum",
+              "add_on_bytes"
+            ]
+          },
+          "estimates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "signatures": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "fee_units": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "fee": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                }
+              },
+              "required": [
+                "operation",
+                "size",
+                "signatures",
+                "fee_units",
+                "fee"
+              ]
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "fees"
+        ]
+      },
+      "BlockResponse": {
+        "type": "object",
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/Block"
+          },
+          "other_transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionIdentifier"
+            }
+          }
+        },
+        "required": [
+          "block"
+        ]
+      },
+      "BlockTransactionResponse": {
+        "type": "object",
+        "properties": {
+          "transaction": {
+            "$ref": "#/components/schemas/Transaction"
+          }
+        },
+        "required": [
+          "transaction"
+        ]
+      },
+      "MempoolResponse": {
+        "type": "object",
+        "properties": {
+          "transaction_identifiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionIdentifier"
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "transaction_identifiers",
+          "total_count"
+        ]
+      },
+      "MempoolTransactionResponse": {
+        "type": "object",
+        "properties": {
+          "transaction": {
+            "$ref": "#/components/schemas/Transaction"
+          }
+        },
+        "required": [
+          "transaction"
+        ]
+      },
+      "AccountBalanceResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "balances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Amount"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "nonce": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "exists": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "nonce",
+              "exists"
+            ]
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "balances",
+          "metadata"
+        ]
+      },
+      "AccountAllBalancesResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "account_balances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "balances": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Amount"
+                  }
+                },
+                "balance_type": {
+                  "type": "string"
+                },
+                "metadata": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "balances",
+                "balance_type"
+              ]
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "account_balances"
+        ]
+      },
+      "AccountDetailsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "address": {
+            "type": "string"
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "mempool_nonce": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "authentication": {
+            "$ref": "#/components/schemas/Authentication"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vote": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoteEntry"
+            }
+          },
+          "validator": {
+            "$ref": "#/components/schemas/ValidatorSummary"
+          },
+          "ever_validator": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "address",
+          "exists",
+          "nonce",
+          "mempool_nonce",
+          "authentication",
+          "ever_validator"
+        ]
+      },
+      "SubmitResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionIdentifier"
+            }
+          },
+          "broadcast": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionIdentifier"
+            }
+          },
+          "excess": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "transaction_identifier": {
+                  "$ref": "#/components/schemas/TransactionIdentifier"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "pool_full",
+                    "sender_pool_limit"
+                  ]
+                }
+              },
+              "required": [
+                "transaction_identifier",
+                "reason"
+              ]
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "transaction_identifier": {
+                  "$ref": "#/components/schemas/TransactionIdentifier"
+                },
+                "error": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "required": [
+                "index",
+                "error"
+              ]
+            }
+          }
+        },
+        "required": [
+          "accepted",
+          "broadcast",
+          "excess",
+          "invalid"
+        ]
+      },
+      "ValidatorListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Validator"
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "validators",
+          "total_count"
+        ]
+      },
+      "ValidatorResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validator": {
+            "$ref": "#/components/schemas/Validator"
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "validator"
+        ]
+      },
+      "VotersResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "voters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "balance": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "basis_points": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "weight": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "counts": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "address",
+                "balance",
+                "basis_points",
+                "weight",
+                "counts"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "voters",
+          "total_count"
+        ]
+      },
+      "RoundValidatorsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "first_height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "seats": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "validators": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rank": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string"
+                },
+                "forging_position": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "blocks_produced": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "consensus_key_id": {
+                  "type": "string",
+                  "description": "On a network whose rounds are counted by slot: the id of the consensus key in force for the round."
+                },
+                "vote_weight": {
+                  "type": "string",
+                  "description": "On a network whose rounds are counted by slot: the weight at the round's start, a decimal string."
+                },
+                "ranking_rank": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "On a network whose rounds are counted by slot: the rank in the ranking of all validators at the round's start."
+                }
+              },
+              "required": [
+                "rank",
+                "name",
+                "address",
+                "forging_position",
+                "blocks_produced"
+              ]
+            }
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "round",
+          "first_height",
+          "seats",
+          "validators"
+        ]
+      },
+      "FinalityStatusResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "enforced"
+            ],
+            "description": "shadow on a network that lifts the finality fields without enforcing them; enforced on a network whose milestone values set finality.rulesFrom, at every tip, the genesis block included (counters is then null)."
+          },
+          "finalized_height": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_max_height_prevoted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "anchor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "window_lag": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The tip's height less finalized_height."
+          },
+          "fields_from": {
+            "type": "boolean",
+            "description": "Whether the finality fields of the block header are lifted at the tip (milestone key finality.fieldsFrom)."
+          },
+          "fields_from_height": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "The height of the milestone entry that lifts the fields; null when the milestones do not."
+          },
+          "counters": {
+            "type": "object",
+            "nullable": true,
+            "description": "The recorder's counters; null while no recorder runs.",
+            "properties": {
+              "tip_below_finalized": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "prevote_unexpected": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "contradicting_pairs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "branch_verdict_differs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "previous_forged_below_latest": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "tip_below_finalized",
+              "prevote_unexpected",
+              "contradicting_pairs",
+              "branch_verdict_differs",
+              "previous_forged_below_latest"
+            ]
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "mode",
+          "finalized_height",
+          "expected_max_height_prevoted",
+          "anchor",
+          "window_lag",
+          "fields_from",
+          "fields_from_height",
+          "counters"
+        ]
+      },
+      "FinalityStallResponse": {
+        "type": "object",
+        "description": "On a network that does not enforce finality the answer is the stamp and enforced: false and nothing else.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "Whether the milestone values set finality.rulesFrom."
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "stalled",
+              "paused"
+            ],
+            "description": "The stall rule's level at the tip's round."
+          },
+          "rounds_since_progress": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The rounds from the round of the last advance of the finalized height to the tip's round."
+          },
+          "last_finalized_at": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The height of the last block whose application advanced the finalized height."
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "enforced"
+        ]
+      },
+      "FinalityValidatorResponse": {
+        "type": "object",
+        "description": "On a network that does not enforce finality the answer is the stamp and enforced: false and nothing else.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "Whether the milestone values set finality.rulesFrom."
+          },
+          "seated": {
+            "type": "boolean",
+            "description": "Whether the validator holds a seat in the round of the tip."
+          },
+          "seated_rank": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Its place among the seated validators at the round's start (the rank of /round/validators), or null."
+          },
+          "ranking_rank": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Its place in the ranking of every registered validator at the round's start (the election check's ranking, the jailed and the resigned included), or null when it was not registered at the round's start."
+          },
+          "eligible": {
+            "type": "boolean",
+            "description": "Registered, not jailed and not resigned at the tip."
+          },
+          "jailed": {
+            "type": "object",
+            "nullable": true,
+            "description": "Non-null exactly while the validator is jailed (the tip's round below the jail bound).",
+            "properties": {
+              "until_round": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The jail bound."
+              },
+              "withheld_until_round": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The withheld bound."
+              },
+              "evidence_height": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The height of the block that recorded the evidence."
+              }
+            },
+            "required": [
+              "until_round",
+              "withheld_until_round",
+              "evidence_height"
+            ]
+          },
+          "pending_change": {
+            "type": "object",
+            "nullable": true,
+            "description": "The pending set change that names the validator, or null.",
+            "properties": {
+              "election_height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "leaving",
+                  "entering"
+                ]
+              }
+            },
+            "required": [
+              "election_height",
+              "role"
+            ]
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "enforced"
+        ]
+      },
+      "FinalityEvidenceResponse": {
+        "type": "object",
+        "description": "On a network that does not enforce finality the list is empty.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "evidence": {
+            "type": "array",
+            "description": "One page of the EVIDENCE transactions recorded against the validator, oldest first.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "transaction_identifier": {
+                  "$ref": "#/components/schemas/TransactionIdentifier"
+                },
+                "block_identifier": {
+                  "$ref": "#/components/schemas/BlockIdentifier"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "DoubleForge",
+                    "OverlappingVotes",
+                    "PrevotedDecreased"
+                  ],
+                  "description": "The contradiction the two headers make (`docs/finality.md` section 8)."
+                },
+                "a": {
+                  "$ref": "#/components/schemas/EvidenceHeader"
+                },
+                "b": {
+                  "$ref": "#/components/schemas/EvidenceHeader"
+                }
+              },
+              "required": [
+                "transaction_identifier",
+                "block_identifier",
+                "kind",
+                "a",
+                "b"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "evidence",
+          "total_count"
+        ]
+      },
+      "EvidenceHeader": {
+        "type": "object",
+        "description": "A header of the evidence (`docs/spec/api.md` 6.2).",
+        "properties": {
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mhpf": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mhp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "block_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "height",
+          "mhpf",
+          "mhp",
+          "block_id"
+        ]
+      },
+      "FinalityElectionResponse": {
+        "type": "object",
+        "description": "On a network that does not enforce finality the answer is the stamp and enforced: false and nothing else. ranking, total_count and next_offset are present only when checked is true.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "Whether the milestone values set finality.rulesFrom."
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The tip's round."
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "Whether the block that opened the round ran an election check."
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The set's sequence number after the round start."
+          },
+          "ranking": {
+            "type": "array",
+            "description": "One page of the registered validators in the order of the check's ranking.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "eligible": {
+                  "type": "boolean"
+                },
+                "seated": {
+                  "type": "boolean",
+                  "description": "Seated in the round, as held before the check."
+                }
+              },
+              "required": [
+                "address",
+                "eligible",
+                "seated"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "change": {
+            "type": "object",
+            "nullable": true,
+            "description": "The change the round's opening block recorded, or null.",
+            "properties": {
+              "election_height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "leaving": {
+                "type": "string"
+              },
+              "entering": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "election_height",
+              "leaving",
+              "entering"
+            ]
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "enforced"
+        ]
+      },
+      "FinalityConfigurationResponse": {
+        "type": "object",
+        "description": "The eight values from threshold to withheld_rounds are present on a network that enforces finality only.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rules_from": {
+            "type": "boolean",
+            "description": "Whether the milestone values set finality.rulesFrom to true."
+          },
+          "rules_from_height": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "The height of the entry that sets the key; null when none does."
+          },
+          "threshold": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "T: the votes that make a height final."
+          },
+          "implied_vote_reach": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "W: a header implies no vote below its height less this."
+          },
+          "seats_per_change": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The seats one gated set change replaces."
+          },
+          "election_check_rounds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finality.electionCheckRounds."
+          },
+          "stall_alert_rounds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finality.stallAlertRounds."
+          },
+          "stall_pause_rounds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finality.stallPauseRounds."
+          },
+          "jail_election_checks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finality.jailElectionChecks."
+          },
+          "withheld_rounds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finality.withheldRounds."
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "rules_from",
+          "rules_from_height"
+        ]
+      },
+      "FinalityProofResponse": {
+        "type": "object",
+        "description": "On a network that does not enforce finality the answer is the stamp and enforced: false and nothing else. target is the block the answer is about: the target asked for, or the block a proof stopped at when complete is false; trusted is the verifier's trusted point as asked. finalizing_index, complete, successor and proof are present only when final is true.",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "Whether the milestone values set finality.rulesFrom."
+          },
+          "target": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "trusted": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the target and the trusted block are at or below finalized_height; false carries no proof."
+          },
+          "finalized_height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The finalized height of the node's tally at the stamped tip."
+          },
+          "finalizing_index": {
+            "type": "integer",
+            "minimum": 2,
+            "description": "The height of the header at which target became final."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "false when the proof stops at an intermediate block because of a limit; target then names it and the client asks again from it."
+          },
+          "successor": {
+            "type": "boolean",
+            "description": "Whether the proof was extended so that it yields the successor point."
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{2})+$",
+            "maxLength": 8388608,
+            "description": "The proof's bytes in hexadecimal (docs/finality.md section 15), at most 4,194,304 bytes."
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "enforced"
+        ]
+      },
+      "NameResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "holder": {
+                "type": "string"
+              },
+              "registration_height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "transfer_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "last_claim_height": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "validator": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "holder",
+              "registration_height",
+              "transfer_count",
+              "last_claim_height",
+              "validator"
+            ]
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "name"
+        ]
+      },
+      "AssetListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "assets",
+          "total_count"
+        ]
+      },
+      "AssetResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asset": {
+            "$ref": "#/components/schemas/Asset"
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "asset"
+        ]
+      },
+      "NetworkListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metadata": {
+            "type": "object"
+          }
+        }
+      },
+      "NetworkStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "NetworkOptionsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "NetworkConfigurationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "NetworkFeesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "estimates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeeEstimateRequest"
+            },
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "BlockRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "include_raw": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "block_identifier"
+        ]
+      },
+      "BlockTransactionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "transaction_identifier": {
+            "$ref": "#/components/schemas/TransactionIdentifier"
+          },
+          "include_raw": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "block_identifier",
+          "transaction_identifier"
+        ]
+      },
+      "MempoolRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "MempoolTransactionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "transaction_identifier": {
+            "$ref": "#/components/schemas/TransactionIdentifier"
+          },
+          "include_raw": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "transaction_identifier"
+        ]
+      },
+      "AccountBalanceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Currency"
+            }
+          }
+        },
+        "required": [
+          "network_identifier",
+          "account_identifier"
+        ]
+      },
+      "AccountAllBalancesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Currency"
+            }
+          }
+        },
+        "required": [
+          "network_identifier",
+          "account_identifier"
+        ]
+      },
+      "AccountDetailsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "account_identifier": {
+            "$ref": "#/components/schemas/AccountIdentifier"
+          },
+          "include_keys": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "account_identifier"
+        ]
+      },
+      "TransactionSubmitRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Submission"
+            },
+            "minItems": 1,
+            "maxItems": 40
+          }
+        },
+        "required": [
+          "network_identifier",
+          "transactions"
+        ]
+      },
+      "ValidatorListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "status": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "active",
+                "resigned_temporary",
+                "resigned_permanent"
+              ]
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "include_keys": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "ValidatorRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "include_keys": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "validator_identifier"
+        ]
+      },
+      "ValidatorVotersRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "validator_identifier"
+        ]
+      },
+      "RoundValidatorsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "FinalityStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "FinalityStallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "FinalityValidatorRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "validator_identifier"
+        ]
+      },
+      "FinalityEvidenceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "validator_identifier": {
+            "$ref": "#/components/schemas/ValidatorIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier",
+          "validator_identifier"
+        ]
+      },
+      "FinalityElectionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "FinalityConfigurationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "FinalityProofRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "trusted_block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "successor": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "block_identifier",
+          "trusted_block_identifier"
+        ]
+      },
+      "NameRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "name"
+        ]
+      },
+      "AssetListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "AssetRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "network_identifier",
+          "asset_id"
+        ]
+      },
+      "IndexerEventsBlocksRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerSearchTransactionsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerSearchBlocksRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerSearchMissedSlotsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerSearchVotesRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerAccountReceivedRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerAccountKeysRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorRoundsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorTermsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorSharingRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorDeclarationsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorFundingRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorReliabilityRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorSnapshotRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerIndexerStatusRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerValidatorPenaltiesRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "IndexerFinalityRoundsRequest": {
+        "type": "object",
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ],
+        "description": "The fields of the route are listed in `docs/spec/indexer.md`."
+      },
+      "KeyRecord": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "since_height": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "active_from_round": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "key_id",
+          "since_height"
+        ]
+      },
+      "ValidatorKeys": {
+        "type": "object",
+        "properties": {
+          "consensus": {
+            "$ref": "#/components/schemas/KeyRecord"
+          },
+          "node": {
+            "$ref": "#/components/schemas/KeyRecord"
+          },
+          "pending_consensus": {
+            "$ref": "#/components/schemas/KeyRecord"
+          }
+        },
+        "required": [
+          "consensus",
+          "node"
+        ]
+      },
+      "ValidatorTerms": {
+        "type": "object",
+        "properties": {
+          "share_basis_points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interval_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payout_address": {
+            "type": "string"
+          },
+          "change_height": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "share_basis_points",
+          "interval_days",
+          "payout_address",
+          "change_height"
+        ]
+      },
+      "ValidatorRanking": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "seated": {
+            "type": "boolean"
+          },
+          "vote_weight": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "voters": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "round",
+          "seated",
+          "vote_weight",
+          "voters"
+        ]
+      },
+      "ValidatorAttestation": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "software_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "round",
+          "software_version"
+        ]
+      },
+      "Authentication": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "key",
+              "key_and_second",
+              "multisig"
+            ]
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "second_key_id": {
+            "type": "string"
+          },
+          "second_key": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "member": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "key_id": {
+                  "type": "string"
+                },
+                "public_key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "member",
+                "key_id"
+              ]
+            }
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "VoteEntry": {
+        "type": "object",
+        "properties": {
+          "validator": {
+            "type": "string"
+          },
+          "basis_points": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "validator",
+          "basis_points"
+        ]
+      },
+      "ValidatorSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ]
+      }
+    }
+  },
+  "x-not-served": [
+    "/account/coins",
+    "/call",
+    "/construction/derive",
+    "/construction/preprocess",
+    "/construction/metadata",
+    "/construction/payloads",
+    "/construction/combine",
+    "/construction/parse",
+    "/construction/hash",
+    "/construction/submit"
+  ]
+}

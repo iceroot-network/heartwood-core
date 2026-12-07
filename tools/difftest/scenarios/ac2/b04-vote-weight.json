@@ -1,0 +1,107 @@
+{
+  "id": "S-AC2-04",
+  "title": "A ROOT lock made in round 2 lowers its sender's vote weight at round 3's snapshot, and not before",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "before",
+      "at": {
+        "round": 2,
+        "position": "start"
+      },
+      "do": {
+        "action": "record",
+        "label": "weight-r2",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "att": [
+        "ATT-18"
+      ]
+    },
+    {
+      "name": "lock",
+      "at": {
+        "activation": 14
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-weight",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@slot",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock"
+        }
+      ],
+      "att": [
+        "ATT-18"
+      ],
+      "after": [
+        "S-AC2-03/refusals"
+      ]
+    },
+    {
+      "name": "still-r2",
+      "at": {
+        "activation": 40
+      },
+      "do": {
+        "action": "record",
+        "label": "weight-r2-end",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "weight-r2-end",
+          "b": "weight-r2",
+          "field": "weight",
+          "rel": "eq"
+        }
+      ],
+      "att": [
+        "ATT-18"
+      ]
+    },
+    {
+      "name": "after",
+      "at": {
+        "activation": 56
+      },
+      "do": {
+        "action": "record",
+        "label": "weight-r3",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "weight-r3",
+          "b": "weight-r2",
+          "field": "weight",
+          "rel": "lt"
+        }
+      ],
+      "att": [
+        "ATT-18"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "files": {
+    "vf1.jsonl": {
+      "bytes": 1372862,
+      "records": 2216,
+      "sha256": "423ab9d9802aad94765e818e228b1c701d73a7e92c55b4da3aa2f11f818ab0af"
+    },
+    "vf2.jsonl": {
+      "bytes": 554997,
+      "records": 327,
+      "sha256": "a5d88b4ce010c234a9fb851cbd85dc466cff962938af4e60107009bc2cb8bd17"
+    },
+    "vf3.jsonl": {
+      "bytes": 5916126,
+      "records": 1425,
+      "sha256": "dd869dd9cf646a86fe0bdc19c2b39ba0a66ab46ff4f122519e35b4b17e2069df"
+    },
+    "vf4.jsonl": {
+      "bytes": 979178,
+      "records": 434,
+      "sha256": "4817e419b883ad0f4c67cfff81228b7b9908c37eb799b43469ef32f3b7aa622c"
+    },
+    "vf5.jsonl": {
+      "bytes": 602318,
+      "records": 611,
+      "sha256": "9b601cfaf39a73d732b3fb7fe0d1a69810bbcbd58598d67116d094b018c01be3"
+    },
+    "vf6.jsonl": {
+      "bytes": 5967444,
+      "records": 577,
+      "sha256": "5647c94ccddcaf69a00920136b928073b5c4f7f893698cfdc24d0968985371b7"
+    },
+    "vf7.jsonl": {
+      "bytes": 710805,
+      "records": 602,
+      "sha256": "ddde52f9b44bc610f985f65000fd8e8d76aa16e6c8f8ee99041f353cc964ab29"
+    }
+  },
+  "format": "heartwood-vectors/2",
+  "provisional": {
+    "vf1.jsonl": "the number of a fresh network's first round (origin_round, docs/spec/blocks.md); the empty-slot rule of the reliability cases (docs/spec/indexer.md); the in-place transition rows (block_round, opens_round and the reliability_across_a1 cases that cross from rounds by height), which Rust does not run, until the in-place path is decided",
+    "vf2.jsonl": "header offsets and field names and the validity rules (docs/spec/blocks.md, genesis.md, README.md tag registry; config.md is named by the draft and not written yet)",
+    "vf3.jsonl": "the state records only (tally_section, csd2_height, tally_undo, tally_undo_bound, finality_written): the finality section of CSD-2 and the tally part of the undo record (docs/spec/state.md, csd2-layout and tally-undo-layout; the tag heartwood/finality-tally/v1 of the README registry); and the records of the finality-rules section (rules_section, csd2_height_rules, rules_chain_part, rules_undo, rules_undo_bound, rules_written): the tenth section of CSD-2 and the rules parts of the undo record and the chain record (docs/spec/state.md; the tag heartwood/finality-rules/v1 of the README registry); the tally records are final",
+    "vf4.jsonl": "the codec records only: evidence layout and witness framing (docs/spec/operations.md, transactions.md, blocks.md); the predicate records are final",
+    "vf6.jsonl": "header and event field names, the block identifier and previous-block fields (the hash of the header, abstract here), the key and set-hash byte encodings and the byte figures (docs/spec/blocks.md, operations.md, primitives.md); the rules are final",
+    "vf7.jsonl": "the chain binding and key id of the record file and the recovery hash bytes (docs/spec/genesis.md, primitives.md; config.md is named by the draft and not written yet); the decision rules are final"
+  }
+}

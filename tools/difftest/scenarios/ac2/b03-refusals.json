@@ -1,0 +1,34 @@
+{
+  "id": "S-AC2-03",
+  "title": "An entry below one whole unit and an unlock slot in the past, each refused",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "refusals",
+      "at": {
+        "activation": 9
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-refusals",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@slot",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "refusals"
+        }
+      ],
+      "after": [
+        "S-AC2-02/create"
+      ]
+    }
+  ]
+}

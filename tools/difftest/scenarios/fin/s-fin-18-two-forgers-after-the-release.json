@@ -1,0 +1,149 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-18",
+  "title": "Two forgers on one key: the validator's slot of round 2 stays empty and its second forger signs in round 3, after the release; the node's detector finds the pair across slots with the first block, its evidence is carried and a second penalty applies",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin17",
+  "rounds": 5,
+  "accounts": [
+    "c1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1",
+    "1:finality.jailElectionChecks=1",
+    "1:finality.withheldRounds=2"
+  ],
+  "funding": {
+    "c1": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v16",
+      "from": 69,
+      "to": 69
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    }
+  ],
+  "twotips": [
+    {
+      "slot": 10,
+      "producer": 11,
+      "sibling": false,
+      "child_on_second": false,
+      "second_forger": true
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 262,
+      "max": 262
+    },
+    "missedSlots": {
+      "min": 2,
+      "max": 2
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 79,
+      "max": 79
+    },
+    "levels": {
+      "ok": {
+        "min": 262,
+        "max": 262
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 208,
+        "max": 208
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 4,
+        "leaving": "v16",
+        "entering": "c1"
+      },
+      {
+        "electionRound": 5,
+        "effectRound": null,
+        "leaving": "v39",
+        "entering": "v16"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    },
+    "jailed": [
+      {
+        "validator": "v16",
+        "slot": 10,
+        "round": 1,
+        "height": 11,
+        "jailEnd": 3,
+        "withheldUntil": 3
+      },
+      {
+        "validator": "v16",
+        "slot": 145,
+        "round": 3,
+        "height": 145,
+        "jailEnd": 5,
+        "withheldUntil": 5
+      }
+    ],
+    "evidence": {
+      "carried": {
+        "min": 2,
+        "max": 2
+      },
+      "refused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "withheldBlocks": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "Led by the state machine, J 1 check and R 2 rounds. As S-FIN-17 up to the evidence of the pair of slot 10: the validator at forging index 10 in round 1 (v16) runs its key in two forgers, the first signs the slot's block (height 11), the second a block on the parent's parent under a record of its own (height 10); the node demotes the first, the next block carries the EVIDENCE of the pair and v16 is jailed in rounds 1 and 2 and withheld until round 3. Its slot of round 2 (69) stays empty. Its slot of round 3 (145) is signed by the second forger, whose record holds the height of the second block, one below the first: that block (height 144, MHPF 10) contradicts the first (an overlapping-votes pair across slots). The pair is found by the node's detector of a contradiction across slots (the book of signed headers by producer that the relay's evidence observer reads), fed with every block of the run; it is no pair of the node's pair book, the view takes the block by the fork choice and demotes nothing. The EVIDENCE of the two remembered headers is offered to the next block (height 145, round 3), where v16 is neither jailed nor withheld and the later header's round is above the round of the first penalty: the block carries it and a second penalty applies (round 3, jailed until round 5, withheld until round 5). The reference judges every record. The block of round 3 is paid in full (its round is not below the first bound). Round 2's check records v16 leaving for c1 (in effect from round 4); its return is recorded at round 5's check, when the second jail has ended. No vote is cast, so the seated list keeps one order and the shuffle of each round's number places v16."
+}

@@ -1,0 +1,52 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-71",
+  "title": "A recovery record seats the genesis set again: the opener of round 3 applies it, the set sequence skips from 0 to 2, the tally is anchored at the last block of round 2 and the chain goes on",
+  "gate": "FIN4-REC",
+  "leader": "rust",
+  "seed": "fin71",
+  "rounds": 5,
+  "accounts": [
+    "a1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "a1": "1000000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [],
+  "recovery": [
+    {
+      "afterHeight": 106,
+      "round": 3,
+      "setId": 2,
+      "anchorHeight": 106,
+      "validators": [
+        "v1-v53"
+      ]
+    }
+  ],
+  "expect": {
+    "recoveries": {
+      "applied": {
+        "min": 1,
+        "max": 1
+      },
+      "void": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "setSequence": {
+      "min": 2,
+      "max": 2
+    }
+  },
+  "note": "Led by the state machine. The release follows the last block of round 2 (height 106); the record's anchor is that block, so the finalized height jumps to 106 at the crossing block (height 107) and finality resumes from the fresh tally."
+}

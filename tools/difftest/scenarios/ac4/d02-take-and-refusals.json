@@ -1,0 +1,113 @@
+{
+  "id": "S-AC4-02",
+  "title": "A swap of the native asset for ROOT between two accounts; the same offer submitted again refused; an offer cancelled by any maker transaction refused; an expired offer refused",
+  "run": "ac-4",
+  "steps": [
+    {
+      "name": "take",
+      "at": {
+        "activation": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-take",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "take"
+        },
+        {
+          "kind": "account-nonce",
+          "account": "@fact:account:maker",
+          "equals": 2
+        }
+      ],
+      "att": [
+        "ATT-01"
+      ],
+      "after": [
+        "S-AC4-01/setup"
+      ]
+    },
+    {
+      "name": "repeat",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-repeat",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "repeat"
+        }
+      ],
+      "att": [
+        "ATT-01"
+      ]
+    },
+    {
+      "name": "cancelled",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-cancelled",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "cancelled"
+        }
+      ],
+      "att": [
+        "ATT-02",
+        "ATT-20"
+      ]
+    },
+    {
+      "name": "expired",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-expired",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "expired"
+        }
+      ]
+    }
+  ]
+}

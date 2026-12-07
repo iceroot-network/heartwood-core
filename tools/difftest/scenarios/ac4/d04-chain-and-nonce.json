@@ -1,0 +1,61 @@
+{
+  "id": "S-AC4-04",
+  "title": "An offer signed for another chain id refused; the maker's nonce advanced and its next own transaction valid with nonce N + 2",
+  "run": "ac-4",
+  "steps": [
+    {
+      "name": "other-chain",
+      "at": {
+        "activation": 20
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-other-chain",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "other-chain"
+        }
+      ],
+      "after": [
+        "S-AC4-03/multisig-maker"
+      ]
+    },
+    {
+      "name": "maker-next",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-maker-next",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "maker-next"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-20"
+      ]
+    }
+  ]
+}

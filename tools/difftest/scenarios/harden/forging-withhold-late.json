@@ -1,0 +1,20 @@
+{
+  "title": "A forger that withholds a block in one round and sends another late in the next",
+  "family": "forging",
+  "topology": "mixed-3-2",
+  "rounds": 3,
+  "roundsReason": "a settle round, a withhold round and a late-send round, so both behaviours fire on disjoint rounds rather than the first entry masking the second",
+  "seeds": [1, 2, 3],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "malicious", "node": "h2",
+     "plan": {"entries": [
+       {"rounds": [2, 2], "delegates": "all", "act": "withhold"},
+       {"rounds": [3, 3], "delegates": "all", "act": {"late": {"delayMs": 4000}}}
+     ]}},
+    {"check": "missedSlots", "delegates": "targeted"},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "noCrash"}
+  ]
+}

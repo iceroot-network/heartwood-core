@@ -1,0 +1,18 @@
+{
+  "title": "An idle round, then a full round of 150 signed transfers a block, at a single-machine scale",
+  "family": "load",
+  "topology": "mixed-3-3",
+  "rounds": 3,
+  "roundsReason": "a settle round (the senders are funded and the transfers signed in it), an idle round of empty blocks, then a full round of 150 transfers a block",
+  "seeds": [1],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "load", "via": "t1", "perBlock": 150, "atRoundStart": "+2"},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "bound", "name": "fullBlocks"},
+    {"check": "everyForgerProducing"},
+    {"check": "footprintWithinBudget"},
+    {"check": "noCrash"}
+  ]
+}

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/iceroot-network/.github/security/advisories/new
+    about: Never use a public issue for a security problem. Use this private form. Read SECURITY.md first.
+  - name: Read SECURITY.md before you report
+    url: https://github.com/iceroot-network/heartwood-core/blob/prod/SECURITY.md
+    about: The channels, the research rules and what is not offered.

@@ -1,0 +1,547 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-12",
+  "title": "A stall across a pending change: the change recorded at the opener of round 2 waits while eighteen validators are down and nothing finalizes, and takes effect at the first round start after finality reaches its election block",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin12",
+  "rounds": 5,
+  "accounts": [
+    "c1",
+    "a1",
+    "w1",
+    "w2",
+    "w3"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "c1": "1000000000000",
+    "a1": "3000000000000",
+    "w1": "1000000000000",
+    "w2": "1000000000000",
+    "w3": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v36",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v37",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v38",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v39",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v40",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v41",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v42",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v43",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v44",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v45",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v46",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v47",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v48",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v49",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v50",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v51",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v52",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v53",
+      "from": 53,
+      "to": 158
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w1",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w2",
+      "votes": [
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ],
+        [
+          "v24",
+          5
+        ],
+        [
+          "v25",
+          5
+        ],
+        [
+          "v26",
+          5
+        ],
+        [
+          "v27",
+          5
+        ],
+        [
+          "v28",
+          5
+        ],
+        [
+          "v29",
+          5
+        ],
+        [
+          "v30",
+          5
+        ],
+        [
+          "v31",
+          5
+        ],
+        [
+          "v32",
+          5
+        ],
+        [
+          "v33",
+          5
+        ],
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w3",
+      "votes": [
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ],
+        [
+          "v41",
+          5
+        ],
+        [
+          "v42",
+          5
+        ],
+        [
+          "v43",
+          5
+        ],
+        [
+          "v44",
+          5
+        ],
+        [
+          "v45",
+          5
+        ],
+        [
+          "v46",
+          5
+        ],
+        [
+          "v47",
+          5
+        ],
+        [
+          "v48",
+          5
+        ],
+        [
+          "v49",
+          5
+        ],
+        [
+          "v50",
+          5
+        ],
+        [
+          "v51",
+          5
+        ],
+        [
+          "v52",
+          5
+        ],
+        [
+          "v53",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 6,
+      "kind": "vote",
+      "sender": "a1",
+      "votes": [
+        [
+          "seatless",
+          5
+        ],
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 228,
+      "max": 228
+    },
+    "missedSlots": {
+      "min": 36,
+      "max": 36
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 3,
+      "max": 3
+    },
+    "advancedUnderPause": {
+      "min": 1,
+      "max": 1
+    },
+    "firstFinalized": {
+      "min": 86,
+      "max": 86
+    },
+    "levels": {
+      "ok": {
+        "min": 154,
+        "max": 154
+      },
+      "stalled": {
+        "min": 71,
+        "max": 71
+      },
+      "paused": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 173,
+        "max": 173
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 5,
+        "leaving": "v24",
+        "entering": "c1"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    }
+  },
+  "note": "Led by the state machine. As S-FIN-09 in round 1; v36 to v53 are down for rounds 2 and 3 (slots 53 to 158), so the finalized height stays at 14, below the election block (height 54), through the stall; the checks of rounds 3 and 4 are blocked by the pending change; round 3 is at the alert level, round 4 is paused until its first advance (the advancing block itself paused), and the change takes effect at the opener of round 5, one round later than on S-FIN-09's chain."
+}

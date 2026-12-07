@@ -1,0 +1,749 @@
+{
+ "files": {
+  "I01.jsonl": {
+   "bytes": 181681,
+   "sha256": "c5b41f45307a239d726c077b25bb44559942a49a6060e6ebd0314cb9a98c2e66"
+  },
+  "I02.jsonl": {
+   "bytes": 2917240,
+   "sha256": "a82df0cffc80ab92d3c2445552e964aae71024aaa01bb3f4f33ac18d78935a62"
+  },
+  "I03.jsonl": {
+   "bytes": 1266867,
+   "sha256": "3cb4ff9e299a02c1b07de94943574dec19e7c0e05bba15aa01e07b47977e627a"
+  },
+  "I04.jsonl": {
+   "bytes": 4524288,
+   "sha256": "faf97a12f7f83f242bce8a07f9c0307ef05cdd921a289fbfafda5fb3d6179b2e"
+  },
+  "I05.jsonl": {
+   "bytes": 111176,
+   "sha256": "8d63a7717f34d2844e1a87ed5dd46cfcad9df527958ce5b10455d62c38a82e81"
+  },
+  "I06.jsonl": {
+   "bytes": 151997,
+   "sha256": "a2a92ed2e3bde1e50b6c3539cf4abbeac5cc5ae586909f72be08e0e4cbe6e088"
+  },
+  "I07.jsonl": {
+   "bytes": 587966,
+   "sha256": "69fea1cec3e0e50cad639fc2135a66dbaa4c06ac6c6fff46feebd75530e1d192"
+  },
+  "I08.jsonl": {
+   "bytes": 218534,
+   "sha256": "e4d72da75ec3add33ea0448b23580da1eda83768a86c10c03b2e05e049782dcb"
+  },
+  "I09.jsonl": {
+   "bytes": 17955,
+   "sha256": "3d493c43481d00f1fd8d27a1475ad36bae14c3e9a132ef4ff5393e90a2653a0a"
+  },
+  "I10.jsonl": {
+   "bytes": 1440602,
+   "sha256": "d5f7d9f44c576ab93411dff7fabb1488a0d26342826b343c562ae4111ed3b4c3"
+  },
+  "I11.jsonl": {
+   "bytes": 205572,
+   "sha256": "11d1904f17acf91e22e555ffc5f53b6f875dcff9df93494092aed788e8f28978"
+  },
+  "I12.jsonl": {
+   "bytes": 347423,
+   "sha256": "c07035ef8348ee3852304aef523da7b44d90f0cfa29b1d651cb3a2c6261ad67d"
+  },
+  "I13.jsonl": {
+   "bytes": 2324267,
+   "sha256": "683ac66aa6f961d6f045a5958d16d500f6342495139c15d58a42fc1caec1654c"
+  },
+  "I14.jsonl": {
+   "bytes": 22184,
+   "sha256": "9857d18507d85807ac637c1fd3b54c7d089859bbdd44a64c7dab3ce373762c56"
+  },
+  "I15.jsonl": {
+   "bytes": 2191004,
+   "sha256": "314f153628764430f7e8561e205f1544ed958dcf625f1fdeea546ea807b06d76"
+  },
+  "I16.jsonl": {
+   "bytes": 125038,
+   "sha256": "55778758c2314173692c6b0ecbfb0ff36e88c379c4d7421f7ae2aeb31d49cc0f"
+  },
+  "I17.jsonl": {
+   "bytes": 786957,
+   "sha256": "7e668bfb9d42063c7cce6442c04f53d9d50450affbc8d3d0b4e74a85dcd25da9"
+  },
+  "I18.jsonl": {
+   "bytes": 359805,
+   "sha256": "493b6d6c566561f8b41fc46c7a11f136fb994eb58f22143b2b3db0653ffcf422"
+  },
+  "I19.jsonl": {
+   "bytes": 20859,
+   "sha256": "ca1a60f10e119474179466694e1fe6784eae1f200c6851c7f3be291f0f5d1375"
+  },
+  "I20.jsonl": {
+   "bytes": 87438,
+   "sha256": "c379c70b34dc8da7a61cca67069af35ad3729690f2e439aa6c4cb9fd7e50a755"
+  },
+  "README.md": {
+   "bytes": 17268,
+   "sha256": "034c264e53f48c9ceab75616c3955429f3925d69fb9ab847fed9629c194b74e2"
+  },
+  "chains/devnet-53.json": {
+   "bytes": 521781,
+   "sha256": "fea5e6608810e7fea00cd0691c5a2a72d6409f82edcc11aaefd852045814a969"
+  },
+  "chains/donations.json": {
+   "bytes": 128861,
+   "sha256": "b300a0ff413f0fdb9e2381415366af9547881b360d78de6c9a42b8d36bb46368"
+  },
+  "chains/gaps.json": {
+   "bytes": 132167,
+   "sha256": "99b1d397d446b30b1dabbc178277828ba7230bdc35838b68a0f1de27c4bbdc13"
+  },
+  "chains/tour.json": {
+   "bytes": 370645,
+   "sha256": "85a488382026fd57b3c532c4141e35f76714952515fa765ef66d63749a1fae4b"
+  },
+  "genesis-devnet-signatures.json": {
+   "bytes": 1695211,
+   "sha256": "acc8693e8a926e842981d4942f9121975ac7c96503d30145d180560b1f1b2236"
+  },
+  "genesis/devnet-53.json": {
+   "bytes": 1692623,
+   "sha256": "2cb53c6a44448d3d74e91030e0a456cd3d6aea351fc4a14c78829d7eb776481a"
+  },
+  "genesis/donations.json": {
+   "bytes": 98785,
+   "sha256": "bdf596fa25dcf1bf5ba7053e9404c92eeb5c7c6edb835b5280b7178f1e059873"
+  },
+  "genesis/gaps.json": {
+   "bytes": 98780,
+   "sha256": "9f8a9490293ac3d40dd2d4b8e452bb024b185fda3d524313c3148f693a010c57"
+  },
+  "genesis/tour.json": {
+   "bytes": 103635,
+   "sha256": "46458bd9cad322017753c3d5b153b815fd44eccd7d57e03365a503e26ece63a0"
+  }
+ },
+ "fixtures": {
+  "fixtures/sign-requests.json": {
+   "bytes": 264121,
+   "sha256": "9b48e29420108bc40e17c6e2a62877f3058171c3e22cd21e2296a408a86aaa44"
+  },
+  "fixtures/signatures.json": {
+   "bytes": 7211524,
+   "sha256": "dfe4b92ecb5f32a9588fc05e543a3ebea0a9a5ccbc92cc7c33ebebf87e0a9458"
+  }
+ },
+ "format": "heartwood-vectors/2",
+ "generator": "tools/idref (idref.vectors)",
+ "minimumPerClass": 20,
+ "minimumTotal": 1500,
+ "operations": [
+  {
+   "class": "I01",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "address_from_key",
+   "provisional": [],
+   "records": 36,
+   "subject": "heartwood-primitives::address"
+  },
+  {
+   "class": "I01",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "address_text_encode",
+   "provisional": [],
+   "records": 22,
+   "subject": "heartwood-primitives::address"
+  },
+  {
+   "class": "I01",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "address_text_parse",
+   "provisional": [],
+   "records": 53,
+   "subject": "heartwood-primitives::address"
+  },
+  {
+   "class": "I01",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "bech32m_decode",
+   "provisional": [],
+   "records": 25,
+   "subject": "heartwood-primitives::bech32m"
+  },
+  {
+   "class": "I02",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_decode",
+   "provisional": [],
+   "records": 52,
+   "subject": "heartwood-crypto::transactions::codec"
+  },
+  {
+   "class": "I02",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_encode",
+   "provisional": [],
+   "records": 31,
+   "subject": "heartwood-crypto::transactions::codec"
+  },
+  {
+   "class": "I02",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_id",
+   "provisional": [],
+   "records": 25,
+   "subject": "heartwood-crypto::transactions::codec"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "message_signing_message",
+   "provisional": [],
+   "records": 7,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "name_transfer_signing_message",
+   "provisional": [],
+   "records": 4,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "pop_signing_message",
+   "provisional": [],
+   "records": 20,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "signature_verify",
+   "provisional": [],
+   "records": 22,
+   "subject": "heartwood-primitives::mldsa"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "signing_message",
+   "provisional": [],
+   "records": 31,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_signing_message",
+   "provisional": [],
+   "records": 25,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I03",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "witness_encode",
+   "provisional": [],
+   "records": 23,
+   "subject": "heartwood-crypto::transactions::codec"
+  },
+  {
+   "class": "I04",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "block_decode",
+   "provisional": [],
+   "records": 16,
+   "subject": "heartwood-crypto::blocks::deserialiser"
+  },
+  {
+   "class": "I04",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "block_roots",
+   "provisional": [],
+   "records": 14,
+   "subject": "heartwood-crypto::blocks::block"
+  },
+  {
+   "class": "I04",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "header_decode",
+   "provisional": [],
+   "records": 41,
+   "subject": "heartwood-crypto::blocks::deserialiser"
+  },
+  {
+   "class": "I04",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "header_encode",
+   "provisional": [],
+   "records": 26,
+   "subject": "heartwood-crypto::blocks::serialiser"
+  },
+  {
+   "class": "I05",
+   "gate": "G-GEN-1",
+   "milestone": "ID-4",
+   "op": "block_economics",
+   "provisional": [],
+   "records": 37,
+   "subject": "heartwood-forger / heartwood-state (block production)"
+  },
+  {
+   "class": "I05",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "economics_hash",
+   "provisional": [],
+   "records": 23,
+   "subject": "heartwood-crypto::blocks::economics"
+  },
+  {
+   "class": "I05",
+   "gate": "G-GEN-1",
+   "milestone": "ID-4",
+   "op": "reward_tier",
+   "provisional": [],
+   "records": 55,
+   "subject": "heartwood-forger / heartwood-state (block production)"
+  },
+  {
+   "class": "I06",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "merkle_proof",
+   "provisional": [],
+   "records": 13,
+   "subject": "heartwood-crypto::blocks::merkle"
+  },
+  {
+   "class": "I06",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "merkle_root",
+   "provisional": [],
+   "records": 52,
+   "subject": "heartwood-crypto::blocks::merkle"
+  },
+  {
+   "class": "I06",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "merkle_verify",
+   "provisional": [],
+   "records": 38,
+   "subject": "heartwood-crypto::blocks::merkle"
+  },
+  {
+   "class": "I07",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "block_apply",
+   "provisional": [
+    "banned-words",
+    "csd2-layout"
+   ],
+   "records": 32,
+   "subject": "heartwood-state (rules) / heartwood-crypto::validation::names"
+  },
+  {
+   "class": "I07",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "name_syntax",
+   "provisional": [],
+   "records": 78,
+   "subject": "heartwood-primitives::name"
+  },
+  {
+   "class": "I08",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "block_apply",
+   "provisional": [
+    "csd2-layout"
+   ],
+   "records": 9,
+   "subject": "heartwood-state (rules)"
+  },
+  {
+   "class": "I08",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "vote_split",
+   "provisional": [],
+   "records": 32,
+   "subject": "heartwood-state (votes)"
+  },
+  {
+   "class": "I08",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "vote_weights",
+   "provisional": [],
+   "records": 10,
+   "subject": "heartwood-state (votes)"
+  },
+  {
+   "class": "I09",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "fee_floor",
+   "provisional": [],
+   "records": 80,
+   "subject": "heartwood-crypto::fees"
+  },
+  {
+   "class": "I10",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "ceremony_id",
+   "provisional": [],
+   "records": 15,
+   "subject": "heartwood-primitives::signing"
+  },
+  {
+   "class": "I10",
+   "gate": "G-GEN-1",
+   "milestone": "ID-4",
+   "op": "genesis_build",
+   "provisional": [
+    "csd2-layout"
+   ],
+   "records": 10,
+   "subject": "heartwood-crypto::genesis (devnet profile)"
+  },
+  {
+   "class": "I10",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "genesis_header",
+   "provisional": [],
+   "records": 7,
+   "subject": "heartwood-crypto::blocks::block"
+  },
+  {
+   "class": "I10",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "genesis_nonce_parse",
+   "provisional": [],
+   "records": 3,
+   "subject": "heartwood-cli (genesis ceremony --ceremony-nonce)"
+  },
+  {
+   "class": "I10",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "genesis_refusal",
+   "provisional": [],
+   "records": 13,
+   "subject": "heartwood-state (genesis rules)"
+  },
+  {
+   "class": "I11",
+   "gate": "G-WIRE",
+   "milestone": "ID-3",
+   "op": "attestation_accept",
+   "provisional": [
+    "hello-layout"
+   ],
+   "records": 8,
+   "subject": "heartwood-p2p-wire (attestation v2)"
+  },
+  {
+   "class": "I11",
+   "gate": "G-WIRE",
+   "milestone": "ID-3",
+   "op": "attestation_message",
+   "provisional": [
+    "hello-layout"
+   ],
+   "records": 15,
+   "subject": "heartwood-p2p-wire (attestation v2)"
+  },
+  {
+   "class": "I11",
+   "gate": "G-WIRE",
+   "milestone": "ID-3",
+   "op": "attestation_object",
+   "provisional": [
+    "hello-layout"
+   ],
+   "records": 8,
+   "subject": "heartwood-p2p-wire (attestation v2)"
+  },
+  {
+   "class": "I12",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "chain_replay",
+   "provisional": [
+    "banned-words",
+    "csd2-layout"
+   ],
+   "records": 48,
+   "subject": "heartwood-state / heartwood-blockchain (CSD-2)"
+  },
+  {
+   "class": "I12",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "csd2_sections",
+   "provisional": [
+    "banned-words",
+    "csd2-layout"
+   ],
+   "records": 41,
+   "subject": "heartwood-state (CSD-2)"
+  },
+  {
+   "class": "I12",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "forging_order",
+   "provisional": [],
+   "records": 24,
+   "subject": "heartwood-state (rounds)"
+  },
+  {
+   "class": "I13",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "block_apply",
+   "provisional": [
+    "csd2-layout"
+   ],
+   "records": 54,
+   "subject": "heartwood-state (rules)"
+  },
+  {
+   "class": "I13",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_static_refusal",
+   "provisional": [],
+   "records": 75,
+   "subject": "heartwood-crypto::transactions::codec"
+  },
+  {
+   "class": "I14",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "amount_text_format",
+   "provisional": [],
+   "records": 17,
+   "subject": "heartwood-primitives::amount"
+  },
+  {
+   "class": "I14",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "amount_text_parse",
+   "provisional": [],
+   "records": 39,
+   "subject": "heartwood-primitives::amount"
+  },
+  {
+   "class": "I14",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "asset_id_parse",
+   "provisional": [],
+   "records": 12,
+   "subject": "heartwood-primitives::asset"
+  },
+  {
+   "class": "I14",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "root_constants",
+   "provisional": [],
+   "records": 1,
+   "subject": "heartwood-primitives::asset"
+  },
+  {
+   "class": "I15",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_from_json",
+   "provisional": [
+    "api-shape"
+   ],
+   "records": 68,
+   "subject": "heartwood-crypto::transactions::json"
+  },
+  {
+   "class": "I15",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "tx_to_json",
+   "provisional": [
+    "api-shape"
+   ],
+   "records": 25,
+   "subject": "heartwood-crypto::transactions::json"
+  },
+  {
+   "class": "I16",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "donations_load",
+   "provisional": [],
+   "records": 23,
+   "subject": "heartwood-cli (milestones loader)"
+  },
+  {
+   "class": "I16",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "milestones_load",
+   "provisional": [],
+   "records": 7,
+   "subject": "heartwood-cli (milestones loader)"
+  },
+  {
+   "class": "I16",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "network_load",
+   "provisional": [],
+   "records": 14,
+   "subject": "heartwood-crypto::managers (network.json reader)"
+  },
+  {
+   "class": "I16",
+   "gate": "G-VEC",
+   "milestone": "ID-1",
+   "op": "version_listed",
+   "provisional": [],
+   "records": 10,
+   "subject": "heartwood-crypto::blocks::deserialiser"
+  },
+  {
+   "class": "I17",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "block_apply",
+   "provisional": [
+    "csd2-layout"
+   ],
+   "records": 29,
+   "subject": "heartwood-state (rules)"
+  },
+  {
+   "class": "I18",
+   "gate": "G-RULES",
+   "milestone": "ID-2",
+   "op": "block_apply",
+   "provisional": [
+    "csd2-layout"
+   ],
+   "records": 24,
+   "subject": "heartwood-state (rules)"
+  },
+  {
+   "class": "I19",
+   "gate": "G-MEASURE",
+   "judged_in": "packages/indexer/tests/measure_vectors.rs",
+   "milestone": "ID-6",
+   "op": "declaration_memo",
+   "provisional": [
+    "declaration-unicode"
+   ],
+   "records": 52,
+   "subject": "indexer (declarations)"
+  },
+  {
+   "class": "I19",
+   "gate": "G-MEASURE",
+   "judged_in": "packages/indexer/tests/measure_vectors.rs",
+   "milestone": "ID-6",
+   "op": "reliability",
+   "provisional": [],
+   "records": 28,
+   "subject": "indexer (reliability)"
+  },
+  {
+   "class": "I19",
+   "gate": "G-MEASURE",
+   "judged_in": "packages/indexer/tests/measure_vectors.rs",
+   "milestone": "ID-6",
+   "op": "terms_effective",
+   "provisional": [],
+   "records": 12,
+   "subject": "indexer (reward-sharing terms)"
+  },
+  {
+   "class": "I20",
+   "gate": "G-API",
+   "judged_in": "packages/indexer/tests/received_vectors.rs",
+   "milestone": "ID-5",
+   "op": "received_rows",
+   "provisional": [
+    "api-shape"
+   ],
+   "records": 45,
+   "subject": "indexer (received table)"
+  }
+ ],
+ "records": {
+  "perClass": {
+   "I01": 136,
+   "I02": 108,
+   "I03": 132,
+   "I04": 97,
+   "I05": 115,
+   "I06": 103,
+   "I07": 110,
+   "I08": 51,
+   "I09": 80,
+   "I10": 48,
+   "I11": 31,
+   "I12": 113,
+   "I13": 129,
+   "I14": 69,
+   "I15": 93,
+   "I16": 54,
+   "I17": 29,
+   "I18": 24,
+   "I19": 92,
+   "I20": 45
+  },
+  "total": 1659
+ },
+ "status": {
+  "provisional": [
+   "banned-words",
+   "milestone-effect",
+   "registry-first",
+   "csd2-layout",
+   "declaration-unicode",
+   "api-shape",
+   "hello-layout"
+  ],
+  "signatures": "real ML-DSA-65 fixtures (deterministic), checked by both backends",
+  "unicodeVersions": [
+   "15.0.0",
+   "15.1.0"
+  ]
+ }
+}

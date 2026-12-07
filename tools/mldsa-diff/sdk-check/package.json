@@ -1,0 +1,11 @@
+{
+  "name": "mldsa-sdk-check",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "ML-DSA-65 of the JavaScript SDK's library against the native crate: the self-test vectors, the Wycheproof signing vectors, and keys and signatures both ways.",
+  "type": "commonjs",
+  "dependencies": {
+    "@noble/post-quantum": "0.7.1"
+  }
+}

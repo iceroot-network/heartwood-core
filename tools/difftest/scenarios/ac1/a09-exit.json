@@ -1,0 +1,49 @@
+{
+  "id": "S-AC1-09",
+  "title": "An exit of part of an asset with a 64-byte memo; an exit of ROOT, a transfer of an unregistered id and an exit above the balance refused",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "exit",
+      "at": {
+        "activation": 26
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-exit",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "exit"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "migrated_out": "7"
+        },
+        {
+          "kind": "asset-exits",
+          "asset": "@fact:asset:first",
+          "count": 1,
+          "memo": "@fact:memo:exit"
+        },
+        {
+          "kind": "tx-view",
+          "tx": "@fact:tx:exit",
+          "memo": "@fact:memo:exit"
+        }
+      ],
+      "att": [
+        "ATT-26",
+        "ATT-27"
+      ]
+    }
+  ]
+}

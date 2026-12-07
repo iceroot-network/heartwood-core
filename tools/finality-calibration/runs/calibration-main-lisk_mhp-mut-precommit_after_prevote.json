@@ -1,0 +1,606 @@
+{
+ "blocks": 43834,
+ "blocks_compared": 43834,
+ "blocks_generated": 43834,
+ "chains": 60,
+ "chains_rejected": 0,
+ "corpus_sha256_of_chain_hashes": "9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa",
+ "expected_rejections_missing": 0,
+ "first_differences": [
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 640,
+    "fin": 324,
+    "mhp": 0,
+    "pc": 453,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 557,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 154,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "cfda251d83e01f36",
+   "profile": "plain",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90000
+  },
+  {
+   "blocks": 567,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 567,
+   "diff": {
+    "dg": 500,
+    "fin": 104,
+    "mhp": 0,
+    "pc": 239,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 423,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 147,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 567,
+   "hash": "db495c31f5e0b5be",
+   "profile": "offline",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90001
+  },
+  {
+   "blocks": 633,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 633,
+   "diff": {
+    "dg": 566,
+    "fin": 266,
+    "mhp": 0,
+    "pc": 383,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 486,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 155,
+     "lisk": 4,
+     "ref": 5
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 633,
+   "hash": "42ae88fcd0792bea",
+   "profile": "miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90002
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 626,
+    "fin": 252,
+    "mhp": 0,
+    "pc": 400,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 543,
+   "first": {
+    "dg": {
+     "height": 82,
+     "lisk": "738a693a9d3f905b",
+     "ref": "17a3faf6886952b4"
+    },
+    "fin": {
+     "height": 198,
+     "lisk": 9,
+     "ref": 10
+    },
+    "pc": {
+     "height": 82,
+     "lisk": 0,
+     "ref": 2
+    }
+   },
+   "generated": 707,
+   "hash": "fb15c8d196c3f77a",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90003
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 621,
+    "fin": 270,
+    "mhp": 0,
+    "pc": 412,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 534,
+   "first": {
+    "dg": {
+     "height": 87,
+     "lisk": "89299e05e8558863",
+     "ref": "666660751d5f82fc"
+    },
+    "fin": {
+     "height": 182,
+     "lisk": 22,
+     "ref": 23
+    },
+    "pc": {
+     "height": 87,
+     "lisk": 0,
+     "ref": 6
+    }
+   },
+   "generated": 707,
+   "hash": "1c5c2689ff977a6e",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90004
+  },
+  {
+   "blocks": 1054,
+   "blocks_with_sticky_prevoted_height": 198,
+   "compared": 1054,
+   "diff": {
+    "dg": 749,
+    "fin": 742,
+    "mhp": 0,
+    "pc": 408,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 900,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 153,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 1054,
+   "hash": "8f795e18cf21649d",
+   "profile": "long stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90005
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 640,
+    "fin": 371,
+    "mhp": 0,
+    "pc": 455,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 558,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 147,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "d23bbfab7d447f0a",
+   "profile": "plain",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90006
+  },
+  {
+   "blocks": 567,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 567,
+   "diff": {
+    "dg": 500,
+    "fin": 116,
+    "mhp": 0,
+    "pc": 238,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 422,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 203,
+     "lisk": 16,
+     "ref": 17
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 567,
+   "hash": "991b7af0e51be8a5",
+   "profile": "offline",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90007
+  },
+  {
+   "blocks": 645,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 645,
+   "diff": {
+    "dg": 578,
+    "fin": 299,
+    "mhp": 0,
+    "pc": 405,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 497,
+   "first": {
+    "dg": {
+     "height": 68,
+     "lisk": "c1efc4118be9b2ae",
+     "ref": "a79a0b2a8fa7bff7"
+    },
+    "fin": {
+     "height": 146,
+     "lisk": 1,
+     "ref": 2
+    },
+    "pc": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 645,
+   "hash": "f0c2afac369991fb",
+   "profile": "miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90008
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 632,
+    "fin": 224,
+    "mhp": 0,
+    "pc": 410,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 539,
+   "first": {
+    "dg": {
+     "height": 76,
+     "lisk": "e650969e44b8eb33",
+     "ref": "315aba153ae65112"
+    },
+    "fin": {
+     "height": 182,
+     "lisk": 23,
+     "ref": 24
+    },
+    "pc": {
+     "height": 76,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "5ca689b0fa9412ad",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90009
+  }
+ ],
+ "mode": "lisk_mhp",
+ "reference_mutation": [
+  "precommit_after_prevote"
+ ],
+ "seconds": 55,
+ "seed_base": 90000,
+ "set": "main",
+ "summary": {
+  "byzantine": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 6277,
+   "diff_fin": 2612,
+   "diff_mhp": 0,
+   "diff_pc": 4109,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "long stall": {
+   "blocks": 10540,
+   "blocks_compared": 10540,
+   "blocks_generated": 10540,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 1986,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 7460,
+   "diff_fin": 7549,
+   "diff_mhp": 0,
+   "diff_pc": 4133,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "miss": {
+   "blocks": 6414,
+   "blocks_compared": 6414,
+   "blocks_generated": 6414,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 5744,
+   "diff_fin": 2883,
+   "diff_mhp": 0,
+   "diff_pc": 3956,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "offline": {
+   "blocks": 5670,
+   "blocks_compared": 5670,
+   "blocks_generated": 5670,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 5000,
+   "diff_fin": 1215,
+   "diff_mhp": 0,
+   "diff_pc": 2414,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "plain": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 6400,
+   "diff_fin": 3451,
+   "diff_mhp": 0,
+   "diff_pc": 4574,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "switch": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 6242,
+   "diff_fin": 2368,
+   "diff_mhp": 0,
+   "diff_pc": 4067,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  }
+ },
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "d006c4f83f2295ed2fc177013cf658cd52e137dd",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "total_diff": {
+  "dg": 37123,
+  "fin": 20078,
+  "mhp": 0,
+  "pc": 23253,
+  "pv": 0
+ },
+ "unexpected_rejections": 0
+}

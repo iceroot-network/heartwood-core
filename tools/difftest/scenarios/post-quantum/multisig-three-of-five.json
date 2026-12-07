@@ -1,0 +1,16 @@
+{
+  "id": "multisig-three-of-five",
+  "title": "An account converted to a 3-of-5 multisig account pays with the signatures of five independent signers made in parallel, then with four, and a payment with two is refused with the same reason on both implementations",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "ladder": {"hPq": 54, "hPq3": 160, "hMs": 160, "hSun": 213},
+  "actors": {"vault": {"seed": 1}, "payee": {"seed": 2}, "m1": {"seed": 3}, "m2": {"seed": 4}, "m3": {"seed": 5}, "m4": {"seed": 6}, "m5": {"seed": 7}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["vault", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "the conversion", "at": {"height": 165}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "register-3-of-5", "type": "multisigRegister", "from": "vault", "nonce": 1, "asset": {"threshold": 3, "members": ["m1", "m2", "m3", "m4", "m5"]}}], "check": {"accept": ["register-3-of-5"]}},
+    {"name": "payments", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "pay-with-five", "type": "transfer", "from": "vault", "nonce": 2, "to": [["payee", "100000000"]], "asset": {"signers": ["m1", "m2", "m3", "m4", "m5"]}}, {"ref": "pay-with-four", "type": "transfer", "from": "vault", "nonce": 3, "to": [["payee", "200000000"]], "asset": {"signers": ["m1", "m2", "m3", "m4"]}}, {"ref": "pay-with-two", "type": "transfer", "from": "vault", "nonce": 4, "to": [["payee", "300000000"]], "asset": {"signers": ["m1", "m2"]}}], "check": {"accept": ["pay-with-five", "pay-with-four"], "invalid": ["pay-with-two"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["register-3-of-5", "pay-with-five", "pay-with-four"], "absent": ["pay-with-two"], "api": {"projection": "wallets"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}}
+  ]
+}

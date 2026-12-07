@@ -1,0 +1,216 @@
+{
+ "delegates": [
+  {
+   "username": "genesis_1",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_2",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_3",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_4",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_5",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_6",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_7",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_8",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_9",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_10",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_11",
+   "node": "node1"
+  },
+  {
+   "username": "genesis_12",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_13",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_14",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_15",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_16",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_17",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_18",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_19",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_20",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_21",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_22",
+   "node": "node2"
+  },
+  {
+   "username": "genesis_23",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_24",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_25",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_26",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_27",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_28",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_29",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_30",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_31",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_32",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_33",
+   "node": "node3"
+  },
+  {
+   "username": "genesis_34",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_35",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_36",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_37",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_38",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_39",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_40",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_41",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_42",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_43",
+   "node": "node4"
+  },
+  {
+   "username": "genesis_44",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_45",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_46",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_47",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_48",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_49",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_50",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_51",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_52",
+   "node": "node5"
+  },
+  {
+   "username": "genesis_53",
+   "node": "node5"
+  }
+ ]
+}

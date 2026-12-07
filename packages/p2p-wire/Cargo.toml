@@ -1,0 +1,40 @@
+[package]
+name = "heartwood-p2p-wire"
+description = "The peer-to-peer wire codec of Heartwood Core: nes frames, protobuf messages with field presence, the route codecs, the hello and the online attestation object"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The integration tests below are the ones that run on the current formats. The others stay in
+# tests/ for the groups that rewrite their subject (codecs.rs, messages.rs and replies.rs for the
+# route codecs) and are not built until then.
+autotests = false
+
+[lints]
+workspace = true
+
+# The codec reads untrusted bytes only: no async runtime, no protobuf or URL library. The internal
+# routes' bodies are JSON: serde_json's values, with the workspace's features (insertion order
+# kept, floats read back exactly), and indexmap for the maps keyed as the reference keys them.
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-primitives.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
+[[test]]
+name = "frames"
+
+[[test]]
+name = "round_answer_keys"
+
+# The attestation object against the I11 vectors.
+[[test]]
+name = "attestation_vectors"

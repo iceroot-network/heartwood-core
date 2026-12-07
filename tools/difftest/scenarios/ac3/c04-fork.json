@@ -1,0 +1,73 @@
+{
+  "id": "S-AC3F-01",
+  "title": "A claim in the pool at the slot before a double-signed slot: the pair is demoted, the claim is resubmitted before the expiry is final and becomes final with its block",
+  "run": "ac-3",
+  "steps": [
+    {
+      "name": "lock-fork",
+      "at": {
+        "activation": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "fork",
+          "--expiry",
+          "@tip+200",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-fork"
+        }
+      ],
+      "att": [
+        "ATT-04"
+      ]
+    },
+    {
+      "name": "settled",
+      "at": {
+        "round": 4,
+        "position": "start"
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-04"
+      ]
+    },
+    {
+      "name": "resolved",
+      "at": {
+        "afterBlocks": 30
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:htlc-fork",
+          "state": "claimed",
+          "hasSecret": true
+        }
+      ],
+      "att": [
+        "ATT-04"
+      ]
+    }
+  ]
+}

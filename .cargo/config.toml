@@ -1,0 +1,10 @@
+# Cargo settings for building in this repository.
+#
+# aarch64: the library that hashes inside the ML-DSA-65 verifier (keccak) otherwise chooses at run
+# time between its portable code and the CPU's SHA-3 instructions, so the code that decides
+# whether a signature is valid would depend on the CPU. This forces the portable code for every
+# aarch64 build made here. The start-up self-test refuses a build that was not told so (it reads
+# the same cfg), which also catches a RUSTFLAGS in the environment: RUSTFLAGS replaces this
+# setting, it does not add to it.
+[target.'cfg(target_arch = "aarch64")']
+rustflags = ["--cfg", 'keccak_backend="soft"']

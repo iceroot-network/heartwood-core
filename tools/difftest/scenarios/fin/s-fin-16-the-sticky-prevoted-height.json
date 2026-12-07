@@ -1,0 +1,231 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-16",
+  "title": "An enforced chain with eighteen validators down from slot 6 and a short silence: the prevoted heights leave the reach, the expected prevoted height stays where it was, and no header rule refuses a header",
+  "gate": "A3",
+  "seed": "fin16",
+  "rounds": 5,
+  "leader": "idref",
+  "accounts": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "1000000000000",
+    "a3": "1000000000000",
+    "a4": "1000000000000",
+    "a5": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v1",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v2",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v3",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v4",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v5",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v6",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v7",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v8",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v9",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v10",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v11",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v12",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v13",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v14",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v15",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v16",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v17",
+      "from": 6,
+      "to": 264
+    },
+    {
+      "validator": "v18",
+      "from": 6,
+      "to": 264
+    }
+  ],
+  "silent": [
+    [
+      100,
+      104
+    ]
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 45,
+      "kind": "transfer",
+      "sender": "a2",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 90,
+      "kind": "transfer",
+      "sender": "a3",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 140,
+      "kind": "transfer",
+      "sender": "a4",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 175,
+      "kind": "transfer",
+      "sender": "a5",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 174,
+      "max": 174
+    },
+    "missedSlots": {
+      "min": 90,
+      "max": 90
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "levels": {
+      "ok": {
+        "min": 139,
+        "max": 139
+      },
+      "stalled": {
+        "min": 35,
+        "max": 35
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 137,
+        "max": 137
+      }
+    },
+    "stickyBlocks": {
+      "min": 11,
+      "max": 11
+    }
+  },
+  "note": "With eighteen of the 53 down from slot 6, 35 validators forge: nothing finalizes, and the expected prevoted height stays at the last height that gained 36 prevotes. Once the chain is more than 158 heights (the reach) past it, no height within the reach holds 36 prevotes and only the sticky rule keeps the expected height. A whole silent round would add no height, so the reach could not be passed within five rounds: the silence here is five slots. The stall thresholds are the defaults, so round 5 (four rounds past the genesis block's record) is at the alert level."
+}

@@ -1,0 +1,67 @@
+{
+  "title": "Nonce gaps and reuse through the pool",
+  "family": "transactions",
+  "topology": "mixed-3-2",
+  "rounds": 2,
+  "seeds": [
+    1
+  ],
+  "victims": [
+    "t1",
+    "h1"
+  ],
+  "settleRound": 1,
+  "steps": [
+    {
+      "step": "attack",
+      "args": [
+        "tx",
+        "--target",
+        "api",
+        "--fault",
+        "nonce-gap",
+        "--count",
+        "5",
+        "--rate",
+        "5"
+      ],
+      "from": "attacker-1",
+      "victims": [
+        "t1",
+        "h1"
+      ],
+      "minDelivered": 1
+    },
+    {
+      "step": "attack",
+      "args": [
+        "tx",
+        "--target",
+        "api",
+        "--fault",
+        "nonce-reuse",
+        "--count",
+        "3",
+        "--rate",
+        "5"
+      ],
+      "from": "attacker-1",
+      "victims": [
+        "t1",
+        "h1"
+      ],
+      "minDelivered": 1
+    },
+    {
+      "check": "verdictsAgree",
+      "input": "lastAttack"
+    },
+    {
+      "check": "converged",
+      "withinRounds": 2
+    },
+    {
+      "check": "noCrash"
+    }
+  ]
+}

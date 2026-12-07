@@ -1,0 +1,155 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-06",
+  "title": "Enforcement from the lift on an honest chain: every header carries the honest fields, the finalized height advances in every round and no header rule refuses a header",
+  "gate": "A3",
+  "seed": "fin06",
+  "rounds": 5,
+  "leader": "idref",
+  "accounts": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "1000000000000",
+    "a3": "1000000000000",
+    "a4": "1000000000000",
+    "a5": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v7",
+      "from": 1,
+      "to": 30
+    },
+    {
+      "validator": "v20",
+      "from": 100,
+      "to": 140
+    },
+    {
+      "validator": "v33",
+      "from": 200,
+      "to": 230
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 60,
+      "kind": "transfer",
+      "sender": "a2",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 120,
+      "kind": "transfer",
+      "sender": "a3",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 180,
+      "kind": "transfer",
+      "sender": "a4",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 240,
+      "kind": "transfer",
+      "sender": "a5",
+      "to": [
+        [
+          "a6",
+          "1000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 262,
+      "max": 262
+    },
+    "missedSlots": {
+      "min": 2,
+      "max": 2
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 79,
+      "max": 79
+    },
+    "levels": {
+      "ok": {
+        "min": 262,
+        "max": 262
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 209,
+        "max": 209
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "The stall thresholds are the defaults (alert after 4 rounds, pause after 24), so an honest chain whose finalized height advances in every round from round 2 never reaches a level above ok. Three validators are down for a stretch of slots each; two slots are missed."
+}

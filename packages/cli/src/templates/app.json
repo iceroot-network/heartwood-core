@@ -1,0 +1,120 @@
+{
+    "core": {
+        "plugins": [
+            {
+                "package": "heartwood-logger"
+            },
+            {
+                "package": "heartwood-state"
+            },
+            {
+                "package": "heartwood-database"
+            },
+            {
+                "package": "heartwood-transactions"
+            },
+            {
+                "package": "heartwood-pool"
+            },
+            {
+                "package": "heartwood-p2p",
+                "options": {
+                    "remoteAccess": [
+                        "127.0.0.1",
+                        "::ffff:127.0.0.1",
+                        "::1"
+                    ]
+                }
+            },
+            {
+                "package": "heartwood-blockchain"
+            },
+            {
+                "package": "heartwood-api"
+            },
+            {
+                "package": "heartwood-forger"
+            }
+        ]
+    },
+    "relay": {
+        "plugins": [
+            {
+                "package": "heartwood-logger"
+            },
+            {
+                "package": "heartwood-state"
+            },
+            {
+                "package": "heartwood-database"
+            },
+            {
+                "package": "heartwood-transactions"
+            },
+            {
+                "package": "heartwood-pool"
+            },
+            {
+                "package": "heartwood-p2p",
+                "options": {
+                    "remoteAccess": [
+                        "127.0.0.1",
+                        "::ffff:127.0.0.1",
+                        "::1"
+                    ]
+                }
+            },
+            {
+                "package": "heartwood-blockchain"
+            },
+            {
+                "package": "heartwood-api"
+            }
+        ]
+    },
+    "forger": {
+        "plugins": [
+            {
+                "package": "heartwood-logger"
+            },
+            {
+                "package": "heartwood-transactions"
+            },
+            {
+                "package": "heartwood-forger"
+            }
+        ]
+    },
+    "indexer": {
+        "plugins": [
+            {
+                "package": "heartwood-logger"
+            },
+            {
+                "package": "heartwood-state"
+            },
+            {
+                "package": "heartwood-database"
+            },
+            {
+                "package": "heartwood-transactions"
+            },
+            {
+                "package": "heartwood-p2p",
+                "options": {
+                    "server": {
+                        "hostname": "127.0.0.1"
+                    },
+                    "skipDiscovery": true,
+                    "minimumNetworkReach": 1
+                }
+            },
+            {
+                "package": "heartwood-blockchain"
+            },
+            {
+                "package": "heartwood-indexer"
+            }
+        ]
+    }
+}

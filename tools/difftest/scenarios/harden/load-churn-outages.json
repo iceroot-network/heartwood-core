@@ -1,0 +1,32 @@
+{
+  "title": "Churn under a full load: SIGKILLs of a Heartwood and a reference relay, a two-node outage the chain forges through, and a three-node outage that halts the chain until a restore",
+  "family": "load",
+  "topology": "mixed-3-3",
+  "rounds": 3,
+  "roundsReason": "a settle round, a round of full blocks with the SIGKILLs while every relay comes to count every delegate (its pings), then the outages judged in the third round",
+  "seeds": [1],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "load", "via": "t1", "perBlock": 150, "atRoundStart": "+1"},
+    {"step": "fault", "kind": "kill", "node": "h2", "count": 3, "paceS": 8},
+    {"step": "fault", "kind": "kill", "node": "t2", "count": 3, "paceS": 8},
+    {"step": "wait", "atRoundStart": "+2"},
+    {"step": "fault", "kind": "stop", "node": "t3"},
+    {"step": "fault", "kind": "stop", "node": "h3"},
+    {"step": "wait", "seconds": 24},
+    {"step": "restore", "kind": "stop", "node": "t3"},
+    {"step": "restore", "kind": "stop", "node": "h3"},
+    {"step": "fault", "kind": "stop", "node": "t2"},
+    {"step": "fault", "kind": "stop", "node": "h1"},
+    {"step": "fault", "kind": "stop", "node": "h2", "halts": true},
+    {"step": "wait", "seconds": 24},
+    {"step": "restore", "kind": "stop", "node": "t2"},
+    {"step": "restore", "kind": "stop", "node": "h1"},
+    {"step": "restore", "kind": "stop", "node": "h2"},
+    {"check": "converged", "withinRounds": 1},
+    {"check": "everyForgerProducing"},
+    {"check": "footprintWithinBudget"},
+    {"check": "noCrash"}
+  ]
+}

@@ -1,0 +1,176 @@
+{
+  "format": "heartwood-ac-stage/1",
+  "run": "ac-ladder",
+  "gate": "AC-LADDER",
+  "title": "The ladder: assets, time locks and hash locks at round 2's first block, swaps at round 3's, every scenario of the four milestones on one chain",
+  "rounds": 5,
+  "topology": {
+    "separateRelayAndForger": true,
+    "nodes": [
+      {
+        "node": 1,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 2,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 3,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 4,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 5,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      }
+    ]
+  },
+  "genesis": "development",
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "2:seedbed.assets=true",
+    "--milestone-entry",
+    "2:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "2:seedbed.htlc=true",
+    "--milestone-entry",
+    "2:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "2:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "2:htlc.minLockBlocks=10",
+    "--milestone-entry",
+    "60:seedbed.swaps=true",
+    "--milestone-entry",
+    "2:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0}",
+    "--milestone-entry",
+    "60:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0,\"swap\":0}"
+  ],
+  "activations": [
+    {
+      "round": 2,
+      "features": [
+        "assets",
+        "timeLocks",
+        "htlc"
+      ]
+    },
+    {
+      "round": 3,
+      "features": [
+        "swaps"
+      ]
+    }
+  ],
+  "scenarios": [
+    "ac-1",
+    "ac-2",
+    "ac-3",
+    "ac-4"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "late-entry",
+      "what": "devnet init writes milestone entries above height 1 on a chain by slot (an entry at height 2 takes effect at round 2's first block, 54; an entry at height 60 at round 3's first block, 107: an entry takes effect at the first block at or after its height that opens a round)"
+    },
+    {
+      "token": "start-swaps",
+      "what": "a node starts with seedbed.swaps"
+    },
+    {
+      "token": "txgen-assets",
+      "what": "the generator's asset stages"
+    },
+    {
+      "token": "txgen-locks",
+      "what": "the generator's lock and hash-lock stages"
+    },
+    {
+      "token": "txgen-swaps",
+      "what": "the generator's swap stages"
+    },
+    {
+      "token": "txgen-ladder-mix",
+      "what": "a generator stage sequence in which a created token is locked in a hash lock, locked in a time-locked entry, offered in a swap and exited (the lock cast is given the created token by the asset cast first); no stage of the four milestones moves a created token between casts"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan"
+    }
+  ],
+  "steps": [
+    {
+      "when": "round 3 start",
+      "name": "token-given",
+      "does": "the asset cast gives 1,000 units of the first created asset to the lock cast's poster (an ordinary transfer), in the swap round before the token's first use",
+      "needs": "txgen-ladder-mix"
+    },
+    {
+      "when": "activation(swaps) + 4",
+      "name": "token-htlc",
+      "does": "the poster locks the created token in a hash lock (htlc-lock --asset @fact:asset:first) and the third party claims it with the secret",
+      "needs": "txgen-ladder-mix"
+    },
+    {
+      "when": "activation(swaps) + 8",
+      "name": "token-timelock",
+      "does": "the poster makes a time-locked transfer of the created token, one entry unlocking in round 4, claimed at its slot",
+      "needs": "txgen-ladder-mix"
+    },
+    {
+      "when": "activation(swaps) + 12",
+      "name": "token-swap",
+      "does": "the maker offers the created token for ROOT and a taker takes the offer",
+      "needs": "txgen-ladder-mix"
+    },
+    {
+      "when": "activation(swaps) + 20",
+      "name": "token-exit",
+      "does": "part of the created token's supply is exited with a memo; ROOT's exit is refused",
+      "needs": "txgen-ladder-mix"
+    }
+  ],
+  "limits": {
+    "swaps_activation_round": 3,
+    "nominal_activations": [
+      54,
+      107
+    ]
+  }
+}

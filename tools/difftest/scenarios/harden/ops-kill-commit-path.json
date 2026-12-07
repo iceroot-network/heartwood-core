@@ -1,0 +1,32 @@
+{
+  "title": "SIGKILLs of a relay in the commit path, paced past the supervisor's restart window",
+  "family": "operator",
+  "topology": "mixed-3-2",
+  "rounds": 5,
+  "roundsReason": "100 paced kills do not fit two rounds; the kills are spaced past the supervisor's restart window",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "victims": [
+    "h1"
+  ],
+  "settleRound": 1,
+  "steps": [
+    {
+      "step": "fault",
+      "kind": "kill",
+      "node": "h1",
+      "count": 100,
+      "paceS": 6
+    },
+    {
+      "check": "converged",
+      "withinRounds": 2
+    },
+    {
+      "check": "noCrash"
+    }
+  ]
+}

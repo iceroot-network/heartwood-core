@@ -1,0 +1,168 @@
+[package]
+name = "heartwood-forger"
+description = "The forger of Heartwood Core: its links to its relays, the persisted signing record and the attestations it signs on request, over nes sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Only the integration tests listed below are built.
+autotests = false
+autoexamples = false
+autobins = false
+
+[lints]
+workspace = true
+
+# The integration tests that are built: the links over the TLS profile of wire v2, the attester, the
+# forger over a real chain and the signers.
+[[test]]
+name = "client"
+path = "tests/client.rs"
+
+[[test]]
+name = "failover"
+path = "tests/failover.rs"
+
+[[test]]
+name = "attestation"
+path = "tests/attestation.rs"
+
+[[test]]
+name = "forge_chain"
+path = "tests/forge_chain.rs"
+
+[[test]]
+name = "distribution_chain"
+path = "tests/distribution_chain.rs"
+
+[[test]]
+name = "forge_off_thread"
+path = "tests/forge_off_thread.rs"
+
+[[test]]
+name = "fin_fsl"
+path = "tests/fin_fsl.rs"
+
+[[test]]
+name = "fin_fields"
+path = "tests/fin_fields.rs"
+
+[[test]]
+name = "fin37_enforced"
+path = "tests/fin37_enforced.rs"
+
+[[test]]
+name = "fin3_set_sequence"
+path = "tests/fin3_set_sequence.rs"
+
+[[test]]
+name = "fin35_withheld"
+path = "tests/fin35_withheld.rs"
+
+[[test]]
+name = "economics_shared"
+path = "tests/economics_shared.rs"
+
+[[test]]
+name = "fin36_pause_block"
+path = "tests/fin36_pause_block.rs"
+
+[[test]]
+name = "fin_header_codec"
+path = "tests/fin_header_codec.rs"
+
+[[test]]
+name = "fin_header_seeds"
+path = "tests/fin_header_seeds.rs"
+
+[[test]]
+name = "pf4_generator"
+path = "tests/pf4_generator.rs"
+
+[[test]]
+name = "pf4_honest"
+path = "tests/pf4_honest.rs"
+
+[[test]]
+name = "pf4_service"
+path = "tests/pf4_service.rs"
+
+[[test]]
+name = "malicious"
+path = "tests/malicious.rs"
+required-features = ["malicious"]
+
+[[test]]
+name = "fin_rebuild_witness"
+path = "tests/fin_rebuild_witness.rs"
+
+[[test]]
+name = "rebuild_witness_unlisted"
+path = "tests/rebuild_witness_unlisted.rs"
+
+[[test]]
+name = "key_signer"
+path = "tests/key_signer.rs"
+
+[[test]]
+name = "key_signer_unverified"
+path = "tests/key_signer_unverified.rs"
+
+[[bench]]
+name = "sign_and_record"
+path = "benches/sign_and_record.rs"
+harness = false
+
+[features]
+default = []
+# Test seam: the kernel's manual clock and the mock peer.
+# Only test code enables it (the harness and tests); a release build never does.
+difftest = ["heartwood-kernel/difftest", "heartwood-p2p/difftest"]
+# Test-only misbehaviour mode: the `malicious` module (`src/malicious.rs`), its plan and the hook
+# in the slot loop. Only the harness enables it; a release build never does (`make release-check`).
+malicious = ["dep:serde"]
+
+# The forger reaches its relays through the nes client session of heartwood-p2p, built without its
+# `node` feature, so it can call no relay code; it links no state, transaction, pool, store, chain
+# or API crate. It signs with its validators' consensus keys. Every relay answer is untrusted input.
+[dependencies]
+heartwood-crypto.workspace = true
+# The contradiction predicate the forger runs before it signs (`docs/finality.md` section 12): pure
+# functions of header values, no I/O.
+heartwood-finality.workspace = true
+heartwood-kernel.workspace = true
+# The encrypted key file, opened into a signer; it links the crypto crate and RustCrypto's pure Rust
+# KDF and AEAD only, no node component.
+heartwood-keystore.workspace = true
+heartwood-memlock.workspace = true
+# A path dependency, so that the workspace's entry (with the default `node`) is not inherited.
+heartwood-p2p = { path = "../p2p", default-features = false }
+heartwood-p2p-wire.workspace = true
+heartwood-primitives.workspace = true
+indexmap.workspace = true
+# Only the `malicious` feature needs serde's derive, for the plan file's schema.
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+zeroize.workspace = true
+
+# The tests run the loop on tokio's paused clock and the kernel's manual clock, against a scripted
+# relay over the mock peer, with keys derived from the committed devnet's seed, and read the log
+# lines through the logger's line layer, installed once for the test process (`tracing` then
+# asks its call sites again).
+[dev-dependencies]
+heartwood-blockchain.workspace = true
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-database.workspace = true
+heartwood-kernel = { workspace = true, features = ["difftest"] }
+heartwood-logger.workspace = true
+heartwood-p2p = { path = "../p2p", default-features = false, features = ["difftest"] }
+heartwood-primitives = { workspace = true, features = ["difftest"] }
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "test-util", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true

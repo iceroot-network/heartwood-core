@@ -1,0 +1,190 @@
+{
+  "id": "S-ID-L05",
+  "title": "The 5 % rule: an account funded above the threshold stops counting at the next snapshot and counts again below it",
+  "run": "id-b",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 6
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "weight"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "record-base",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "record",
+        "label": "base",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      }
+    },
+    {
+      "name": "above",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "weight",
+        "node": 1,
+        "part": "weight",
+        "args": [
+          "--phase",
+          "above"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "above"
+        }
+      ]
+    },
+    {
+      "name": "record-r1",
+      "at": {
+        "round": 1,
+        "position": "end"
+      },
+      "do": {
+        "action": "record",
+        "label": "r1",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "r1",
+          "b": "base",
+          "field": "weight",
+          "rel": "eq"
+        }
+      ]
+    },
+    {
+      "name": "record-r2",
+      "at": {
+        "afterBlocks": 5
+      },
+      "do": {
+        "action": "record",
+        "label": "r2",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "r2",
+          "b": "base",
+          "field": "weight",
+          "rel": "eq"
+        },
+        {
+          "kind": "record-rel",
+          "a": "r2",
+          "b": "base",
+          "field": "voters",
+          "rel": "eq"
+        }
+      ]
+    },
+    {
+      "name": "below",
+      "at": {
+        "afterBlocks": 10
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "weight",
+        "node": 1,
+        "part": "weight",
+        "args": [
+          "--phase",
+          "below"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "below"
+        }
+      ]
+    },
+    {
+      "name": "record-r2b",
+      "at": {
+        "height": 100
+      },
+      "do": {
+        "action": "record",
+        "label": "r2b",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "r2b",
+          "b": "base",
+          "field": "weight",
+          "rel": "eq"
+        }
+      ]
+    },
+    {
+      "name": "record-r3",
+      "at": {
+        "afterBlocks": 11
+      },
+      "do": {
+        "action": "record",
+        "label": "r3",
+        "validator": {
+          "node": 1,
+          "index": 0
+        }
+      },
+      "check": [
+        {
+          "kind": "record-rel",
+          "a": "r3",
+          "b": "base",
+          "field": "weight",
+          "rel": "gt"
+        },
+        {
+          "kind": "record-rel",
+          "a": "r3",
+          "b": "base",
+          "field": "voters",
+          "rel": "gt"
+        }
+      ]
+    }
+  ]
+}

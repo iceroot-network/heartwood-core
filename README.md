@@ -1,0 +1,99 @@
+<div align="center">
+
+![Heartwood Core](banner.png)
+
+# Heartwood Core
+
+**Post-quantum Rust node for the IceRoot Layer 1 blockchain: ML-DSA-65 (FIPS 204) signatures, hybrid X25519 + ML-KEM-768 peer transport, QDPoS + BFT finality, and native Seedbed digital assets.**
+
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Support](https://iceroot.com/support)
+
+[Operator Guide](docs/operating.md) · [Hardening](docs/hardening.md) · [Specification](docs/spec/README.md) · [Compatibility & Testing](docs/compatibility.md) · [Doctor](docs/doctor.md)
+
+</div>
+
+---
+
+> **Network status:** Heartwood Core runs the live public IceRoot development network (`scan.iceroot.com`). Public testnet opens next, followed by mainnet after independent security audits and reproducible release builds.
+
+## Highlights
+
+- **Post-quantum from genesis:** `ML-DSA-65` (NIST FIPS 204, NIST security category 3, hedged signing) is the sole protocol signature scheme for accounts, validator blocks, attestations, and node identity authentication. Addresses use Bech32m (`ice` on mainnet, `tice` on non-mainnet networks).
+- **Hybrid post-quantum P2P transport:** Peer connections use TLS 1.3 with hybrid `X25519 + ML-KEM-768` (`X25519MLKEM768`) key establishment and `ML-DSA-65` mutual node authentication.
+- **QDPoS with deterministic BFT finality:** 53 active validator seats elected by ROOT holder votes, with Byzantine fault-tolerant finality settling blocks once 36 of the 53 validators have attested.
+- **Non-programmable native assets (Seedbed):** Fixed-supply native digital assets, batch transfers, time locks, hash time locks, atomic swaps, multisignature accounts, key rotation, names, and recorded exits are implemented directly in the protocol without smart contracts.
+- **Process separation:** Separate `relay`, `forger`, and `indexer` roles keep block-signing keys isolated from public network traffic.
+
+## Quickstart
+
+Requires Rust `1.98` (edition `2024`, pinned in `Cargo.toml`).
+
+```sh
+cargo build --locked
+```
+
+Run the core verification suites:
+
+| Command | Purpose |
+| --- | --- |
+| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
+| `make selftest` | `ML-DSA-65` start-up self-test |
+| `make check-vendor-test` | Verify vendored cryptographic verifier crates against `vendor/LOCKED.txt` and `vendor/MANIFEST.sha256` |
+| `make deny` | Audit dependency advisories, licenses, bans, and sources (`deny.toml` and `deny-tools.toml`) |
+| `make mldsa-diff CASES=20000` | Differential verification of `ML-DSA-65` against independent implementations |
+| `sh governance/check-governance.sh` | Verify repository governance, security, and contributor policy invariants |
+
+## Node Roles & Configuration
+
+Heartwood Core ships a single `heartwood` binary (`packages/core`) that runs separated operational roles:
+
+| Role | Responsibility |
+| --- | --- |
+| **Relay** | Validates and relays blocks and transactions over hybrid TLS 1.3 and serves the Mesh-like node REST API. |
+| **Forger** | Holds consensus keys in locked memory (`heartwood-memlock`), connects only to trusted relays, and signs blocks and attestations. |
+| **Indexer** | Maintains searchable account/asset history, received credits, validator measurements, and a server-sent event feed as its own process. |
+| **Doctor (`heartwood doctor`)** | Checks node configuration, permissions, files, logs, and process isolation (see [docs/doctor.md](docs/doctor.md)). |
+
+Runtime settings use `HEARTWOOD_*` environment variables and network configuration files (including `validators.json` for validator key configuration). See [docs/operating.md](docs/operating.md), [docs/hardening.md](docs/hardening.md), and [docs/keystore-format.md](docs/keystore-format.md) for deployment and key-management details.
+
+## Workspace Layout
+
+| Path | Crate / Role |
+| --- | --- |
+| `packages/primitives` | `ML-DSA-65` signing/verification, SHA-256/Keccak hashes, Bech32m addresses, key IDs, and start-up self-test |
+| `packages/crypto` | Transaction and block codecs, milestones, fee floor, and genesis builder |
+| `packages/state` | Accounts, validators, votes, names, native assets, locks, swaps, supply counters, and conservation digest |
+| `packages/finality` | Deterministic BFT finality state machine and proof verification |
+| `packages/transactions` | Protocol transaction handlers and staged validation |
+| `packages/blockchain` | Block processor, rollback, commit, and node runtime |
+| `packages/pool` | Transaction pool and admission checks |
+| `packages/database` | SQLite chain store |
+| `packages/p2p-wire` & `packages/p2p` | Wire framing, protobuf codecs, hybrid TLS 1.3 sessions, peer management, and server |
+| `packages/forger` | Forger service, relay links, signing record, and attestations |
+| `packages/api` | Relay REST API |
+| `packages/indexer` | Indexer process and history database |
+| `packages/keystore` & `packages/memlock` | Encrypted keystore (`Argon2id` + `XChaCha20-Poly1305`) and locked secret memory |
+| `packages/cli` & `packages/core` | CLI supervisor, role commands, diagnostics, and `heartwood` binary |
+| `vendor/` | Hash-locked cryptographic verifier crates |
+| `docs/spec/` | Protocol specification (source of truth for formats and rules) |
+
+## Governance, Security & Contributing
+
+- [Security Policy](SECURITY.md) - private vulnerability reporting channels and responsible disclosure rules.
+- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements.
+- [Validator Policy](VALIDATOR_POLICY.md) - validator operator expectations and one-validator-per-operator policy.
+- [Repository Policy](AGENTS.md) - engineering invariants and review rules (see also [governance/README.md](governance/README.md)).
+- [Code of Conduct](CODE_OF_CONDUCT.md) - community participation standards.
+
+## IceRoot Ecosystem
+
+| Resource | Link |
+| --- | --- |
+| Website & Downloads | [iceroot.com](https://iceroot.com) · [iceroot.com/downloads](https://iceroot.com/downloads) |
+| Documentation & Whitepaper | [docs.iceroot.com](https://docs.iceroot.com) · [Draft Whitepaper](https://docs.iceroot.com/reference/whitepaper/) |
+| Network Explorer & Validators | [scan.iceroot.com](https://scan.iceroot.com) · [validators.iceroot.com](https://validators.iceroot.com) |
+| Public Repositories | [desktop-wallet](https://github.com/iceroot-network/desktop-wallet) · [sdk-rust](https://github.com/iceroot-network/sdk-rust) · [sdk-typescript](https://github.com/iceroot-network/sdk-typescript) · [sdk-go](https://github.com/iceroot-network/sdk-go) · [programs](https://github.com/iceroot-network/programs) |
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Third-party notices and credits are in [NOTICE](NOTICE).

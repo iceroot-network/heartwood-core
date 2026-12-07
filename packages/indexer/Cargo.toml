@@ -1,0 +1,32 @@
+[package]
+name = "heartwood-indexer"
+description = "The indexer of Heartwood Core: a validating, non-forging follower of one relay that keeps its own history database of blocks, transactions, operations, the received table, votes and reward-sharing terms"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+heartwood-blockchain.workspace = true
+heartwood-crypto.workspace = true
+heartwood-kernel.workspace = true
+heartwood-primitives.workspace = true
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+
+# The writer's tests read the file with SQLite directly, as a routes crate would.
+[dev-dependencies]
+num-bigint.workspace = true
+rusqlite.workspace = true
+tower.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }

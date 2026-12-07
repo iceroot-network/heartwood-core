@@ -1,0 +1,114 @@
+{
+ "identical_finalized_sequences_on_all_runs": true,
+ "proposal_expected_lag": {
+  "closed_form": 154.7536231884058,
+  "exact_sum": 154.7536231884058,
+  "same": true
+ },
+ "reading": "rounds of 103 slots in a fresh uniform random order, 2 of them standby slots whose blocks carry no votes (the module run with 2 validators that are not consensus participants); the reference's active-only tally placed on that timeline, a standby height final when the next active height is",
+ "rounds_per_run": 10,
+ "rows": {
+  "module": {
+   "all_blocks": {
+    "difference_from_155_percent": 1.46,
+    "max": 201,
+    "mean": 157.26,
+    "min": 135,
+    "samples": 164800,
+    "std_error": 0.03,
+    "within_tolerance": false
+   },
+   "first_active_block_of_round": {
+    "difference_from_155_percent": -0.18,
+    "max": 169,
+    "mean": 154.71,
+    "min": 144,
+    "samples": 1600,
+    "std_error": 0.09,
+    "within_tolerance": true
+   },
+   "first_block_of_round": {
+    "difference_from_155_percent": -0.17,
+    "max": 169,
+    "mean": 154.74,
+    "min": 144,
+    "samples": 1600,
+    "std_error": 0.09,
+    "within_tolerance": true
+   }
+  },
+  "reference": {
+   "all_blocks": {
+    "difference_from_155_percent": 1.46,
+    "max": 201,
+    "mean": 157.26,
+    "min": 135,
+    "samples": 164800,
+    "std_error": 0.03,
+    "within_tolerance": false
+   },
+   "first_active_block_of_round": {
+    "difference_from_155_percent": -0.18,
+    "max": 169,
+    "mean": 154.71,
+    "min": 144,
+    "samples": 1600,
+    "std_error": 0.09,
+    "within_tolerance": true
+   },
+   "first_block_of_round": {
+    "difference_from_155_percent": -0.17,
+    "max": 169,
+    "mean": 154.74,
+    "min": 144,
+    "samples": 1600,
+    "std_error": 0.09,
+    "within_tolerance": true
+   }
+  }
+ },
+ "runs": 400,
+ "runs_with_identical_sequences": 400,
+ "seats_active": 101,
+ "seeds": "active order: Rng(7000 + i); slot order: Rng(31000 + i); i below 400",
+ "slots_per_round": 103,
+ "slots_where_sequences_differ": 0,
+ "standby_slots": 2,
+ "target": 155,
+ "threshold": 68,
+ "tolerance_percent": 1.0,
+ "tool_commit_id": "ac4a109f09c2799e2b07ea5807665091043b2cc3",
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "ac4a109f09c2799e2b07ea5807665091043b2cc3",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "tree_clean": true
+}

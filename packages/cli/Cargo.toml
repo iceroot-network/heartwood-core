@@ -1,0 +1,58 @@
+[package]
+name = "heartwood-cli"
+description = "The commands of Heartwood Core: the colon aliases, instances, the built-in supervisor and the role commands, network generate, and the local devnet library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The local devnet library (`heartwood devnet ...`) and the development genesis profile of
+# `network generate`, whose signatures are deterministic: off by default, so release artefacts are
+# built without it; the devnet tooling builds with `--features devnet`. It is the one feature that
+# turns on the crypto crate's `mldsa-deterministic` seam.
+devnet = ["heartwood-crypto/mldsa-deterministic"]
+# Test seam: the `test-child` binary, a child process whose behaviour the supervisor's tests
+# script. Only test code enables it; a release build never does.
+test-child = []
+
+# The commands depend on the crypto crate (the chain definition that `network generate` writes)
+# and the kernel (paths, `.env`, the clock) only, so they never link a node component. Every child
+# process gets an explicit argv, never a shell string; nix gives the supervisor its signals.
+# flate2 reads the doctor's newest rotated log.
+[dependencies]
+clap.workspace = true
+flate2.workspace = true
+# The ceremony nonce of `network generate`, drawn from the operating system.
+getrandom.workspace = true
+heartwood-crypto.workspace = true
+heartwood-primitives.workspace = true
+heartwood-kernel.workspace = true
+# The encrypted key file behind `key new|encrypt|change-passphrase|inspect`.
+heartwood-keystore.workspace = true
+heartwood-memlock.workspace = true
+indexmap.workspace = true
+nix.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+# The tests drive time with the kernel's manual clock. The tests of `network generate` build the
+# development genesis, which signs deterministically, so they enable the seam whatever the
+# crate's own features are.
+[dev-dependencies]
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-kernel = { workspace = true, features = ["difftest"] }
+
+# The supervisor's tests run this child: it exits, ignores SIGINT or runs, as its arguments say.
+[[bin]]
+name = "test-child"
+path = "src/bin/test-child.rs"
+required-features = ["test-child"]
+test = false
+doc = false

@@ -1,0 +1,52 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-72",
+  "title": "A void record: finality has passed the record's anchor when its round starts, so the record is counted and changes nothing",
+  "gate": "FIN4-REC",
+  "leader": "rust",
+  "seed": "fin72",
+  "rounds": 5,
+  "accounts": [
+    "a1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "a1": "1000000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [],
+  "recovery": [
+    {
+      "afterHeight": 106,
+      "round": 3,
+      "setId": 2,
+      "anchorHeight": 10,
+      "validators": [
+        "v1-v53"
+      ]
+    }
+  ],
+  "expect": {
+    "recoveries": {
+      "applied": {
+        "min": 0,
+        "max": 0
+      },
+      "void": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    "setSequence": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "Led by the state machine. The anchor (height 10) is below the finalized height after the last block of round 2, so the record is void: the sequence stays 0 and the tally is not re-anchored."
+}

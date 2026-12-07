@@ -1,0 +1,88 @@
+{
+  "format": "heartwood-ac-recipe/1",
+  "run": "ac-3",
+  "gate": "AC3-LIVE, AC3-FORK (live part)",
+  "title": "Hash time-locked transfers: 4 rounds, the release at round 2's first block, the fork drill in round 3",
+  "rounds": 4,
+  "topology": {
+    "nodes": 5,
+    "validators": 53,
+    "seatSplit": [
+      11,
+      11,
+      11,
+      10,
+      10
+    ],
+    "separateRelayAndForger": true
+  },
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "2:seedbed.assets=true",
+    "--milestone-entry",
+    "2:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "2:seedbed.htlc=true",
+    "--milestone-entry",
+    "2:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "2:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "2:htlc.minLockBlocks=10",
+    "--milestone-entry",
+    "2:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0}"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "late-entry",
+      "what": "devnet init writes a milestone entry above height 1 on a chain by slot (check_entry_scope refuses it today); the entry at height 2 takes effect at round 2's first block"
+    },
+    {
+      "token": "start-htlc",
+      "what": "a node starts with seedbed.htlc"
+    },
+    {
+      "token": "txgen-locks",
+      "what": "the generator's lock and hash-lock stages"
+    },
+    {
+      "token": "malicious-binary",
+      "what": "the forger of node 4 is built with the feature malicious (two legal blocks for one slot, nothing edited after signing); no release build has it; made by tools/ac-malicious.sh build DIR on the build server only, inside the run's START row"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan: the process that starts the devnet from the printed words, fires the steps of the scenario files, reads the nodes through AcReads and writes the record"
+    }
+  ],
+  "driver": [
+    {
+      "when": "before-forgers",
+      "name": "double-sign-plan",
+      "does": "write malicious.json in node 4's forger configuration: round 3, the best-ranked validator of node 4, doubleSign to the same host, from the account the devnet manifest names",
+      "needs": "malicious-binary"
+    },
+    {
+      "when": "round 3 start + 1 block",
+      "name": "fork-claim",
+      "does": "read /round/validators, take the double-signing validator's forging position D, post the claim of the lock made for the fork at slot D-1 so that the first block of the pair holds it, and post it again once every node has demoted the pair (before the expiry is final)",
+      "needs": "malicious-binary"
+    }
+  ]
+}

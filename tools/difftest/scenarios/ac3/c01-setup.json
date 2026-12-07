@@ -1,0 +1,33 @@
+{
+  "id": "S-AC3-01",
+  "title": "The cast is paid in round 1 and its multisig account registered",
+  "run": "ac-3",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "height": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-setup",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ]
+    }
+  ]
+}

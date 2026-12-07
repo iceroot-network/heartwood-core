@@ -1,0 +1,76 @@
+[package]
+name = "heartwood-core"
+description = "The heartwood binary of Heartwood Core: the command tree, a relay's and a forger's process, with their configuration, composition, process locks, signals and graceful shutdown, and the node's services for the peer-to-peer server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "heartwood"
+path = "src/main.rs"
+
+[features]
+default = []
+# The local devnet's commands and a devnet node's addressing. Off by default: release artefacts are
+# built without it; the devnet tooling builds with `--features devnet`.
+devnet = ["heartwood-cli/devnet", "heartwood-p2p/devnet"]
+# Test seam: the harness's flags of `relay run` (`--difftest-digest`, `--difftest-blocks`,
+# `--difftest-seed`) and the test seams of the crates below. Only the harness's builds enable it
+# (the kill test, the end-to-end test and the live runs' image); a release build never does.
+difftest = [
+    "heartwood-crypto/difftest",
+    "heartwood-forger/difftest",
+    "heartwood-kernel/difftest",
+    "heartwood-p2p/difftest",
+]
+# Test-only misbehaviour mode, forwarded to the forger. Only the harness enables it; a release build
+# never does (`make release-check`, `heartwood version --verbose`).
+malicious = ["heartwood-forger/malicious"]
+
+# The composition roots depend on every crate of the node, the forger and the commands.
+[dependencies]
+clap.workspace = true
+futures-util.workspace = true
+heartwood-api.workspace = true
+heartwood-blockchain.workspace = true
+heartwood-cli.workspace = true
+heartwood-crypto.workspace = true
+heartwood-database.workspace = true
+heartwood-forger.workspace = true
+heartwood-indexer.workspace = true
+heartwood-kernel = { workspace = true, features = ["bus"] }
+heartwood-logger.workspace = true
+heartwood-p2p.workspace = true
+heartwood-p2p-wire.workspace = true
+heartwood-primitives.workspace = true
+heartwood-pool.workspace = true
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# The builder's development genesis signs deterministically (a test seam, never a regular dependency).
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+# The tests that build a chain with finality fields lifted keep its tally (the forger's stand-in relay).
+heartwood-finality.workspace = true
+heartwood-kernel = { workspace = true, features = ["bus", "difftest"] }
+hex.workspace = true
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+# Counts the bytes the test process holds from the allocator, so that the memory curve of connect
+# cycles reads the heap in use and not the pages it has mapped (MIT, no dependencies; test builds only).
+stats_alloc = "=0.1.10"

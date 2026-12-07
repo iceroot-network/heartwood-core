@@ -1,0 +1,37 @@
+{
+  "id": "S-AC1-06",
+  "title": "The asset authority proposed, the proposal replaced by one to the 2-of-3 multisig account, accepted by two of its keys, renounced; an update after it refused",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "authority",
+      "at": {
+        "activation": 21
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-authority",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "authority"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "renounced": true
+        }
+      ],
+      "att": [
+        "ATT-08"
+      ]
+    }
+  ]
+}

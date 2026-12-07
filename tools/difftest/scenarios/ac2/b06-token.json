@@ -1,0 +1,250 @@
+{
+  "id": "S-AC2-06",
+  "title": "A created token through every operation: made, given, locked in a time-locked entry, each attempt on the open entry refused or accepted as the rules say, the entry claimed after its slot and the claimed units exited with a memo",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "height": 5
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-setup",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        }
+      ],
+      "att": [
+        "ATT-29"
+      ]
+    },
+    {
+      "name": "create",
+      "at": {
+        "activation": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "ladder-create",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--tag",
+          "ac2",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "create"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:ladder-token-ac2",
+          "burned": "0"
+        }
+      ],
+      "att": [
+        "ATT-29"
+      ]
+    },
+    {
+      "name": "give",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "ladder-give",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--tag",
+          "ac2",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "give"
+        }
+      ],
+      "att": [
+        "ATT-29"
+      ]
+    },
+    {
+      "name": "lock",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "ladder-timelock",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--tag",
+          "ac2",
+          "--slot",
+          "@round-end",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:ladder-timelock-ac2",
+          "state": "open"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:ladder-token-ac2",
+          "locked": "200"
+        }
+      ],
+      "att": [
+        "ATT-06",
+        "ATT-29"
+      ],
+      "after": [
+        "S-AC2-04/lock"
+      ]
+    },
+    {
+      "name": "revoke",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "ladder-revoke",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--lock",
+          "@fact:lock:ladder-timelock-ac2",
+          "--tag",
+          "ac2",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "revoke"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:ladder-timelock-ac2",
+          "state": "open"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:ladder-token-ac2",
+          "locked": "200",
+          "burned": "500",
+          "hasMetadata": true
+        }
+      ],
+      "att": [
+        "ATT-06",
+        "ATT-29"
+      ]
+    },
+    {
+      "name": "claim",
+      "at": {
+        "activation": 59
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-claim",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--asset",
+          "@fact:asset:ladder-token-ac2",
+          "--lock",
+          "@fact:lock:ladder-timelock-ac2",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:ladder-timelock-ac2",
+          "state": "claimed"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:ladder-token-ac2",
+          "locked": "0"
+        }
+      ],
+      "att": [
+        "ATT-06",
+        "ATT-29"
+      ]
+    },
+    {
+      "name": "exit",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "ladder-claimed-exit",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--tag",
+          "ac2",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "exit"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:ladder-token-ac2",
+          "locked": "0",
+          "burned": "500",
+          "migrated_out": "200"
+        }
+      ],
+      "att": [
+        "ATT-29"
+      ]
+    }
+  ]
+}

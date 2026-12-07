@@ -1,0 +1,231 @@
+{
+  "id": "S-AC2-02",
+  "title": "A 16-entry transfer from the multisig account to itself unlocking over rounds 2 and 3 and a 256-entry transfer; a claim by a third party well before the unlock slot (refused) and one after it (admitted); a batch claim of 50",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "create",
+      "at": {
+        "activation": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-create",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@round-end",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "create"
+        },
+        {
+          "kind": "account-locks",
+          "account": "@fact:account:multisig",
+          "asRecipient": 16,
+          "asSender": 16
+        }
+      ],
+      "att": [
+        "ATT-05"
+      ]
+    },
+    {
+      "name": "claim-early",
+      "at": {
+        "afterBlocks": 30
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-claim",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--lock",
+          "@fact:lock:multisig-0",
+          "--refused",
+          "time_lock_not_unlocked",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-early"
+        }
+      ],
+      "att": [
+        "ATT-05",
+        "ATT-06"
+      ]
+    },
+    {
+      "name": "claim-due",
+      "at": {
+        "afterBlocks": 29
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-claim",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--lock",
+          "@fact:lock:multisig-0",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-due"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:multisig-0",
+          "state": "claimed"
+        }
+      ],
+      "att": [
+        "ATT-05"
+      ]
+    },
+    {
+      "name": "claim-batch",
+      "at": {
+        "afterBlocks": 32
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-claim",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--lock",
+          "@fact:lock:wide-0",
+          "--lock",
+          "@fact:lock:wide-1",
+          "--lock",
+          "@fact:lock:wide-2",
+          "--lock",
+          "@fact:lock:wide-3",
+          "--lock",
+          "@fact:lock:wide-4",
+          "--lock",
+          "@fact:lock:wide-5",
+          "--lock",
+          "@fact:lock:wide-6",
+          "--lock",
+          "@fact:lock:wide-7",
+          "--lock",
+          "@fact:lock:wide-8",
+          "--lock",
+          "@fact:lock:wide-9",
+          "--lock",
+          "@fact:lock:wide-10",
+          "--lock",
+          "@fact:lock:wide-11",
+          "--lock",
+          "@fact:lock:wide-12",
+          "--lock",
+          "@fact:lock:wide-13",
+          "--lock",
+          "@fact:lock:wide-14",
+          "--lock",
+          "@fact:lock:wide-15",
+          "--lock",
+          "@fact:lock:wide-16",
+          "--lock",
+          "@fact:lock:wide-17",
+          "--lock",
+          "@fact:lock:wide-18",
+          "--lock",
+          "@fact:lock:wide-19",
+          "--lock",
+          "@fact:lock:wide-20",
+          "--lock",
+          "@fact:lock:wide-21",
+          "--lock",
+          "@fact:lock:wide-22",
+          "--lock",
+          "@fact:lock:wide-23",
+          "--lock",
+          "@fact:lock:wide-24",
+          "--lock",
+          "@fact:lock:wide-25",
+          "--lock",
+          "@fact:lock:wide-26",
+          "--lock",
+          "@fact:lock:wide-27",
+          "--lock",
+          "@fact:lock:wide-28",
+          "--lock",
+          "@fact:lock:wide-29",
+          "--lock",
+          "@fact:lock:wide-30",
+          "--lock",
+          "@fact:lock:wide-31",
+          "--lock",
+          "@fact:lock:wide-32",
+          "--lock",
+          "@fact:lock:wide-33",
+          "--lock",
+          "@fact:lock:wide-34",
+          "--lock",
+          "@fact:lock:wide-35",
+          "--lock",
+          "@fact:lock:wide-36",
+          "--lock",
+          "@fact:lock:wide-37",
+          "--lock",
+          "@fact:lock:wide-38",
+          "--lock",
+          "@fact:lock:wide-39",
+          "--lock",
+          "@fact:lock:wide-40",
+          "--lock",
+          "@fact:lock:wide-41",
+          "--lock",
+          "@fact:lock:wide-42",
+          "--lock",
+          "@fact:lock:wide-43",
+          "--lock",
+          "@fact:lock:wide-44",
+          "--lock",
+          "@fact:lock:wide-45",
+          "--lock",
+          "@fact:lock:wide-46",
+          "--lock",
+          "@fact:lock:wide-47",
+          "--lock",
+          "@fact:lock:wide-48",
+          "--lock",
+          "@fact:lock:wide-49",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-batch"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-05"
+      ]
+    }
+  ]
+}

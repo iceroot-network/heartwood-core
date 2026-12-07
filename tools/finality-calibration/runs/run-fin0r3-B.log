@@ -1,0 +1,214 @@
+start 2026-11-05T09:50:18Z commit d006c4f83f2295ed2fc177013cf658cd52e137dd
+== chains extra lisk_mhp
+set extra, mode lisk_mhp, 600 chains, 416976 blocks generated, 329309 compared, 150 chains rejected by the module, 465s
+rotating outage      chains   75 generated   38025 compared   38025 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains   75 generated   58050 compared   58050 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains   75 generated   53025 compared   53025 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains   75 generated   50405 compared    8007 rejected  75 (at height 91 to 164) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains   75 generated   53025 compared    7756 rejected  75 (at height 102 to 117) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains   75 generated   45046 compared   45046 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains   75 generated   35700 compared   35700 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains   75 generated   83700 compared   83700 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 b3618cf5cbd6752b1c4a3f9be25e466a583a833b552ce18bbab791f941a9f42a
+exit=0
+== chains extra as_given
+set extra, mode as_given, 600 chains, 416976 blocks generated, 329309 compared, 150 chains rejected by the module, 321s
+rotating outage      chains   75 generated   38025 compared   38025 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains   75 generated   58050 compared   58050 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains   75 generated   53025 compared   53025 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains   75 generated   50405 compared    8007 rejected  75 (at height 91 to 164) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains   75 generated   53025 compared    7756 rejected  75 (at height 102 to 117) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains   75 generated   45046 compared   45046 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains   75 generated   35700 compared   35700 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains   75 generated   83700 compared   83700 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 b3618cf5cbd6752b1c4a3f9be25e466a583a833b552ce18bbab791f941a9f42a
+exit=0
+== chains shadow unverified
+set shadow, mode unverified, 120 chains, 84840 blocks generated, 84840 compared, 0 chains rejected by the module, 69s
+below latest block   chains   60 generated   42420 compared   42420 rejected   0 | differing blocks: finalized 16750 prevoted 14184 own-prevote 0 own-precommit 14132 counts 35664
+below latest block + switch chains   60 generated   42420 compared   42420 rejected   0 | differing blocks: finalized 23994 prevoted 22969 own-prevote 0 own-precommit 21616 counts 36221
+corpus sha256 78412cff2cba8fbb6e1f0cd6f97ba01ecf14c1d584dc317191c168e5f45426ee
+exit=2
+== chains shadow unverified --mutation no_ownlatest_floor
+set shadow, mode unverified, 120 chains, 84840 blocks generated, 84840 compared, 0 chains rejected by the module, 78s
+below latest block   chains   60 generated   42420 compared   42420 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+below latest block + switch chains   60 generated   42420 compared   42420 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 78412cff2cba8fbb6e1f0cd6f97ba01ecf14c1d584dc317191c168e5f45426ee
+exit=0
+== chains main lisk_mhp --limit 60 --mutation expected_mhp_not_sticky
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 66s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 1986 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation expected_mhp_not_sticky
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 58s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 685 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+== chains main lisk_mhp --limit 60 --mutation no_mhpf_lower_bound
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 48s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5155 prevoted 6334 own-prevote 0 own-precommit 6141 counts 7016
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5123 prevoted 6219 own-prevote 0 own-precommit 5893 counts 7005
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation no_mhpf_lower_bound
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 38s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 5120 own-prevote 0 own-precommit 4438 counts 5643
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 278 own-prevote 0 own-precommit 224 counts 783
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 2850 prevoted 3722 own-prevote 0 own-precommit 3367 counts 4173
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 2863 own-prevote 0 own-precommit 2431 counts 3314
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+== chains main lisk_mhp --limit 60 --mutation no_ownlatest_floor
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 44s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=0
+== chains extra lisk_mhp --limit 60 --mutation no_ownlatest_floor
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 39s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=0
+== chains main lisk_mhp --limit 60 --mutation no_own_prevote_floor
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 47s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5466 prevoted 0 own-prevote 0 own-precommit 1087 counts 6170
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5476 prevoted 0 own-prevote 0 own-precommit 844 counts 6194
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation no_own_prevote_floor
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 46s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 3547 prevoted 0 own-prevote 0 own-precommit 2607 counts 4164
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 25 counts 97
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 3011 prevoted 0 own-prevote 0 own-precommit 756 counts 3511
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+== chains main lisk_mhp --limit 60 --mutation precommit_after_prevote
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 55s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 3451 prevoted 0 own-prevote 0 own-precommit 4574 counts 6400
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 1215 prevoted 0 own-prevote 0 own-precommit 2414 counts 5000
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 2883 prevoted 0 own-prevote 0 own-precommit 3956 counts 5744
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 2368 prevoted 0 own-prevote 0 own-precommit 4067 counts 6242
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 2612 prevoted 0 own-prevote 0 own-precommit 4109 counts 6277
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 7549 prevoted 0 own-prevote 0 own-precommit 4133 counts 7460
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation precommit_after_prevote
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 42s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 1596 prevoted 0 own-prevote 0 own-precommit 2103 counts 3520
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 3309 prevoted 0 own-prevote 0 own-precommit 3311 counts 5656
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 1560 counts 4179
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 88 counts 136
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 243 counts 252
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 1320 prevoted 0 own-prevote 0 own-precommit 1897 counts 3530
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 6062 prevoted 0 own-prevote 0 own-precommit 2596 counts 5992
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+== chains main lisk_mhp --limit 60 --mutation precommit_end_at_mhp
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 44s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=0
+== chains extra lisk_mhp --limit 60 --mutation precommit_end_at_mhp
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 41s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=0
+== chains main lisk_mhp --limit 60 --mutation reach_two_rounds
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 53s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 1385 prevoted 0 own-prevote 0 own-precommit 0 counts 2102
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 681 prevoted 0 own-prevote 0 own-precommit 0 counts 878
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 4350
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation reach_two_rounds
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 46s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 757 prevoted 11 own-prevote 0 own-precommit 23 counts 1289
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 8 counts 4040
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 1398 prevoted 0 own-prevote 0 own-precommit 0 counts 1783
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 1918
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 4011
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+== chains main lisk_mhp --limit 60 --mutation threshold_floor
+set main, mode lisk_mhp, 60 chains, 43834 blocks generated, 43834 compared, 0 chains rejected by the module, 56s
+plain                chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5574 prevoted 6410 own-prevote 0 own-precommit 6400 counts 6400
+offline              chains   10 generated    5670 compared    5670 rejected   0 | differing blocks: finalized 4232 prevoted 5010 own-prevote 0 own-precommit 5000 counts 5000
+miss                 chains   10 generated    6414 compared    6414 rejected   0 | differing blocks: finalized 4951 prevoted 5754 own-prevote 0 own-precommit 5744 counts 5744
+switch               chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5228 prevoted 6253 own-prevote 0 own-precommit 6038 counts 6242
+byzantine            chains   10 generated    7070 compared    7070 rejected   0 | differing blocks: finalized 5309 prevoted 6288 own-prevote 0 own-precommit 5934 counts 6277
+long stall           chains   10 generated   10540 compared   10540 rejected   0 | differing blocks: finalized 9057 prevoted 9880 own-prevote 0 own-precommit 9870 counts 7921
+corpus sha256 9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa
+exit=2
+== chains extra lisk_mhp --limit 60 --mutation threshold_floor
+set extra, mode lisk_mhp, 60 chains, 41554 blocks generated, 32775 compared, 15 chains rejected by the module, 45s
+rotating outage      chains    8 generated    4056 compared    4056 rejected   0 | differing blocks: finalized 2868 prevoted 3528 own-prevote 0 own-precommit 3520 counts 3520
+short fixed stall    chains    8 generated    6192 compared    6192 rejected   0 | differing blocks: finalized 4996 prevoted 5664 own-prevote 0 own-precommit 5656 counts 5656
+switch heavy         chains    8 generated    5656 compared    5656 rejected   0 | differing blocks: finalized 0 prevoted 4230 own-prevote 0 own-precommit 3040 counts 4198
+switch + lowball     chains    8 generated    5365 compared     814 rejected   8 (at height 91 to 113) | differing blocks: finalized 0 prevoted 146 own-prevote 0 own-precommit 113 counts 136
+lowball              chains    7 generated    4949 compared     721 rejected   7 (at height 102 to 108) | differing blocks: finalized 0 prevoted 259 own-prevote 0 own-precommit 252 counts 252
+byzantine + miss     chains    7 generated    4192 compared    4192 rejected   0 | differing blocks: finalized 2679 prevoted 3554 own-prevote 0 own-precommit 3130 counts 3541
+offline 33 + switch  chains    7 generated    3332 compared    3332 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains    7 generated    7812 compared    7812 rejected   0 | differing blocks: finalized 6763 prevoted 7350 own-prevote 0 own-precommit 7314 counts 6696
+corpus sha256 a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2
+exit=2
+end 2026-11-05T10:18:42Z

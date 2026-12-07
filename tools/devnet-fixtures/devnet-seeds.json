@@ -1,0 +1,557 @@
+{
+  "accounts": [
+    {
+      "index": 0,
+      "label": "team-placeholder-1",
+      "path": "m/44'/1'/0'/0'/0'",
+      "seed": "1df761bd4e190e4dcfdb3d999dd4b8289420e18db424920c0a2c6c27f91937fe"
+    },
+    {
+      "index": 1,
+      "label": "genesis-1",
+      "path": "m/44'/1'/0'/0'/1'",
+      "seed": "4b6696d6d8fd0c94bb3a856251fa7b28e4678bf24533ce97250df3436fe49956"
+    },
+    {
+      "index": 2,
+      "label": "genesis-2",
+      "path": "m/44'/1'/0'/0'/2'",
+      "seed": "55c1b12aef31c9a3607df112fa004aec387017eabfc628ce5ccae192c279f27b"
+    }
+  ],
+  "coinType": 1,
+  "format": "idref-devnet-seeds/1",
+  "status": "layout and paths are those of the generator and are not consensus",
+  "validators": [
+    {
+      "account": "54031b297efb32abf0cb85c90f98c762e3745aa91abee0dbbcbd8690a02862c7",
+      "accountPath": "m/44'/1'/0'/0'/3'",
+      "consensus": "01a38ed1df316226816c9598c1fdfcae23995d38d84c13ea3112a9533216b8b1",
+      "consensusPath": "m/44'/1'/1002'/0'",
+      "index": 0,
+      "name": "validatoraa",
+      "node": "6f4c8f9680542286d0e6b63535ba03ad36a78025cde1de681c7e1f09367a9db6",
+      "nodePath": "m/44'/1'/1003'/0'"
+    },
+    {
+      "account": "5c7aef6115b589087b7e21027112235941237b1ab82df1ab3b74bf14af47832e",
+      "accountPath": "m/44'/1'/0'/0'/4'",
+      "consensus": "ce4dda20dc5f379e9f771ae2f021925596a7064caea08106caa617ce47ef0a05",
+      "consensusPath": "m/44'/1'/1002'/1'",
+      "index": 1,
+      "name": "validatorab",
+      "node": "9341cf988719fe5261270bd42f3a7dcd2f0ec420a52a44972c36e66125181f9d",
+      "nodePath": "m/44'/1'/1003'/1'"
+    },
+    {
+      "account": "648210fa5116417f740d0207bd9848a506981c992571b167853369af4d367e80",
+      "accountPath": "m/44'/1'/0'/0'/5'",
+      "consensus": "dd785dbd6b1bd6cb77b1f887911b18763dc69def1f94156d3332817c85898793",
+      "consensusPath": "m/44'/1'/1002'/2'",
+      "index": 2,
+      "name": "validatorac",
+      "node": "22ed04d1acdfb046c5c5a31304824031995fcb9877626b5c97f9479487a25ee7",
+      "nodePath": "m/44'/1'/1003'/2'"
+    },
+    {
+      "account": "cf991862c4e55a85f275d05abf4535aeb3da48708f2ce781a99309937528fff8",
+      "accountPath": "m/44'/1'/0'/0'/6'",
+      "consensus": "9b070e73b767f569daf25182365b798b84bd19577d17f67208b91806da0dd3db",
+      "consensusPath": "m/44'/1'/1002'/3'",
+      "index": 3,
+      "name": "validatorad",
+      "node": "74bb656cbef46f7423b6b2dfccd993809c780798673e5f4e93fead3c925dec89",
+      "nodePath": "m/44'/1'/1003'/3'"
+    },
+    {
+      "account": "37932be10b5e3ad2c33d283e5d96749b1baa3f7e372cecce1a0799c9ab2517c6",
+      "accountPath": "m/44'/1'/0'/0'/7'",
+      "consensus": "1e0e193adda998ca73b2f6954b278ee7e5967c6bec579cdfb0eec5a88f3de1aa",
+      "consensusPath": "m/44'/1'/1002'/4'",
+      "index": 4,
+      "name": "validatorae",
+      "node": "09d55f94083cabbef8f88b84ddfd21a318f702f2dc9af2d4ed8e6819f3ccae77",
+      "nodePath": "m/44'/1'/1003'/4'"
+    },
+    {
+      "account": "9f98b17126fd4db4005cc2668c2aa4e5622aab7957619d62749c571da37c08a5",
+      "accountPath": "m/44'/1'/0'/0'/8'",
+      "consensus": "f9c941930c7d02ebb14cf95ae6d6645e3cbf49fa61bb32b1bb06f2aec2fcd9cc",
+      "consensusPath": "m/44'/1'/1002'/5'",
+      "index": 5,
+      "name": "validatoraf",
+      "node": "bc48ef0330c79ccfa4b7e8915deac04f4a2a028c96ea6b8fa4988db0b412eef8",
+      "nodePath": "m/44'/1'/1003'/5'"
+    },
+    {
+      "account": "b429236c6eaa6a6b787736f1062495cc13b7572005df75073b3fd9f616d00a89",
+      "accountPath": "m/44'/1'/0'/0'/9'",
+      "consensus": "a372239682f7dd3dff725c38f7b078b0554785f4be1387a9a4a88081d782c163",
+      "consensusPath": "m/44'/1'/1002'/6'",
+      "index": 6,
+      "name": "validatorag",
+      "node": "979969df3451c7b8fca998f58f9878ef540b316e16c33a0faf411011f6801dab",
+      "nodePath": "m/44'/1'/1003'/6'"
+    },
+    {
+      "account": "5e85aa9b430030b2317a546962918933013f635ed26fe7ab42f74b23ae52f274",
+      "accountPath": "m/44'/1'/0'/0'/10'",
+      "consensus": "10137d20808f25f088c362ef4cc96777e60c4d590f1cdd22fab3ff31713ed83d",
+      "consensusPath": "m/44'/1'/1002'/7'",
+      "index": 7,
+      "name": "validatorah",
+      "node": "a6d1e8d9c5d113f7627a52345d70595a846987dfe4653adfdfd6d8eb9c9907dd",
+      "nodePath": "m/44'/1'/1003'/7'"
+    },
+    {
+      "account": "6cdaff367f429b06a5975076dd321d9a19296519d2e2afe77b2af1c268ad8429",
+      "accountPath": "m/44'/1'/0'/0'/11'",
+      "consensus": "4493cb81cce20880a3418c27d5e7c36e52d1c913637e268272a27bef30de04bc",
+      "consensusPath": "m/44'/1'/1002'/8'",
+      "index": 8,
+      "name": "validatorai",
+      "node": "73badca3b4b36262c6da318f7d65ef8212ffc09f049f8d27743e9e2ca8c907eb",
+      "nodePath": "m/44'/1'/1003'/8'"
+    },
+    {
+      "account": "e99b632181c4af31eaa1e900e102dbe27a3214fed7e6d693fcb73ae8c9b3c326",
+      "accountPath": "m/44'/1'/0'/0'/12'",
+      "consensus": "1fb1fccdba6dd7c45875ee965f5dd749e8e341ee7062c5a6604e75fe3ee5fb8a",
+      "consensusPath": "m/44'/1'/1002'/9'",
+      "index": 9,
+      "name": "validatoraj",
+      "node": "e0d2b2292b08d03a4b471cea851db90241d389034aa3399576fb88b586efb591",
+      "nodePath": "m/44'/1'/1003'/9'"
+    },
+    {
+      "account": "c86982ffbc0503b30ba847d074613363eb11778fdc946dd1aa01e5d77fd249b5",
+      "accountPath": "m/44'/1'/0'/0'/13'",
+      "consensus": "e3b091fbb78967956cd84b60e463484e7d3a4d68a28ffc4b7e9c28ca4a6b58a7",
+      "consensusPath": "m/44'/1'/1002'/10'",
+      "index": 10,
+      "name": "validatorak",
+      "node": "9fbfa75eca7869bf5cfe29afcd6c6c16b7a4f5c2cfb3cadfa47aa6946ad26757",
+      "nodePath": "m/44'/1'/1003'/10'"
+    },
+    {
+      "account": "06321e5e52c47132dc0c41d66f3c9b0d962f5b805e41b6c82bb26fd73c00a521",
+      "accountPath": "m/44'/1'/0'/0'/14'",
+      "consensus": "776d351692604a16b0a3258c811c084848d71da466a97d9b328ea1c7b9836dd3",
+      "consensusPath": "m/44'/1'/1002'/11'",
+      "index": 11,
+      "name": "validatoral",
+      "node": "620e239d759dc54d303b1be7dff89d94d0a4a86a0f9f53974d2cc2780771ac18",
+      "nodePath": "m/44'/1'/1003'/11'"
+    },
+    {
+      "account": "1b570681f4f369a60924427b30e2510019d8d5885fc3afe04180a5a345989d9c",
+      "accountPath": "m/44'/1'/0'/0'/15'",
+      "consensus": "536bde8a0aca5f277d22bbafd19a4481fd214651818517abd3920e1edde9df90",
+      "consensusPath": "m/44'/1'/1002'/12'",
+      "index": 12,
+      "name": "validatoram",
+      "node": "280f678d27edc1f76115e818e890fc955f35f1852e9db19705def0ee6a802f06",
+      "nodePath": "m/44'/1'/1003'/12'"
+    },
+    {
+      "account": "4888a4070072c42cf612bb936465793f1b1fe5eb1fa495bda2b8c355afa2ddd5",
+      "accountPath": "m/44'/1'/0'/0'/16'",
+      "consensus": "44240305476c103412e7d796ae2ac436afc5f175b7ac75adf5343ed4c4253284",
+      "consensusPath": "m/44'/1'/1002'/13'",
+      "index": 13,
+      "name": "validatoran",
+      "node": "3dbbd46699c2116e5f2399359cecaa1ab10fb6a2abab518e815d027653615418",
+      "nodePath": "m/44'/1'/1003'/13'"
+    },
+    {
+      "account": "f489d4a978f1745934aae974bce6d01c7f79a9be8dd8ab209e24fc15d705d268",
+      "accountPath": "m/44'/1'/0'/0'/17'",
+      "consensus": "e3a360ce5d91ea23ae3c73eefd769f98cfe609c6f17edaef0860ef2893f6a7e0",
+      "consensusPath": "m/44'/1'/1002'/14'",
+      "index": 14,
+      "name": "validatorao",
+      "node": "510350b8af54e1c7a063f6a972fc7deb38d7cec91f7ad94a8284146225f2cdb6",
+      "nodePath": "m/44'/1'/1003'/14'"
+    },
+    {
+      "account": "960c40fdda90295830dcfa9d28428af3241c2335edab82bdc20797e264bc1f82",
+      "accountPath": "m/44'/1'/0'/0'/18'",
+      "consensus": "396eac78c080febb83fd623fdb68bd6d24658547b452b28e67b57ac041431571",
+      "consensusPath": "m/44'/1'/1002'/15'",
+      "index": 15,
+      "name": "validatorap",
+      "node": "a6ed7303f48f91b9b42da71277fe7360efde4bdb5cb670c3367d2693246c9655",
+      "nodePath": "m/44'/1'/1003'/15'"
+    },
+    {
+      "account": "88acfedb73f2421abc33c1d055e4cd68c7ae1735656ef75aa5215a2fb9c3066a",
+      "accountPath": "m/44'/1'/0'/0'/19'",
+      "consensus": "a136292b5356618c8e3cc01cc5e84ae3844fa09c55649d4bd51bd42b2d1bade2",
+      "consensusPath": "m/44'/1'/1002'/16'",
+      "index": 16,
+      "name": "validatoraq",
+      "node": "a559cf8ff7513139aebf28a566a29792b0fe5098e3bd667fa3466b50cfaf3a8b",
+      "nodePath": "m/44'/1'/1003'/16'"
+    },
+    {
+      "account": "3c11be5571c15faea8e3bdc6b97aecdb0e5e88071b573d7b596f61a4346bf171",
+      "accountPath": "m/44'/1'/0'/0'/20'",
+      "consensus": "987ff57aa047970147e52ca61deb36be060608e7f6d21d24efa4842f9b461550",
+      "consensusPath": "m/44'/1'/1002'/17'",
+      "index": 17,
+      "name": "validatorar",
+      "node": "5d2b25bc7e1d30bbad660d8d4eece907de1bc6322091af1ce7873c99352a1de3",
+      "nodePath": "m/44'/1'/1003'/17'"
+    },
+    {
+      "account": "1ee761fdd106f5c7874a6075bac2c349a8c2cbb64bb962b89e636a774da9e8f9",
+      "accountPath": "m/44'/1'/0'/0'/21'",
+      "consensus": "3b674ba528b2a928f7f5b4483212542cf0f1b13d2bf4ea4efb70403022403e08",
+      "consensusPath": "m/44'/1'/1002'/18'",
+      "index": 18,
+      "name": "validatoras",
+      "node": "d318f7810cc26ac14c6a8d8fb3fbceb676f5ba8390ef2736563e30fd60cbb2d3",
+      "nodePath": "m/44'/1'/1003'/18'"
+    },
+    {
+      "account": "22dc0cd33b6f1ad893dfe8802eaa0b3fad9d8e433084eb65ce25bc70958f4d8f",
+      "accountPath": "m/44'/1'/0'/0'/22'",
+      "consensus": "d6d6846a2c1ee1b8509ce4a132043987f430050b975b6b99f5dd02eec0296295",
+      "consensusPath": "m/44'/1'/1002'/19'",
+      "index": 19,
+      "name": "validatorat",
+      "node": "b1b962e3acf1e13d725615bd645a952a5a377e9af13f32397965a558d2e18029",
+      "nodePath": "m/44'/1'/1003'/19'"
+    },
+    {
+      "account": "0717a430b31de3658d24a9c7d6d00ac18b4f085b250295425f5c5fe0c367f321",
+      "accountPath": "m/44'/1'/0'/0'/23'",
+      "consensus": "2861ddb275ef48cc74d5078bcb1bcd7549a795bcfdd70ae0dce092fc235abf05",
+      "consensusPath": "m/44'/1'/1002'/20'",
+      "index": 20,
+      "name": "validatorau",
+      "node": "33951387368d41dd16cabf7029d61f3ffaabfe1de94444fb4713adcc6b152710",
+      "nodePath": "m/44'/1'/1003'/20'"
+    },
+    {
+      "account": "63f4288eb322942cd20e0f48ed469af1b14aefe3f71b2ab43062859bb432177e",
+      "accountPath": "m/44'/1'/0'/0'/24'",
+      "consensus": "706ae96d5a3d332a8e93625893acfca2e132cc5fd49929f335d5c40a1e340493",
+      "consensusPath": "m/44'/1'/1002'/21'",
+      "index": 21,
+      "name": "validatorav",
+      "node": "4f7e68ec58a026073878c7b59e51aa34dce4157f946489a1bca2ed47f7d55460",
+      "nodePath": "m/44'/1'/1003'/21'"
+    },
+    {
+      "account": "0b0eb15eb3c10008ea42972043833700ab2e234d0b02160c3b06d0c972a30026",
+      "accountPath": "m/44'/1'/0'/0'/25'",
+      "consensus": "27370108e11b8f33436314fd64b1deba1b47a9842945da23648f8f0f52586806",
+      "consensusPath": "m/44'/1'/1002'/22'",
+      "index": 22,
+      "name": "validatoraw",
+      "node": "b35b0579f76074a0d658d1a8cecae922d876242ed6bb49ed5a86bd18cee6d7f0",
+      "nodePath": "m/44'/1'/1003'/22'"
+    },
+    {
+      "account": "7cb95bfa34b7d4370269d6c6cd843246ac45ca6000c05bd7b73b01840ecb64e7",
+      "accountPath": "m/44'/1'/0'/0'/26'",
+      "consensus": "273cb10b184f118730c60895bb4a31d5daa7113b38a1695743a4be905e63a981",
+      "consensusPath": "m/44'/1'/1002'/23'",
+      "index": 23,
+      "name": "validatorax",
+      "node": "42bc3684efcd63958bd8224db4755ebe3c2f091942c7dbdab2780378c74d78d1",
+      "nodePath": "m/44'/1'/1003'/23'"
+    },
+    {
+      "account": "5756def56018bac824b2469320527cd8b94424cb8e8f1593c480a40026e825e0",
+      "accountPath": "m/44'/1'/0'/0'/27'",
+      "consensus": "2275ddd4213472dfc5c545d83d6287584906b4c31e299a90763830db40289edb",
+      "consensusPath": "m/44'/1'/1002'/24'",
+      "index": 24,
+      "name": "validatoray",
+      "node": "c055070914b7c0e50bc1001a29ecce7ffd32d4a8b8d01c6ed80e64c383fbf8d3",
+      "nodePath": "m/44'/1'/1003'/24'"
+    },
+    {
+      "account": "73e104184a5b2497268539714f2c7c3b741b71e69d8ac2ee16569edc2a931a6a",
+      "accountPath": "m/44'/1'/0'/0'/28'",
+      "consensus": "c6df7259099c811360cf2891301eb59dec762f1cd8d0a956b5bdfc1f3b5e749a",
+      "consensusPath": "m/44'/1'/1002'/25'",
+      "index": 25,
+      "name": "validatoraz",
+      "node": "aa2b1603f57f861fe6cc629892e38e670d403aad804ade3ce5abcd2a30b6ac7a",
+      "nodePath": "m/44'/1'/1003'/25'"
+    },
+    {
+      "account": "a166caa393e513a99e9915b37575009e8c9eeb0018d013cf09ef35858006cfe7",
+      "accountPath": "m/44'/1'/0'/0'/29'",
+      "consensus": "af0ca4313c2f73b256a1aeb8a1cb881fc1fa92d695dd05417993be101eb4d466",
+      "consensusPath": "m/44'/1'/1002'/26'",
+      "index": 26,
+      "name": "validatorba",
+      "node": "d1fee72275d2da8742878d1dfadb3b2d03c1bc98ebc49e0c4f15ec488c8db5b5",
+      "nodePath": "m/44'/1'/1003'/26'"
+    },
+    {
+      "account": "985426190dd00ba280f5007a0c9e5a8a74bb7f4e2f2528150fc65cd6468b0eba",
+      "accountPath": "m/44'/1'/0'/0'/30'",
+      "consensus": "07f67c81aca9f7ba46adacdc6e72dc3c93a9411597af7c316e8f35af8767dd22",
+      "consensusPath": "m/44'/1'/1002'/27'",
+      "index": 27,
+      "name": "validatorbb",
+      "node": "96dba05ada444ca83450d4f87c94a398202b0ef3c1026c6ad38bd16dd86c90dd",
+      "nodePath": "m/44'/1'/1003'/27'"
+    },
+    {
+      "account": "7ad3d5760f8193858756159fcd38e31ad9006da2fd03f42ddb019c90d733b447",
+      "accountPath": "m/44'/1'/0'/0'/31'",
+      "consensus": "f82b5352ab0806b2762f289ebc86060c746215c30f109c976a964116f585465b",
+      "consensusPath": "m/44'/1'/1002'/28'",
+      "index": 28,
+      "name": "validatorbc",
+      "node": "ac6c65b6c4ccfa8bdff9f1498bc82e131a1946dcc633bc06e5489da94e711107",
+      "nodePath": "m/44'/1'/1003'/28'"
+    },
+    {
+      "account": "0c02c1de7ed0e13df0f2f2ef479b923a105704abcbaa2f6407e5026806acb73a",
+      "accountPath": "m/44'/1'/0'/0'/32'",
+      "consensus": "35d4590fadb1af5240e44222723fae740212012cb0ebb36fbb6acb5045e7b4b2",
+      "consensusPath": "m/44'/1'/1002'/29'",
+      "index": 29,
+      "name": "validatorbd",
+      "node": "afdaecf91908f0dea53cd8554be9b966fd8f3c3195634f870e310c12f838b608",
+      "nodePath": "m/44'/1'/1003'/29'"
+    },
+    {
+      "account": "4c975379d050e0aed4352bfb0a956cbca9818b3516ddb050b2845bec9692babe",
+      "accountPath": "m/44'/1'/0'/0'/33'",
+      "consensus": "1212cac26494953cefd37acc8553be41358a4e66e2b8cdd0efb38c24983c338f",
+      "consensusPath": "m/44'/1'/1002'/30'",
+      "index": 30,
+      "name": "validatorbe",
+      "node": "43746c37bf22bb75bbda22398b36a1f921b81180b7bb88e68182b1db6e3bad69",
+      "nodePath": "m/44'/1'/1003'/30'"
+    },
+    {
+      "account": "31b8e2076557575242d918db14b0c6d1fef01c32099be1bbd618fb9aee100769",
+      "accountPath": "m/44'/1'/0'/0'/34'",
+      "consensus": "d020604e15521238ea3bdbd45e53c15228623ab7470fb936299020ace3f4f2f3",
+      "consensusPath": "m/44'/1'/1002'/31'",
+      "index": 31,
+      "name": "validatorbf",
+      "node": "51953175766aa9cce27a53fa88b8e42058a9e71d5777221ee7f701859b7135d7",
+      "nodePath": "m/44'/1'/1003'/31'"
+    },
+    {
+      "account": "5d388e42e77bac27f1babbf82e2d58417352565a633440e068f327a0b8339e61",
+      "accountPath": "m/44'/1'/0'/0'/35'",
+      "consensus": "d9da7a852a393888b3d7ac155ed87e8b83bfbbc04563f837df953a692336899c",
+      "consensusPath": "m/44'/1'/1002'/32'",
+      "index": 32,
+      "name": "validatorbg",
+      "node": "368f957da16e1927c067420b8410b8cfe7a15f0cfd6106e0e05cbd121896daf7",
+      "nodePath": "m/44'/1'/1003'/32'"
+    },
+    {
+      "account": "84e6c74422db7e22c8adf9dffe7a5f160c417bd22c3ea76c7aebcc94c157220f",
+      "accountPath": "m/44'/1'/0'/0'/36'",
+      "consensus": "0434d239d52fe990d2fe352b677ca38ed5ffee3e161311eaf80049646bd6d040",
+      "consensusPath": "m/44'/1'/1002'/33'",
+      "index": 33,
+      "name": "validatorbh",
+      "node": "4554c3b46e86894605ea6814397f2354c8b25a00d22a361f64507ad1419ca271",
+      "nodePath": "m/44'/1'/1003'/33'"
+    },
+    {
+      "account": "50ff3a20b2afab99421bc1122d81c6dd183c1f3a5c19ada8cd4f2e896fed00e7",
+      "accountPath": "m/44'/1'/0'/0'/37'",
+      "consensus": "4b90bd1d5b271b95916634d3b743a59507ae9a68e7e7ffb97b104e5c426a8761",
+      "consensusPath": "m/44'/1'/1002'/34'",
+      "index": 34,
+      "name": "validatorbi",
+      "node": "6086136f84fc2f7f6d2dcf4bd86fc1124879e6f4210748aa998a98bf1491bd3e",
+      "nodePath": "m/44'/1'/1003'/34'"
+    },
+    {
+      "account": "605832e2991b1204b3d6d412ce398aea5b8c01a069b2970d90e83e581282a109",
+      "accountPath": "m/44'/1'/0'/0'/38'",
+      "consensus": "3ebb929626753850733000d22da1e7abe208d95bb8ea5845c19982db22b7878e",
+      "consensusPath": "m/44'/1'/1002'/35'",
+      "index": 35,
+      "name": "validatorbj",
+      "node": "9d47a19abf852ada3c07017d65b18e4b36c04366c9a9bde4dcafcdcf417af4ed",
+      "nodePath": "m/44'/1'/1003'/35'"
+    },
+    {
+      "account": "9658dc85fe6eebd317117bb8c1661481711958580e092699d9a9915cf3adb81a",
+      "accountPath": "m/44'/1'/0'/0'/39'",
+      "consensus": "dfdb3cb32f51767c398ba74833c43f5c622c23cd68e6ff52af2ea79a645c7a00",
+      "consensusPath": "m/44'/1'/1002'/36'",
+      "index": 36,
+      "name": "validatorbk",
+      "node": "848f6854667ccd02834511e0568e7236355af080a10efd93bf6fe2a405ec4ad5",
+      "nodePath": "m/44'/1'/1003'/36'"
+    },
+    {
+      "account": "777b5196d4f42e26ade29046ea0b7139b7a4fdbfcc143aa488e260ef22df17d0",
+      "accountPath": "m/44'/1'/0'/0'/40'",
+      "consensus": "d8e6865c9e4b11f9ff78ef953714a4af57b2ac29483027e31a74e6df928d09ed",
+      "consensusPath": "m/44'/1'/1002'/37'",
+      "index": 37,
+      "name": "validatorbl",
+      "node": "a66549055cbd8d8e3213885306e479c53f1f6bc0baeb96f6e64522efe5949a56",
+      "nodePath": "m/44'/1'/1003'/37'"
+    },
+    {
+      "account": "0e1b860c5dda3874f18dc6217e003a55c895cb0e46fa697901501ab275f0d960",
+      "accountPath": "m/44'/1'/0'/0'/41'",
+      "consensus": "f2ea70303a9d960f32beeac11cb104b70639442f0bad15b1d8114c50de08bba9",
+      "consensusPath": "m/44'/1'/1002'/38'",
+      "index": 38,
+      "name": "validatorbm",
+      "node": "b38acb6187196f25fdab76c3fb689fbe3e5057044c98e2b50ba6a3ff8a53af74",
+      "nodePath": "m/44'/1'/1003'/38'"
+    },
+    {
+      "account": "e4b2cb88c79dcf9db0590f9ecf98bbc18e7f1285b19bba51099629be74954d8e",
+      "accountPath": "m/44'/1'/0'/0'/42'",
+      "consensus": "177d4715838ab73206c30e194b750f9f4b1591a0fa58f4242b0dc11213f506bd",
+      "consensusPath": "m/44'/1'/1002'/39'",
+      "index": 39,
+      "name": "validatorbn",
+      "node": "143a7e13d6eba2e3bfb169bf685573696a5fde5771caada0ca432984281cecf1",
+      "nodePath": "m/44'/1'/1003'/39'"
+    },
+    {
+      "account": "3bc3d488d4dfbf04e046b9ed854ae71877877235345034b78bc166c3e7ab6d0f",
+      "accountPath": "m/44'/1'/0'/0'/43'",
+      "consensus": "968c4e566bcc0501365505033dde140e22365e2ebb49ae6e0cf2eab2cb87e4c3",
+      "consensusPath": "m/44'/1'/1002'/40'",
+      "index": 40,
+      "name": "validatorbo",
+      "node": "0f031559d92e505e9b584da3770ea9407a9004835cff653007d4dad4c9919b92",
+      "nodePath": "m/44'/1'/1003'/40'"
+    },
+    {
+      "account": "3cdff16e561a9c496405c355db680a1ee8eb5fff988f7f2234e5ba9dac7d9160",
+      "accountPath": "m/44'/1'/0'/0'/44'",
+      "consensus": "0553ef5daabe71416a4d66c49e8026b2f3bed2276c8e7db41a94356799dec64f",
+      "consensusPath": "m/44'/1'/1002'/41'",
+      "index": 41,
+      "name": "validatorbp",
+      "node": "cf332503d9c004840c444a704196591747a68439de31b818d99c983004e7dd50",
+      "nodePath": "m/44'/1'/1003'/41'"
+    },
+    {
+      "account": "6be4894f32b8017f03eaeb6075660701178adc174e2cc11bed8fc9a660bd17e8",
+      "accountPath": "m/44'/1'/0'/0'/45'",
+      "consensus": "1ccd6e105777ec61b7446d70924cb49787382e3ed35fe946b9406849bec0814b",
+      "consensusPath": "m/44'/1'/1002'/42'",
+      "index": 42,
+      "name": "validatorbq",
+      "node": "6a838cb93d8e6d64731770e3c03b45c59909aed7fc3202a882003e5b6e56faf4",
+      "nodePath": "m/44'/1'/1003'/42'"
+    },
+    {
+      "account": "0f2ae00391265d13948ca83ee4068b4d86dd0cac0ddbfd5b255f13c9e2300564",
+      "accountPath": "m/44'/1'/0'/0'/46'",
+      "consensus": "2072e8ecbfe4981efada3ad6ef8559bd6cac068eb777c8c7cb45f6833f2a9677",
+      "consensusPath": "m/44'/1'/1002'/43'",
+      "index": 43,
+      "name": "validatorbr",
+      "node": "9026bba1fbf6b5689fc54d55bc64d1dd5032d45b83d6b6adf60d4547312fa8cc",
+      "nodePath": "m/44'/1'/1003'/43'"
+    },
+    {
+      "account": "493e20e82c7e23334fcb7097289115f3f7f27c9e977ca625e7ef75feab72425b",
+      "accountPath": "m/44'/1'/0'/0'/47'",
+      "consensus": "5d39b27f92a9a563bfe57f53135da286f95acc6a67dcccec18a0c0dde6d65f8b",
+      "consensusPath": "m/44'/1'/1002'/44'",
+      "index": 44,
+      "name": "validatorbs",
+      "node": "c0d0b4d26ce2cb5ee75a75dca75a6922d5cd8b5314b34d4e9193e9896a68e536",
+      "nodePath": "m/44'/1'/1003'/44'"
+    },
+    {
+      "account": "741ec509f1f2848bf846d4e3812672e8ea5e618aad1d3b0f3f757892f49c34c9",
+      "accountPath": "m/44'/1'/0'/0'/48'",
+      "consensus": "106bb865327aa211e57be5fc2a08f371005f0774b7e76c07823c318b61cd96cb",
+      "consensusPath": "m/44'/1'/1002'/45'",
+      "index": 45,
+      "name": "validatorbt",
+      "node": "fe45e098ad643dfaa676dca0fb30efd99eab3da52b8c3373bcc9f4152115302e",
+      "nodePath": "m/44'/1'/1003'/45'"
+    },
+    {
+      "account": "3cac834fa111073f08eccb9f2ce05bae5f9e5f498602765fdea977dc0b398206",
+      "accountPath": "m/44'/1'/0'/0'/49'",
+      "consensus": "2f43b9af44859f686ef4e5b831b6b958d1ae5c7cd667effce82044ddbc2dbe0b",
+      "consensusPath": "m/44'/1'/1002'/46'",
+      "index": 46,
+      "name": "validatorbu",
+      "node": "8120405ae05f854af1f99fbd3bf6662580d0c228abedf3fc373db89be285b4e4",
+      "nodePath": "m/44'/1'/1003'/46'"
+    },
+    {
+      "account": "e3a17d371a136f0d929d526a227bca39997d9d95a2dc3af641092de5e3a0c8ae",
+      "accountPath": "m/44'/1'/0'/0'/50'",
+      "consensus": "ab607416019bb07926676d797a741048fb70e72ffd3595a6f4c228fb1a893228",
+      "consensusPath": "m/44'/1'/1002'/47'",
+      "index": 47,
+      "name": "validatorbv",
+      "node": "ac24a6537fbc04740d380ec530c73c7c259a3703128612ff2cca9f98769493c6",
+      "nodePath": "m/44'/1'/1003'/47'"
+    },
+    {
+      "account": "75ba9ca9de939a0d8c0d5eb7822256eb1c10d74bc9bbc9ac08b8d30c57bc0b03",
+      "accountPath": "m/44'/1'/0'/0'/51'",
+      "consensus": "621ef1ae57f6fe77cdba3180431ae57d89e86d67c323b20e1e6fb25e66ea09d2",
+      "consensusPath": "m/44'/1'/1002'/48'",
+      "index": 48,
+      "name": "validatorbw",
+      "node": "d581e1733fe7ca9af4f6b3089b94414c0f9943a4dcd1fffe57db3a39a51e7acd",
+      "nodePath": "m/44'/1'/1003'/48'"
+    },
+    {
+      "account": "edb23e44730b550df07d8063a35f1b0113b584abc37aefa9c7dd966afa93f5bc",
+      "accountPath": "m/44'/1'/0'/0'/52'",
+      "consensus": "8299a04ae9c6e55da2775784280c442a60d4d2d075a7361d8e4ffa8bb022bf39",
+      "consensusPath": "m/44'/1'/1002'/49'",
+      "index": 49,
+      "name": "validatorbx",
+      "node": "3d8f409f3fd8a83e58d2a4dae2777a7021c202f09ed3fd5927aae72fe6b09a4b",
+      "nodePath": "m/44'/1'/1003'/49'"
+    },
+    {
+      "account": "8d2c465053796cb3dec0ffb4dcf3cc07d5f629753898fa279632edff8e4d8614",
+      "accountPath": "m/44'/1'/0'/0'/53'",
+      "consensus": "76d6470cddf94977f4f4b6acfa55c73004b33f9f907a3a674d3e3c9bd78fd15d",
+      "consensusPath": "m/44'/1'/1002'/50'",
+      "index": 50,
+      "name": "validatorby",
+      "node": "5f6c78d2a6587c9cc3bbab897a292bda126ce97ef1a5466fa3faa2882f2020f3",
+      "nodePath": "m/44'/1'/1003'/50'"
+    },
+    {
+      "account": "1179288124c44a9a4b33fe7b02a6f2f1af22b618f3c90894f1f5ec5852c49f6d",
+      "accountPath": "m/44'/1'/0'/0'/54'",
+      "consensus": "1df02a307902ee2d11a74481dcc17e78ce6358b19d7a87bc7d4ce9f1bf15af10",
+      "consensusPath": "m/44'/1'/1002'/51'",
+      "index": 51,
+      "name": "validatorbz",
+      "node": "36489af18c7bdcf183eb1e2dd469ac21c54f9c5866d66b65c4d62d29c48479e0",
+      "nodePath": "m/44'/1'/1003'/51'"
+    },
+    {
+      "account": "75686943d27f9765f030162e9d65f7204c271f41908ada5e5a23a5099576c957",
+      "accountPath": "m/44'/1'/0'/0'/55'",
+      "consensus": "2881dbcef675784eded841ef425d7f8fb6e650c7b1b087e628ae469c461a0d23",
+      "consensusPath": "m/44'/1'/1002'/52'",
+      "index": 52,
+      "name": "validatorca",
+      "node": "6d1f82b45c7be3c3b382897d3a635a2358a783108ab1ed2e41ac208bc4ca74d0",
+      "nodePath": "m/44'/1'/1003'/52'"
+    }
+  ]
+}

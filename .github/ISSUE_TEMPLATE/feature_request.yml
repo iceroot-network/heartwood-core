@@ -1,0 +1,47 @@
+name: Feature request
+description: An idea for Heartwood Core. It does not change consensus, cryptography or the frozen candidate by itself.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not use this form for a security problem (see `SECURITY.md`). A proposal that changes consensus
+        rules, cryptography, genesis, fees, rewards or supply is a design discussion for the maintainers,
+        and cannot be done by a pull request alone (`governance/consensus.md`).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What is hard or impossible today, and for whom.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposal
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and what you checked
+      description: What the documentation says today and what you searched. Search open and closed issues first.
+  - type: checkboxes
+    id: flags
+    attributes:
+      label: Does it touch any of these?
+      options:
+        - label: Consensus rules, genesis, fees, rewards, supply, milestones or validator requirements
+        - label: Cryptography, key files or key handling
+        - label: A wire, file or store format, or a command or option name
+        - label: Dependencies or the build
+  - type: dropdown
+    id: ai
+    attributes:
+      label: Was an AI tool used to write this request?
+      options:
+        - "No"
+        - "Yes, and a person checked it"
+    validations:
+      required: true

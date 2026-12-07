@@ -1,0 +1,73 @@
+{
+  "format": "heartwood-fin-recipe/1",
+  "id": "fin-topology",
+  "title": "The FIN drill topology: five validators' nodes A to E holding 17, 10, 9, 9 and 8 seats, and two registered validators without seats whose forger runs on node E",
+  "kind": "topology",
+  "topology": {
+    "nodes": [
+      {
+        "name": "A",
+        "seats": 17
+      },
+      {
+        "name": "B",
+        "seats": 10
+      },
+      {
+        "name": "C",
+        "seats": 9
+      },
+      {
+        "name": "D",
+        "seats": 9
+      },
+      {
+        "name": "E",
+        "seats": 8,
+        "seatless": 2
+      }
+    ],
+    "seats": 53,
+    "cuts": [
+      {
+        "name": "isolate A",
+        "isolated": [
+          "A"
+        ],
+        "sides": [
+          36,
+          17
+        ]
+      },
+      {
+        "name": "isolate B and E",
+        "isolated": [
+          "B",
+          "E"
+        ],
+        "sides": [
+          35,
+          18
+        ]
+      },
+      {
+        "name": "isolate A and C",
+        "isolated": [
+          "A",
+          "C"
+        ],
+        "sides": [
+          27,
+          26
+        ]
+      }
+    ]
+  },
+  "requires": [
+    "two registered validators without seats, whose forger runs on node E: devnet init cannot make them (the genesis block registers exactly the validators that hold seats), so a run that needs them registers them by transactions (not built)"
+  ],
+  "note": "Every other recipe takes this topology by name. minimumDelegateReach (27 of 53) is set per drill and stated in its row (15 where both sides must forge, 27 where the minority must halt).",
+  "uses": [
+    "devnet init --seat-split 17,10,9,9,8 (the five nodes host 17, 10, 9, 9 and 8 of the 53 seats)"
+  ]
+}

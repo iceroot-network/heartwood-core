@@ -1,0 +1,49 @@
+{
+  "format": "heartwood-n1-scenario/1",
+  "name": "fee-floor",
+  "seed": "ff1",
+  "rounds": 1,
+  "tier": "rounds",
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "1000000"
+        ]
+      ],
+      "fee": "1200000",
+      "pq": "refused:ERR_LOW_FEE",
+      "sanctioned": "S-ID-11"
+    },
+    {
+      "at": 5,
+      "kind": "transfer",
+      "sender": "a2",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ]
+    }
+  ]
+}

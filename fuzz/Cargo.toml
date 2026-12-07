@@ -1,0 +1,186 @@
+# cargo-fuzz targets of the decoders and of the state. This package is excluded from the workspace
+# and builds with its own lockfile: cargo fuzz run <target> (nightly), or cargo check here on
+# stable.
+[package]
+name = "heartwood-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# The signature scheme's verifiers, both of them, through the recorded entry of the test seam.
+heartwood-primitives = { path = "../packages/primitives", features = ["difftest"] }
+heartwood-crypto = { path = "../packages/crypto" }
+# The evidence object's decoder (evidence_decode).
+heartwood-finality = { path = "../packages/finality" }
+# The two reader targets of the node API (api_query_v2, api_amount_text) read its request reader.
+heartwood-api = { path = "../packages/api" }
+# The bodies of the forger route getOwnLatest (own_latest_decode).
+heartwood-p2p-wire = { path = "../packages/p2p-wire" }
+# The reader of a validator's signing record file (signing_record_by_validator_read); the crate is
+# built with no feature, so its test seams and misbehaviour mode are not in the target.
+heartwood-forger = { path = "../packages/forger" }
+serde_json = "=1.0.151"
+libfuzzer-sys = "0.4"
+zeroize = "=1.9.0"
+
+[workspace]
+members = ["."]
+
+# The decoder targets below read bytes or text and call the decoder alone; none verifies a signature.
+# The targets of the formats that were removed (the state, the pool, the wire and the API) have no
+# [[bin]] entry and no file until the crate or format they exercise is back: tools/check-fuzz-manifest.sh
+# (make fuzz-manifest, part of make check) fails for a file in fuzz_targets/ without an entry and for an
+# entry without its file.
+# See EXCLUDED_UNTIL in the Makefile.
+
+[[bin]]
+name = "mldsa_verify"
+path = "fuzz_targets/mldsa_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tx_decode"
+path = "fuzz_targets/tx_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "block_decode"
+path = "fuzz_targets/block_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header_decode"
+path = "fuzz_targets/header_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header_fields_decode"
+path = "fuzz_targets/header_fields_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence_decode"
+path = "fuzz_targets/evidence_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery_entry_decode"
+path = "fuzz_targets/recovery_entry_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "address_text"
+path = "fuzz_targets/address_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "amount_text"
+path = "fuzz_targets/amount_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "genesis_json"
+path = "fuzz_targets/genesis_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "milestones_json"
+path = "fuzz_targets/milestones_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "api_query_v2"
+path = "fuzz_targets/api_query_v2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "api_amount_text"
+path = "fuzz_targets/api_amount_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ac_body_decode"
+path = "fuzz_targets/ac_body_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "own_latest_decode"
+path = "fuzz_targets/own_latest_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "asset_fields"
+path = "fuzz_targets/asset_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "swap_offer_decode"
+path = "fuzz_targets/swap_offer_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signing_record_by_validator_read"
+path = "fuzz_targets/signing_record_by_validator_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proof_decode"
+path = "fuzz_targets/proof_decode.rs"
+test = false
+doc = false
+bench = false
+
+[patch.crates-io]
+cmov = { path = "../vendor/cmov-0.5.4" }
+cpufeatures = { path = "../vendor/cpufeatures-0.3.1" }
+crypto-common = { path = "../vendor/crypto-common-0.2.2" }
+ctutils = { path = "../vendor/ctutils-0.4.7" }
+digest = { path = "../vendor/digest-0.11.3" }
+hybrid-array = { path = "../vendor/hybrid-array-0.4.15" }
+keccak = { path = "../vendor/keccak-0.2.2" }
+ml-dsa = { path = "../vendor/ml-dsa-0.1.1" }
+module-lattice = { path = "../vendor/module-lattice-0.2.3" }
+shake = { path = "../vendor/shake-0.1.0" }
+signature = { path = "../vendor/signature-3.0.0" }
+sponge-cursor = { path = "../vendor/sponge-cursor-0.1.0" }

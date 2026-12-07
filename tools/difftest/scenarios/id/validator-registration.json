@@ -1,0 +1,162 @@
+{
+  "format": "heartwood-n1-scenario/1",
+  "name": "validator-registration",
+  "seed": "vr1",
+  "rounds": 1,
+  "tier": "ladder",
+  "accounts": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7"
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "a1",
+      "name": "newvalidator",
+      "sanctioned": "S-ID-06"
+    },
+    {
+      "at": 4,
+      "kind": "register",
+      "sender": "a2",
+      "name": "badname1",
+      "id": "refused:bad_name",
+      "sanctioned": "S-ID-07"
+    },
+    {
+      "at": 5,
+      "kind": "register",
+      "sender": "a3",
+      "name": "admin",
+      "id": "refused:name_reserved",
+      "sanctioned": "S-ID-07"
+    },
+    {
+      "at": 6,
+      "kind": "register",
+      "sender": "a4",
+      "name": "myiceroot",
+      "id": "refused:name_forbidden_substring",
+      "sanctioned": "S-ID-07"
+    },
+    {
+      "at": 7,
+      "kind": "register",
+      "sender": "a5",
+      "name": "xscammerx",
+      "id": "refused:name_banned",
+      "sanctioned": "S-ID-07"
+    },
+    {
+      "at": 8,
+      "kind": "vote",
+      "sender": "a6",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 9,
+      "kind": "register",
+      "sender": "a6",
+      "name": "votingperson",
+      "id": "refused:has_active_vote",
+      "sanctioned": "S-ID-03"
+    },
+    {
+      "at": 10,
+      "kind": "share_declare",
+      "sender": "a1",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a7",
+      "pq": "absent",
+      "sanctioned": "S-ID-08"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "id": "S-ID-L10",
+  "title": "Missed slots, rewards (a second block of one validator in a wrapped round paid reward.secondary), donations and the economic-results hash on every block; issued and burned follow the blocks at every height",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "forger-down",
+      "at": {
+        "height": 24
+      },
+      "do": {
+        "action": "stop",
+        "node": 3,
+        "role": "forger",
+        "kill": true
+      }
+    },
+    {
+      "name": "forger-up",
+      "at": {
+        "afterBlocks": 20
+      },
+      "do": {
+        "action": "start",
+        "node": 3,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "missed",
+      "at": {
+        "height": 50
+      },
+      "check": [
+        {
+          "kind": "missed-between",
+          "from": 2,
+          "to": 50,
+          "min": 2,
+          "max": 60
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "secondary",
+      "at": {
+        "height": 60
+      },
+      "check": [
+        {
+          "kind": "secondary-reward-seen",
+          "min": 1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "title": "A milestone at a round-start height changes the dynamic fee floor",
+  "family": "drills",
+  "topology": "mixed-3-2",
+  "rounds": 2,
+  "seeds": [1],
+  "victims": ["t1", "t2", "t3", "h1", "h2"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "drill", "kind": "milestone", "atRoundStart": "+1",
+     "change": {"dynamicFees": {"minFee": 2000000}}},
+    {"check": "appliesAtHeight"},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "noCrash"}
+  ]
+}

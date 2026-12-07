@@ -1,0 +1,236 @@
+{
+ "fork": {
+  "different_chain_cases": 1764,
+  "different_chain_differences": 0,
+  "tie_break_cases": 18,
+  "tie_break_differences": 2,
+  "tie_break_differences_with_last_slot_earlier": 0,
+  "tie_break_rows": [
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": true,
+    "received_in_slot": true,
+    "ref_takes_candidate": true
+   },
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": true
+   },
+   {
+    "last_in_slot": "no",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": true
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "yes",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": false,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "earlier",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "equal",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   },
+   {
+    "last_in_slot": "no arrival time",
+    "last_slot_vs_received": "later",
+    "lisk_tie_break": false,
+    "received_in_slot": true,
+    "ref_takes_candidate": false
+   }
+  ]
+ },
+ "node": "v22.23.3",
+ "pairs": {
+  "differences": 0,
+  "headers": 324,
+  "ordered_pairs": 104976,
+  "pairs_by_ref_kind": {
+   "DoubleForge": 4104,
+   "None": 18900,
+   "OverlappingVotes": 66852,
+   "PrevotedDecreased": 15120
+  }
+ },
+ "params": [
+  {
+   "lisk_max_headers_kept": 20,
+   "lisk_precommit_threshold": 3,
+   "lisk_prevote_threshold": 3,
+   "lisk_processing_threshold": 11,
+   "lisk_rounds": 3,
+   "match": true,
+   "ref_reach": 11,
+   "ref_threshold": 3,
+   "seats": 4
+  },
+  {
+   "lisk_max_headers_kept": 35,
+   "lisk_precommit_threshold": 5,
+   "lisk_prevote_threshold": 5,
+   "lisk_processing_threshold": 20,
+   "lisk_rounds": 3,
+   "match": true,
+   "ref_reach": 20,
+   "ref_threshold": 5,
+   "seats": 7
+  },
+  {
+   "lisk_max_headers_kept": 65,
+   "lisk_precommit_threshold": 9,
+   "lisk_prevote_threshold": 9,
+   "lisk_processing_threshold": 38,
+   "lisk_rounds": 3,
+   "match": true,
+   "ref_reach": 38,
+   "ref_threshold": 9,
+   "seats": 13
+  },
+  {
+   "lisk_max_headers_kept": 265,
+   "lisk_precommit_threshold": 36,
+   "lisk_prevote_threshold": 36,
+   "lisk_processing_threshold": 158,
+   "lisk_rounds": 3,
+   "match": true,
+   "ref_reach": 158,
+   "ref_threshold": 36,
+   "seats": 53
+  },
+  {
+   "lisk_max_headers_kept": 505,
+   "lisk_precommit_threshold": 68,
+   "lisk_prevote_threshold": 68,
+   "lisk_processing_threshold": 302,
+   "lisk_rounds": 3,
+   "match": true,
+   "ref_reach": 302,
+   "ref_threshold": 68,
+   "seats": 101
+  }
+ ],
+ "python": "3.12.3",
+ "standby": {
+  "lisk_counts_block_of_active_validator": true,
+  "lisk_counts_block_of_standby_validator": false,
+  "ref_counts_every_seated_producer": true,
+  "ref_refuses_unseated_producer": true
+ },
+ "streams": {
+  "compliance": {
+   "no / ref accepts": 3213,
+   "no / ref refuses (rule 3)": 295,
+   "yes / ref accepts": 23520,
+   "yes / ref refuses (rule 3)": 159
+  },
+  "examples_of_unexplained": [],
+  "explained_cache_not_full": 256,
+  "headers": 27187,
+  "headers_at_full_cache": 15741,
+  "lisk_contradicting": 446,
+  "lisk_mhp_rejects": 414,
+  "mhp_agree_at_full_cache": 15741,
+  "mhp_rule2_headers_at_full_cache": 414,
+  "ref_contradicting": 454,
+  "ref_rule2": 670,
+  "ref_rule3": 454,
+  "rule3_not_seen_by_lisk": 0,
+  "streams": 48,
+  "unexplained": 0
+ },
+ "tool_commit": "fe0300dd431cef0bc9ffdafc55671d4840fa54b4"
+}

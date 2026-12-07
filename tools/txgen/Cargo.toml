@@ -1,0 +1,41 @@
+[package]
+name = "heartwood-txgen"
+description = "A test-only transaction generator for devnets: the transactions of the IceRoot operations signed with ML-DSA-65 keys, deterministic by seed, posted to a node's API. It builds with the client's crate only. Never part of a release artefact."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "heartwood-txgen"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+# The tool builds against the client's crates: the builders a wallet uses, so that what it
+# generates is what a wallet generates, and the primitives crate for the types they take (the
+# crypto crate no longer re-exports them). Its signatures take their randomness from the seed (the
+# test seam `mldsa-deterministic`, which the difftest harness enables too), so that the bytes of
+# the transactions are determined by the seed as well. serde_json (MIT or Apache-2.0, already in
+# the workspace lockfile, pinned by the workspace) writes the API's requests and reads its answers
+# and the generator's wallets file; zeroize wipes the seeds it holds.
+[dependencies]
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-primitives = { workspace = true, features = ["mldsa-deterministic"] }
+clap = { workspace = true }
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+# The tests run the generator's output through the rules of the node's state and transactions
+# crates, from a genesis made by the command line crate's generator.
+[dev-dependencies]
+heartwood-cli = { workspace = true, features = ["devnet"] }
+heartwood-kernel = { workspace = true }
+heartwood-state = { workspace = true }
+heartwood-transactions = { workspace = true }

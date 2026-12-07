@@ -1,0 +1,51 @@
+{
+  "id": "S-AC1-08",
+  "title": "A partition and its heal around the asset operations: the digests agree at the tip and the revert, if the run made one, restores them",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "cut",
+      "at": {
+        "activation": 36
+      },
+      "do": {
+        "action": "partition",
+        "groups": [
+          [
+            1,
+            2,
+            3
+          ],
+          [
+            4,
+            5
+          ]
+        ]
+      }
+    },
+    {
+      "name": "heal",
+      "at": {
+        "afterBlocks": 8
+      },
+      "do": {
+        "action": "heal"
+      }
+    },
+    {
+      "name": "restored",
+      "at": {
+        "afterBlocks": 8
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        },
+        {
+          "kind": "asset-digest-restored"
+        }
+      ]
+    }
+  ]
+}

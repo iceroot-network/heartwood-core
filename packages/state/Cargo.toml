@@ -1,0 +1,44 @@
+[package]
+name = "heartwood-state"
+description = "The consensus state of Heartwood Core: accounts with balances per asset, validators and their keys, names, supply counters, votes, rounds and the forging schedule, undo, genesis, the conservation rule and the state digest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Test seam of the migration drill: the one-shot migration of the name records at the block that a
+# `drill.migration` milestone activates (`drill`), with its undo. It exists to rehearse the first
+# in-place change of the state's shape and for nothing else. Only the drill's tests and the drill
+# build enable it; a release build never does.
+migration-drill = ["heartwood-crypto/migration-drill"]
+
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-finality.workspace = true
+heartwood-primitives.workspace = true
+heartwood-kernel.workspace = true
+thiserror.workspace = true
+
+# The integration tests apply real transactions through the handlers of heartwood-transactions
+# (which depends on this crate; Cargo allows the cycle among development dependencies) and sign
+# them with the deterministic ML-DSA-65 signer of the test seam.
+[dev-dependencies]
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-transactions.workspace = true
+hex.workspace = true
+num-bigint.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
+
+# The measure of the supply bookkeeping at scale (`cargo bench -p heartwood-state --bench supply_scale`):
+# it prints its figures as `SCALE <metric> <value>` lines for the stage gate's scale row.
+[[bench]]
+name = "supply_scale"
+path = "benches/supply_scale.rs"
+harness = false

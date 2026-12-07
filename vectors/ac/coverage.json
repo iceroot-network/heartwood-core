@@ -1,0 +1,1562 @@
+{
+ "catalogue": {
+  "codes": 99,
+  "not_in_vectors": [
+   "operation_not_active",
+   "asset_already_exists",
+   "conservation_violation",
+   "nonce_reserved",
+   "escrow_claim_pending",
+   "too_many_balance_rows"
+  ],
+  "shown": 94
+ },
+ "complete": true,
+ "guards": {
+  "*": [
+   "operation_not_active",
+   "conservation_violation"
+  ],
+  "asset_create": [
+   "asset_already_exists"
+  ],
+  "time_lock_transfer": []
+ },
+ "kinds": {
+  "asset_create": {
+   "accepted": [
+    "ac-bodies:1",
+    "ac-bodies:28",
+    "ac-bodies:40",
+    "ac-bodies:52",
+    "ac-bodies:789",
+    "ac-bodies:801"
+   ],
+   "refusals": {
+    "bad_flag": [
+     "ac-bodies:985"
+    ],
+    "bad_nonce": [
+     "ac-rules:12",
+     "ac-rules:13",
+     "ac-rules:14",
+     "ac-rules:316",
+     "ac-rules:317",
+     "ac-rules:321"
+    ],
+    "bad_signature": [
+     "ac-rules:17",
+     "ac-rules:18",
+     "ac-rules:252",
+     "ac-rules:253",
+     "ac-rules:254",
+     "ac-rules:260"
+    ],
+    "count_out_of_range": [
+     "ac-bodies:1002",
+     "ac-bodies:1003",
+     "ac-rules:694"
+    ],
+    "distribution_exceeds_supply": [
+     "ac-bodies:1015",
+     "ac-bodies:1016",
+     "ac-bodies:1017",
+     "ac-bodies:1019",
+     "ac-rules:699",
+     "ac-rules:700"
+    ],
+    "fee_too_low": [
+     "ac-rules:9",
+     "ac-rules:10",
+     "ac-rules:327",
+     "ac-rules:328",
+     "ac-rules:704",
+     "ac-rules:706"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:319",
+     "ac-rules:320"
+    ],
+    "insufficient_balance": [
+     "ac-rules:11",
+     "ac-rules:15",
+     "ac-rules:322",
+     "ac-rules:329"
+    ],
+    "invalid_asset_name": [
+     "ac-bodies:977",
+     "ac-bodies:978",
+     "ac-bodies:979",
+     "ac-bodies:1213",
+     "ac-bodies:1214",
+     "ac-rules:21"
+    ],
+    "invalid_asset_symbol": [
+     "ac-bodies:980",
+     "ac-bodies:981",
+     "ac-bodies:982",
+     "ac-bodies:1215",
+     "ac-rules:23"
+    ],
+    "invalid_decimals": [
+     "ac-bodies:983",
+     "ac-rules:24"
+    ],
+    "invalid_distribution": [
+     "ac-bodies:1009",
+     "ac-bodies:1010",
+     "ac-bodies:1012",
+     "ac-bodies:1013",
+     "ac-bodies:1018",
+     "ac-rules:695"
+    ],
+    "invalid_metadata_uri": [
+     "ac-bodies:986",
+     "ac-bodies:987",
+     "ac-bodies:988",
+     "ac-bodies:989",
+     "ac-rules:26"
+    ],
+    "invalid_supply": [
+     "ac-bodies:984",
+     "ac-rules:25"
+    ],
+    "key_not_allowed": [
+     "ac-rules:326"
+    ],
+    "nonce_zero": [
+     "ac-rules:318"
+    ],
+    "paused": [
+     "ac-rules:19",
+     "ac-rules:301",
+     "ac-rules:330",
+     "ac-rules:708"
+    ],
+    "reserved_type": [
+     "ac-rules:20",
+     "ac-rules:331",
+     "ac-rules:805",
+     "ac-rules:806",
+     "ac-rules:807"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:2",
+     "ac-bodies:29",
+     "ac-bodies:41",
+     "ac-bodies:53",
+     "ac-bodies:790",
+     "ac-bodies:802"
+    ],
+    "truncated": [
+     "ac-bodies:3",
+     "ac-bodies:4",
+     "ac-bodies:5",
+     "ac-bodies:6",
+     "ac-bodies:7",
+     "ac-bodies:8"
+    ],
+    "witness_members": [
+     "ac-rules:16",
+     "ac-rules:248",
+     "ac-rules:250",
+     "ac-rules:251",
+     "ac-rules:258",
+     "ac-rules:259"
+    ]
+   }
+  },
+  "asset_exit": {
+   "accepted": [
+    "ac-bodies:825",
+    "ac-bodies:876",
+    "ac-bodies:927",
+    "ac-bodies:1020",
+    "ac-bodies:1021",
+    "ac-bodies:1023"
+   ],
+   "refusals": {
+    "asset_not_found": [
+     "ac-rules:718"
+    ],
+    "bad_nonce": [
+     "ac-rules:533",
+     "ac-rules:534",
+     "ac-rules:538",
+     "ac-rules:729",
+     "ac-rules:787"
+    ],
+    "bad_signature": [
+     "ac-rules:540",
+     "ac-rules:541"
+    ],
+    "fee_too_low": [
+     "ac-rules:544",
+     "ac-rules:545",
+     "ac-rules:724"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:536",
+     "ac-rules:537"
+    ],
+    "insufficient_balance": [
+     "ac-rules:539",
+     "ac-rules:546",
+     "ac-rules:716",
+     "ac-rules:725",
+     "ac-rules:730",
+     "ac-rules:736"
+    ],
+    "invalid_exit_amount": [
+     "ac-bodies:1022",
+     "ac-bodies:1024",
+     "ac-rules:717",
+     "ac-rules:722"
+    ],
+    "key_not_allowed": [
+     "ac-rules:543"
+    ],
+    "nonce_zero": [
+     "ac-rules:535"
+    ],
+    "paused": [
+     "ac-rules:314",
+     "ac-rules:547",
+     "ac-rules:743",
+     "ac-rules:802"
+    ],
+    "reserved_type": [
+     "ac-rules:548"
+    ],
+    "root_cannot_exit": [
+     "ac-rules:719",
+     "ac-rules:720",
+     "ac-rules:721",
+     "ac-rules:723",
+     "ac-rules:726",
+     "ac-rules:727"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:826",
+     "ac-bodies:877",
+     "ac-bodies:928",
+     "ac-bodies:1027"
+    ],
+    "truncated": [
+     "ac-bodies:827",
+     "ac-bodies:828",
+     "ac-bodies:829",
+     "ac-bodies:830",
+     "ac-bodies:831",
+     "ac-bodies:832"
+    ],
+    "witness_members": [
+     "ac-rules:542"
+    ]
+   }
+  },
+  "asset_metadata_update": {
+   "accepted": [
+    "ac-bodies:82",
+    "ac-bodies:94",
+    "ac-bodies:130",
+    "ac-bodies:997",
+    "ac-rules:28",
+    "ac-rules:29"
+   ],
+   "refusals": {
+    "asset_has_no_authority": [
+     "ac-rules:34"
+    ],
+    "asset_not_found": [
+     "ac-rules:33",
+     "ac-rules:757",
+     "ac-rules:758",
+     "ac-rules:759"
+    ],
+    "authority_renounced": [
+     "ac-rules:44",
+     "ac-rules:671"
+    ],
+    "bad_flag": [
+     "ac-bodies:990",
+     "ac-bodies:991"
+    ],
+    "bad_nonce": [
+     "ac-rules:333",
+     "ac-rules:334",
+     "ac-rules:338",
+     "ac-rules:760",
+     "ac-rules:762"
+    ],
+    "bad_signature": [
+     "ac-rules:340",
+     "ac-rules:341"
+    ],
+    "fee_too_low": [
+     "ac-rules:37",
+     "ac-rules:344",
+     "ac-rules:345",
+     "ac-rules:761"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:336",
+     "ac-rules:337"
+    ],
+    "insufficient_balance": [
+     "ac-rules:346"
+    ],
+    "invalid_metadata_uri": [
+     "ac-bodies:992",
+     "ac-bodies:993",
+     "ac-bodies:994",
+     "ac-bodies:995",
+     "ac-bodies:996"
+    ],
+    "key_not_allowed": [
+     "ac-rules:343"
+    ],
+    "metadata_unchanged": [
+     "ac-rules:32",
+     "ac-rules:39"
+    ],
+    "nonce_zero": [
+     "ac-rules:335"
+    ],
+    "not_authority_holder": [
+     "ac-rules:35",
+     "ac-rules:36",
+     "ac-rules:41",
+     "ac-rules:43",
+     "ac-rules:339",
+     "ac-rules:671"
+    ],
+    "paused": [
+     "ac-rules:302",
+     "ac-rules:347"
+    ],
+    "reserved_type": [
+     "ac-rules:348"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:83",
+     "ac-bodies:95",
+     "ac-bodies:131"
+    ],
+    "truncated": [
+     "ac-bodies:84",
+     "ac-bodies:85",
+     "ac-bodies:86",
+     "ac-bodies:87",
+     "ac-bodies:88",
+     "ac-bodies:89"
+    ],
+    "witness_members": [
+     "ac-rules:342",
+     "ac-rules:763"
+    ]
+   }
+  },
+  "authority_accept": {
+   "accepted": [
+    "ac-bodies:278",
+    "ac-bodies:314",
+    "ac-bodies:1033",
+    "ac-rules:55",
+    "ac-rules:97",
+    "ac-rules:366"
+   ],
+   "refusals": {
+    "asset_has_no_authority": [
+     "ac-rules:78"
+    ],
+    "asset_not_found": [
+     "ac-rules:79"
+    ],
+    "authority_renounced": [
+     "ac-rules:63",
+     "ac-rules:98"
+    ],
+    "bad_nonce": [
+     "ac-rules:367",
+     "ac-rules:368",
+     "ac-rules:372"
+    ],
+    "bad_signature": [
+     "ac-rules:374",
+     "ac-rules:375"
+    ],
+    "fee_too_low": [
+     "ac-rules:378",
+     "ac-rules:379"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:370",
+     "ac-rules:371"
+    ],
+    "insufficient_balance": [
+     "ac-rules:380"
+    ],
+    "invalid_role": [
+     "ac-bodies:1034",
+     "ac-bodies:1035",
+     "ac-bodies:1036",
+     "ac-rules:80",
+     "ac-rules:81",
+     "ac-rules:82"
+    ],
+    "key_not_allowed": [
+     "ac-rules:377"
+    ],
+    "nonce_zero": [
+     "ac-rules:369"
+    ],
+    "not_pending_holder": [
+     "ac-rules:48",
+     "ac-rules:56",
+     "ac-rules:57",
+     "ac-rules:69",
+     "ac-rules:96",
+     "ac-rules:373"
+    ],
+    "paused": [
+     "ac-rules:304",
+     "ac-rules:381"
+    ],
+    "reserved_type": [
+     "ac-rules:382"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:279",
+     "ac-bodies:315"
+    ],
+    "truncated": [
+     "ac-bodies:280",
+     "ac-bodies:281",
+     "ac-bodies:282",
+     "ac-bodies:283",
+     "ac-bodies:284",
+     "ac-bodies:285"
+    ],
+    "witness_members": [
+     "ac-rules:376"
+    ]
+   }
+  },
+  "authority_cancel": {
+   "accepted": [
+    "ac-bodies:350",
+    "ac-bodies:1037",
+    "ac-rules:58",
+    "ac-rules:383"
+   ],
+   "refusals": {
+    "asset_has_no_authority": [
+     "ac-rules:83"
+    ],
+    "asset_not_found": [
+     "ac-rules:84"
+    ],
+    "authority_renounced": [
+     "ac-rules:64"
+    ],
+    "bad_nonce": [
+     "ac-rules:384",
+     "ac-rules:385",
+     "ac-rules:389"
+    ],
+    "bad_signature": [
+     "ac-rules:391",
+     "ac-rules:392"
+    ],
+    "fee_too_low": [
+     "ac-rules:395",
+     "ac-rules:396"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:387",
+     "ac-rules:388"
+    ],
+    "insufficient_balance": [
+     "ac-rules:397"
+    ],
+    "invalid_role": [
+     "ac-bodies:1038",
+     "ac-bodies:1039",
+     "ac-bodies:1040",
+     "ac-rules:85",
+     "ac-rules:86",
+     "ac-rules:87"
+    ],
+    "key_not_allowed": [
+     "ac-rules:394"
+    ],
+    "no_pending_proposal": [
+     "ac-rules:49",
+     "ac-rules:70"
+    ],
+    "nonce_zero": [
+     "ac-rules:386"
+    ],
+    "not_authority_holder": [
+     "ac-rules:59",
+     "ac-rules:390"
+    ],
+    "paused": [
+     "ac-rules:305",
+     "ac-rules:398"
+    ],
+    "reserved_type": [
+     "ac-rules:399"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:351"
+    ],
+    "truncated": [
+     "ac-bodies:352",
+     "ac-bodies:353",
+     "ac-bodies:354",
+     "ac-bodies:355",
+     "ac-bodies:356",
+     "ac-bodies:357"
+    ],
+    "witness_members": [
+     "ac-rules:393"
+    ]
+   }
+  },
+  "authority_propose": {
+   "accepted": [
+    "ac-bodies:142",
+    "ac-bodies:210",
+    "ac-bodies:1029",
+    "ac-rules:45",
+    "ac-rules:52",
+    "ac-rules:66"
+   ],
+   "refusals": {
+    "asset_has_no_authority": [
+     "ac-rules:73"
+    ],
+    "asset_not_found": [
+     "ac-rules:74"
+    ],
+    "authority_renounced": [
+     "ac-rules:62"
+    ],
+    "bad_nonce": [
+     "ac-rules:350",
+     "ac-rules:351",
+     "ac-rules:355"
+    ],
+    "bad_signature": [
+     "ac-rules:357",
+     "ac-rules:358"
+    ],
+    "fee_too_low": [
+     "ac-rules:361",
+     "ac-rules:362"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:353",
+     "ac-rules:354"
+    ],
+    "insufficient_balance": [
+     "ac-rules:363"
+    ],
+    "invalid_role": [
+     "ac-bodies:1030",
+     "ac-bodies:1031",
+     "ac-bodies:1032",
+     "ac-bodies:1211",
+     "ac-bodies:1212",
+     "ac-rules:75"
+    ],
+    "key_not_allowed": [
+     "ac-rules:360"
+    ],
+    "nonce_zero": [
+     "ac-rules:352"
+    ],
+    "not_authority_holder": [
+     "ac-rules:47",
+     "ac-rules:54",
+     "ac-rules:68",
+     "ac-rules:356"
+    ],
+    "paused": [
+     "ac-rules:303",
+     "ac-rules:364"
+    ],
+    "proposal_to_holder": [
+     "ac-rules:46",
+     "ac-rules:53",
+     "ac-rules:67"
+    ],
+    "reserved_type": [
+     "ac-rules:93",
+     "ac-rules:365"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:143",
+     "ac-bodies:211"
+    ],
+    "truncated": [
+     "ac-bodies:144",
+     "ac-bodies:145",
+     "ac-bodies:146",
+     "ac-bodies:147",
+     "ac-bodies:148",
+     "ac-bodies:149"
+    ],
+    "witness_members": [
+     "ac-rules:359"
+    ]
+   }
+  },
+  "authority_renounce": {
+   "accepted": [
+    "ac-bodies:386",
+    "ac-bodies:1041",
+    "ac-rules:50",
+    "ac-rules:60",
+    "ac-rules:71",
+    "ac-rules:400"
+   ],
+   "refusals": {
+    "asset_has_no_authority": [
+     "ac-rules:88"
+    ],
+    "asset_not_found": [
+     "ac-rules:89"
+    ],
+    "authority_renounced": [
+     "ac-rules:65"
+    ],
+    "bad_nonce": [
+     "ac-rules:401",
+     "ac-rules:402",
+     "ac-rules:406"
+    ],
+    "bad_signature": [
+     "ac-rules:408",
+     "ac-rules:409"
+    ],
+    "fee_too_low": [
+     "ac-rules:412",
+     "ac-rules:413"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:404",
+     "ac-rules:405"
+    ],
+    "insufficient_balance": [
+     "ac-rules:414"
+    ],
+    "invalid_role": [
+     "ac-bodies:1042",
+     "ac-bodies:1043",
+     "ac-bodies:1044",
+     "ac-rules:90",
+     "ac-rules:91",
+     "ac-rules:92"
+    ],
+    "key_not_allowed": [
+     "ac-rules:411"
+    ],
+    "nonce_zero": [
+     "ac-rules:403"
+    ],
+    "not_authority_holder": [
+     "ac-rules:51",
+     "ac-rules:61",
+     "ac-rules:72",
+     "ac-rules:407"
+    ],
+    "paused": [
+     "ac-rules:306",
+     "ac-rules:415"
+    ],
+    "reserved_type": [
+     "ac-rules:416"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:387"
+    ],
+    "truncated": [
+     "ac-bodies:388",
+     "ac-bodies:389",
+     "ac-bodies:390",
+     "ac-bodies:391",
+     "ac-bodies:392",
+     "ac-bodies:393"
+    ],
+    "witness_members": [
+     "ac-rules:410"
+    ]
+   }
+  },
+  "burn": {
+   "accepted": [
+    "ac-bodies:738",
+    "ac-bodies:1084",
+    "ac-bodies:1085",
+    "ac-bodies:1086",
+    "ac-rules:117",
+    "ac-rules:118"
+   ],
+   "refusals": {
+    "amount_zero": [
+     "ac-rules:125",
+     "ac-rules:668"
+    ],
+    "asset_not_accepted": [
+     "ac-bodies:1083",
+     "ac-rules:126"
+    ],
+    "asset_not_found": [
+     "ac-rules:121"
+    ],
+    "bad_nonce": [
+     "ac-rules:519",
+     "ac-rules:520",
+     "ac-rules:524"
+    ],
+    "bad_signature": [
+     "ac-rules:526",
+     "ac-rules:527"
+    ],
+    "burn_below_minimum": [
+     "ac-rules:124"
+    ],
+    "fee_too_low": [
+     "ac-rules:128"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:522",
+     "ac-rules:523"
+    ],
+    "insufficient_balance": [
+     "ac-rules:120",
+     "ac-rules:525",
+     "ac-rules:530"
+    ],
+    "key_not_allowed": [
+     "ac-rules:529"
+    ],
+    "nonce_zero": [
+     "ac-rules:521"
+    ],
+    "paused": [
+     "ac-rules:313",
+     "ac-rules:531"
+    ],
+    "reserved_type": [],
+    "trailing_bytes": [
+     "ac-bodies:739"
+    ],
+    "truncated": [
+     "ac-bodies:740",
+     "ac-bodies:741",
+     "ac-bodies:742",
+     "ac-bodies:743",
+     "ac-bodies:744",
+     "ac-bodies:745"
+    ],
+    "witness_members": [
+     "ac-rules:528"
+    ]
+   }
+  },
+  "htlc_claim": {
+   "accepted": [
+    "ac-bodies:599",
+    "ac-rules:214",
+    "ac-rules:215",
+    "ac-rules:218",
+    "ac-rules:219",
+    "ac-rules:220"
+   ],
+   "refusals": {
+    "bad_nonce": [
+     "ac-rules:469",
+     "ac-rules:470",
+     "ac-rules:474"
+    ],
+    "bad_signature": [
+     "ac-rules:476",
+     "ac-rules:477"
+    ],
+    "escrow_asset_mismatch": [
+     "ac-rules:225"
+    ],
+    "escrow_entry_not_found": [
+     "ac-rules:224",
+     "ac-rules:244",
+     "ac-rules:245",
+     "ac-rules:669"
+    ],
+    "escrow_kind_mismatch": [
+     "ac-rules:229"
+    ],
+    "fee_too_low": [
+     "ac-rules:226",
+     "ac-rules:480",
+     "ac-rules:481"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:472",
+     "ac-rules:473"
+    ],
+    "htlc_expired": [
+     "ac-rules:216",
+     "ac-rules:217",
+     "ac-rules:578",
+     "ac-rules:583",
+     "ac-rules:588"
+    ],
+    "htlc_secret_mismatch": [
+     "ac-rules:222",
+     "ac-rules:223"
+    ],
+    "insufficient_balance": [
+     "ac-rules:475",
+     "ac-rules:482"
+    ],
+    "key_not_allowed": [
+     "ac-rules:479"
+    ],
+    "nonce_zero": [
+     "ac-rules:471"
+    ],
+    "paused": [],
+    "reserved_type": [
+     "ac-rules:228",
+     "ac-rules:484"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:600"
+    ],
+    "truncated": [
+     "ac-bodies:601",
+     "ac-bodies:602",
+     "ac-bodies:603",
+     "ac-bodies:604",
+     "ac-bodies:605",
+     "ac-bodies:606"
+    ],
+    "witness_members": [
+     "ac-rules:478"
+    ]
+   }
+  },
+  "htlc_lock": {
+   "accepted": [
+    "ac-bodies:563",
+    "ac-bodies:575",
+    "ac-bodies:587",
+    "ac-bodies:1062",
+    "ac-rules:192",
+    "ac-rules:193"
+   ],
+   "refusals": {
+    "amount_overflow": [
+     "ac-rules:629",
+     "ac-rules:795"
+    ],
+    "amount_zero": [
+     "ac-bodies:1061",
+     "ac-bodies:1225",
+     "ac-rules:200"
+    ],
+    "asset_not_found": [
+     "ac-rules:206"
+    ],
+    "bad_nonce": [
+     "ac-rules:452",
+     "ac-rules:453",
+     "ac-rules:457"
+    ],
+    "bad_signature": [
+     "ac-rules:288",
+     "ac-rules:289",
+     "ac-rules:290",
+     "ac-rules:296",
+     "ac-rules:297",
+     "ac-rules:459"
+    ],
+    "fee_too_low": [
+     "ac-rules:210",
+     "ac-rules:463",
+     "ac-rules:464"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:455",
+     "ac-rules:456"
+    ],
+    "htlc_expiry_too_soon": [
+     "ac-rules:194",
+     "ac-rules:195",
+     "ac-rules:197",
+     "ac-rules:213",
+     "ac-rules:591",
+     "ac-rules:594"
+    ],
+    "insufficient_balance": [
+     "ac-rules:203",
+     "ac-rules:204",
+     "ac-rules:208",
+     "ac-rules:458",
+     "ac-rules:465",
+     "ac-rules:631"
+    ],
+    "key_not_allowed": [
+     "ac-rules:462"
+    ],
+    "nonce_zero": [
+     "ac-rules:454"
+    ],
+    "paused": [
+     "ac-rules:211",
+     "ac-rules:309",
+     "ac-rules:466"
+    ],
+    "reserved_type": [
+     "ac-rules:212",
+     "ac-rules:467"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:564",
+     "ac-bodies:576",
+     "ac-bodies:588"
+    ],
+    "truncated": [
+     "ac-bodies:565",
+     "ac-bodies:566",
+     "ac-bodies:567",
+     "ac-bodies:568",
+     "ac-bodies:569",
+     "ac-bodies:570"
+    ],
+    "witness_members": [
+     "ac-rules:284",
+     "ac-rules:286",
+     "ac-rules:287",
+     "ac-rules:294",
+     "ac-rules:295",
+     "ac-rules:299"
+    ]
+   }
+  },
+  "htlc_refund": {
+   "accepted": [
+    "ac-bodies:611",
+    "ac-rules:231",
+    "ac-rules:232",
+    "ac-rules:240",
+    "ac-rules:311",
+    "ac-rules:485"
+   ],
+   "refusals": {
+    "bad_nonce": [
+     "ac-rules:486",
+     "ac-rules:487",
+     "ac-rules:491"
+    ],
+    "bad_signature": [
+     "ac-rules:493",
+     "ac-rules:494"
+    ],
+    "escrow_asset_mismatch": [
+     "ac-rules:239"
+    ],
+    "escrow_entry_not_found": [
+     "ac-rules:238",
+     "ac-rules:243",
+     "ac-rules:246",
+     "ac-rules:669"
+    ],
+    "escrow_kind_mismatch": [
+     "ac-rules:230"
+    ],
+    "fee_too_low": [
+     "ac-rules:241",
+     "ac-rules:497",
+     "ac-rules:498"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:489",
+     "ac-rules:490"
+    ],
+    "htlc_not_expired": [
+     "ac-rules:233",
+     "ac-rules:234",
+     "ac-rules:569",
+     "ac-rules:574"
+    ],
+    "insufficient_balance": [
+     "ac-rules:499"
+    ],
+    "key_not_allowed": [
+     "ac-rules:496"
+    ],
+    "nonce_zero": [
+     "ac-rules:488"
+    ],
+    "not_lock_sender": [
+     "ac-rules:235",
+     "ac-rules:236",
+     "ac-rules:237",
+     "ac-rules:492"
+    ],
+    "paused": [],
+    "reserved_type": [
+     "ac-rules:242",
+     "ac-rules:501"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:612"
+    ],
+    "truncated": [
+     "ac-bodies:613",
+     "ac-bodies:614",
+     "ac-bodies:615",
+     "ac-bodies:616",
+     "ac-bodies:617",
+     "ac-bodies:618"
+    ],
+    "witness_members": [
+     "ac-rules:495"
+    ]
+   }
+  },
+  "swap": {
+   "accepted": [
+    "ac-bodies:678",
+    "ac-bodies:690",
+    "ac-bodies:702",
+    "ac-bodies:714",
+    "ac-bodies:1078",
+    "ac-bodies:1250"
+   ],
+   "refusals": {
+    "amount_zero": [
+     "ac-bodies:1066",
+     "ac-bodies:1067",
+     "ac-bodies:1226",
+     "ac-bodies:1228",
+     "ac-swap:20",
+     "ac-swap:21"
+    ],
+    "asset_not_found": [
+     "ac-swap:17",
+     "ac-swap:18",
+     "ac-swap:41"
+    ],
+    "bad_key_length": [
+     "ac-bodies:1073",
+     "ac-bodies:1255",
+     "ac-bodies:1256",
+     "ac-bodies:1257"
+    ],
+    "bad_nonce": [
+     "ac-rules:550",
+     "ac-rules:551",
+     "ac-rules:555",
+     "ac-rules:784",
+     "ac-swap:35"
+    ],
+    "bad_scheme": [
+     "ac-bodies:1070"
+    ],
+    "bad_signature": [
+     "ac-rules:557",
+     "ac-rules:558",
+     "ac-swap:34",
+     "ac-swap:47"
+    ],
+    "bad_signature_length": [
+     "ac-bodies:1074",
+     "ac-bodies:1258",
+     "ac-bodies:1259"
+    ],
+    "fee_too_low": [
+     "ac-rules:561",
+     "ac-rules:562",
+     "ac-rules:786",
+     "ac-swap:28",
+     "ac-swap:29",
+     "ac-swap:31"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:553",
+     "ac-rules:554"
+    ],
+    "insufficient_balance": [
+     "ac-rules:556",
+     "ac-rules:804",
+     "ac-swap:25",
+     "ac-swap:27",
+     "ac-swap:45"
+    ],
+    "invalid_offer_version": [
+     "ac-bodies:1063",
+     "ac-bodies:1064",
+     "ac-bodies:1229",
+     "ac-swap:22"
+    ],
+    "key_in_use": [
+     "ac-swap:112",
+     "ac-swap:113",
+     "ac-swap:114",
+     "ac-swap:115",
+     "ac-swap:120",
+     "ac-swap:121"
+    ],
+    "key_is_validator_key": [
+     "ac-swap:72",
+     "ac-swap:73",
+     "ac-swap:118",
+     "ac-swap:119",
+     "ac-swap:165",
+     "ac-swap:168"
+    ],
+    "key_not_allowed": [
+     "ac-bodies:1075",
+     "ac-bodies:1076",
+     "ac-bodies:1231",
+     "ac-bodies:1232",
+     "ac-rules:560"
+    ],
+    "key_t1_zero": [
+     "ac-bodies:1077",
+     "ac-bodies:1230"
+    ],
+    "maker_insufficient_balance": [
+     "ac-swap:23",
+     "ac-swap:44",
+     "ac-swap:93",
+     "ac-swap:96",
+     "ac-swap:99"
+    ],
+    "member_order": [
+     "ac-bodies:1072"
+    ],
+    "member_out_of_range": [
+     "ac-bodies:1071"
+    ],
+    "nonce_zero": [
+     "ac-rules:552"
+    ],
+    "offer_expired": [
+     "ac-rules:785",
+     "ac-swap:13",
+     "ac-swap:14",
+     "ac-swap:15",
+     "ac-swap:42",
+     "ac-swap:82"
+    ],
+    "offer_invalid_signature": [
+     "ac-swap:36",
+     "ac-swap:37",
+     "ac-swap:38",
+     "ac-swap:39",
+     "ac-swap:49",
+     "ac-swap:50"
+    ],
+    "offer_key_mismatch": [
+     "ac-swap:64",
+     "ac-swap:66",
+     "ac-swap:67",
+     "ac-swap:71",
+     "ac-swap:75"
+    ],
+    "offer_nonce_mismatch": [
+     "ac-swap:9",
+     "ac-swap:10",
+     "ac-swap:11",
+     "ac-swap:43",
+     "ac-swap:70",
+     "ac-swap:76"
+    ],
+    "paused": [
+     "ac-rules:564",
+     "ac-swap:32"
+    ],
+    "reserved_type": [
+     "ac-rules:565",
+     "ac-swap:33"
+    ],
+    "swap_same_asset": [
+     "ac-bodies:1065",
+     "ac-bodies:1227",
+     "ac-swap:19"
+    ],
+    "swap_self_trade": [
+     "ac-swap:3",
+     "ac-swap:8",
+     "ac-swap:40"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:679",
+     "ac-bodies:691",
+     "ac-bodies:703",
+     "ac-bodies:715"
+    ],
+    "truncated": [
+     "ac-bodies:680",
+     "ac-bodies:681",
+     "ac-bodies:682",
+     "ac-bodies:683",
+     "ac-bodies:684",
+     "ac-bodies:685"
+    ],
+    "witness_count_high": [
+     "ac-bodies:1069"
+    ],
+    "witness_count_zero": [
+     "ac-bodies:1068"
+    ],
+    "witness_members": [
+     "ac-rules:559"
+    ]
+   }
+  },
+  "time_lock_claim": {
+   "accepted": [
+    "ac-bodies:470",
+    "ac-bodies:539",
+    "ac-bodies:551",
+    "ac-bodies:1060",
+    "ac-bodies:1251",
+    "ac-rules:171"
+   ],
+   "refusals": {
+    "bad_nonce": [
+     "ac-rules:435",
+     "ac-rules:436",
+     "ac-rules:440"
+    ],
+    "bad_signature": [
+     "ac-rules:442",
+     "ac-rules:443"
+    ],
+    "count_out_of_range": [
+     "ac-bodies:1056",
+     "ac-bodies:1057",
+     "ac-bodies:1223",
+     "ac-bodies:1224",
+     "ac-rules:667"
+    ],
+    "duplicate_entry": [
+     "ac-bodies:1058",
+     "ac-bodies:1059",
+     "ac-rules:184"
+    ],
+    "escrow_asset_mismatch": [
+     "ac-rules:185"
+    ],
+    "escrow_entry_not_found": [
+     "ac-rules:180",
+     "ac-rules:181",
+     "ac-rules:182",
+     "ac-rules:183",
+     "ac-rules:189",
+     "ac-rules:666"
+    ],
+    "escrow_kind_mismatch": [
+     "ac-rules:188",
+     "ac-rules:799"
+    ],
+    "fee_too_low": [
+     "ac-rules:186",
+     "ac-rules:446",
+     "ac-rules:447"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:438",
+     "ac-rules:439"
+    ],
+    "insufficient_balance": [
+     "ac-rules:441",
+     "ac-rules:448"
+    ],
+    "key_not_allowed": [
+     "ac-rules:445"
+    ],
+    "nonce_zero": [
+     "ac-rules:437"
+    ],
+    "paused": [
+     "ac-rules:187",
+     "ac-rules:308",
+     "ac-rules:449"
+    ],
+    "reserved_type": [
+     "ac-rules:190",
+     "ac-rules:450"
+    ],
+    "time_lock_not_unlocked": [
+     "ac-rules:172",
+     "ac-rules:175",
+     "ac-rules:567",
+     "ac-rules:572"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:471",
+     "ac-bodies:540",
+     "ac-bodies:552"
+    ],
+    "truncated": [
+     "ac-bodies:472",
+     "ac-bodies:473",
+     "ac-bodies:474",
+     "ac-bodies:475",
+     "ac-bodies:476",
+     "ac-bodies:477"
+    ],
+    "witness_members": [
+     "ac-rules:444"
+    ]
+   }
+  },
+  "time_lock_transfer": {
+   "accepted": [
+    "ac-bodies:422",
+    "ac-bodies:434",
+    "ac-bodies:446",
+    "ac-bodies:458",
+    "ac-bodies:1050",
+    "ac-bodies:1054"
+   ],
+   "refusals": {
+    "amount_overflow": [
+     "ac-rules:147",
+     "ac-rules:632",
+     "ac-rules:796"
+    ],
+    "amount_zero": [
+     "ac-bodies:1048",
+     "ac-bodies:1052",
+     "ac-bodies:1218",
+     "ac-bodies:1219",
+     "ac-bodies:1222",
+     "ac-rules:600"
+    ],
+    "asset_not_found": [
+     "ac-rules:143"
+    ],
+    "bad_nonce": [
+     "ac-rules:418",
+     "ac-rules:419",
+     "ac-rules:423"
+    ],
+    "bad_signature": [
+     "ac-rules:270",
+     "ac-rules:271",
+     "ac-rules:272",
+     "ac-rules:278",
+     "ac-rules:279",
+     "ac-rules:425"
+    ],
+    "count_out_of_range": [
+     "ac-bodies:1045",
+     "ac-bodies:1046",
+     "ac-bodies:1055",
+     "ac-bodies:1216",
+     "ac-bodies:1217",
+     "ac-rules:165"
+    ],
+    "entry_below_minimum": [
+     "ac-rules:140",
+     "ac-rules:141",
+     "ac-rules:142",
+     "ac-rules:150",
+     "ac-rules:166",
+     "ac-rules:169"
+    ],
+    "fee_too_low": [
+     "ac-rules:160",
+     "ac-rules:161",
+     "ac-rules:429",
+     "ac-rules:430"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:421",
+     "ac-rules:422"
+    ],
+    "insufficient_balance": [
+     "ac-rules:145",
+     "ac-rules:146",
+     "ac-rules:152",
+     "ac-rules:154",
+     "ac-rules:424",
+     "ac-rules:431"
+    ],
+    "invalid_unlock_slot": [
+     "ac-bodies:1049",
+     "ac-bodies:1051",
+     "ac-bodies:1053",
+     "ac-bodies:1220",
+     "ac-rules:135",
+     "ac-rules:136"
+    ],
+    "key_not_allowed": [
+     "ac-rules:428"
+    ],
+    "nonce_zero": [
+     "ac-rules:420"
+    ],
+    "paused": [
+     "ac-rules:164",
+     "ac-rules:307",
+     "ac-rules:432"
+    ],
+    "reserved_type": [
+     "ac-rules:163",
+     "ac-rules:433"
+    ],
+    "trailing_bytes": [
+     "ac-bodies:423",
+     "ac-bodies:435",
+     "ac-bodies:447",
+     "ac-bodies:459"
+    ],
+    "truncated": [
+     "ac-bodies:424",
+     "ac-bodies:425",
+     "ac-bodies:426",
+     "ac-bodies:427",
+     "ac-bodies:428",
+     "ac-bodies:429"
+    ],
+    "unlock_not_in_future": [
+     "ac-rules:130",
+     "ac-rules:131",
+     "ac-rules:132",
+     "ac-rules:133",
+     "ac-rules:137",
+     "ac-rules:566"
+    ],
+    "witness_members": [
+     "ac-rules:266",
+     "ac-rules:268",
+     "ac-rules:269",
+     "ac-rules:276",
+     "ac-rules:277",
+     "ac-rules:281"
+    ]
+   }
+  },
+  "transfer": {
+   "accepted": [
+    "ac-bodies:726",
+    "ac-bodies:1080",
+    "ac-bodies:1081",
+    "ac-bodies:1082",
+    "ac-bodies:1253",
+    "ac-rules:99"
+   ],
+   "refusals": {
+    "amount_overflow": [
+     "ac-rules:105",
+     "ac-rules:116",
+     "ac-rules:776",
+     "ac-rules:777",
+     "ac-rules:779"
+    ],
+    "amount_zero": [
+     "ac-rules:111"
+    ],
+    "asset_not_accepted": [
+     "ac-bodies:1079",
+     "ac-rules:113"
+    ],
+    "asset_not_found": [
+     "ac-rules:106",
+     "ac-rules:782",
+     "ac-rules:783"
+    ],
+    "bad_nonce": [
+     "ac-rules:503",
+     "ac-rules:504",
+     "ac-rules:508",
+     "ac-rules:755",
+     "ac-rules:764",
+     "ac-rules:774"
+    ],
+    "bad_signature": [
+     "ac-rules:510",
+     "ac-rules:511"
+    ],
+    "count_out_of_range": [
+     "ac-bodies:1209",
+     "ac-bodies:1210"
+    ],
+    "fee_too_low": [
+     "ac-rules:112",
+     "ac-rules:514",
+     "ac-rules:515",
+     "ac-rules:756",
+     "ac-rules:767",
+     "ac-rules:778"
+    ],
+    "genesis_type_not_allowed": [
+     "ac-rules:506",
+     "ac-rules:507"
+    ],
+    "insufficient_balance": [
+     "ac-rules:103",
+     "ac-rules:104",
+     "ac-rules:109",
+     "ac-rules:509",
+     "ac-rules:516",
+     "ac-rules:765"
+    ],
+    "key_in_use": [
+     "ac-rules:745",
+     "ac-rules:746",
+     "ac-rules:747",
+     "ac-rules:748",
+     "ac-rules:754",
+     "ac-rules:791"
+    ],
+    "key_is_validator_key": [
+     "ac-rules:751",
+     "ac-rules:752",
+     "ac-rules:753",
+     "ac-rules:793"
+    ],
+    "key_not_allowed": [
+     "ac-rules:513"
+    ],
+    "nonce_zero": [
+     "ac-rules:505"
+    ],
+    "paused": [
+     "ac-rules:114",
+     "ac-rules:312",
+     "ac-rules:517",
+     "ac-rules:672",
+     "ac-rules:801"
+    ],
+    "reserved_type": [],
+    "trailing_bytes": [
+     "ac-bodies:727"
+    ],
+    "truncated": [
+     "ac-bodies:728",
+     "ac-bodies:729",
+     "ac-bodies:730",
+     "ac-bodies:731",
+     "ac-bodies:732",
+     "ac-bodies:733"
+    ],
+    "witness_members": [
+     "ac-rules:512"
+    ]
+   }
+  }
+ },
+ "missing": []
+}

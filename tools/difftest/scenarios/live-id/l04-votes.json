@@ -1,0 +1,50 @@
+{
+  "id": "S-ID-L04",
+  "title": "Votes of 20 and of 53 entries, a withdrawal, an identical vote refused, a validator account's vote refused",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 16
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "votes"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "votes-edge",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "votes-edge",
+        "node": 1,
+        "part": "votes"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "votes-edge"
+        },
+        {
+          "kind": "chain-has",
+          "types": [
+            "VOTE"
+          ],
+          "min": 3
+        }
+      ]
+    }
+  ]
+}

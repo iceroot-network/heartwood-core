@@ -1,0 +1,313 @@
+{
+  "format": "heartwood-ac-twin/1",
+  "id": "AC3-PAUSE-TWIN",
+  "kind": "pause",
+  "title": "The twin of the pause drill: forgers stopped and returning, the pause lifting, and the hash-lock claim and refund, the time-lock claim and a transfer under it",
+  "minLockBlocks": 10,
+  "chain": {
+    "format": "heartwood-fin-scenario/2",
+    "id": "chain-ac-pause-twin",
+    "title": "Twenty-one forgers stopped from the first slot and back at round 3's first slot: the chain pauses and then resumes",
+    "gate": "AC3-PAUSE",
+    "seed": "acpause",
+    "rounds": 5,
+    "accounts": [
+      "a1",
+      "a2"
+    ],
+    "funding": {
+      "a1": "1000000000000",
+      "a2": "1000000000000"
+    },
+    "down": [
+      {
+        "validator": "v1",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v2",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v3",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v4",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v5",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v6",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v7",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v8",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v9",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v10",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v11",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v12",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v13",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v14",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v15",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v16",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v17",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v18",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v19",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v20",
+        "from": 1,
+        "to": 105
+      },
+      {
+        "validator": "v21",
+        "from": 1,
+        "to": 105
+      }
+    ],
+    "silent": [],
+    "milestone": [
+      "1:finality.fieldsFrom=true",
+      "1:finality.rulesFrom=true",
+      "1:finality.stallAlertRounds=1",
+      "1:finality.stallPauseRounds=2"
+    ],
+    "intents": [
+      {
+        "at": 10,
+        "kind": "transfer",
+        "sender": "a1",
+        "to": [
+          [
+            "a2",
+            "1000000"
+          ]
+        ]
+      },
+      {
+        "at": 80,
+        "kind": "transfer",
+        "sender": "a1",
+        "to": [
+          [
+            "a2",
+            "1000000"
+          ]
+        ],
+        "id": "refused:paused"
+      },
+      {
+        "at": 150,
+        "kind": "transfer",
+        "sender": "a1",
+        "to": [
+          [
+            "a2",
+            "1000000"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "blocks": {
+        "min": 218,
+        "max": 226
+      },
+      "pausedBlocks": {
+        "min": 44,
+        "max": 48
+      },
+      "advancedUnderPause": {
+        "min": 1,
+        "max": 1
+      },
+      "firstFinalized": {
+        "min": 108,
+        "max": 112
+      }
+    }
+  },
+  "steps": [
+    {
+      "at": {
+        "height": 3
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s1",
+      "expiry": {
+        "height": 20
+      },
+      "name": "L1",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 4
+      },
+      "do": "lock",
+      "sender": "a3",
+      "recipient": "a4",
+      "amount": 5,
+      "secret": "s2",
+      "expiry": {
+        "height": 20
+      },
+      "name": "L2",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 5
+      },
+      "do": "time_lock",
+      "who": "a5",
+      "to": "a6",
+      "amount": 2,
+      "unlock": {
+        "plus": 30
+      },
+      "name": "T1",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "paused": "first"
+      },
+      "do": "claim",
+      "who": "a7",
+      "lock": "L1",
+      "secret": "s1",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "paused": "first"
+      },
+      "do": "transfer",
+      "who": "a8",
+      "to": "a9",
+      "amount": 1,
+      "expect": "paused"
+    },
+    {
+      "at": {
+        "paused": "first"
+      },
+      "do": "time_claim",
+      "who": "a6",
+      "entry": "T1",
+      "expect": "paused"
+    },
+    {
+      "at": {
+        "paused": "first"
+      },
+      "do": "refund",
+      "who": "a3",
+      "lock": "L2",
+      "expect": "htlc_not_expired"
+    },
+    {
+      "at": {
+        "free": "afterPause"
+      },
+      "do": "transfer",
+      "who": "a8",
+      "to": "a9",
+      "amount": 1,
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "free": "afterPause"
+      },
+      "do": "time_claim",
+      "who": "a6",
+      "entry": "T1",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "free": "afterPause"
+      },
+      "do": "claim",
+      "who": "a4",
+      "lock": "L2",
+      "secret": "s2",
+      "expect": "htlc_expired"
+    },
+    {
+      "at": {
+        "free": "afterPause"
+      },
+      "do": "refund",
+      "who": "a3",
+      "lock": "L2",
+      "expect": "ok"
+    }
+  ]
+}

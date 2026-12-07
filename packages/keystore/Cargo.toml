@@ -1,0 +1,23 @@
+[package]
+name = "heartwood-keystore"
+description = "The encrypted key file of Heartwood Core: a seed sealed under a passphrase with Argon2id and XChaCha20-Poly1305, its checked reading and atomic writing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The file holds one seed. The crate depends on the crypto crate for the public key and the key id
+# a seed makes, and on RustCrypto's Argon2id and XChaCha20-Poly1305 (pure Rust) for the sealing.
+# It links no node component and no async runtime.
+[dependencies]
+argon2.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+heartwood-primitives.workspace = true
+heartwood-memlock.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true

@@ -1,0 +1,16 @@
+{
+  "id": "block-scheme-switch",
+  "title": "Blocks are signed with the delegates' account keys before the switch and with their consensus keys from it, on both implementations, and the chain goes on without a missed slot beyond the usual",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"watcher": {"seed": 1}, "payee": {"seed": 2}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["watcher", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "traffic before the switch", "at": {"height": 157}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "before-the-switch", "type": "transfer", "from": "watcher", "nonce": 1, "to": [["payee", "100000000"]]}], "check": {"accept": ["before-the-switch"]}},
+    {"name": "the last block with an account key's witness", "at": {"height": 159}, "check": {"forged": ["before-the-switch"], "api": {"projection": "block(159)"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}},
+    {"name": "traffic after the switch", "at": {"height": 162}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "after-the-switch", "type": "transfer", "from": "watcher", "nonce": 2, "to": [["payee", "200000000"]]}], "check": {"accept": ["after-the-switch"]}},
+    {"name": "the first block with a consensus key's witness", "at": {"height": 165}, "check": {"forged": ["after-the-switch"], "api": {"projection": "block(160)"}, "digest": true, "invariant": ["supply", "singleTip", "schedule"], "withinBlocks": 3}}
+  ]
+}

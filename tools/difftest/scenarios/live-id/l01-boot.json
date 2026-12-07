@@ -1,0 +1,40 @@
+{
+  "id": "S-ID-L01",
+  "title": "Boot 5 nodes from a builder-made devnet genesis; empty and loaded blocks",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "boot-empty",
+      "at": {
+        "height": 6
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        },
+        {
+          "kind": "empty-blocks",
+          "from": 2,
+          "to": 5
+        }
+      ]
+    },
+    {
+      "name": "loaded",
+      "at": {
+        "height": 100
+      },
+      "check": [
+        {
+          "kind": "loaded-block",
+          "minTx": 5
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    }
+  ]
+}

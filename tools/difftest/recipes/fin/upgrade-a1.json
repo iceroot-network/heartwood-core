@@ -1,0 +1,96 @@
+{
+  "format": "heartwood-fin-recipe/1",
+  "id": "upgrade-a1",
+  "title": "UPGRADE at A1: nodes and relays of this release, a node of the previous release that the floor refuses, and a forger process of the previous release attached to a relay of this release",
+  "kind": "run",
+  "run": "upgrade-a1",
+  "gate": "A1",
+  "rounds": 2,
+  "topology": "fin-topology",
+  "binaries": {
+    "new": "$FIN_HEARTWOOD",
+    "previous": "$FIN_HEARTWOOD_PREVIOUS",
+    "previousNodes": [
+      "B"
+    ]
+  },
+  "chain": {
+    "genesis": "fresh, development profile",
+    "milestones": [
+      {
+        "height": 1
+      },
+      {
+        "height": 54,
+        "protocolVersion": 2,
+        "p2p.minimumVersions": "the version floor of this release"
+      }
+    ]
+  },
+  "requires": [
+    "two registered validators without seats, whose forger runs on node E: devnet init cannot make them (the genesis block registers exactly the validators that hold seats), so a run that needs them registers them by transactions (not built)",
+    "node B started from the previous release's binary (FIN_HEARTWOOD_PREVIOUS) beside four nodes of this release; the devnet command has no per-node binary",
+    "a forger process of the previous release (FIN_HEARTWOOD_PREVIOUS) for node C's validators, started against a relay of this release, with node C's own forger stopped first",
+    "a milestones entry at height 54 with protocolVersion 2 in the chain's milestones.json (devnet init --milestone-entry 54:protocolVersion=2)"
+  ],
+  "uses": [
+    "devnet init --seat-split 17,10,9,9,8 (the five nodes host 17, 10, 9, 9 and 8 of the 53 seats)"
+  ],
+  "steps": [
+    {
+      "at": {
+        "height": 1
+      },
+      "do": {
+        "action": "stop-forger",
+        "node": "C"
+      }
+    },
+    {
+      "at": {
+        "height": 1
+      },
+      "do": {
+        "action": "start-previous-forger",
+        "node": "C",
+        "relay": "A"
+      }
+    },
+    {
+      "at": {
+        "height": 53
+      },
+      "do": {
+        "action": "mark",
+        "name": "the block before the activation"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "kind": "forger-link-refused",
+      "what": "from the block before the activation (height 53, the activation is 54) the relay refuses the round to the forger of the previous release, with the named reason incompatible_protocol, and serves a forger of its own release"
+    },
+    {
+      "kind": "previous-forger-signs-nothing",
+      "what": "the previous release's forger signs no block after the refusal: no block of node C's validators by that process from height 54"
+    },
+    {
+      "kind": "previous-node-refused-by-floor",
+      "what": "from the activation (height 54) the version floor refuses the node of the previous release (node B): it holds no block above height 53 and its peers drop it with the named reason, while the nodes of this release agree on one chain and the chain goes on"
+    },
+    {
+      "kind": "nodes-agree",
+      "what": "the nodes of this release agree on one chain through the activation, and the chain goes on; node B's chain is that chain up to height 53"
+    },
+    {
+      "kind": "no-double-forge",
+      "what": "no validator of node C has two blocks at one height and none has two blocks in one slot: its own forger was stopped before the previous release's process started"
+    },
+    {
+      "kind": "no-fork",
+      "what": "no fork and no sanction line in any node's log"
+    }
+  ],
+  "provisional": "The entry at height 54 (protocolVersion 2 and a raised version floor) stands in for the A1 activation, which is the in-place switch to rounds by slot and is not built; the recipe shows the forger link's refusal and the floor, and is provisional until the switch exists"
+}

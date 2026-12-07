@@ -1,0 +1,30 @@
+{
+  "format": "heartwood-fin-twotip/1",
+  "id": "TT-04",
+  "title": "Seven seats, five rounds: three validators each run their key in two forgers, and the next block of a second forger whose second header stood on the parent's parent is the second member of a new pair",
+  "rounds": 5,
+  "seats": 7,
+  "twotips": [
+    {
+      "slot": 9,
+      "producer": 3,
+      "sibling": false,
+      "child_on_second": false,
+      "second_forger": true
+    },
+    {
+      "slot": 19,
+      "producer": 6,
+      "sibling": true,
+      "child_on_second": true,
+      "second_forger": true
+    },
+    {
+      "slot": 24,
+      "producer": 4,
+      "sibling": false,
+      "child_on_second": true,
+      "second_forger": true
+    }
+  ]
+}

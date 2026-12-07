@@ -1,0 +1,14 @@
+start 2026-11-05T06:55:05Z
+set shadow, mode unverified, 120 chains, 84840 blocks, 68s
+below latest block   chains   60 blocks   42420 rejected 0 | differing blocks: finalized 16750 prevoted 14184 own-prevote 0 own-precommit 14132 counts 35664
+below latest block + switch chains   60 blocks   42420 rejected 0 | differing blocks: finalized 23994 prevoted 22969 own-prevote 0 own-precommit 21616 counts 36221
+corpus sha256 78412cff2cba8fbb6e1f0cd6f97ba01ecf14c1d584dc317191c168e5f45426ee
+set shadow, mode unverified, 120 chains, 84840 blocks, 65s
+below latest block   chains   60 blocks   42420 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+below latest block + switch chains   60 blocks   42420 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 78412cff2cba8fbb6e1f0cd6f97ba01ecf14c1d584dc317191c168e5f45426ee
+pairs: 104976 ordered pairs, 0 differences
+fork choice: 1764 cases, 0 differences; tie break 18 cases, 2 differences (0 with the last block in an earlier slot)
+streams: 27187 headers in 48 streams; rule 2 670, rule 3 454, contradicting 454; lisk mhp rejects 414, lisk contradicting 446; unexplained 0
+params: True
+end 2026-11-05T06:58:08Z

@@ -1,0 +1,26 @@
+[package]
+name = "heartwood-finality"
+description = "The finality rules of Heartwood Core without I/O: the implied-vote tally with apply and revert, the expected prevoted height, the contradiction predicate and the fork-choice comparison"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# No runtime, no network, no database: the addresses come from heartwood-primitives and the block
+# id from heartwood-crypto.
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-primitives.workspace = true
+thiserror.workspace = true
+
+# The vectors of tools/finality-ref are read as JSON and checked against their manifest's SHA-256.
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# The evidence tests derive keys from seeds made of one byte.
+zeroize.workspace = true

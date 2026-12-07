@@ -1,0 +1,19 @@
+# The signature-fixture tool: signs the VALID messages that the specification vectors need, with
+# deterministic ML-DSA-65 signing, and checks every signature with both verifiers. A workspace of
+# its own, outside the release build and outside the main workspace (it enables the test seams
+# `mldsa-deterministic` and `difftest` of the primitives crate, which no release build may).
+# It makes no invalid, altered or truncated signature: its only inputs are seeds and messages, and
+# its `verify` command only reads.
+[package]
+name = "sign-fixtures"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+heartwood-primitives = { path = "../../packages/primitives", features = ["mldsa-deterministic", "difftest"] }
+serde_json = "=1.0.151"
+zeroize = "=1.9.0"
+
+[workspace]

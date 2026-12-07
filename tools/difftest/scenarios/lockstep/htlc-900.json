@@ -1,0 +1,220 @@
+{
+  "format": "heartwood-ac-twin/1",
+  "id": "AC-L2H-900",
+  "kind": "bound900",
+  "title": "Locks at exactly 900 blocks and at 899 on chains of five rounds: claims inside the window applied and final, no refund applied",
+  "minLockBlocks": 900,
+  "vary": {
+    "downMax": 16,
+    "until": 80
+  },
+  "chain": {
+    "format": "heartwood-fin-scenario/2",
+    "id": "chain-ac-bound",
+    "title": "A chain of five rounds with the first forgers stopped for a stretch: the contexts of the 900-block locks",
+    "gate": "AC-L2H-900",
+    "seed": "ac900",
+    "rounds": 5,
+    "accounts": [
+      "a1",
+      "a2"
+    ],
+    "funding": {
+      "a1": "1000000000000",
+      "a2": "1000000000000"
+    },
+    "down": [],
+    "silent": [],
+    "milestone": [
+      "1:finality.fieldsFrom=true",
+      "1:finality.rulesFrom=true"
+    ],
+    "intents": [
+      {
+        "at": 10,
+        "kind": "transfer",
+        "sender": "a1",
+        "to": [
+          [
+            "a2",
+            "1000000"
+          ]
+        ]
+      }
+    ],
+    "expect": {}
+  },
+  "steps": [
+    {
+      "at": {
+        "height": 3
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s1",
+      "expiry": {
+        "plus": 900
+      },
+      "name": "L1",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 3
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s9",
+      "expiry": {
+        "plus": 899
+      },
+      "name": "X",
+      "expect": "htlc_expiry_too_soon"
+    },
+    {
+      "at": {
+        "height": 4
+      },
+      "do": "lock",
+      "sender": "a3",
+      "recipient": "a4",
+      "amount": 5,
+      "secret": "s2",
+      "expiry": {
+        "plus": 900
+      },
+      "name": "L2",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 5
+      },
+      "do": "lock",
+      "sender": "a5",
+      "recipient": "a6",
+      "amount": 5,
+      "secret": "s3",
+      "expiry": {
+        "plus": 1000
+      },
+      "name": "L3",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 6
+      },
+      "do": "claim",
+      "who": "a7",
+      "lock": "L1",
+      "secret": "s1",
+      "expect": "ok",
+      "final": true
+    },
+    {
+      "at": {
+        "height": 7
+      },
+      "do": "claim",
+      "who": "a4",
+      "lock": "L2",
+      "secret": "wrong",
+      "expect": "htlc_secret_mismatch"
+    },
+    {
+      "at": {
+        "height": 8
+      },
+      "do": "refund",
+      "who": "a3",
+      "lock": "L2",
+      "expect": "htlc_not_expired"
+    },
+    {
+      "at": {
+        "height": 9
+      },
+      "do": "claim",
+      "who": "a6",
+      "lock": "L3",
+      "secret": "s3",
+      "expect": "ok",
+      "final": true
+    },
+    {
+      "at": {
+        "height": 40
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s5",
+      "expiry": {
+        "plus": 900
+      },
+      "name": "L5",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "height": 41
+      },
+      "do": "claim",
+      "who": "a2",
+      "lock": "L2",
+      "secret": "s2",
+      "expect": "ok",
+      "final": true
+    },
+    {
+      "at": {
+        "height": 42
+      },
+      "do": "refund",
+      "who": "a3",
+      "lock": "L2",
+      "expect": "escrow_entry_not_found"
+    },
+    {
+      "at": {
+        "last": true
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s4",
+      "expiry": {
+        "plus": 900
+      },
+      "name": "L4",
+      "expect": "ok"
+    },
+    {
+      "at": {
+        "last": true
+      },
+      "do": "claim",
+      "who": "a2",
+      "lock": "L4",
+      "secret": "s4",
+      "expect": "ok",
+      "final": false
+    },
+    {
+      "at": {
+        "last": true
+      },
+      "do": "refund",
+      "who": "a1",
+      "lock": "L5",
+      "expect": "htlc_not_expired"
+    }
+  ]
+}

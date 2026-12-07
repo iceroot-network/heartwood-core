@@ -1,0 +1,155 @@
+{
+  "format": "heartwood-fin-scenario/1",
+  "id": "S-FIN-08",
+  "title": "The stall of eighteen seats over rounds 2 and 3, longer than the reach of the header fields (W = 53)",
+  "gate": "A3",
+  "seed": "fin08",
+  "rounds": 5,
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "0"
+  },
+  "down": [
+    {
+      "validator": "v1",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v2",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v3",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v4",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v5",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v6",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v7",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v8",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v9",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v10",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v11",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v12",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v13",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v14",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v15",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v16",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v17",
+      "from": 53,
+      "to": 158
+    },
+    {
+      "validator": "v18",
+      "from": 53,
+      "to": 158
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    },
+    {
+      "at": 100,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    },
+    {
+      "at": 170,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 228,
+      "max": 228
+    },
+    "missedSlots": {
+      "min": 36,
+      "max": 36
+    },
+    "emptyRounds": []
+  }
+}

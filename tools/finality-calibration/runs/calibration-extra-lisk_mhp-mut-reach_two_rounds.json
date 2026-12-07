@@ -1,0 +1,598 @@
+{
+ "blocks": 32775,
+ "blocks_compared": 32775,
+ "blocks_generated": 41554,
+ "chains": 60,
+ "chains_rejected": 15,
+ "corpus_sha256_of_chain_hashes": "a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2",
+ "expected_rejections_missing": 0,
+ "first_differences": [
+  {
+   "blocks": 774,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 774,
+   "diff": {
+    "dg": 175,
+    "fin": 95,
+    "mhp": 7,
+    "pc": 8,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 624,
+   "first": {
+    "dg": {
+     "height": 292,
+     "lisk": "3e162c99e38d7d9f",
+     "ref": "6ff0bfeaa6f68aca"
+    },
+    "fin": {
+     "height": 372,
+     "lisk": 95,
+     "ref": 89
+    },
+    "mhp": {
+     "height": 372,
+     "lisk": 167,
+     "ref": 166
+    },
+    "pc": {
+     "height": 372,
+     "lisk": 166,
+     "ref": 50
+    }
+   },
+   "generated": 774,
+   "hash": "2d14854256b86626",
+   "profile": "short fixed stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190001
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 505,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "816e0c301051890a",
+     "ref": "d5789968dbddf162"
+    }
+   },
+   "generated": 707,
+   "hash": "6e7c44dfb06ef481",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190002
+  },
+  {
+   "blocks": 587,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 587,
+   "diff": {
+    "dg": 181,
+    "fin": 106,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 363,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "ffde18daaafd6e70",
+     "ref": "91ee5b374204be56"
+    },
+    "fin": {
+     "height": 236,
+     "lisk": 12,
+     "ref": 0
+    }
+   },
+   "generated": 587,
+   "hash": "ec60ce0c70851f79",
+   "profile": "byzantine + miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190005
+  },
+  {
+   "blocks": 476,
+   "blocks_with_sticky_prevoted_height": 174,
+   "compared": 476,
+   "diff": {
+    "dg": 274,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "9cb0daa01b074b51",
+     "ref": "bcb5759fe6cf0bdf"
+    }
+   },
+   "generated": 476,
+   "hash": "f63619279fcc3f03",
+   "profile": "offline 33 + switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190006
+  },
+  {
+   "blocks": 1116,
+   "blocks_with_sticky_prevoted_height": 99,
+   "compared": 1116,
+   "diff": {
+    "dg": 571,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 962,
+   "first": {
+    "dg": {
+     "height": 218,
+     "lisk": "959482afb0769d2d",
+     "ref": "03ff32afdda8ae05"
+    }
+   },
+   "generated": 1116,
+   "hash": "953fb28c11ff7b09",
+   "profile": "two fixed stalls",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190007
+  },
+  {
+   "blocks": 774,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 774,
+   "diff": {
+    "dg": 182,
+    "fin": 106,
+    "mhp": 3,
+    "pc": 6,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 623,
+   "first": {
+    "dg": {
+     "height": 299,
+     "lisk": "5cf72960bc6bf011",
+     "ref": "46768e94ff185d8f"
+    },
+    "fin": {
+     "height": 375,
+     "lisk": 114,
+     "ref": 96
+    },
+    "mhp": {
+     "height": 403,
+     "lisk": 201,
+     "ref": 200
+    },
+    "pc": {
+     "height": 375,
+     "lisk": 167,
+     "ref": 96
+    }
+   },
+   "generated": 774,
+   "hash": "d90615bc310453f1",
+   "profile": "short fixed stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190009
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 505,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "413cf3e3d055e33d",
+     "ref": "3869f112631b3684"
+    }
+   },
+   "generated": 707,
+   "hash": "188e425de32e1ddf",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190010
+  },
+  {
+   "blocks": 607,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 607,
+   "diff": {
+    "dg": 260,
+    "fin": 202,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 410,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "f7026fedcf12b096",
+     "ref": "5698cc76cbd963f2"
+    },
+    "fin": {
+     "height": 237,
+     "lisk": 4,
+     "ref": 0
+    }
+   },
+   "generated": 607,
+   "hash": "2b74c54aedb8850c",
+   "profile": "byzantine + miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190013
+  },
+  {
+   "blocks": 476,
+   "blocks_with_sticky_prevoted_height": 174,
+   "compared": 476,
+   "diff": {
+    "dg": 274,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 203,
+     "lisk": "517bfc046cce996b",
+     "ref": "19f1b9bbed3ac3fb"
+    }
+   },
+   "generated": 476,
+   "hash": "759f5d2c0fff55a8",
+   "profile": "offline 33 + switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190014
+  },
+  {
+   "blocks": 1116,
+   "blocks_with_sticky_prevoted_height": 84,
+   "compared": 1116,
+   "diff": {
+    "dg": 556,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 964,
+   "first": {
+    "dg": {
+     "height": 227,
+     "lisk": "ac54a38f3d8ef72a",
+     "ref": "6c62df4d34815763"
+    }
+   },
+   "generated": 1116,
+   "hash": "6b194756a054d697",
+   "profile": "two fixed stalls",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190015
+  }
+ ],
+ "mode": "lisk_mhp",
+ "reference_mutation": [
+  "reach_two_rounds"
+ ],
+ "seconds": 46,
+ "seed_base": 190000,
+ "set": "extra",
+ "summary": {
+  "byzantine + miss": {
+   "blocks": 4192,
+   "blocks_compared": 4192,
+   "blocks_generated": 4192,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 7,
+   "chains_with_diff_fin": 7,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 1783,
+   "diff_fin": 1398,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "lowball": {
+   "blocks": 721,
+   "blocks_compared": 721,
+   "blocks_generated": 4949,
+   "blocks_not_compared": 4228,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 7,
+   "chains_expected_to_reject": 7,
+   "chains_rejected": 7,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 7,
+   "rejection_height_max": 108,
+   "rejection_height_min": 102,
+   "unexpected_rejections": 0
+  },
+  "offline 33 + switch": {
+   "blocks": 3332,
+   "blocks_compared": 3332,
+   "blocks_generated": 3332,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 1218,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 7,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 1918,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "rotating outage": {
+   "blocks": 4056,
+   "blocks_compared": 4056,
+   "blocks_generated": 4056,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "short fixed stall": {
+   "blocks": 6192,
+   "blocks_compared": 6192,
+   "blocks_generated": 6192,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 8,
+   "chains_with_diff_fin": 8,
+   "chains_with_diff_mhp": 3,
+   "chains_with_diff_pc": 5,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 1289,
+   "diff_fin": 757,
+   "diff_mhp": 11,
+   "diff_pc": 23,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "switch + lowball": {
+   "blocks": 814,
+   "blocks_compared": 814,
+   "blocks_generated": 5365,
+   "blocks_not_compared": 4551,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 8,
+   "chains_rejected": 8,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 8,
+   "rejection_height_max": 113,
+   "rejection_height_min": 91,
+   "unexpected_rejections": 0
+  },
+  "switch heavy": {
+   "blocks": 5656,
+   "blocks_compared": 5656,
+   "blocks_generated": 5656,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 8,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 1,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 4040,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 8,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "two fixed stalls": {
+   "blocks": 7812,
+   "blocks_compared": 7812,
+   "blocks_generated": 7812,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 685,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 7,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 4011,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  }
+ },
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "d006c4f83f2295ed2fc177013cf658cd52e137dd",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "total_diff": {
+  "dg": 13041,
+  "fin": 2155,
+  "mhp": 11,
+  "pc": 31,
+  "pv": 0
+ },
+ "unexpected_rejections": 0
+}

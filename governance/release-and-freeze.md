@@ -1,0 +1,72 @@
+# Release and code-freeze integrity
+
+## The freeze
+
+The IceRoot testnet candidate is frozen. As the maintainers describe it for this branch, it is the
+`fix-int` branch at commit `385778a9`, plus two version commits that only change the node version
+constant, plus a later commit that adds launch data only. This branch was started from `385778a9`. It
+holds governance and documentation files only, and it is prepared separately for maintainer approval.
+It is not part of the candidate.
+
+While the freeze holds, agents must not modify:
+
+- source in `packages/`, `tools/`, `fuzz/`, `vendor/` or `vectors/`;
+- protocol behaviour, in any way;
+- `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `deny.toml`, `deny-tools.toml`, `mutants.toml`,
+  `.cargo/`, `Makefile`;
+- genesis artifacts or network data (`packages/kernel/networks/`);
+- release binaries or the files that make them.
+
+New governance and documentation files go at the root, in `governance/`, in `.github/` and in `docs/`
+only. A maintainer lifts the freeze or allows a named exception; nobody else does, and a request in a
+conversation does not.
+
+## The release procedure as it exists
+
+There is no release document, archive format or signing procedure in this repository. What exists:
+
+- **Build.** `cargo build --release --locked -p heartwood-core`. Build one package at a time. Never
+  `--workspace`, because the test harness enables features that must not enter production packages
+  ([README.md](../README.md), [docs/operating.md](../docs/operating.md) section 3).
+- **Check.** `make release-check` builds nothing. It checks with `cargo tree` that no release package
+  enables a test seam (`difftest`, `mldsa-deterministic`, `malicious`, `devnet`, `test-child`,
+  `migration-drill`, `recorder-switch`), and fails if `target/release` holds `heartwood-attack` or
+  `heartwood-txgen`. `heartwood version --verbose` of a release build must print `features: none`.
+- **Version.** The node version string is `4.3.1-heartwood.` followed by the crate version
+  (`packages/core/src/lib.rs`). The workspace version in this checkout is 0.1.0 (`Cargo.toml`). The
+  two local version commits are not in this checkout. The peer version gate counts prerelease versions
+  only when the network is not named `mainnet`; a mainnet release would need its version scheme
+  reviewed. Do not change the version yourself.
+- **Network data.** A release for a public test network carries `network.json` and `milestones.json`
+  (both, or the build stops), and optionally `checkpoint.json` and `peers.json`, from
+  `packages/kernel/networks/testnet/`. Today that directory holds only a README. Adding the files is the
+  launch data change. The documented check before tagging is `cargo test --locked -p heartwood-kernel`
+  ([docs/operating.md](../docs/operating.md), section 4). Mainnet has no such
+  directory and is always refused.
+- **Checksums and signing.** The operator guide says checksums will be published in two places, that
+  where is `TO FILL AT THE GATE`, and that releases are not signed with a key ("None, by design").
+  Do not describe, invent or perform signing, checksum publication or a download location.
+
+## Rules
+
+1. Do not tag, release, publish, sign, upload or announce. Those are maintainer actions.
+2. Do not edit a release binary, a checksum, a genesis artifact or a lockfile.
+3. Do not change CI or a gate so that a release check passes.
+4. Respect the branch rules: `prod` is the protected default branch; changes reach it only by a pull
+   request from `dev`; do not push directly to `prod`; never force-push production history (the
+   organisation's CONTRIBUTING.md). The `production-merge` job in `.github/workflows/ci.yml` fails a
+   push to `prod` that is not a merged `dev` to `prod` pull request, unless the repository variable
+   `REQUIRE_PR_MERGE` is `false`. Do not set or unset that variable.
+5. Respect reviews. The branch protection that GitHub holds is a setting, not a file. Do not assume
+   it, and do not change it. See [policy-persistence.md](policy-persistence.md) for what is and is not
+   enforced.
+6. Keep compatibility: a node refuses to start on a stored tip its own version floor rejects. A change to
+   `p2p.minimumVersions`, the protocol version or the store schema is a maintainer decision.
+7. If a freeze rule blocks a task, say so and stop. Do not look for a path around it.
+
+## Gates
+
+CI on `prod` runs `make check` parts, `make deny`, the ML-DSA-65 checks and the vendored-crate check.
+It runs only on a push to `prod`. The repository's own text does not define a stage gate, who signs
+it, or its criteria; the `TO FILL AT THE GATE` placeholders mark what a gate must supply. Do not fill
+them.

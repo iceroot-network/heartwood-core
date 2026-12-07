@@ -1,0 +1,54 @@
+{
+  "id": "S-AC4-03",
+  "title": "A maker with no key on chain whose offer carries its key; a 2-of-3 multisig maker",
+  "run": "ac-4",
+  "steps": [
+    {
+      "name": "carried-key",
+      "at": {
+        "activation": 12
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-carried-key",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "carried-key"
+        }
+      ],
+      "after": [
+        "S-AC4-02/expired"
+      ]
+    },
+    {
+      "name": "multisig-maker",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-multisig-maker",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "multisig-maker"
+        }
+      ]
+    }
+  ]
+}

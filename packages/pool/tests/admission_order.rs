@@ -1,0 +1,204 @@
+//! The witness is checked before the sender's view is built, and a sender's refusals that no one
+//! can be blamed for are limited at each tip (`docs/spec/operations.md` section 3): the work a
+//! refused entry costs is bounded, whatever the entry's bytes.
+
+mod common;
+
+use common::*;
+use heartwood_pool::{PoolCode, REFUSAL_BUDGET};
+use heartwood_primitives::Amount;
+
+/// A transfer of `a` at `nonce` whose amount the account cannot cover, `n` apart from the others.
+fn unaffordable(
+    world: &World,
+    a: &Actor,
+    nonce: u64,
+    n: u128,
+) -> heartwood_crypto::transactions::Transaction<heartwood_crypto::transactions::types::Operation> {
+    world.transfer(a, nonce, Actor::new().address, 1_000 * ONE_ROOT + n)
+}
+
+#[test]
+fn a_wrong_witness_is_refused_as_such_before_the_senders_view_is_built() {
+    let mut world = World::new();
+    let (a, b, stranger) = (Actor::new(), Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-witness");
+    let mut pool = pool_in(&dir, |_| {});
+    let queued = world.transfer(&a, 2, b.address, ONE_ROOT);
+    post(&mut pool, &mut world, &queued).expect("a queued transfer");
+    let built = pool.views_built();
+    // The next nonce, a key the account does not hold, and more than the account holds: the
+    // witness is the cheapest decisive check, so it names the refusal, attributably.
+    let junk = world.make(a.address, 3, &[(0, &stranger.secret)], None, &|builder| {
+        builder
+            .transfer(&[(b.address, Amount::new(1_000 * ONE_ROOT))])
+            .expect("a transfer")
+    });
+    let refused = post(&mut pool, &mut world, &junk).expect_err("a wrong witness");
+    assert_eq!(refused.refusal.code, PoolCode::BadWitness);
+    assert_eq!(refused.refusal.reason, "bad_signature");
+    assert!(refused.refusal.attributable);
+    assert_eq!(pool.views_built(), built, "no view was built for it");
+}
+
+#[test]
+fn a_sender_has_a_budget_of_unattributable_refusals_at_each_tip() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-budget");
+    let mut pool = pool_in(&dir, |_| {});
+    let queued = world.transfer(&a, 2, b.address, ONE_ROOT);
+    post(&mut pool, &mut world, &queued).expect("a queued transfer");
+    let built = pool.views_built();
+    for n in 0..REFUSAL_BUDGET as u128 {
+        let junk = unaffordable(&world, &a, 3, n);
+        let refused = post(&mut pool, &mut world, &junk).expect_err("more than the balance");
+        assert_eq!(
+            refused.refusal.reason, "insufficient_balance",
+            "refusal {n}"
+        );
+        assert!(!refused.refusal.attributable);
+    }
+    assert_eq!(pool.views_built(), built + REFUSAL_BUDGET as u64);
+    // Beyond the budget the pool answers Retry without building the view, for a variant of the
+    // same bytes as for a transfer that would have been admitted.
+    let variant = unaffordable(&world, &a, 3, 99);
+    let affordable = world.transfer(&a, 3, b.address, ONE_ROOT);
+    for transaction in [&variant, &affordable] {
+        let refused = post(&mut pool, &mut world, transaction).expect_err("over the budget");
+        assert_eq!(refused.refusal.code, PoolCode::Retry);
+        assert_eq!(refused.refusal.reason, "view_unavailable");
+    }
+    assert_eq!(pool.views_built(), built + REFUSAL_BUDGET as u64);
+    // A new tip starts the count again.
+    world.advance(1);
+    let junk = unaffordable(&world, &a, 3, 100);
+    let refused = post(&mut pool, &mut world, &junk).expect_err("more than the balance");
+    assert_eq!(refused.refusal.reason, "insufficient_balance");
+}
+
+#[test]
+fn a_wrong_witness_on_a_nonce_that_is_not_the_next_counts_against_no_one() {
+    let mut world = World::new();
+    let (a, b, stranger) = (Actor::new(), Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-stale");
+    let mut pool = pool_in(&dir, |_| {});
+    // A transaction of an older nonce may have been valid under keys that have since changed:
+    // refused for its witness, but not held against whoever relayed it.
+    let stale = world.make(a.address, 5, &[(0, &stranger.secret)], None, &|builder| {
+        builder
+            .transfer(&[(b.address, Amount::new(7))])
+            .expect("a transfer")
+    });
+    let refused = post(&mut pool, &mut world, &stale).expect_err("a wrong witness");
+    assert_eq!(refused.refusal.code, PoolCode::BadWitness);
+    assert!(!refused.refusal.attributable);
+}
+
+/// A sender with `count` more confirmed transfers after its first one, each returned.
+fn confirmed_history(
+    world: &mut World,
+    a: &Actor,
+    count: u64,
+) -> Vec<
+    heartwood_crypto::transactions::Transaction<heartwood_crypto::transactions::types::Operation>,
+> {
+    let sink = Actor::new().address;
+    let mut history = Vec::new();
+    for nonce in 2..2 + count {
+        let sent = world.transfer(a, nonce, sink, 1);
+        world.confirm(&sent).expect("a confirmed transfer");
+        history.push(sent);
+    }
+    history
+}
+
+fn batch(
+    transactions: &[&heartwood_crypto::transactions::Transaction<
+        heartwood_crypto::transactions::types::Operation,
+    >],
+) -> Vec<heartwood_pool::Entry> {
+    transactions.iter().map(|t| entry(t)).collect()
+}
+
+#[test]
+fn replays_of_confirmed_transactions_do_not_lock_the_sender_out() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let history = confirmed_history(&mut world, &a, REFUSAL_BUDGET as u64 + 2);
+    let dir = TempDir::new("adm-order-replay");
+    let mut pool = pool_in(&dir, |_| {});
+    // The batch of the peer route: more replays than the budget, in one request.
+    let replays: Vec<_> = history.iter().collect();
+    assert!(replays.len() > REFUSAL_BUDGET);
+    let result = pool
+        .add_batch(&batch(&replays), &mut world.pool_ctx())
+        .expect("a batch");
+    assert!(result.accepted.is_empty());
+    assert_eq!(result.refused.len(), replays.len());
+    // The sender's own next transaction is judged, not answered Retry.
+    let next = world.transfer(&a, world.nonce(a.address) + 1, b.address, ONE_ROOT);
+    let admitted = post(&mut pool, &mut world, &next);
+    assert!(
+        admitted.is_ok(),
+        "the honest transaction is admitted, got {:?}",
+        reason(&admitted)
+    );
+}
+
+#[test]
+fn a_replayed_confirmed_transaction_is_bad_nonce_and_is_not_counted() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let history = confirmed_history(&mut world, &a, 2);
+    let dir = TempDir::new("adm-order-replay-one");
+    let mut pool = pool_in(&dir, |_| {});
+    // A pending transaction, so that a view would be built for any judgement on its sender.
+    let queued = world.transfer(&a, world.nonce(a.address) + 1, b.address, ONE_ROOT);
+    post(&mut pool, &mut world, &queued).expect("a queued transfer");
+    let built = pool.views_built();
+    for _ in 0..=REFUSAL_BUDGET {
+        for replay in &history {
+            let refused = post(&mut pool, &mut world, replay).expect_err("an used nonce");
+            assert_eq!(refused.refusal.code, PoolCode::Apply);
+            assert_eq!(refused.refusal.reason, "bad_nonce");
+            assert!(!refused.refusal.attributable);
+        }
+    }
+    assert_eq!(pool.views_built(), built, "no view was built for a replay");
+    // The budget is whole: REFUSAL_BUDGET other refusals are still judged, the next is not.
+    for n in 0..REFUSAL_BUDGET as u128 {
+        let junk = unaffordable(&world, &a, world.nonce(a.address) + 2, n);
+        let refused = post(&mut pool, &mut world, &junk).expect_err("more than the balance");
+        assert_eq!(
+            refused.refusal.reason, "insufficient_balance",
+            "refusal {n}"
+        );
+    }
+    let junk = unaffordable(&world, &a, world.nonce(a.address) + 2, 99);
+    let refused = post(&mut pool, &mut world, &junk).expect_err("over the budget");
+    assert_eq!(refused.refusal.reason, "view_unavailable");
+}
+
+#[test]
+fn a_used_nonce_that_also_breaks_an_operation_rule_keeps_the_operation_answer() {
+    let mut world = World::new();
+    let a = Actor::new();
+    world.activate(&a, 100 * ONE_ROOT);
+    confirmed_history(&mut world, &a, 1);
+    let dir = TempDir::new("adm-order-replay-stage3");
+    let mut pool = pool_in(&dir, |_| {});
+    // A vote for a validator that does not exist is `unknown_validator` whatever its nonce: stage
+    // 3 is judged before the nonce of stage 4, and a used nonce does not change that answer.
+    let vote = world.make(a.address, 2, &[(0, &a.secret)], None, &|builder| {
+        builder.vote(&[("nobody", 10_000)]).expect("a vote")
+    });
+    let refused = post(&mut pool, &mut world, &vote).expect_err("an unknown validator");
+    assert_eq!(refused.refusal.reason, "unknown_validator");
+    assert!(!refused.refusal.attributable);
+}

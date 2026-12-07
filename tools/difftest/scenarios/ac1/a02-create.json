@@ -1,0 +1,67 @@
+{
+  "id": "S-AC1-02",
+  "title": "An asset created at the creation fee with no list and one with a 256-entry list: the counters, the recipients' balances and the remainder",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "create",
+      "at": {
+        "activation": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-create",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "create"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "name": "Gold",
+          "symbol": "GLD",
+          "decimals": 2,
+          "issued": "1000000000",
+          "burned": "0",
+          "migrated_out": "0",
+          "supply": "1000000000",
+          "locked": "0"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:second",
+          "name": "Spread",
+          "symbol": "SPR",
+          "decimals": 6,
+          "issued": "1000000000000",
+          "supply": "1000000000000"
+        },
+        {
+          "kind": "asset-balances",
+          "asset": "@fact:asset:second",
+          "each": "1000",
+          "accounts": [
+            "@fact:account:second-listed-0",
+            "@fact:account:second-listed-1",
+            "@fact:account:second-listed-2"
+          ]
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-28"
+      ]
+    }
+  ]
+}

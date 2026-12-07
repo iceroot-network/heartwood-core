@@ -1,0 +1,72 @@
+{
+  "format": "heartwood-ac-recipe/1",
+  "run": "ac-3-pause",
+  "gate": "AC3-PAUSE",
+  "title": "The pause: 3 rounds from height 1, two nodes' forgers withheld, alert 1 and pause 2",
+  "rounds": 3,
+  "topology": {
+    "nodes": 5,
+    "validators": 53,
+    "seatSplit": [
+      11,
+      11,
+      11,
+      10,
+      10
+    ],
+    "separateRelayAndForger": true
+  },
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "1:finality.stallAlertRounds=1",
+    "--milestone-entry",
+    "1:finality.stallPauseRounds=2",
+    "--milestone-entry",
+    "1:seedbed.assets=true",
+    "--milestone-entry",
+    "1:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "1:seedbed.htlc=true",
+    "--milestone-entry",
+    "1:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "1:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "1:htlc.minLockBlocks=10",
+    "--milestone-entry",
+    "1:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0}"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3
+    ]
+  },
+  "needs": [
+    {
+      "token": "start-htlc",
+      "what": "a node starts with seedbed.htlc"
+    },
+    {
+      "token": "txgen-locks",
+      "what": "the generator's lock and hash-lock stages and lock-pause-probe"
+    },
+    {
+      "token": "finality-stall",
+      "what": "the relay route /finality/stall (the level per block)"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan: the process that starts the devnet from the printed words, fires the steps of the scenario files, reads the nodes through AcReads and writes the record"
+    }
+  ]
+}

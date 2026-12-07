@@ -1,0 +1,541 @@
+{
+ "blocks": 43834,
+ "blocks_compared": 43834,
+ "blocks_generated": 43834,
+ "chains": 60,
+ "chains_rejected": 0,
+ "corpus_sha256_of_chain_hashes": "9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa",
+ "expected_rejections_missing": 0,
+ "first_differences": [
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 227,
+    "fin": 192,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 543,
+   "first": {
+    "dg": {
+     "height": 226,
+     "lisk": "af0a2325f7a7bce2",
+     "ref": "edcc82c4d41c0b93"
+    },
+    "fin": {
+     "height": 240,
+     "lisk": 24,
+     "ref": 23
+    }
+   },
+   "generated": 707,
+   "hash": "fb15c8d196c3f77a",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90003
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 23,
+    "fin": 17,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 534,
+   "first": {
+    "dg": {
+     "height": 648,
+     "lisk": "f93d4a795176a3aa",
+     "ref": "dadcb87344b350f3"
+    },
+    "fin": {
+     "height": 651,
+     "lisk": 448,
+     "ref": 445
+    }
+   },
+   "generated": 707,
+   "hash": "1c5c2689ff977a6e",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90004
+  },
+  {
+   "blocks": 1054,
+   "blocks_with_sticky_prevoted_height": 198,
+   "compared": 1054,
+   "diff": {
+    "dg": 434,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 900,
+   "first": {
+    "dg": {
+     "height": 308,
+     "lisk": "dfad031a01e2043b",
+     "ref": "bee821800188587f"
+    }
+   },
+   "generated": 1054,
+   "hash": "8f795e18cf21649d",
+   "profile": "long stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90005
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 190,
+    "fin": 155,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 539,
+   "first": {
+    "dg": {
+     "height": 239,
+     "lisk": "022250d7eaad3d54",
+     "ref": "c9a6bb5dd79bc922"
+    },
+    "fin": {
+     "height": 248,
+     "lisk": 38,
+     "ref": 36
+    }
+   },
+   "generated": 707,
+   "hash": "5ca689b0fa9412ad",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90009
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 100,
+    "fin": 72,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 539,
+   "first": {
+    "dg": {
+     "height": 252,
+     "lisk": "744998ba4945453c",
+     "ref": "0e1364da4141b99e"
+    },
+    "fin": {
+     "height": 255,
+     "lisk": 53,
+     "ref": 49
+    }
+   },
+   "generated": 707,
+   "hash": "7e710320ca1becc3",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90010
+  },
+  {
+   "blocks": 1054,
+   "blocks_with_sticky_prevoted_height": 207,
+   "compared": 1054,
+   "diff": {
+    "dg": 443,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 911,
+   "first": {
+    "dg": {
+     "height": 308,
+     "lisk": "eee6f1b2e59b29fd",
+     "ref": "6f6bfcbd95685301"
+    }
+   },
+   "generated": 1054,
+   "hash": "bbde66f537bfe891",
+   "profile": "long stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90011
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 199,
+    "fin": 131,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 541,
+   "first": {
+    "dg": {
+     "height": 262,
+     "lisk": "acc8c1cd2adaebf9",
+     "ref": "32dfee268108a912"
+    },
+    "fin": {
+     "height": 267,
+     "lisk": 61,
+     "ref": 59
+    }
+   },
+   "generated": 707,
+   "hash": "9e83636ae7068da5",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90015
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 34,
+    "fin": 18,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 545,
+   "first": {
+    "dg": {
+     "height": 452,
+     "lisk": "d2fb00c93a2f0961",
+     "ref": "0ade7defc9234c7c"
+    },
+    "fin": {
+     "height": 463,
+     "lisk": 261,
+     "ref": 254
+    }
+   },
+   "generated": 707,
+   "hash": "aae168b4ddc23b3b",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90016
+  },
+  {
+   "blocks": 1054,
+   "blocks_with_sticky_prevoted_height": 195,
+   "compared": 1054,
+   "diff": {
+    "dg": 431,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 902,
+   "first": {
+    "dg": {
+     "height": 314,
+     "lisk": "21071298d61eda57",
+     "ref": "292250f058456920"
+    }
+   },
+   "generated": 1054,
+   "hash": "700d2e7f014fd1d8",
+   "profile": "long stall",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90017
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 168,
+    "fin": 114,
+    "mhp": 0,
+    "pc": 0,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 541,
+   "first": {
+    "dg": {
+     "height": 249,
+     "lisk": "a3b73e06b643a72b",
+     "ref": "f1a4ad96ce61876d"
+    },
+    "fin": {
+     "height": 252,
+     "lisk": 47,
+     "ref": 46
+    }
+   },
+   "generated": 707,
+   "hash": "f6e5affa01571f40",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90021
+  }
+ ],
+ "mode": "lisk_mhp",
+ "reference_mutation": [
+  "reach_two_rounds"
+ ],
+ "seconds": 53,
+ "seed_base": 90000,
+ "set": "main",
+ "summary": {
+  "byzantine": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 878,
+   "diff_fin": 681,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "long stall": {
+   "blocks": 10540,
+   "blocks_compared": 10540,
+   "blocks_generated": 10540,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 1986,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 4350,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "miss": {
+   "blocks": 6414,
+   "blocks_compared": 6414,
+   "blocks_generated": 6414,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "offline": {
+   "blocks": 5670,
+   "blocks_compared": 5670,
+   "blocks_generated": 5670,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "plain": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "switch": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 2102,
+   "diff_fin": 1385,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  }
+ },
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "d006c4f83f2295ed2fc177013cf658cd52e137dd",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "total_diff": {
+  "dg": 7330,
+  "fin": 2066,
+  "mhp": 0,
+  "pc": 0,
+  "pv": 0
+ },
+ "unexpected_rejections": 0
+}

@@ -1,0 +1,107 @@
+{
+  "id": "S-ID-L17",
+  "title": "The next forgers of a round flooded with well-formed requests from ordinary clients, without sentries: missed slots measured, resource figures of every node",
+  "run": "id-d",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 8
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "flood"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "counted-early",
+      "at": {
+        "height": 30
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "settled-r1",
+      "at": {
+        "round": 1,
+        "position": "end"
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "flood-on",
+      "at": {
+        "round": 2,
+        "position": "start"
+      },
+      "do": {
+        "action": "flood",
+        "clients": 32,
+        "rate": 4,
+        "ahead": 3,
+        "blocks": 53
+      }
+    },
+    {
+      "name": "traffic",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "traffic",
+        "node": 1,
+        "part": "flood",
+        "args": [
+          "--rounds",
+          "1"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "traffic"
+        }
+      ]
+    },
+    {
+      "name": "flood-off",
+      "at": {
+        "round": 2,
+        "position": "end"
+      },
+      "do": {
+        "action": "floodStop"
+      },
+      "check": [
+        {
+          "kind": "flood-delivered",
+          "step": "flood-on",
+          "min": 20000
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    }
+  ]
+}

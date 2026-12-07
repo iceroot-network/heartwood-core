@@ -1,0 +1,79 @@
+[
+ {
+  "name": "facts-pq/chain",
+  "path": "/api/node/configuration/crypto",
+  "bind": {
+   "pqChain": "data.milestones.*.transaction.versions.0"
+  }
+ },
+ {
+  "name": "facts-pq/rotation",
+  "path": "/api/transactions",
+  "query": "typeGroup=2&type=3&limit=1&orderBy=timestamp:desc",
+  "documented": "tieOrder",
+  "bind": {
+   "rotationTx": "data.0.id",
+   "rotator": "data.0.sender",
+   "rotatedKey": "data.0.asset.keyRotate.publicKey",
+   "rotationHeight": "data.0.blockHeight",
+   "rotationBlock": "data.0.blockId"
+  }
+ },
+ {
+  "name": "facts-pq/transfer",
+  "path": "/api/transactions",
+  "query": "version=4&typeGroup=1&type=6&limit=1&orderBy=timestamp:desc",
+  "documented": "tieOrder",
+  "bind": {
+   "pqTx": "data.0.id",
+   "pqSender": "data.0.sender",
+   "pqTxNonce": "data.0.nonce",
+   "pqTxHeight": "data.0.blockHeight"
+  }
+ },
+ {
+  "name": "facts-pq/sender-wallet",
+  "path": "/api/wallets/${pqSender}",
+  "bind": {
+   "pqKey": "data.publicKey",
+   "pqNonce": "data.nonce"
+  }
+ },
+ {
+  "name": "facts-pq/second-key",
+  "path": "/api/transactions",
+  "query": "version=4&typeGroup=1&type=1&limit=1&orderBy=timestamp:desc",
+  "documented": "tieOrder",
+  "bind": {
+   "secondTx": "data.0.id",
+   "secondHolder": "data.0.sender",
+   "secondKey": "data.0.asset.signature.publicKey"
+  }
+ },
+ {
+  "name": "facts-pq/first-v1-block",
+  "path": "/api/blocks",
+  "query": "version=1&limit=1&orderBy=height:asc",
+  "bind": {
+   "v1First": "data.0.height",
+   "v1FirstId": "data.0.id"
+  }
+ },
+ {
+  "name": "facts-pq/last-v1-block",
+  "path": "/api/blocks",
+  "query": "version=1&limit=1&orderBy=height:desc",
+  "bind": {
+   "v1Last": "data.0.height",
+   "v1LastId": "data.0.id"
+  }
+ },
+ {
+  "name": "facts-pq/most-voted",
+  "path": "/api/delegates",
+  "query": "orderBy=votesReceived.voters:desc&limit=1",
+  "bind": {
+   "mostVoted": "data.0.username"
+  }
+ }
+]

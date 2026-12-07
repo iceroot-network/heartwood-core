@@ -1,0 +1,62 @@
+{
+  "format": "heartwood-ac-recipe/1",
+  "run": "ac-4",
+  "gate": "AC4-LIVE",
+  "title": "Swaps: the release at round 2's first block of a 2-round run",
+  "rounds": 2,
+  "topology": {
+    "nodes": 5,
+    "validators": 53,
+    "seatSplit": [
+      11,
+      11,
+      11,
+      10,
+      10
+    ],
+    "separateRelayAndForger": true
+  },
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "2:seedbed.assets=true",
+    "--milestone-entry",
+    "2:seedbed.swaps=true",
+    "--milestone-entry",
+    "2:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"swap\":0}"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "late-entry",
+      "what": "devnet init writes a milestone entry above height 1 on a chain by slot (check_entry_scope refuses it today); the entry at height 2 takes effect at round 2's first block"
+    },
+    {
+      "token": "start-swaps",
+      "what": "a node starts with seedbed.swaps"
+    },
+    {
+      "token": "txgen-swaps",
+      "what": "the generator's swap stages (swap-setup to swap-maker-next and the pool cases swap-pool-setup to swap-pool-griefing)"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan: the process that starts the devnet from the printed words, fires the steps of the scenario files, reads the nodes through AcReads and writes the record"
+    }
+  ]
+}

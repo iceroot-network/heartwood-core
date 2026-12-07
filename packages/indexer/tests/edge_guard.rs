@@ -1,0 +1,264 @@
+//! The guard of the indexer's connections over real loopback sockets: a request that drips in is
+//! cut at the request time, a connection past its life is closed between two requests, and the
+//! request bodies the server buffers at once stay within a budget with a share for each client.
+//! Every request is well formed; the ones that stall are valid requests that stop early.
+
+mod support;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use heartwood_indexer::edge::Edge;
+use heartwood_indexer::server::{Peer, ServerConfig, router, start};
+use serde_json::{Value, json};
+use support::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpSocket, TcpStream};
+
+fn network() -> Value {
+    json!({ "network_identifier": { "blockchain": "iceroot", "network": NETWORK } })
+}
+
+fn one_block(name: &str) -> Fixture {
+    let mut fixture = Fixture::new(name);
+    let producer = actor();
+    fixture.push(&BlockSpec::new(1, *producer.address.as_bytes(), Vec::new()));
+    fixture
+}
+
+/// A server on an edge with the given idle time, request time and longest life.
+async fn serve_with(
+    fixture: &Fixture,
+    idle: Duration,
+    request: Duration,
+    life: Duration,
+) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let address = listener.local_addr().expect("an address");
+    let config = ServerConfig::new(address);
+    let app = router(Arc::new(fixture.serving_context()), &config);
+    let edge = Edge::new(listener, 16, idle).with_times(request, life);
+    tokio::spawn(async move {
+        let _ = axum::serve(edge, app.into_make_service_with_connect_info::<Peer>()).await;
+    });
+    address
+}
+
+fn status_request(address: SocketAddr) -> String {
+    let body = network().to_string();
+    format!(
+        "POST /api/indexer/status HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Read one answer (head and body) from `stream`; none when the connection is closed first.
+async fn answer(stream: &mut TcpStream) -> Option<String> {
+    let mut text = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    loop {
+        if let Some(end) = text.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&text[..end]).to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if text.len() >= end + 4 + length {
+                return Some(String::from_utf8_lossy(&text).into_owned());
+            }
+        }
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return None,
+            Ok(read) => text.extend_from_slice(&buffer[..read]),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_header_dripped_one_byte_at_a_time_is_cut_at_the_request_time() {
+    let fixture = one_block("edge-drip");
+    // The idle time is far above the pace of the drip, the request time is not.
+    let address = serve_with(
+        &fixture,
+        Duration::from_millis(1_000),
+        Duration::from_millis(400),
+        Duration::from_secs(600),
+    )
+    .await;
+    let request = status_request(address);
+    let mut stream = TcpStream::connect(address).await.expect("a connection");
+    let started = Instant::now();
+    let (mut reader, mut writer) = stream.split();
+    let drip = async {
+        // A valid request, one byte every 100 ms, never finished inside the test.
+        for byte in request.bytes() {
+            if writer.write_all(&[byte]).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let closed = async {
+        let mut buffer = [0_u8; 64];
+        loop {
+            match reader.read(&mut buffer).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    };
+    let cut = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::select! { () = drip => {}, () = closed => {} }
+    })
+    .await;
+    assert!(cut.is_ok(), "a request dripped in was never cut");
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(350), "{took:?}");
+    assert!(took < Duration::from_millis(1_500), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_connection_past_its_life_is_closed_between_requests() {
+    let fixture = one_block("edge-life");
+    let address = serve_with(
+        &fixture,
+        Duration::from_secs(30),
+        Duration::from_secs(60),
+        Duration::from_millis(600),
+    )
+    .await;
+    let request = status_request(address);
+    let mut stream = TcpStream::connect(address).await.expect("a connection");
+    let started = Instant::now();
+    let mut answered = 0_u32;
+    // One cheap question every 100 ms: the connection is never idle for the idle time.
+    let closed_at = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if started.elapsed() > Duration::from_secs(3) {
+            panic!("a connection kept past its life: {answered} answers");
+        }
+        if stream.write_all(request.as_bytes()).await.is_err() {
+            break started.elapsed();
+        }
+        match answer(&mut stream).await {
+            Some(text) => {
+                assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+                answered += 1;
+            }
+            None => break started.elapsed(),
+        }
+    };
+    assert!(answered >= 3, "{answered}");
+    assert!(closed_at >= Duration::from_millis(550), "{closed_at:?}");
+    // A new connection is served.
+    let mut fresh = TcpStream::connect(address).await.expect("a connection");
+    fresh
+        .write_all(request.as_bytes())
+        .await
+        .expect("a request");
+    let text = answer(&mut fresh).await.expect("an answer");
+    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+}
+
+/// A client at `source` (a loopback address) that has sent the head of a valid POST declaring the
+/// largest body and `sent` bytes of it, and then stops.
+async fn stalled_body(address: SocketAddr, source: &str, sent: usize) -> TcpStream {
+    let socket = TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind(format!("{source}:0").parse().expect("an address"))
+        .expect("a source address");
+    let mut stream = socket.connect(address).await.expect("a connection");
+    let head = format!(
+        "POST /api/indexer/status HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: 4194304\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.expect("a head");
+    // A valid JSON object is a prefix of what is sent: spaces inside an opened object.
+    let mut body = vec![b' '; sent];
+    body[0] = b'{';
+    stream.write_all(&body).await.expect("a body");
+    stream
+}
+
+#[tokio::test]
+async fn bodies_buffered_at_once_stay_within_the_budget() {
+    let fixture = one_block("edge-budget");
+    let mut config = ServerConfig::new(([127, 0, 0, 1], 0).into());
+    // The test clients are counted.
+    config.clients.exempt = Vec::new();
+    let handle = start(
+        Arc::new(fixture.serving_context()),
+        config,
+        &tokio::runtime::Handle::current(),
+    )
+    .expect("a server");
+    let address = handle.local_addr();
+    // One client has two bodies half read (3.5 MiB of the 4 MiB each) ...
+    let sent = 3_670_016;
+    let mut first = stalled_body(address, "127.0.0.2", sent).await;
+    let mut second = stalled_body(address, "127.0.0.2", sent).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // ... and a third that would take it past its share of the budget is answered `unavailable`.
+    let mut third = stalled_body(address, "127.0.0.2", sent).await;
+    let refused = tokio::time::timeout(Duration::from_secs(5), answer(&mut third))
+        .await
+        .expect("the body past the client's share of the budget to be refused");
+    let text = refused.expect("an answer");
+    assert!(text.starts_with("HTTP/1.1 503"), "{text}");
+    // The two that fit are still being read, and another client is served.
+    for stream in [&mut first, &mut second] {
+        let waiting = tokio::time::timeout(Duration::from_millis(300), answer(stream)).await;
+        assert!(waiting.is_err(), "a body within the share was refused");
+    }
+    let mut other = TcpStream::connect(address).await.expect("a connection");
+    other
+        .write_all(status_request(address).as_bytes())
+        .await
+        .expect("a request");
+    let text = answer(&mut other).await.expect("an answer");
+    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+    drop((first, second, third));
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_open_event_stream_is_neither_idle_nor_past_its_life() {
+    let fixture = one_block("edge-stream");
+    // The stream's keepalive comes every 15 s, far past the idle time and the life used here.
+    let address = serve_with(
+        &fixture,
+        Duration::from_millis(500),
+        Duration::from_secs(60),
+        Duration::from_millis(400),
+    )
+    .await;
+    let mut stream = TcpStream::connect(address).await.expect("a connection");
+    let request = format!("GET /api/events HTTP/1.1\r\nHost: {address}\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("a request");
+    let mut buffer = [0_u8; 4096];
+    let head = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buffer))
+        .await
+        .expect("the head of the stream")
+        .expect("a read");
+    assert!(head > 0);
+    assert!(String::from_utf8_lossy(&buffer[..head]).starts_with("HTTP/1.1 200"));
+    // Past the idle time and the life: the stream is still open.
+    let waiting = tokio::time::timeout(Duration::from_millis(1_500), async {
+        loop {
+            match stream.read(&mut buffer).await {
+                Ok(0) | Err(_) => return false,
+                Ok(_) => {}
+            }
+        }
+    })
+    .await;
+    assert!(waiting.is_err(), "the event stream was closed");
+}

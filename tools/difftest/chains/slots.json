@@ -1,0 +1,248 @@
+{
+  "format": "heartwood-fin-scenario/1",
+  "id": "chain-slots",
+  "title": "The chain by slot of the route corpus: validators down, an empty round, votes that move the ranking, consensus-key updates",
+  "gate": "A1",
+  "seed": "slots-corpus",
+  "rounds": 4,
+  "accounts": [
+    "a1",
+    "a2",
+    "a3"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "3000000000000",
+    "a3": "5000000000",
+    "v8": "100000000000",
+    "v9": "100000000000"
+  },
+  "down": [
+    {
+      "validator": "v5",
+      "from": 1,
+      "to": 60
+    },
+    {
+      "validator": "v12",
+      "from": 100,
+      "to": 120
+    }
+  ],
+  "silent": [
+    [
+      100,
+      160
+    ]
+  ],
+  "intents": [
+    {
+      "at": 4,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a3",
+          "100000000"
+        ]
+      ]
+    },
+    {
+      "at": 10,
+      "kind": "vote",
+      "sender": "a1",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 30,
+      "kind": "update",
+      "sender": "v8",
+      "role": "consensus"
+    },
+    {
+      "at": 52,
+      "kind": "update",
+      "sender": "v9",
+      "role": "consensus"
+    },
+    {
+      "at": 70,
+      "kind": "vote",
+      "sender": "a2",
+      "votes": [
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ],
+        [
+          "v24",
+          5
+        ],
+        [
+          "v25",
+          5
+        ],
+        [
+          "v26",
+          5
+        ],
+        [
+          "v27",
+          5
+        ],
+        [
+          "v28",
+          5
+        ],
+        [
+          "v29",
+          5
+        ],
+        [
+          "v30",
+          5
+        ],
+        [
+          "v31",
+          5
+        ],
+        [
+          "v32",
+          5
+        ],
+        [
+          "v33",
+          5
+        ],
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 72,
+      "kind": "burn",
+      "sender": "a3",
+      "amount": "2000000"
+    }
+  ],
+  "expect": {
+    "emptyRounds": [
+      3
+    ]
+  }
+}

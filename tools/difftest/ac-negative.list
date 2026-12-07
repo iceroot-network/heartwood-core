@@ -1,0 +1,31 @@
+# The negative suites of the milestones (`make test-negative-ac AC=n`), one row each:
+#
+#   crate | cargo test arguments | milestone | floor | owner | status
+#
+# `floor` is the fewest tests the row must run: the target fails on a failing test, on a count
+# under the floor, and on no test at all (a filter that matches nothing is a failure). `status` is
+# `on` when the suite is on the tree and `off` before; the integrator switches a row on at the
+# owning group's merge. A milestone with no row on is NOT RUNNABLE, never a pass. Run by
+# `tools/difftest/ac-targets.py negative` through the caller's runner (`HW_RUNNER`).
+#
+# AC-1, built: the decode refusals and the start refusals of the loader.
+heartwood-crypto | --test ac_bodies                      | 1 | 2  | 1a | on
+heartwood-crypto | --test ac_loader                      | 1 | 5  | 1a | on
+heartwood-crypto | --lib -- managers::seedbed            | 1 | 11 | 1a | on
+# AC-1, the handlers' negative suite (the table of the eleven codes) and the rules of the milestone.
+heartwood-transactions | --test ac1_negative             | 1 | 8  | 1c | on
+heartwood-transactions | --test ac1_rules                | 1 | 21 | 1c | on
+# AC-2 to AC-4: the rule suites of the groups (their refusals included).
+heartwood-transactions | --test ac2_rules                | 2 | 7  | 2c | on
+heartwood-transactions | --test ac2_fee_floor            | 2 | 1  | 2c | on
+heartwood-transactions | --test ac3_rules                | 3 | 5  | 3a | on
+heartwood-transactions | --test ac4_rules                | 4 | 6  | 4b | on
+# AC-1, the store group: the builder of the ceremony refuses a creation, the node's reader refuses the same, and the
+# activation of the layer by slot and by height.
+heartwood-crypto     | --test ac_genesis_builder       | 1 | 2  | 1d | on
+heartwood-blockchain | --test ac1_genesis_reader       | 1 | 2  | 1d | on
+heartwood-blockchain | --test ac1_activation           | 1 | 5  | 1d | on
+heartwood-blockchain | --test ac1_activation_store     | 1 | 6  | 1d | on
+# The state group's restore refusals and the store group's start refusals: switched on when named.
+heartwood-state        | --lib -- assets::restore        | 1 | 1  | 1b | off
+heartwood-blockchain   | --test ac1_start_refusals       | 1 | 1  | 1d | off

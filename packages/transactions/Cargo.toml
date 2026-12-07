@@ -1,0 +1,23 @@
+[package]
+name = "heartwood-transactions"
+description = "The transaction rules of Heartwood Core: the thirteen operations with their checks and effects, the staged judgement of a transaction, the fee floor and the typed refusals"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-primitives.workspace = true
+heartwood-state.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+hex.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

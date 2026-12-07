@@ -1,0 +1,52 @@
+start 2026-11-05T09:50:18Z commit d006c4f83f2295ed2fc177013cf658cd52e137dd
+== chains main lisk_mhp
+set main, mode lisk_mhp, 1000 chains, 729352 blocks generated, 729352 compared, 0 chains rejected by the module, 746s
+plain                chains  167 generated  118069 compared  118069 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains  167 generated   94689 compared   94689 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains  167 generated  106199 compared  106199 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains  167 generated  118069 compared  118069 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains  166 generated  117362 compared  117362 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains  166 generated  174964 compared  174964 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 20f1248a6e179a6289fb1ba6e9d13b147eb3e1261d9cfb3798edc2116e58a506
+exit=0
+== chains main as_given
+set main, mode as_given, 1000 chains, 729352 blocks generated, 729352 compared, 0 chains rejected by the module, 726s
+plain                chains  167 generated  118069 compared  118069 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains  167 generated   94689 compared   94689 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains  167 generated  106199 compared  106199 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains  167 generated  118069 compared  118069 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains  166 generated  117362 compared  117362 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains  166 generated  174964 compared  174964 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 20f1248a6e179a6289fb1ba6e9d13b147eb3e1261d9cfb3798edc2116e58a506
+exit=0
+== chains iceroot lisk_mhp
+set iceroot, mode lisk_mhp, 300 chains, 114899 blocks generated, 114899 compared, 0 chains rejected by the module, 67s
+plain                chains   50 generated   18550 compared   18550 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   50 generated   15050 compared   15050 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   50 generated   16699 compared   16699 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   50 generated   18550 compared   18550 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains   50 generated   18550 compared   18550 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains   50 generated   27500 compared   27500 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 502b36db48b251ffb1d51dfba436ad68c0f0aef3debd5641d7eb6306438040e0
+exit=0
+== chains small lisk_mhp
+set small, mode lisk_mhp, 160 chains, 20322 blocks generated, 20322 compared, 0 chains rejected by the module, 9s
+7 seats              chains   40 generated    3064 compared    3064 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+10 seats             chains   40 generated    4441 compared    4441 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+13 seats             chains   40 generated    5743 compared    5743 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+16 seats             chains   40 generated    7074 compared    7074 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c85649eaf56791f53a308cfa757c41028dc3fbe9e74aa852e4e0845a499690ea
+exit=0
+== chains changes lisk_mhp
+set changes, mode lisk_mhp, 120 chains, 90726 blocks generated, 90726 compared, 0 chains rejected by the module, 103s
+one seat per round   chains   60 generated   46137 compared   46137 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+up to three per round chains   60 generated   44589 compared   44589 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c97ab934b507486f86cb918e05c3280bf70d5ec83b5aaa96b6d8078bd9b169d7
+exit=0
+== chains changes as_given
+set changes, mode as_given, 120 chains, 90726 blocks generated, 90726 compared, 0 chains rejected by the module, 80s
+one seat per round   chains   60 generated   46137 compared   46137 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+up to three per round chains   60 generated   44589 compared   44589 rejected   0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c97ab934b507486f86cb918e05c3280bf70d5ec83b5aaa96b6d8078bd9b169d7
+exit=0
+end 2026-11-05T10:19:11Z

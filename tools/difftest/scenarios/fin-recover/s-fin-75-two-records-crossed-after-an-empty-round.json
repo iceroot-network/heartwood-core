@@ -1,0 +1,69 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-75",
+  "title": "Two records crossed by one block: round 3 has no block, and the opener of round 4 decides the record of round 3 and then the record of round 4, the second on the state the first left",
+  "gate": "FIN4-REC",
+  "leader": "rust",
+  "seed": "fin75",
+  "rounds": 5,
+  "accounts": [
+    "a1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "a1": "1000000000000"
+  },
+  "down": [],
+  "silent": [
+    [
+      106,
+      158
+    ]
+  ],
+  "intents": [],
+  "recovery": [
+    {
+      "afterHeight": 106,
+      "round": 3,
+      "setId": 2,
+      "anchorHeight": 106,
+      "validators": [
+        "v1-v53"
+      ]
+    },
+    {
+      "afterHeight": 106,
+      "round": 4,
+      "setId": 3,
+      "anchorHeight": 106,
+      "validators": [
+        "v1-v53"
+      ]
+    }
+  ],
+  "expect": {
+    "recoveries": {
+      "applied": {
+        "min": 2,
+        "max": 2
+      },
+      "void": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "setSequence": {
+      "min": 3,
+      "max": 3
+    },
+    "emptyRounds": [
+      3
+    ]
+  },
+  "note": "Led by the state machine. Both entries are released after the block at height 106 (the second entry stands one height above the first). The crossing block applies both records, ascending by (round, set id); the sequence ends at 3."
+}

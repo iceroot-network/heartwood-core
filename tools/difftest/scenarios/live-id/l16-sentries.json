@@ -1,0 +1,63 @@
+{
+  "id": "S-ID-L16",
+  "title": "A validator's relay kept private behind two sentries stays counted by the gate and forges",
+  "run": "id-b",
+  "steps": [
+    {
+      "name": "counted-early",
+      "at": {
+        "height": 30
+      },
+      "check": [
+        {
+          "kind": "counted",
+          "node": 5
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "forges-r2",
+      "at": {
+        "round": 2,
+        "position": "end"
+      },
+      "check": [
+        {
+          "kind": "hosted-produced",
+          "node": 5,
+          "from": 54,
+          "to": 106,
+          "min": 8
+        },
+        {
+          "kind": "counted",
+          "node": 5
+        }
+      ]
+    },
+    {
+      "name": "forges-r3",
+      "at": {
+        "round": 3,
+        "position": "end"
+      },
+      "check": [
+        {
+          "kind": "hosted-produced",
+          "node": 5,
+          "from": 107,
+          "to": 159,
+          "min": 8
+        },
+        {
+          "kind": "counted",
+          "node": 5
+        }
+      ]
+    }
+  ]
+}

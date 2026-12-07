@@ -1,0 +1,16 @@
+{
+  "id": "second-key-in-version-4",
+  "title": "A second key is registered with a proof of possession, of the account key's scheme or higher; both keys then sign, one alone does not, and a second key of a lower scheme than the account key is refused",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"classic": {"seed": 1}, "modern": {"seed": 2}, "modern2": {"seed": 3}, "payee": {"seed": 4}, "classic-second": {"seed": 5}, "modern-second": {"seed": 6}, "modern2-second": {"seed": 7}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["classic", "100000000000"], ["modern", "100000000000"], ["modern2", "100000000000"], ["payee", "100000000000"], ["classic-second", "100000000000"], ["modern-second", "100000000000"], ["modern2-second", "100000000000"]]}]},
+    {"name": "rotations", "at": {"height": 56}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "rotate-modern", "type": "keyRotate", "from": "modern", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}, {"ref": "rotate-modern2", "type": "keyRotate", "from": "modern2", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}], "check": {"accept": ["rotate-modern", "rotate-modern2"]}},
+    {"name": "second keys", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "classic-second-key", "type": "secondSignature", "from": "classic", "nonce": 1, "asset": {"scheme": "secp256k1-bip340"}, "secondSignature": "classic-second"}, {"ref": "modern-second-key", "type": "secondSignature", "from": "modern", "nonce": 2, "asset": {"scheme": "ml-dsa-65"}, "secondSignature": "modern-second"}, {"ref": "modern-classical-second-key", "type": "secondSignature", "from": "modern2", "nonce": 2, "asset": {"scheme": "secp256k1-bip340"}, "secondSignature": "modern2-second"}], "check": {"accept": ["classic-second-key", "modern-second-key"], "invalid": ["modern-classical-second-key"]}},
+    {"name": "payments", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "modern-pays-with-both", "type": "transfer", "from": "modern", "nonce": 3, "to": [["payee", "100000000"]], "secondSignature": "modern-second"}, {"ref": "modern-pays-with-one", "type": "transfer", "from": "modern", "nonce": 4, "to": [["payee", "200000000"]]}, {"ref": "classic-pays-with-both", "type": "transfer", "from": "classic", "nonce": 2, "to": [["payee", "100000000"]], "secondSignature": "classic-second"}, {"ref": "classic-pays-with-one", "type": "transfer", "from": "classic", "nonce": 3, "to": [["payee", "200000000"]]}], "check": {"accept": ["modern-pays-with-both", "classic-pays-with-both"], "invalid": ["modern-pays-with-one", "classic-pays-with-one"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["rotate-modern", "rotate-modern2", "classic-second-key", "modern-second-key", "modern-pays-with-both", "classic-pays-with-both"], "absent": ["modern-classical-second-key", "modern-pays-with-one", "classic-pays-with-one"], "api": {"projection": "wallets"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "sunset-leaves-the-attestation-key-valid",
+  "title": "A delegate registration with an explicit classical attestation key and an update of the attestation key are valid on both sides of the sunset, and a registration with a classical node key is refused after it",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"before-delegate": {"seed": 1}, "after-delegate": {"seed": 2}, "classical-node": {"seed": 3}, "payee": {"seed": 4}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["before-delegate", "100000000000"], ["after-delegate", "100000000000"], ["classical-node", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "rotations", "at": {"height": 56}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "rotate-before", "type": "keyRotate", "from": "before-delegate", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}, {"ref": "rotate-after", "type": "keyRotate", "from": "after-delegate", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}, {"ref": "rotate-node", "type": "keyRotate", "from": "classical-node", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}], "check": {"accept": ["rotate-before", "rotate-after", "rotate-node"]}},
+    {"name": "before the sunset", "at": {"height": 205}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "register-before", "type": "delegateRegistration", "from": "before-delegate", "nonce": 2, "asset": {"username": "attest-before", "attestation": "explicit"}}], "check": {"accept": ["register-before"]}},
+    {"name": "the attestation key replaced, after the sunset", "at": {"height": 216}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "update-attestation", "type": "delegateUpdate", "from": "before-delegate", "nonce": 3, "asset": {"kind": "attestation"}}, {"ref": "register-after", "type": "delegateRegistration", "from": "after-delegate", "nonce": 2, "asset": {"username": "attest-after", "attestation": "explicit"}}, {"ref": "register-classical-node-key", "type": "delegateRegistration", "from": "classical-node", "nonce": 2, "asset": {"username": "attest-node", "attestation": "explicit", "nodeScheme": "secp256k1-bip340"}}], "check": {"accept": ["update-attestation", "register-after"], "invalid": ["register-classical-node-key"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["register-before", "update-attestation", "register-after"], "absent": ["register-classical-node-key"], "api": {"projection": "delegates"}, "digest": true, "invariant": ["supply", "singleTip", "schedule"], "withinBlocks": 3}}
+  ]
+}

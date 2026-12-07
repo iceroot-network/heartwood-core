@@ -1,0 +1,26 @@
+[package]
+name = "heartwood-memlock"
+description = "Secret bytes in memory of their own: pages locked out of swap, left out of core files, wiped when dropped; the one audited unsafe module for mmap, mlock and munlock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This crate does not take the workspace lints: they forbid unsafe code everywhere, and `forbid`
+# cannot be lifted by an `allow` in one module. Here unsafe code is denied for the whole crate and
+# allowed in exactly one file, `src/map.rs`, which holds every unsafe block (each with a SAFETY
+# comment, enforced by clippy). The other workspace lints are repeated.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+# nix wraps the system calls (the same crate and version the commands already use); zeroize wipes.
+# Nothing else: no libc of its own, no allocator crate.
+[dependencies]
+nix.workspace = true
+zeroize.workspace = true

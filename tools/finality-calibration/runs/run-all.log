@@ -1,0 +1,80 @@
+start 2026-11-05T06:12:55Z
+set main, mode lisk_mhp, 1000 chains, 729352 blocks, 295s
+plain                chains  167 blocks  118069 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains  167 blocks   94689 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains  167 blocks  106199 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains  167 blocks  118069 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains  166 blocks  117362 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains  166 blocks  174964 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 20f1248a6e179a6289fb1ba6e9d13b147eb3e1261d9cfb3798edc2116e58a506
+set main, mode as_given, 1000 chains, 729352 blocks, 285s
+plain                chains  167 blocks  118069 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains  167 blocks   94689 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains  167 blocks  106199 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains  167 blocks  118069 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains  166 blocks  117362 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains  166 blocks  174964 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 20f1248a6e179a6289fb1ba6e9d13b147eb3e1261d9cfb3798edc2116e58a506
+set extra, mode lisk_mhp, 600 chains, 329309 blocks, 136s
+rotating outage      chains   75 blocks   38025 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains   75 blocks   58050 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains   75 blocks   53025 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains   75 blocks    8007 rejected 75 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains   75 blocks    7756 rejected 75 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains   75 blocks   45046 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains   75 blocks   35700 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains   75 blocks   83700 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 b3618cf5cbd6752b1c4a3f9be25e466a583a833b552ce18bbab791f941a9f42a
+set extra, mode as_given, 600 chains, 329309 blocks, 140s
+rotating outage      chains   75 blocks   38025 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+short fixed stall    chains   75 blocks   58050 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch heavy         chains   75 blocks   53025 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch + lowball     chains   75 blocks    8007 rejected 75 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+lowball              chains   75 blocks    7756 rejected 75 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine + miss     chains   75 blocks   45046 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline 33 + switch  chains   75 blocks   35700 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+two fixed stalls     chains   75 blocks   83700 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 b3618cf5cbd6752b1c4a3f9be25e466a583a833b552ce18bbab791f941a9f42a
+set iceroot, mode lisk_mhp, 300 chains, 114899 blocks, 26s
+plain                chains   50 blocks   18550 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+offline              chains   50 blocks   15050 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+miss                 chains   50 blocks   16699 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+switch               chains   50 blocks   18550 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+byzantine            chains   50 blocks   18550 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+long stall           chains   50 blocks   27500 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 502b36db48b251ffb1d51dfba436ad68c0f0aef3debd5641d7eb6306438040e0
+set small, mode lisk_mhp, 160 chains, 20322 blocks, 3s
+7 seats              chains   40 blocks    3064 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+10 seats             chains   40 blocks    4441 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+13 seats             chains   40 blocks    5743 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+16 seats             chains   40 blocks    7074 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c85649eaf56791f53a308cfa757c41028dc3fbe9e74aa852e4e0845a499690ea
+set changes, mode lisk_mhp, 120 chains, 90726 blocks, 34s
+one seat per round   chains   60 blocks   46137 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+up to three per round chains   60 blocks   44589 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c97ab934b507486f86cb918e05c3280bf70d5ec83b5aaa96b6d8078bd9b169d7
+set changes, mode as_given, 120 chains, 90726 blocks, 34s
+one seat per round   chains   60 blocks   46137 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+up to three per round chains   60 blocks   44589 rejected 0 | differing blocks: finalized 0 prevoted 0 own-prevote 0 own-precommit 0 counts 0
+corpus sha256 c97ab934b507486f86cb918e05c3280bf70d5ec83b5aaa96b6d8078bd9b169d7
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 20s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 15s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 19s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 15s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 18s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 15s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 17s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 17s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 19s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 15s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 18s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 15s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 18s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 13s
+set main, mode lisk_mhp, 60 chains, 43834 blocks, 20s
+set extra, mode lisk_mhp, 60 chains, 32775 blocks, 16s
+pairs: 104976 ordered pairs, 0 differences
+fork choice: 1764 cases, 0 differences; tie break 18 cases, 2 differences (0 with the last block in an earlier slot)
+streams: 27187 headers in 48 streams; rule 2 670, rule 3 454, contradicting 454; lisk mhp rejects 414, lisk contradicting 446; unexplained 0
+params: True
+end 2026-11-05T06:33:59Z

@@ -1,0 +1,49 @@
+{
+  "id": "S-ID-L03",
+  "title": "ROOT burns at the minimum with zero fee; a burn below the minimum refused",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 12
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "burn"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "burn-edge",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "burn-edge",
+        "node": 1,
+        "part": "burn"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "burn-edge"
+        },
+        {
+          "kind": "chain-has",
+          "types": [
+            "BURN"
+          ]
+        }
+      ]
+    }
+  ]
+}

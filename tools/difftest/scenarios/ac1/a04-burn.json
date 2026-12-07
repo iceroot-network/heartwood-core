@@ -1,0 +1,35 @@
+{
+  "id": "S-AC1-04",
+  "title": "A burn of part of the supply: burned and hosted move, no fee floor surprise",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "burn",
+      "at": {
+        "activation": 12
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-burn",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "burn"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "burned": "1000",
+          "supply": "999999000"
+        }
+      ]
+    }
+  ]
+}

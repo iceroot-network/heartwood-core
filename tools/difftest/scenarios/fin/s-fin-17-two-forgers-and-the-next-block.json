@@ -1,0 +1,135 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-17",
+  "title": "Two forgers on one key: the double signer's next ordinary block, signed by its second forger, is the second member of a new pair with the first block; the observer offers its evidence and the state refuses it while the accused is jailed",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin17",
+  "rounds": 5,
+  "accounts": [
+    "c1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1",
+    "1:finality.jailElectionChecks=1",
+    "1:finality.withheldRounds=2"
+  ],
+  "funding": {
+    "c1": "1000000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    }
+  ],
+  "twotips": [
+    {
+      "slot": 10,
+      "producer": 11,
+      "sibling": false,
+      "child_on_second": false,
+      "second_forger": true
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 263,
+      "max": 263
+    },
+    "missedSlots": {
+      "min": 1,
+      "max": 1
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 80,
+      "max": 80
+    },
+    "levels": {
+      "ok": {
+        "min": 263,
+        "max": 263
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 209,
+        "max": 209
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 4,
+        "leaving": "v16",
+        "entering": "c1"
+      },
+      {
+        "electionRound": 4,
+        "effectRound": null,
+        "leaving": "v39",
+        "entering": "v16"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    },
+    "jailed": [
+      {
+        "validator": "v16",
+        "slot": 10,
+        "round": 1,
+        "height": 11,
+        "jailEnd": 3,
+        "withheldUntil": 3
+      }
+    ],
+    "evidence": {
+      "carried": {
+        "min": 1,
+        "max": 1
+      },
+      "refused": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    "withheldBlocks": {
+      "min": 1,
+      "max": 1
+    }
+  },
+  "note": "Led by the state machine, J 1 check and R 2 rounds. The validator at forging index 10 in round 1 (v16) runs its key in two forgers. In slot 10 the first forger signs the slot's block; the second, whose relay stands on the parent's parent, signs a second block there under a signing record of its own, started from that chain (its MHPF is v16's latest block there). The node demotes the first and stands on its parent; the next block carries the EVIDENCE of the pair and v16 is jailed in rounds 1 and 2 and withheld until round 3. Its next slot (69, round 2) is signed by the second forger, whose record holds the height of the second block, one below the first: that block contradicts the first (an overlapping-votes pair across slots). It is no pair of the node's pair book, the view takes it by the fork choice and demotes nothing; the observer offers the EVIDENCE of the new pair to the next block and the state refuses it (evidence_accused_jailed). The block of round 2 burns its share. No vote is cast, so the seated list keeps one order and the shuffle of each round's number places v16."
+}

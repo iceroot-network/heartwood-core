@@ -1,0 +1,163 @@
+{
+  "id": "S-ID-L15",
+  "title": "The distribution genesis rehearsal: 53 validators from signed request files on 5 nodes; the assembled genesis block on every node, the six pool accounts and both donation accounts 2-of-3 with the ceremony's members, the seven pools at the amounts of the distribution, 10^26 issued; two rounds forged by all hosted validators",
+  "run": "id-dist",
+  "steps": [
+    {
+      "name": "genesis-in-place",
+      "at": {
+        "height": 3
+      },
+      "check": [
+        {
+          "kind": "genesis-block"
+        },
+        {
+          "kind": "genesis-supply"
+        },
+        {
+          "kind": "pool-authentication",
+          "threshold": 2,
+          "members": 3
+        },
+        {
+          "kind": "pool-balances"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "round-1",
+      "at": {
+        "round": 1,
+        "position": "end"
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 1,
+          "from": 2,
+          "to": 53,
+          "min": 10
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 2,
+          "from": 2,
+          "to": 53,
+          "min": 10
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 3,
+          "from": 2,
+          "to": 53,
+          "min": 10
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 4,
+          "from": 2,
+          "to": 53,
+          "min": 9
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 5,
+          "from": 2,
+          "to": 53,
+          "min": 9
+        }
+      ]
+    },
+    {
+      "name": "round-2",
+      "at": {
+        "round": 2,
+        "position": "end"
+      },
+      "check": [
+        {
+          "kind": "genesis-block"
+        },
+        {
+          "kind": "genesis-supply"
+        },
+        {
+          "kind": "pool-authentication",
+          "threshold": 2,
+          "members": 3
+        },
+        {
+          "kind": "pool-balances"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 1,
+          "from": 54,
+          "to": 106,
+          "min": 11
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 2,
+          "from": 54,
+          "to": 106,
+          "min": 11
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 3,
+          "from": 54,
+          "to": 106,
+          "min": 11
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 4,
+          "from": 54,
+          "to": 106,
+          "min": 10
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 5,
+          "from": 54,
+          "to": 106,
+          "min": 10
+        },
+        {
+          "kind": "counted",
+          "node": 1
+        },
+        {
+          "kind": "counted",
+          "node": 2
+        },
+        {
+          "kind": "counted",
+          "node": 3
+        },
+        {
+          "kind": "counted",
+          "node": 4
+        },
+        {
+          "kind": "counted",
+          "node": 5
+        }
+      ]
+    }
+  ]
+}

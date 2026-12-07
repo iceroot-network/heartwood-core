@@ -1,0 +1,1179 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-05",
+  "title": "The stall rule: from two rounds past the last advance a block takes only the kinds of the pause list, the block that advances the finalized height is itself paused and the next is free",
+  "gate": "A3",
+  "seed": "fin05",
+  "rounds": 5,
+  "accounts": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a8",
+    "a9",
+    "a10",
+    "a11",
+    "a12",
+    "a13",
+    "a14",
+    "a15",
+    "a16",
+    "a17",
+    "a18",
+    "a19",
+    "a20",
+    "a21",
+    "a22",
+    "a23",
+    "a24",
+    "a25",
+    "a26",
+    "a27",
+    "a28",
+    "a29",
+    "a30",
+    "a31",
+    "a32",
+    "a33",
+    "a34",
+    "a35",
+    "a36"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "1000000000000",
+    "a3": "1000000000000",
+    "a4": "1000000000000",
+    "a5": "1000000000000",
+    "a6": "1000000000000",
+    "a7": "1000000000000",
+    "a8": "1000000000000",
+    "a9": "1000000000000",
+    "a10": "1000000000000",
+    "a11": "1000000000000",
+    "a12": "1000000000000",
+    "a13": "1000000000000",
+    "a14": "1000000000000",
+    "a15": "1000000000000",
+    "a16": "1000000000000",
+    "a17": "1000000000000",
+    "a18": "1000000000000",
+    "a19": "1000000000000",
+    "a20": "1000000000000",
+    "a21": "1000000000000",
+    "a22": "1000000000000",
+    "a23": "1000000000000",
+    "a24": "1000000000000",
+    "a25": "1000000000000",
+    "a26": "1000000000000",
+    "a27": "1000000000000",
+    "a28": "1000000000000",
+    "a29": "1000000000000",
+    "a30": "1000000000000",
+    "v30": "100000000000",
+    "v31": "100000000000",
+    "v32": "100000000000",
+    "v33": "100000000000",
+    "v34": "100000000000",
+    "v35": "100000000000",
+    "v36": "100000000000",
+    "v37": "100000000000",
+    "v38": "100000000000",
+    "v39": "100000000000",
+    "v40": "100000000000",
+    "v41": "100000000000",
+    "v42": "100000000000",
+    "v43": "100000000000",
+    "v44": "100000000000",
+    "a31": "1000000000000",
+    "a32": "1000000000000",
+    "a33": "1000000000000",
+    "a34": "1000000000000",
+    "a35": "1000000000000",
+    "a36": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v1",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v2",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v3",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v4",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v5",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v6",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v7",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v8",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v9",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v10",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v11",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v12",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v13",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v14",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v15",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v16",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v17",
+      "from": 1,
+      "to": 125
+    },
+    {
+      "validator": "v18",
+      "from": 1,
+      "to": 125
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 10,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 10,
+      "kind": "burn",
+      "sender": "a2",
+      "amount": "2000000000"
+    },
+    {
+      "at": 10,
+      "kind": "vote",
+      "sender": "a3",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 10,
+      "kind": "rotate",
+      "sender": "a4"
+    },
+    {
+      "at": 10,
+      "kind": "multisig",
+      "sender": "a5",
+      "threshold": 2,
+      "members": 3
+    },
+    {
+      "at": 10,
+      "kind": "name_register",
+      "sender": "a6",
+      "name": "alice"
+    },
+    {
+      "at": 10,
+      "kind": "share_declare",
+      "sender": "v30",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a1"
+    },
+    {
+      "at": 10,
+      "kind": "update",
+      "sender": "v31",
+      "role": "consensus"
+    },
+    {
+      "at": 10,
+      "kind": "resign",
+      "sender": "v32",
+      "permanent": false,
+      "id": "refused:too_few_validators"
+    },
+    {
+      "at": 10,
+      "kind": "vote",
+      "sender": "a33",
+      "votes": [
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ],
+        [
+          "v24",
+          5
+        ],
+        [
+          "v25",
+          5
+        ],
+        [
+          "v26",
+          5
+        ],
+        [
+          "v27",
+          5
+        ],
+        [
+          "v28",
+          5
+        ],
+        [
+          "v29",
+          5
+        ],
+        [
+          "v30",
+          5
+        ],
+        [
+          "v31",
+          5
+        ],
+        [
+          "v32",
+          5
+        ],
+        [
+          "v33",
+          5
+        ],
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 10,
+      "kind": "vote",
+      "sender": "a34",
+      "votes": [
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ],
+        [
+          "v41",
+          5
+        ],
+        [
+          "v42",
+          5
+        ],
+        [
+          "v43",
+          5
+        ],
+        [
+          "v44",
+          5
+        ],
+        [
+          "v45",
+          5
+        ],
+        [
+          "v46",
+          5
+        ],
+        [
+          "v47",
+          5
+        ],
+        [
+          "v48",
+          5
+        ],
+        [
+          "v49",
+          5
+        ],
+        [
+          "v50",
+          5
+        ],
+        [
+          "v51",
+          5
+        ],
+        [
+          "v52",
+          5
+        ],
+        [
+          "v53",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 50,
+      "kind": "transfer",
+      "sender": "a7",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 50,
+      "kind": "burn",
+      "sender": "a8",
+      "amount": "2000000000"
+    },
+    {
+      "at": 50,
+      "kind": "vote",
+      "sender": "a9",
+      "votes": [
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ],
+        [
+          "v21",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 50,
+      "kind": "rotate",
+      "sender": "a10"
+    },
+    {
+      "at": 50,
+      "kind": "multisig",
+      "sender": "a11",
+      "threshold": 2,
+      "members": 3
+    },
+    {
+      "at": 50,
+      "kind": "name_register",
+      "sender": "a12",
+      "name": "bobby"
+    },
+    {
+      "at": 50,
+      "kind": "share_declare",
+      "sender": "v33",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a1"
+    },
+    {
+      "at": 50,
+      "kind": "update",
+      "sender": "v34",
+      "role": "consensus"
+    },
+    {
+      "at": 50,
+      "kind": "resign",
+      "sender": "v35",
+      "permanent": false,
+      "id": "refused:too_few_validators"
+    },
+    {
+      "at": 50,
+      "kind": "burn",
+      "sender": "a31",
+      "amount": "1000000",
+      "id": "refused:burn_below_minimum"
+    },
+    {
+      "at": 76,
+      "kind": "transfer",
+      "sender": "a13",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ],
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "burn",
+      "sender": "a14",
+      "amount": "2000000000",
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "vote",
+      "sender": "a15",
+      "votes": [
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ],
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ]
+      ],
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "rotate",
+      "sender": "a16",
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "multisig",
+      "sender": "a17",
+      "threshold": 2,
+      "members": 3,
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "name_register",
+      "sender": "a18",
+      "name": "carol",
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "share_declare",
+      "sender": "v36",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a1",
+      "id": "refused:paused"
+    },
+    {
+      "at": 76,
+      "kind": "update",
+      "sender": "v37",
+      "role": "consensus"
+    },
+    {
+      "at": 76,
+      "kind": "resign",
+      "sender": "v38",
+      "permanent": false,
+      "id": "refused:too_few_validators"
+    },
+    {
+      "at": 76,
+      "kind": "burn",
+      "sender": "a32",
+      "amount": "1000000",
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "transfer",
+      "sender": "a19",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ],
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "burn",
+      "sender": "a20",
+      "amount": "2000000000",
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "vote",
+      "sender": "a21",
+      "votes": [
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ],
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ]
+      ],
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "rotate",
+      "sender": "a22",
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "multisig",
+      "sender": "a23",
+      "threshold": 2,
+      "members": 3,
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "name_register",
+      "sender": "a24",
+      "name": "daniel",
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "share_declare",
+      "sender": "v39",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a1",
+      "id": "refused:paused"
+    },
+    {
+      "at": 125,
+      "kind": "update",
+      "sender": "v40",
+      "role": "consensus"
+    },
+    {
+      "at": 125,
+      "kind": "resign",
+      "sender": "v41",
+      "permanent": false,
+      "id": "refused:too_few_validators"
+    },
+    {
+      "at": 125,
+      "kind": "register",
+      "sender": "a35",
+      "name": "pausedseat"
+    },
+    {
+      "at": 190,
+      "kind": "transfer",
+      "sender": "a25",
+      "to": [
+        [
+          "a1",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 190,
+      "kind": "burn",
+      "sender": "a26",
+      "amount": "2000000000"
+    },
+    {
+      "at": 190,
+      "kind": "vote",
+      "sender": "a27",
+      "votes": [
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ],
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ],
+        [
+          "v24",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 190,
+      "kind": "rotate",
+      "sender": "a28"
+    },
+    {
+      "at": 190,
+      "kind": "multisig",
+      "sender": "a29",
+      "threshold": 2,
+      "members": 3
+    },
+    {
+      "at": 190,
+      "kind": "name_register",
+      "sender": "a30",
+      "name": "erika"
+    },
+    {
+      "at": 190,
+      "kind": "share_declare",
+      "sender": "v42",
+      "share_bp": 500,
+      "days": 7,
+      "payout": "a1"
+    },
+    {
+      "at": 190,
+      "kind": "update",
+      "sender": "v43",
+      "role": "consensus"
+    },
+    {
+      "at": 190,
+      "kind": "resign",
+      "sender": "v44",
+      "permanent": false
+    },
+    {
+      "at": 190,
+      "kind": "register",
+      "sender": "a36",
+      "name": "freeseat"
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 215,
+      "max": 235
+    },
+    "pausedBlocks": {
+      "min": 55,
+      "max": 75
+    },
+    "advancedUnderPause": {
+      "min": 1,
+      "max": 1
+    },
+    "firstFinalized": {
+      "min": 129,
+      "max": 129
+    },
+    "levels": {
+      "ok": {
+        "min": 124,
+        "max": 124
+      },
+      "stalled": {
+        "min": 39,
+        "max": 39
+      },
+      "paused": {
+        "min": 59,
+        "max": 59
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 169,
+        "max": 169
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "Ten kinds are on the chain: transfer, burn (also below the minimum), vote, rotate, multisig, name register, share declare, update, validator registration (at a paused height in round 4 and a free one in round 5) and resignation. Every genesis validator holds a weight from round 2, so a registrant at weight 0 ranks below all of them. The resignations of rounds 1 to 4 are refused (53 active validators); the one of round 5 is taken (54 active after the registration of round 4) and has no round start after it, so no resignation moves the seated set of this chain. Revoke, second key, name claim, evidence and the hash time-locked claims are not expressible yet: the filter's verdicts for them come from the V-F5 pause_filter records and the state's own tests."
+}

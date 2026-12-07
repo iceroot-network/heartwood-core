@@ -1,0 +1,55 @@
+{
+  "id": "S-ID-L14",
+  "title": "The negative generator set sent to the node API: each refused with its code, none in a block",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 28
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "neg"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "negative",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "negative",
+        "node": 1,
+        "part": "neg"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "negative"
+        }
+      ]
+    },
+    {
+      "name": "none-in-a-block",
+      "at": {
+        "afterBlocks": 6
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    }
+  ]
+}

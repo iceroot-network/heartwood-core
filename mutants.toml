@@ -1,0 +1,32 @@
+# The mutation run of the state rules (ID-PLAN.md, section 6.4): cargo-mutants over the files that
+# carry the name, validator, vote and share rules and the key index. A mutant is killed by a unit
+# test of its crate or by the explorer; one that survives is listed with the reason it is equivalent.
+#
+# Run it from the repository root, with the size of the explorer's pass set in the environment:
+#
+#   HW_EXPLORE_DEPTH=2 HW_EXPLORE_SECONDS=60 cargo mutants --config mutants.toml --timeout 300
+#
+# Each mutant rebuilds the three crates below and runs their tests, the explorer's bounded pass
+# among them. No test of the three crates is ignored, and none is run with `--include-ignored`: the
+# ignored tests of heartwood-difftest need an integration setup.
+# `tools/difftest/explore-mutants.py` runs a fixed list of hand-made mutants against the same
+# pass and needs no extra tool.
+
+examine_globs = [
+    "packages/transactions/src/handlers/names/**/*.rs",
+    "packages/transactions/src/handlers/core/validator_registration.rs",
+    "packages/transactions/src/handlers/core/validator_update.rs",
+    "packages/transactions/src/handlers/group2/vote.rs",
+    "packages/transactions/src/handlers/share_declare.rs",
+    "packages/state/src/key_index.rs",
+]
+
+# The explorer lives in heartwood-difftest; the rule crates' own tests run beside it.
+test_package = ["heartwood-transactions", "heartwood-state", "heartwood-difftest"]
+additional_cargo_test_args = ["--release"]
+
+# Code that only formats or describes: nothing to kill.
+exclude_re = [
+    "impl (std::fmt::)?(Debug|Display) for",
+    "fn fmt\\(",
+]

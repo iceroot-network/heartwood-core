@@ -1,0 +1,72 @@
+{
+  "id": "S-ID-L12",
+  "title": "A partition of 2 nodes for 20 blocks and its heal",
+  "run": "id-b",
+  "steps": [
+    {
+      "name": "cut",
+      "at": {
+        "height": 64
+      },
+      "do": {
+        "action": "partition",
+        "groups": [
+          [
+            1,
+            2,
+            5,
+            6,
+            7
+          ],
+          [
+            3,
+            4
+          ]
+        ]
+      }
+    },
+    {
+      "name": "heal",
+      "at": {
+        "afterBlocks": 20
+      },
+      "do": {
+        "action": "heal"
+      }
+    },
+    {
+      "name": "converged",
+      "at": {
+        "afterBlocks": 10
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ]
+    },
+    {
+      "name": "minority-forges-again",
+      "at": {
+        "height": 118
+      },
+      "check": [
+        {
+          "kind": "hosted-produced",
+          "node": 3,
+          "from": 96,
+          "to": 118,
+          "min": 1
+        },
+        {
+          "kind": "hosted-produced",
+          "node": 4,
+          "from": 96,
+          "to": 118,
+          "min": 1
+        }
+      ]
+    }
+  ]
+}

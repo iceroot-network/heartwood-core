@@ -1,0 +1,541 @@
+//! A node's start: the first start from the genesis block, the boot checks, the state read back
+//! from the store's records, or replayed from the genesis block.
+//!
+//! The checks, in order: the genesis bytes are the pinned block; the store passes its own checks
+//! (a chain without gaps, rows that belong together); the store's identity is this chain's; on every
+//! chain, a store that holds blocks holds an applied milestone entry at height 1 and it is the
+//! configured one (a changed first entry and a store without one are refused before the
+//! enforcement key is read from the configuration, and before any replay); block 1 is the pinned
+//! genesis. Then:
+//!
+//! - an empty store: the state is the genesis block's, written in one chunk with the identity;
+//! - state records that import (indexes, conservation, the digest of the tip, and from the lift of
+//!   a chain with the finality fields key the tally the tip's record holds) and name the stored
+//!   tip: the state is read back, the applied milestone entries are checked against the
+//!   configuration, a store whose tip is the genesis block is refused when a validator record's
+//!   tail holds a penalty (with its pairs), and the undo records of the last blocks are put back in
+//!   the journal; an undo
+//!   record that names a stored block and does not read is a reason to replay, never a journal
+//!   that ends there without a word;
+//! - no state records (after `state clear` or `snapshot rollback`), or records that do not import:
+//!   the state is replayed from the genesis block over the stored blocks, in chunks, and the
+//!   tables the blocks determine are written again, the applied milestone entries with them (on a
+//!   chain that enforces finality the stored entries, compared first, stay);
+//! - a chain that enforces finality (`finality.rulesFrom`) starts from its records like any other:
+//!   the chain record's rules part and the tails of the validator and key-index records give the
+//!   rules state back, and the digest check is the equality check (the stored digest covers the
+//!   finality-rules section); its applied milestone entries are checked against the configuration
+//!   before the records are read, so that a changed entry is refused and never adopted by a replay.
+//!   The recovery commands keep the entries at or below the tip they leave, so the check is made
+//!   after them too. A store below the persisted finality anchor is judged after the restore
+//!   ([`crate::finality_anchor`]).
+//!
+//! A replay re-applies every stored block through the state machine (the transactions' signatures
+//! and the rewards included) and checks again that each row decodes to its id and that the body
+//! matches the header. It does not verify the block witnesses again: they were verified before the
+//! blocks were stored.
+
+use heartwood_crypto::Params;
+use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
+use heartwood_crypto::transactions::Transaction;
+use heartwood_crypto::transactions::types::Operation;
+use heartwood_database::{
+    ChainMeta, ChainRead, Database, SCHEMA_VERSION, StoredBlock, StoredState,
+};
+use heartwood_state::State;
+use heartwood_state::finality::PenaltyBook;
+use heartwood_state::persist::{
+    LayerRecords, PersistError, RECORD_FORMAT, StateRecords, StoreForms, decode_block_undo_at,
+    import_records_with,
+};
+use heartwood_transactions::Handlers;
+use heartwood_transactions::pool_query::tx_rules;
+
+use crate::apply::{ApplyStop, check_conservation};
+use crate::branch::stored_header;
+use crate::chain_state::{crossing_after_tip, params_for_next, round_rules};
+use crate::commit::ChainStore;
+use crate::errors::{StartError, StoreError};
+use crate::genesis::{PinnedGenesis, check_pin, state_from_genesis};
+use crate::milestones::{FirstEntry, entry_rows, first_changed, first_entry};
+use crate::processor::body::{BodyLimits, check_body, decode_transactions};
+use crate::processor::from_apply;
+use crate::recovery_start::{self, db};
+use crate::rules::ChainRules;
+
+/// The blocks a replay writes in one chunk.
+const REPLAY_CHUNK: u32 = 1_000;
+
+/// How a start got its state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestorePath {
+    /// The store was empty: the state is the genesis block's.
+    FirstStart,
+    /// The records of the store were read back and their digest matched.
+    FromRecords,
+    /// The state was replayed from the genesis block.
+    Replayed,
+}
+
+/// Why a start replayed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayReason {
+    /// The store holds no state records (they were cleared, or a rollback removed them).
+    NoState,
+    /// The records are there but cannot be used; the text says why.
+    RecordsRejected(String),
+}
+
+/// A start's result.
+#[derive(Debug)]
+pub struct Restored {
+    /// The state at the store's tip.
+    pub state: State,
+    /// How it was obtained.
+    pub path: RestorePath,
+    /// Why the start replayed, when it did.
+    pub reason: Option<ReplayReason>,
+}
+
+/// Start from `store`: check the genesis bytes, the store and the chain's identity against
+/// `pinned` and `rules`, then restore the state. The recovery records of the release are compared
+/// with the decided ones before the state is read back or replayed, and the ones still to come are
+/// checked for installation on the restored state ([`crate::recovery_start`]).
+pub fn restore(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+) -> Result<Restored, StartError> {
+    let restored = restore_state(store, rules, pinned, genesis_bytes)?;
+    recovery_start::check_install(store.database(), rules, &restored.state)?;
+    Ok(restored)
+}
+
+fn restore_state(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+) -> Result<Restored, StartError> {
+    check_pin(rules, pinned, genesis_bytes)?;
+    let configured = entry_rows(rules.milestones());
+    store.set_milestone_entries(configured.clone());
+    // A switch to rounds by slot above height 1 (the in-place transition) is not built: it is
+    // refused here, at the start, and not when the chain reaches it.
+    round_rules(rules.milestones(), u32::MAX)
+        .map_err(|error| StartError::Genesis(error.to_string()))?;
+    let first = round_rules(rules.milestones(), 1)
+        .map_err(|error| StartError::Genesis(error.to_string()))?;
+    store.set_rounds_by_slot(first.is_by_slot());
+
+    let report = db(store.database().integrity())?;
+    if !report.is_ok() {
+        return Err(StartError::Integrity(report.problems));
+    }
+    let meta = ChainMeta {
+        schema_version: SCHEMA_VERSION,
+        chain_id: rules.genesis_context().scope.chain.chain_id,
+        genesis_id: pinned.genesis_hash,
+        state_format: u32::from(RECORD_FORMAT),
+    };
+    let tip = db(store.database().tip_height())?;
+    match (db(store.database().meta())?, tip) {
+        (Some(stored), _) if stored != meta => {
+            return Err(StartError::Identity(format!(
+                "the store holds chain {} with state format {}, this node runs chain {} with format {}",
+                stored.chain_id, stored.state_format, meta.chain_id, meta.state_format
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(StartError::Identity(
+                "the store holds blocks but no chain identity".to_owned(),
+            ));
+        }
+        _ => {}
+    }
+    let Some(tip) = tip else {
+        return first_start(store, rules, pinned, genesis_bytes, &meta);
+    };
+    // The first entry carries the enforcement key and the chain's base values: once blocks are
+    // stored it never changes. It is compared on every chain before anything below reads the
+    // enforcement key from the configuration, so that a file that drops the key cannot turn off the
+    // comparison that would refuse it. The genesis block writes it, so a store that holds blocks
+    // and no entry at height 1 cannot show what they were applied under: it is refused on every
+    // chain, before any replay could adopt the configured entry.
+    let stored = db(store.database().milestone_entries())?;
+    first_entry(&stored, &configured).map_err(|refused| match refused {
+        FirstEntry::Changed => StartError::Milestones { height: 1 },
+        FirstEntry::Missing => StartError::NoFirstEntry,
+    })?;
+    let forms = StoreForms::of(rules.milestones())
+        .map_err(|error| StartError::Genesis(error.to_string()))?;
+    if db(store.database().block_id_at(1))? != Some(pinned.genesis_hash) {
+        return Err(StartError::Identity(
+            "block 1 of the store is not the pinned genesis block".to_owned(),
+        ));
+    }
+    if rules.milestones().enforces_finality_rules_at(2) {
+        // A replay writes the configured entries again: the stored ones are compared first. The
+        // recovery commands (`state clear`, `snapshot rollback`) keep the entries at or below the
+        // tip they leave, so a store they cleared is compared too.
+        if let Some(height) = first_changed(&stored, &configured, tip) {
+            return Err(StartError::Milestones { height });
+        }
+    }
+    // A replay writes the decided records again from the configured release: the stored ones,
+    // which the recovery commands keep at or below the tip they leave, are compared first, as the
+    // entries are.
+    recovery_start::check_restart(store.database(), rules, tip)?;
+    let loaded = load_state(store.database(), tip, &forms);
+    match loaded {
+        Ok(mut state) => {
+            let stored = db(store.database().milestone_entries())?;
+            if let Some(height) = first_changed(&stored, &configured, tip) {
+                return Err(StartError::Milestones { height });
+            }
+            genesis_tip_book(tip, state.rules().map(|part| part.penalties()))
+                .map_err(|error| StartError::Store(StoreError::Records(error)))?;
+            match put_back_undo(store.database(), &mut state, tip, &forms) {
+                Ok(()) => Ok(Restored {
+                    state,
+                    path: RestorePath::FromRecords,
+                    reason: None,
+                }),
+                Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+            }
+        }
+        Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+    }
+}
+
+/// The first start: the genesis block, judged and written with the identity.
+fn first_start(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+    meta: &ChainMeta,
+) -> Result<Restored, StartError> {
+    let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
+    let mut writer = store.begin()?;
+    writer.put_meta(meta)?;
+    writer.write_genesis(&genesis.block, &genesis.state)?;
+    writer.commit()?;
+    Ok(Restored {
+        state: genesis.state,
+        path: RestorePath::FirstStart,
+        reason: None,
+    })
+}
+
+/// `forms` with the asset layers the store's marker record names (from which block each exists,
+/// which decides how a stored undo record reads), or the reason the marker cannot be used.
+fn layered(database: &Database, forms: &StoreForms) -> Result<StoreForms, ReplayReason> {
+    let marker = database
+        .layers_marker()
+        .map_err(|error| ReplayReason::RecordsRejected(error.to_string()))?;
+    forms
+        .with_layers(&marker)
+        .map_err(|error| ReplayReason::RecordsRejected(error.to_string()))
+}
+
+/// The state the store's records make on a chain with the forms `forms`, or the reason they cannot
+/// be used.
+fn load_state(database: &Database, tip: u32, forms: &StoreForms) -> Result<State, ReplayReason> {
+    let forms = &layered(database, forms)?;
+    let stored: StoredState = database
+        .state_records()
+        .map_err(|error| ReplayReason::RecordsRejected(error.to_string()))?;
+    if stored.chain.is_empty() {
+        return Err(ReplayReason::NoState);
+    }
+    let layers = LayerRecords::from_raw(
+        stored.asset_layer.unwrap_or_default(),
+        stored.assets,
+        stored.escrow,
+    );
+    let records = StateRecords::from_raw(
+        stored.accounts,
+        stored.validators,
+        stored.key_index,
+        stored.names,
+        stored.supply,
+        stored.round,
+        stored.chain,
+    );
+    let state = import_records_with(&records, &layers, forms)
+        .map_err(|error| ReplayReason::RecordsRejected(error.to_string()))?;
+    let stored_tip = database
+        .block_id_at(tip)
+        .map_err(|error| ReplayReason::RecordsRejected(error.to_string()))?;
+    if state.height() != tip || stored_tip != Some(*state.tip().id.as_bytes()) {
+        return Err(ReplayReason::RecordsRejected(format!(
+            "the records are of height {}, the store's tip is {tip}",
+            state.height()
+        )));
+    }
+    Ok(state)
+}
+
+/// The check of the book of the penalties that the tails of the validator records give, for the
+/// records of the tip `tip` (`book` is `None` on a chain that does not enforce finality, which has
+/// no book). At the genesis tip the book holds no penalty, as the genesis block records none. The
+/// digest of height 1 does not cover the tails, so this is checked here and a tail that holds one
+/// is refused as a malformed record; the start does not replay over it. Above the genesis tip the
+/// digest covers the book and nothing is checked here.
+///
+/// A pair needs no check of its own: a tail holds its pairs inside its penalty, and the reader
+/// refuses a penalty with no pair, so the book that the records give holds a pair only under an
+/// accused that has a penalty.
+fn genesis_tip_book(tip: u32, book: Option<&PenaltyBook>) -> Result<(), PersistError> {
+    let Some(book) = book.filter(|_| tip == 1) else {
+        return Ok(());
+    };
+    if book.records().next().is_some() {
+        return Err(PersistError::Malformed(
+            "a validator record at the genesis tip holds a penalty",
+        ));
+    }
+    Ok(())
+}
+
+/// Put the undo records of the last blocks back in the state's journal, newest run that is
+/// contiguous and names the stored blocks, each read with the lift of its own height. A record
+/// that is missing or names another block ends the run: a revert that needs an older one is then
+/// refused until the state is replayed. A record of a stored block that does not read is the
+/// reason to replay: the replay writes every undo record again.
+fn put_back_undo(
+    database: &Database,
+    state: &mut State,
+    tip: u32,
+    forms: &StoreForms,
+) -> Result<(), ReplayReason> {
+    let forms = &layered(database, forms)?;
+    let Ok(Some((low, high))) = database.undo_window() else {
+        return Ok(());
+    };
+    if high != tip {
+        return Ok(());
+    }
+    let limit = u32::try_from(state.journal().limit()).unwrap_or(u32::MAX);
+    let from = low.max(tip.saturating_sub(limit.saturating_sub(1))).max(2);
+    let mut loaded = Vec::new();
+    // The round of the block whose record is read: the state's at the tip, then the round each
+    // record holds, the one before its block.
+    let mut block_round = state.round().number();
+    for height in (from..=tip).rev() {
+        let Ok(Some(row)) = database.undo(height) else {
+            break;
+        };
+        let undo =
+            decode_block_undo_at(&row.record, height, forms, block_round).map_err(|error| {
+                ReplayReason::RecordsRejected(format!(
+                    "the undo record of height {height} does not read: {error}"
+                ))
+            })?;
+        block_round = undo.round.number();
+        if database.block_id_at(height).ok().flatten() != Some(*undo.block.as_bytes()) {
+            break;
+        }
+        loaded.push((height, undo));
+    }
+    for (height, undo) in loaded.into_iter().rev() {
+        if state.push_undo(height, undo).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The header, the id and the transactions of a stored block, checked against each other.
+fn decode_stored<'a>(
+    row: &StoredBlock,
+    params_of: impl FnOnce(&BlockHeader) -> Result<&'a Params, String>,
+) -> Result<(BlockHeader, BlockId, Vec<Transaction<Operation>>), String> {
+    let b = &row.block;
+    let header = stored_header(b);
+    let id = header_id(&header).map_err(|error| error.to_string())?;
+    if *id.as_bytes() != b.id {
+        return Err("the stored id is not the id of the stored header".to_owned());
+    }
+    let params = params_of(&header)?;
+    let bytes: Vec<&[u8]> = row
+        .transactions
+        .iter()
+        .map(|t| t.bytes.as_slice())
+        .collect();
+    let transactions = decode_transactions(&bytes, &tx_rules(params))
+        .map_err(|(index, code)| format!("transaction {index} does not decode: {code}"))?;
+    for (transaction, stored) in transactions.iter().zip(&row.transactions) {
+        if transaction.id().0 != stored.id {
+            return Err("a stored transaction id is not the id of its bytes".to_owned());
+        }
+    }
+    check_body(&header, &transactions, BodyLimits::of(params))
+        .map_err(|error| error.code().to_owned())?;
+    Ok((header, id, transactions))
+}
+
+/// Replay the state from the genesis block over the stored blocks up to `tip`, writing the tables
+/// the blocks determine again in chunks.
+fn replay(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+    tip: u32,
+    reason: ReplayReason,
+) -> Result<Restored, StartError> {
+    let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
+    let mut state = genesis.state;
+    let fail = |height: u32, detail: String| StartError::Replay { height, detail };
+    let mut writer = store.begin()?;
+    writer.delete_state()?;
+    if !rules.milestones().enforces_finality_rules_at(2) {
+        // The chain adopts the configured entries, which the blocks write again as they reach
+        // them. On a chain that enforces finality the stored entries at or below the tip were
+        // found equal to the configured ones before the replay, and stay: a replay that stops
+        // part way leaves them for the next start's comparison.
+        writer.delete_milestone_entries()?;
+    }
+    writer.write_genesis_state(&state)?;
+    let mut in_chunk = 0_u32;
+    for height in 2..=tip {
+        let row = writer
+            .block_at(height)?
+            .ok_or_else(|| fail(height, "the block is missing from the store".to_owned()))?;
+        let round_rules = round_rules(rules.milestones(), height)
+            .map_err(|error| fail(height, error.to_string()))?;
+        let mut chosen = None;
+        let (header, id, transactions) = decode_stored(&row, |header| {
+            let params =
+                params_for_next(rules.milestones(), &round_rules, &state, header.timestamp)
+                    .map_err(|error| error.to_string())?;
+            chosen = Some(params);
+            Ok(params)
+        })
+        .map_err(|detail| fail(height, detail))?;
+        let params = chosen.ok_or_else(|| fail(height, "no milestone values".to_owned()))?;
+        let block_time =
+            (params.block_time).ok_or_else(|| fail(height, "blockTime is unset".to_owned()))?;
+        // The stored chain is the chain the block extends: the recovery records due at its round
+        // start are judged against its ids.
+        let crossing = crossing_after_tip(
+            &round_rules,
+            &state,
+            (height, header.timestamp, block_time),
+            |at| {
+                (writer.producer_at(at))
+                    .map(|row| row.map(|row| row.id))
+                    .map_err(|error| error.to_string())
+            },
+        )
+        .map_err(|detail| fail(height, detail))?;
+        let ctx = rules.block_context(height);
+        let input = heartwood_state::machine::BlockInput {
+            header: &header,
+            id,
+            transactions: &transactions,
+        };
+        let applied = state
+            .apply_block_at(
+                &round_rules,
+                &crossing,
+                &Handlers,
+                params,
+                ctx.scope,
+                ctx.policy,
+                &input,
+            )
+            .map_err(|error| fail(height, from_apply(error).to_string()))?;
+        if let Err(ApplyStop::Conservation(stop)) = check_conservation(&state, height) {
+            return Err(StartError::Conservation(stop));
+        }
+        writer.write_applied_state_unrecorded(&state, &applied, &transactions)?;
+        in_chunk = in_chunk.saturating_add(1);
+        if in_chunk == REPLAY_CHUNK {
+            writer.record_tip(&state)?;
+            writer.commit()?;
+            writer = store.begin()?;
+            in_chunk = 0;
+        }
+    }
+    if in_chunk > 0 {
+        writer.record_tip(&state)?;
+    }
+    writer.commit()?;
+    state
+        .check()
+        .map_err(|error| fail(tip, format!("the replayed state: {error}")))?;
+    Ok(Restored {
+        state,
+        path: RestorePath::Replayed,
+        reason: Some(reason),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use heartwood_primitives::Address;
+    use heartwood_state::finality::PenaltyRecord;
+    use heartwood_state::finality::penalties::{KeyHistory, PenaltyDelta};
+
+    use super::*;
+
+    fn book(accused: Option<u8>, histories: &[u8]) -> PenaltyBook {
+        let mut delta = PenaltyDelta::default();
+        for byte in histories {
+            let history = KeyHistory {
+                since_round: 1,
+                entries: Vec::new(),
+            };
+            delta.set_history(Address::from_bytes([*byte; 32]), history);
+        }
+        if let Some(byte) = accused {
+            let record = PenaltyRecord {
+                jail_end: 9,
+                withheld_until: 5,
+                evidence_height: 3,
+                last_round: 1,
+            };
+            delta.record(Address::from_bytes([byte; 32]), ([1; 32], [2; 32]), record);
+        }
+        let mut book = PenaltyBook::default();
+        book.apply(delta);
+        book
+    }
+
+    /// The decision on plain values. At the genesis tip a book with the validators' key histories
+    /// and nothing else passes, and a penalty is refused as a malformed record, named. The refused
+    /// book holds the penalty's pair too: a pair is recorded only with a penalty
+    /// (`PenaltyDelta::record`), so no book holds a pair alone. Above the genesis tip the same book
+    /// passes, and so does a chain without a book at either tip.
+    #[test]
+    fn a_penalty_at_the_genesis_tip_is_refused_and_nothing_above_it() {
+        let (clean, penalized) = (book(None, &[7, 8, 9]), book(Some(8), &[7, 8, 9]));
+        assert_eq!((clean.records().count(), clean.pairs().count()), (0, 0));
+        assert_eq!(
+            (penalized.records().count(), penalized.pairs().count()),
+            (1, 1)
+        );
+        assert_eq!(genesis_tip_book(1, Some(&PenaltyBook::default())), Ok(()));
+        assert_eq!(genesis_tip_book(1, Some(&clean)), Ok(()));
+        assert_eq!(genesis_tip_book(1, None), Ok(()));
+        let refused = genesis_tip_book(1, Some(&penalized)).expect_err("refused");
+        assert_eq!(
+            refused,
+            PersistError::Malformed("a validator record at the genesis tip holds a penalty")
+        );
+        let start = StartError::Store(StoreError::Records(refused));
+        assert_eq!(
+            start.to_string(),
+            "malformed record: a validator record at the genesis tip holds a penalty"
+        );
+        for tip in [2, 3, u32::MAX] {
+            assert_eq!(genesis_tip_book(tip, Some(&penalized)), Ok(()));
+            assert_eq!(genesis_tip_book(tip, Some(&clean)), Ok(()));
+            assert_eq!(genesis_tip_book(tip, None), Ok(()));
+        }
+    }
+}

@@ -1,0 +1,71 @@
+{
+  "format": "heartwood-fin-scenario/1",
+  "id": "S-FIN-04",
+  "title": "A consensus key takes effect at the first round start after its block, one round later from the last block of a round, and not later still when a whole round stayed empty",
+  "gate": "A1",
+  "seed": "fin04",
+  "rounds": 5,
+  "accounts": [
+    "a1"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "v7": "100000000000",
+    "v8": "100000000000",
+    "v9": "100000000000"
+  },
+  "down": [],
+  "silent": [
+    [
+      159,
+      211
+    ]
+  ],
+  "intents": [
+    {
+      "at": 20,
+      "kind": "update",
+      "sender": "v7",
+      "role": "consensus"
+    },
+    {
+      "at": 53,
+      "kind": "update",
+      "sender": "v8",
+      "role": "consensus"
+    },
+    {
+      "at": 159,
+      "kind": "update",
+      "sender": "v9",
+      "role": "consensus"
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 211,
+      "max": 211
+    },
+    "missedSlots": {
+      "min": 53,
+      "max": 53
+    },
+    "emptyRounds": [
+      4
+    ],
+    "keyEffective": [
+      {
+        "validator": 7,
+        "round": 2
+      },
+      {
+        "validator": 8,
+        "round": 3
+      },
+      {
+        "validator": 9,
+        "round": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "S-AC1-05",
+  "title": "A metadata update, then the identical update refused",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "metadata",
+      "at": {
+        "activation": 16
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-metadata",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "metadata"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "hasMetadata": true
+        }
+      ]
+    }
+  ]
+}

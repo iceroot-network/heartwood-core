@@ -1,0 +1,326 @@
+{
+  "format": "heartwood-fin-recipe/1",
+  "id": "recover",
+  "title": "RECOVER, the 5-round recovery drill: nodes B and E's forgers stop for good after round 1, the release carries a recovery record for round 3, and every relay and forger crosses it at a round start",
+  "kind": "run",
+  "run": "recover",
+  "gate": "RECOVER",
+  "rounds": 5,
+  "exception": "The record's round is round 3, and the new set needs about two rounds of live slots before its first finalization",
+  "topology": "fin-topology",
+  "chain": {
+    "genesis": "fresh, development profile, rounds by slot",
+    "milestones": {
+      "height": 1,
+      "finality.roundsBySlot": true,
+      "finality.fieldsFrom": true,
+      "finality.rulesFrom": true,
+      "finality.electionCheckRounds": 1,
+      "finality.stallAlertRounds": 4,
+      "finality.stallPauseRounds": 24
+    },
+    "release": {
+      "record": {
+        "round": 3,
+        "setId": 2,
+        "anchor": "H, the height of the last block forged by a validator of node B or E"
+      },
+      "counted": {
+        "survivors": [
+          "A",
+          "C",
+          "D"
+        ],
+        "registered": [
+          "V1",
+          "V2",
+          "V3"
+        ]
+      },
+      "entryMargin": {
+        "min": 25,
+        "max": 30,
+        "above": "the stalled chain's tip at the release step"
+      },
+      "protocolVersion": "the one in force + 1"
+    }
+  },
+  "requires": [
+    "two registered validators without seats are not made by `devnet init`: the run registers three validators V1 to V3 by transactions built by the production builders (F-FIN3-SEATLESS); their forger runs on node E with node A as failover and starts with --never-signed (V1 to V3 have no block and no record file)",
+    "`heartwood devnet milestone-append --dir D --nodes A,C,D,E --entry FILE` (development only; DESIGN-FIN41 N1)",
+    "a milestones entry for finality.rulesFrom, finality.electionCheckRounds, finality.stallAlertRounds and finality.stallPauseRounds at height 1 (devnet init --milestone-entry 1:KEY=VALUE)",
+    "a relay started with an empty data directory on the devnet's network files (N5): a recipe step over the devnet's own node start, with a code change only if that start cannot take an empty data directory",
+    "a forger started by hand with another configuration directory and a named relay, for the old-milestones leg",
+    "the judge: the RECOVER part of the FIN-4 gate package's a4tools.py (P1 to P13)"
+  ],
+  "uses": [
+    "devnet init --rounds-by-slot --fields-from --seat-split 17,10,9,9,8",
+    "tools/release/recovery_check.py (the release step's checks of the record: D30's anchor bound, at least 36 live signers, the record's hash and entry text)",
+    "heartwood devnet milestone-append (the release writer)"
+  ],
+  "steps": [
+    {
+      "at": {
+        "round": 1,
+        "slot": 5
+      },
+      "do": {
+        "action": "register-validators",
+        "names": [
+          "V1",
+          "V2",
+          "V3"
+        ],
+        "node": "E",
+        "failover": "A"
+      }
+    },
+    {
+      "at": {
+        "round": 1,
+        "slot": 20
+      },
+      "do": {
+        "action": "resign-validators",
+        "node": "E",
+        "count": 3
+      }
+    },
+    {
+      "at": {
+        "round": 1,
+        "slot": 52
+      },
+      "do": {
+        "action": "stop-forger",
+        "node": "B"
+      }
+    },
+    {
+      "at": {
+        "round": 1,
+        "slot": 52
+      },
+      "do": {
+        "action": "stop-forger",
+        "node": "E"
+      }
+    },
+    {
+      "at": {
+        "round": 1,
+        "slot": 52
+      },
+      "do": {
+        "action": "note-anchor",
+        "name": "H",
+        "rule": "the stored tip's height at the stop (round 1's last block, at or above every block of node B or E); if the stop came late, the height of the last block by a validator of B or E"
+      }
+    },
+    {
+      "at": {
+        "round": 2,
+        "slot": 7
+      },
+      "do": {
+        "action": "release-step",
+        "tool": "tools/release/recovery_check.py",
+        "leadRounds": 1,
+        "counted": {
+          "survivors": [
+            "A",
+            "C",
+            "D"
+          ],
+          "registered": [
+            "V1",
+            "V2",
+            "V3"
+          ]
+        },
+        "record": {
+          "round": 3,
+          "setId": 2,
+          "anchor": "H"
+        },
+        "entryMargin": {
+          "min": 25,
+          "max": 30
+        },
+        "protocolVersion": "+1",
+        "append": {
+          "command": "heartwood devnet milestone-append",
+          "nodes": [
+            "A",
+            "C",
+            "D",
+            "E"
+          ]
+        },
+        "reads": "the survivors' signing records on A, C and D and /finality/status of A"
+      }
+    },
+    {
+      "at": {
+        "round": 2,
+        "slot": 12
+      },
+      "do": {
+        "action": "restart-relay",
+        "nodes": [
+          "A",
+          "C",
+          "D",
+          "E"
+        ],
+        "before": "the node's tip is below the entry's height, else the run stops"
+      }
+    },
+    {
+      "at": {
+        "round": 2,
+        "slot": 12
+      },
+      "do": {
+        "action": "restart-forger",
+        "nodes": [
+          "A",
+          "C",
+          "D"
+        ],
+        "before": "the node's tip is below the entry's height, else the run stops"
+      }
+    },
+    {
+      "at": {
+        "round": 2,
+        "slot": 12
+      },
+      "do": {
+        "action": "start-forger",
+        "node": "E",
+        "validators": [
+          "V1",
+          "V2",
+          "V3"
+        ],
+        "failover": "A",
+        "firstStartWithoutRecord": true
+      }
+    },
+    {
+      "at": {
+        "round": 3,
+        "slot": 2
+      },
+      "do": {
+        "action": "restart-relay",
+        "nodes": [
+          "C"
+        ],
+        "note": "restart right after application"
+      }
+    },
+    {
+      "at": {
+        "round": 3,
+        "slot": 10
+      },
+      "do": {
+        "action": "start-forger",
+        "node": "B",
+        "relay": "A",
+        "milestones": "old (without the release's entry)",
+        "note": "the old-milestones forger of node B's validators"
+      }
+    },
+    {
+      "at": {
+        "round": 4,
+        "slot": 0
+      },
+      "do": {
+        "action": "start-empty-relay",
+        "node": "F",
+        "database": "empty",
+        "milestones": "the release's",
+        "network": "the devnet's network files",
+        "peers": [
+          "A"
+        ]
+      }
+    },
+    {
+      "at": {
+        "round": 5,
+        "slot": 2
+      },
+      "do": {
+        "action": "restart-relay",
+        "nodes": [
+          "D"
+        ],
+        "when": "after the first finalization above H"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "kind": "finality-resumes",
+      "what": "P1: on nodes A, C, D, E and F the first finalized height above H (the anchor) is reached at or before the end of round 5 (about 72 to 76 live blocks after the crossing, near the end of round 4), and the finalized height goes on advancing after it"
+    },
+    {
+      "kind": "finalized-never-decreases",
+      "what": "P2: no node's finalized height ever decreased; at the crossing the parent's finalized height, read from the store, is at most H and the crossing block makes it H"
+    },
+    {
+      "kind": "crossing-state",
+      "what": "P3: at the crossing height every upgraded store has the record's set and sequence 2 (the crossing header's set hash recomputed from the record's set and the key table), the tally anchor H, no pending change and stall level ok; /finality/status `anchor` is H"
+    },
+    {
+      "kind": "release-bound",
+      "what": "P4: the release step's output shows every counted record's prevoted height at or below H; every survivor signs at least one block after the crossing; no forger logs the refusal \"would contradict\" on A, C or D"
+    },
+    {
+      "kind": "no-outside-block",
+      "what": "P5: no block after the crossing is by an account outside the record's set; `difftest finality compare` on node A's store against the reference world with the record: equal tallies at every height"
+    },
+    {
+      "kind": "old-node-held",
+      "what": "P6: node B (the old release and files) keeps its finalized height, logs the announced-activation warning before the protocol height, takes no new session with upgraded peers after it, and the crossing block is not on its chain"
+    },
+    {
+      "kind": "old-forger-refused",
+      "what": "P7: a forger of B's validators started after the crossing with the old milestones attached to relay A logs the refusal named for the round and signs nothing"
+    },
+    {
+      "kind": "relays-restart-resume",
+      "what": "P8: relays C and D restart without refusal (C after the crossing, D after further finalization) and resume with equal tip and finalized height"
+    },
+    {
+      "kind": "empty-database-replay",
+      "what": "P9: relay F, started with the release and an empty database, reaches the tip; its crossing block applied the record and its finalized height equals node A's"
+    },
+    {
+      "kind": "no-election-change",
+      "what": "P10: no election check records a change in rounds 3 to 5"
+    },
+    {
+      "kind": "no-evidence",
+      "what": "P11: no EVIDENCE transaction and no rule-2 or rule-3 refusal line on any node"
+    },
+    {
+      "kind": "pending-change-dropped",
+      "what": "P13: the block that opened round 2 recorded a pending change (cadence 1, three seated validators resigned and V1 to V3 eligible, so the top 53 eligible differ from the seated set), and after the crossing no change is pending: the record dropped it"
+    },
+    {
+      "kind": "release-tool-output",
+      "what": "the output of tools/release/recovery_check.py for the record used is kept with the run's evidence: ok, the record's hash, the entry text and fingerprint"
+    },
+    {
+      "kind": "no-fork",
+      "what": "no fork and no sanction line in any upgraded node's log"
+    }
+  ],
+  "provisional": "The release step reads the survivors' records from the files (confirm-record refuses while a forger runs); the round numbers are the tree's (round 1 = slots 0 to 52, the genesis block in slot 0); P12 (relay B restarted with a record that names another block at the anchor) is a wrong-record case and is left to a manual check"
+}

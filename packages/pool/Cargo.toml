@@ -1,0 +1,23 @@
+[package]
+name = "heartwood-pool"
+description = "The transaction pool of Heartwood Core: admission of the IceRoot operations, per-sender nonce order, pool.sqlite storage, re-adds, clean-up, collation and the node-local record of validator versions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+heartwood-crypto.workspace = true
+heartwood-kernel.workspace = true
+heartwood-state.workspace = true
+heartwood-transactions.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+heartwood-primitives.workspace = true

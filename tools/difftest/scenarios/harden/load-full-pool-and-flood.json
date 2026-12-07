@@ -1,0 +1,22 @@
+{
+  "title": "A pool kept at a standing stock under full blocks, with a minimum-fee flood at twice the block capacity sent to a reference relay and a Heartwood relay beside it, past the flood senders' per-sender limit",
+  "family": "load",
+  "topology": "mixed-3-3",
+  "rounds": 3,
+  "roundsReason": "a settle round (the senders are funded and the transfers signed in it), then the stock and the flood over the next two rounds; the third round gives the every-forger check a complete judged round, since the checks are read before the last planned round ends",
+  "seeds": [1],
+  "victims": ["t2", "h2"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "load", "via": "t1", "perBlock": 150, "atRoundStart": "+1", "keepPool": 600, "rate": 100, "senders": 14},
+    {"step": "load", "via": "t2", "perBlock": 300, "atRoundStart": "+1", "keepPool": 0, "rate": 38, "senders": 3},
+    {"step": "load", "via": "h2", "perBlock": 300, "atRoundStart": "+1", "keepPool": 0, "rate": 38, "senders": 3},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "bound", "name": "fullBlocks"},
+    {"check": "poolWithinLimit"},
+    {"check": "missedSlots", "delegates": "targeted"},
+    {"check": "everyForgerProducing"},
+    {"check": "footprintWithinBudget"},
+    {"check": "noCrash"}
+  ]
+}

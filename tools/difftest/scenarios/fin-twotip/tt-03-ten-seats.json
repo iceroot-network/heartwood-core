@@ -1,0 +1,33 @@
+{
+  "format": "heartwood-fin-twotip/1",
+  "id": "TT-03",
+  "title": "Ten seats, five rounds: pairs in consecutive slots, the second of each with a child",
+  "rounds": 5,
+  "seats": 10,
+  "twotips": [
+    {
+      "slot": 12,
+      "producer": 3,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 13,
+      "producer": 4,
+      "sibling": false,
+      "child_on_second": true
+    },
+    {
+      "slot": 14,
+      "producer": 5,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 31,
+      "producer": 2,
+      "sibling": false,
+      "child_on_second": false
+    }
+  ]
+}

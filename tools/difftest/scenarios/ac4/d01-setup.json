@@ -1,0 +1,33 @@
+{
+  "id": "S-AC4-01",
+  "title": "The cast is paid at the release, its asset made and given to the makers, its multisig maker registered",
+  "run": "ac-4",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "activation": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "swap-setup",
+        "node": 1,
+        "part": "swaps",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ]
+    }
+  ]
+}

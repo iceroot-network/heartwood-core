@@ -1,0 +1,49 @@
+{
+  "format": "heartwood-fin-scenario/1",
+  "id": "S-FIN-02",
+  "title": "A round that no block opens: the stop covers the end of round 2, all of round 3 and the start of round 4",
+  "gate": "A1",
+  "seed": "fin02",
+  "rounds": 4,
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "0"
+  },
+  "down": [],
+  "silent": [
+    [
+      100,
+      165
+    ]
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 145,
+      "max": 145
+    },
+    "missedSlots": {
+      "min": 66,
+      "max": 66
+    },
+    "emptyRounds": [
+      3
+    ]
+  }
+}

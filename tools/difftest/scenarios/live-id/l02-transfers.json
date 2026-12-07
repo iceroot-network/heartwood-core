@@ -1,0 +1,107 @@
+{
+  "id": "S-ID-L02",
+  "title": "Transfers to 1 and to 256 recipients, memos, the first transaction carrying its key",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 8
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "main"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "wide-fund",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "wide"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "wide-fund"
+        }
+      ]
+    },
+    {
+      "name": "wide",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "wide",
+        "node": 1,
+        "part": "wide"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "wide"
+        },
+        {
+          "kind": "chain-has",
+          "types": [
+            "TRANSFER"
+          ],
+          "min": 2
+        }
+      ]
+    },
+    {
+      "name": "traffic",
+      "at": {
+        "round": 2,
+        "position": "start"
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "traffic",
+        "node": 1,
+        "part": "main",
+        "args": [
+          "--rounds",
+          "1"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "traffic"
+        },
+        {
+          "kind": "chain-has",
+          "types": [
+            "TRANSFER",
+            "SECOND_KEY_REGISTER",
+            "KEY_ROTATE",
+            "MULTISIG_REGISTER",
+            "NAME_REGISTER",
+            "NAME_CLAIM",
+            "VOTE",
+            "BURN",
+            "VALIDATOR_REGISTER",
+            "VALIDATOR_UPDATE",
+            "VALIDATOR_RESIGN"
+          ]
+        }
+      ]
+    }
+  ]
+}

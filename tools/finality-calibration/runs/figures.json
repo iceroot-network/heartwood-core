@@ -1,0 +1,111 @@
+{
+ "rows": [
+  {
+   "all_blocks_lisk": {
+    "max": 196,
+    "mean": 154.21,
+    "min": 135,
+    "samples": 161600,
+    "std_error": 0.03
+   },
+   "all_blocks_ref": {
+    "max": 196,
+    "mean": 154.21,
+    "min": 135,
+    "samples": 161600,
+    "std_error": 0.03
+   },
+   "best_case_lisk": 135,
+   "best_case_ref": 135,
+   "first_block_of_round_lisk": {
+    "max": 165,
+    "mean": 151.75,
+    "min": 142,
+    "samples": 1600,
+    "std_error": 0.09
+   },
+   "first_block_of_round_ref": {
+    "max": 165,
+    "mean": 151.75,
+    "min": 142,
+    "samples": 1600,
+    "std_error": 0.09
+   },
+   "identical_finalized_sequences_on_all_runs": true,
+   "label": "101 validators, threshold 68",
+   "same_finalized_sequence": true,
+   "seats": 101,
+   "threshold": 68
+  },
+  {
+   "all_blocks_lisk": {
+    "max": 109,
+    "mean": 81.12,
+    "min": 71,
+    "samples": 84800,
+    "std_error": 0.02
+   },
+   "all_blocks_ref": {
+    "max": 109,
+    "mean": 81.12,
+    "min": 71,
+    "samples": 84800,
+    "std_error": 0.02
+   },
+   "best_case_lisk": 71,
+   "best_case_ref": 71,
+   "first_block_of_round_lisk": {
+    "max": 87,
+    "mean": 79.68,
+    "min": 72,
+    "samples": 1600,
+    "std_error": 0.06
+   },
+   "first_block_of_round_ref": {
+    "max": 87,
+    "mean": 79.68,
+    "min": 72,
+    "samples": 1600,
+    "std_error": 0.06
+   },
+   "identical_finalized_sequences_on_all_runs": true,
+   "label": "53 validators, threshold 36",
+   "same_finalized_sequence": true,
+   "seats": 53,
+   "threshold": 36
+  }
+ ],
+ "runs_per_figure": 400,
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "fe0300dd431cef0bc9ffdafc55671d4840fa54b4 (uncommitted changes in the tool directory)",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ }
+}

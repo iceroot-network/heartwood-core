@@ -1,0 +1,134 @@
+{
+ "files": [
+  {
+   "bytes": 221756,
+   "class": "ac-fields",
+   "file": "ac-fields.jsonl",
+   "minimum": 300,
+   "operations": {
+    "fee.addon_bytes": 6,
+    "field.amount_text": 15,
+    "field.decimals": 6,
+    "field.distribution_count": 7,
+    "field.distribution_entry": 17,
+    "field.entry_minimum": 20,
+    "field.exit_amount": 4,
+    "field.flag": 4,
+    "field.name": 185,
+    "field.role": 4,
+    "field.supply": 7,
+    "field.symbol": 26,
+    "field.unlock_slot": 9,
+    "field.unlock_time": 4,
+    "field.uri": 23,
+    "milestone.check": 164,
+    "milestone.params_at": 2
+   },
+   "records": 503,
+   "sha256": "12f35e2076778c13af7cd0318e9fdb82abc84a3ad49972e9911c753b8b97af84"
+  },
+  {
+   "bytes": 3076981,
+   "class": "ac-bodies",
+   "file": "ac-bodies.jsonl",
+   "minimum": 400,
+   "operations": {
+    "body.decode": 1084,
+    "body.encode": 37,
+    "exit.read": 16,
+    "tx.decode": 126
+   },
+   "records": 1263,
+   "sha256": "bbf299cc0bcdcc9586702a224704feffdef5afbf11afae9b41081daf612ca676"
+  },
+  {
+   "bytes": 109272,
+   "class": "ac-ids",
+   "file": "ac-ids.jsonl",
+   "minimum": 200,
+   "operations": {
+    "hash_lock": 6,
+    "id.asset": 45,
+    "id.entry": 48,
+    "id.htlc": 6,
+    "id.offer": 28,
+    "id.offer_change": 8,
+    "id.tx": 12,
+    "id.tx_fee_change": 12,
+    "sm.offer": 56,
+    "tags.registry": 1,
+    "tags.signing_prefix": 1
+   },
+   "records": 223,
+   "sha256": "6b1549ae2906bb91500f0846aa1a77922882470ed74d44fba4a723d5e5139ea1"
+  },
+  {
+   "bytes": 49681,
+   "class": "ac-fees",
+   "file": "ac-fees.jsonl",
+   "minimum": 150,
+   "operations": {
+    "fee.allowance": 4,
+    "fee.floor": 74,
+    "fee.surcharge": 39,
+    "fee.swap": 5,
+    "fee.tx": 78,
+    "fee.units": 6
+   },
+   "records": 206,
+   "sha256": "435bf7b0eb63a6aa11e8cbd907090b39b1acbdd8c7425cfe582d4476d469d3e0"
+  },
+  {
+   "bytes": 8667944,
+   "class": "ac-rules",
+   "file": "ac-rules.jsonl",
+   "minimum": 600,
+   "operations": {
+    "apply": 794,
+    "replay": 14
+   },
+   "records": 808,
+   "sha256": "78367ca08ac5db6aaadc1062491f061fafddea357439569b9590864666839bff"
+  },
+  {
+   "bytes": 3046637,
+   "class": "ac-swap",
+   "file": "ac-swap.jsonl",
+   "minimum": 120,
+   "operations": {
+    "apply": 128,
+    "offer.file": 3,
+    "offer.file_parse": 70,
+    "replay": 4
+   },
+   "records": 205,
+   "sha256": "5b8eadd1c7ff590289db0b74638ddaf34cb85c3fb67f97c3cf8c4449e9225360"
+  },
+  {
+   "bytes": 2830494,
+   "class": "ac-docs",
+   "file": "ac-docs.jsonl",
+   "minimum": 70,
+   "operations": {
+    "list.badge": 5,
+    "list.check": 63,
+    "metadata.check": 122,
+    "metadata.fetch": 4
+   },
+   "records": 194,
+   "sha256": "48142d15936f25a66745b1ba6d00f1114363c1154d688eeb7a82fd763aa6cb79"
+  }
+ ],
+ "format": "heartwood-vectors/2",
+ "generator": "tools/seedbed-model (python3 -B -m seedbed vectors)",
+ "setups": {
+  "bytes": 1488669,
+  "file": "ac-setups.jsonl",
+  "records": 67,
+  "sha256": "d32c37ad4c4121db408c99cc590658fee407573cfa104e2054aed380e6b24c90"
+ },
+ "spec_sha256": "ffb12412e0cee4b502b70ea35ec39717c8931b9e738ec6b8d262bddebb2a3b2d",
+ "status": "candidates: frozen only when the node agrees record by record",
+ "synthetic_fixtures": "Public keys and signatures are the synthetic stand-ins defined in vectors/ac/README.md (not those of docs/spec/primitives.md, which defines the example keys of the worked examples); every other byte is exact.",
+ "total_records": 3402
+}

@@ -1,0 +1,39 @@
+[package]
+name = "heartwood-crypto"
+description = "Byte-exact transactions, blocks, keys, signatures and milestone rules of Heartwood Core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Test seam: the differential tools' paths of heartwood-primitives (`verify_recorded`,
+# `signing::raw`, the self-test's vector override). Only test code enables it; a release build
+# never does.
+difftest = ["heartwood-primitives/difftest"]
+# Test seam: deterministic ML-DSA-65 signing (`mldsa::sign_deterministic`), for known-answer
+# tests and reproducible vectors. Only test code enables it; a release build never does.
+mldsa-deterministic = ["heartwood-primitives/mldsa-deterministic"]
+# Test seam of the migration drill: a header version 2 (`blocks::drill_v2`) and the milestone key
+# `drill.migration`. It exists to rehearse the activation of a later header version by milestone
+# and for nothing else. Only the drill's tests and the drill build enable it; a release build never
+# does.
+migration-drill = []
+
+[dependencies]
+heartwood-primitives.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# The genesis builder's development profile signs deterministically; its tests need the seam.
+heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
+hex.workspace = true
+proptest.workspace = true

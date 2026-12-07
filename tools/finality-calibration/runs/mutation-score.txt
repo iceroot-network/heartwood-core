@@ -1,0 +1,72 @@
+finality-ref mutation score
+date 2026-11-05T06:34:31Z  python Python 3.12.3  tools commit cddea2be5310d56df6d7e99d445c71610f2db69f
+command: python3 -m finality_ref mutation-score 3
+caught    setchange.py effect needs finalized strictly above the election height
+caught    setchange.py withheld from the evidence height itself
+caught    setchange.py withheld through the bound round
+caught    setchange.py one-seat bound one too loose
+caught    setchange.py seats per change ignored
+caught    setchange.py jail one check short
+caught    setchange.py evidence refused in the first free round
+caught    setchange.py no check in round 0
+caught    setchange.py set sequence overflow
+caught    setchange.py withheld bound overflow
+caught    recovery.py  a record is not due in its own round
+caught    recovery.py  a record at the finalized height is void
+caught    recovery.py  an equal sequence is accepted
+caught    recovery.py  re-anchor below the finalized height
+caught    recovery.py  the tip moves down at a re-anchor
+caught (error) recovery.py  re-anchor above the tip
+caught    recovery.py  install refused in the release round
+caught    recovery.py  anchor bound too strict
+caught    tally.py     floor walk stops at the reach floor
+caught    tally.py     floor walk goes through the finalized height
+caught (error) tally.py     MHPF equal to the height accepted
+caught    tally.py     revert does not restore the producer's state
+caught    tally.py     revert does not restore pruned own-block lists
+caught    tally.py     own blocks at the finalized height are kept
+caught    tally.py     counts at the finalized height are kept
+caught (error) tally.py     height overflow off by one
+caught    forkchoice.py demotion at the finalized height
+caught    forkchoice.py a lower height falls through to the slot flag
+caught    forkchoice.py slot flag of the candidate ignored
+caught    evidence.py  overlap condition off by one
+caught    evidence.py  double forge needs a lower height
+caught    evidence.py  equal prevoted heights contradict
+caught    evidence.py  trailing bytes accepted
+caught    evidence.py  evidence at the first height refused
+caught    stall.py     pause one round late
+caught    stall.py     alert one round late
+caught    stall.py     registration not allowed in a pause
+caught    rounds.py    attestation valid in its round only
+caught    rounds.py    round of a slot off by one
+caught    validity.py  rule 3: a block at the edge of the reach is ignored
+caught    validity.py  rule 3: MHPF equal to the latest block refused
+caught    validity.py  rule 1: MHPF equal to the height accepted
+caught    validity.py  set hash sequence moves in the shadow
+caught    header.py    rule 0 ignores the set hash
+caught    params.py    threshold without the plus one
+caught (error) proofchain.py proof: the effect may sit in the finalizing round
+caught (error) proofchain.py proof: an election may name a seated entrant
+caught (error) proofchain.py proof: a rotation takes effect in its own round
+caught (error) proofchain.py proof: a rotation in the last block of a round takes effect one round early
+caught (error) proofchain.py proof: a second rotation while one is pending
+caught (error) proofchain.py proof: an election need not open a round
+caught (error) proofchain.py proof: an election outside a check round
+caught (error) proofchain.py proof: the signing key is not compared
+caught (error) proofchain.py proof: segments may touch
+caught (error) proofchain.py proof: chain binding ignored
+caught (error) proofchain.py proof: a second election while one is pending
+caught (error) proofchain.py proof: the identifier of a header is not recomputed
+caught (error) proofchain.py proof: a header need not name the header before it
+caught (error) proofchain.py proof: the first header need not name the trusted block or the end of the previous segment
+caught (error) proofchain.py proof: the target is named by height only
+caught (error) signingrecord.py record: height 0 accepted
+caught (error) signingrecord.py record: a triple one above the block, unconfirmed
+caught    signingrecord.py record: the later of two equal slots wins
+caught    signingrecord.py record: the converted prevoted height
+caught    reliability.py reliability: before the activation an empty slot belongs to the next index
+caught    reliability.py reliability: the open round counts as complete
+caught    rounds.py    the first round of a fresh network is numbered 0
+mutations: 67, caught: 67, escaped or invalid: 0
+date 2026-11-05T06:43:58Z

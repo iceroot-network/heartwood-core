@@ -1,0 +1,3 @@
+The public test network's data. Empty until its genesis exists: a release built from a tree
+without network.json and milestones.json here carries no genesis for testnet. See "Network
+files" in docs/operating.md for the files to add and how to check them.

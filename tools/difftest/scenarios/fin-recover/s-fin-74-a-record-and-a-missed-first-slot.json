@@ -1,0 +1,61 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-74",
+  "title": "A record whose round starts with a missed slot: nobody forges in the first slot of round 3, the next block opens the round and applies the record",
+  "gate": "FIN4-REC",
+  "leader": "rust",
+  "seed": "fin74",
+  "rounds": 5,
+  "accounts": [
+    "a1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=2"
+  ],
+  "funding": {
+    "a1": "1000000000000"
+  },
+  "down": [],
+  "silent": [
+    [
+      106,
+      106
+    ]
+  ],
+  "intents": [],
+  "recovery": [
+    {
+      "afterHeight": 106,
+      "round": 3,
+      "setId": 2,
+      "anchorHeight": 106,
+      "validators": [
+        "v1-v53"
+      ]
+    }
+  ],
+  "expect": {
+    "recoveries": {
+      "applied": {
+        "min": 1,
+        "max": 1
+      },
+      "void": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "setSequence": {
+      "min": 2,
+      "max": 2
+    },
+    "missedSlots": {
+      "min": 1,
+      "max": 1
+    }
+  },
+  "note": "Led by the state machine. The record is due at the first block whose round is 3 or later; the first slot of round 3 (106) is silent, so the crossing block stands in slot 107 and its producer is the second of the record's order."
+}

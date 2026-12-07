@@ -1,0 +1,258 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-07",
+  "title": "The alert without the pause: a stall of two rounds reaches the alert level and never the pause, and every block stays free",
+  "gate": "A3",
+  "seed": "fin07",
+  "rounds": 5,
+  "leader": "idref",
+  "accounts": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a8"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.stallAlertRounds=1",
+    "1:finality.stallPauseRounds=3"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "1000000000000",
+    "a3": "1000000000000",
+    "a4": "1000000000000",
+    "a5": "1000000000000",
+    "a6": "1000000000000",
+    "a7": "1000000000000"
+  },
+  "down": [
+    {
+      "validator": "v1",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v2",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v3",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v4",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v5",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v6",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v7",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v8",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v9",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v10",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v11",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v12",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v13",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v14",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v15",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v16",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v17",
+      "from": 1,
+      "to": 95
+    },
+    {
+      "validator": "v18",
+      "from": 1,
+      "to": 95
+    }
+  ],
+  "silent": [],
+  "intents": [
+    {
+      "at": 10,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 50,
+      "kind": "transfer",
+      "sender": "a2",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 80,
+      "kind": "transfer",
+      "sender": "a3",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 100,
+      "kind": "transfer",
+      "sender": "a4",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 120,
+      "kind": "transfer",
+      "sender": "a5",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 160,
+      "kind": "transfer",
+      "sender": "a6",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    },
+    {
+      "at": 220,
+      "kind": "transfer",
+      "sender": "a7",
+      "to": [
+        [
+          "a8",
+          "1000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 232,
+      "max": 232
+    },
+    "missedSlots": {
+      "min": 32,
+      "max": 32
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 106,
+      "max": 106
+    },
+    "levels": {
+      "ok": {
+        "min": 152,
+        "max": 152
+      },
+      "stalled": {
+        "min": 80,
+        "max": 80
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 179,
+        "max": 179
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "Eighteen validators are down for slots 1 to 95, so nothing finalizes until height 106 (round 3): round 2 is one round past the genesis block's record and round 3 two, both at the alert level, neither at the pause of 3. The transfers at heights 50, 80 and 100 stand at the alert level and are taken; after the first advance every round starts at the alert level until its own first advance."
+}

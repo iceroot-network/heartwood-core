@@ -1,0 +1,130 @@
+{
+  "id": "S-AC3-02",
+  "title": "A lock claimed with the secret before its expiry, the secret then readable at /lock; a lock of minLockBlocks - 1 refused; a second claim refused",
+  "run": "ac-3",
+  "steps": [
+    {
+      "name": "lock-a",
+      "at": {
+        "activation": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "a",
+          "--expiry",
+          "@tip+25",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-a"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "lock-short",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "short",
+          "--expiry",
+          "@tip+10",
+          "--refused",
+          "htlc_expiry_too_soon",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-short"
+        }
+      ]
+    },
+    {
+      "name": "claim-a",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-a",
+          "--secret",
+          "@fact:secret:htlc-a",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-a"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:htlc-a",
+          "state": "claimed",
+          "hasSecret": true
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "claim-again",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-a",
+          "--secret",
+          "@fact:secret:htlc-a",
+          "--refused",
+          "escrow_entry_not_found",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-again"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    }
+  ]
+}

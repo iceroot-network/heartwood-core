@@ -1,0 +1,47 @@
+# The ML-DSA-65 differential harness: the authoritative verifier, the cross-check and two more
+# implementations compared over conformant, published and mutated inputs. A workspace of its own,
+# outside the main one, with its own lockfile; the same [patch.crates-io] block as the root and
+# fuzz/ selects the vendored copies of the verifier's crates when they are vendored.
+[package]
+name = "mldsa-diff"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# The authoritative verifier and the cross-check, through the test seam that calls both on every
+# input.
+heartwood-primitives = { path = "../../packages/primitives", features = ["difftest"] }
+# The cross-check library, called directly.
+aws-lc-rs = "=1.18.1"
+# A third implementation.
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+# A fourth, in two code paths (portable, and 256-bit SIMD chosen at run time), for ML-DSA-65 only.
+# 0.0.10 is the newest release at least two weeks old (0.0.11 is of 2026-10-07) and the oldest
+# with every advisory against the crate fixed (GHSA-fhvh-vw7h-9xf3, fixed in 0.0.9).
+libcrux-ml-dsa = { version = "=0.0.10", default-features = false, features = ["std", "mldsa65", "simd256"] }
+serde_json = "1"
+zeroize = "=1.9.0"
+
+[workspace]
+
+# The crates that decide whether an ML-DSA-65 signature is valid are committed under vendor/, byte
+# for byte as published (each .crate's SHA-256 is in vendor/CRATES.txt, every file's in
+# vendor/MANIFEST.sha256; tools/check-vendor.sh checks both, this block in all four workspaces
+# against each other, and the lockfiles). The registry stays the source of everything else: there
+# is no [source] replacement and no `cargo vendor` of the whole tree. A change to any of these
+# crates is a consensus change.
+[patch.crates-io]
+cmov = { path = "../../vendor/cmov-0.5.4" }
+cpufeatures = { path = "../../vendor/cpufeatures-0.3.1" }
+crypto-common = { path = "../../vendor/crypto-common-0.2.2" }
+ctutils = { path = "../../vendor/ctutils-0.4.7" }
+digest = { path = "../../vendor/digest-0.11.3" }
+hybrid-array = { path = "../../vendor/hybrid-array-0.4.15" }
+keccak = { path = "../../vendor/keccak-0.2.2" }
+ml-dsa = { path = "../../vendor/ml-dsa-0.1.1" }
+module-lattice = { path = "../../vendor/module-lattice-0.2.3" }
+shake = { path = "../../vendor/shake-0.1.0" }
+signature = { path = "../../vendor/signature-3.0.0" }
+sponge-cursor = { path = "../../vendor/sponge-cursor-0.1.0" }

@@ -1,0 +1,215 @@
+{
+  "id": "S-AC3P-01",
+  "title": "Two nodes' forgers stopped from the first block: no height above the anchor becomes final, the alert is up from round 2 and the pause from round 3; in the first paused round a hash-locked claim with the wrong secret is refused and one with the right secret is admitted while a transfer and a time-locked claim are refused",
+  "run": "ac-3-pause",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "height": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-setup",
+        "node": 1,
+        "part": "pause"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        }
+      ]
+    },
+    {
+      "name": "vote",
+      "at": {
+        "height": 5
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-vote",
+        "node": 1,
+        "part": "pause"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "vote"
+        }
+      ]
+    },
+    {
+      "name": "create",
+      "at": {
+        "height": 8
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-create",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--slot",
+          "@round-end"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "create"
+        }
+      ]
+    },
+    {
+      "name": "lock",
+      "at": {
+        "height": 12
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--label",
+          "p",
+          "--expiry",
+          "@tip+20"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock"
+        }
+      ]
+    },
+    {
+      "name": "alert",
+      "at": {
+        "round": 2,
+        "position": "start"
+      },
+      "check": [
+        {
+          "kind": "stall-window",
+          "alertFromRound": 2,
+          "pauseFromRound": 3
+        }
+      ]
+    },
+    {
+      "name": "paused-wrong-secret",
+      "at": {
+        "round": 3,
+        "position": "start"
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-p",
+          "--secret",
+          "7777777777777777777777777777777777777777777777777777777777777777",
+          "--refused",
+          "htlc_secret_mismatch"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "paused-wrong-secret"
+        }
+      ],
+      "att": [
+        "ATT-16"
+      ]
+    },
+    {
+      "name": "paused-claim",
+      "at": {
+        "afterBlocks": 0
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-p",
+          "--secret",
+          "@fact:secret:htlc-p"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "paused-claim"
+        }
+      ],
+      "att": [
+        "ATT-16"
+      ]
+    },
+    {
+      "name": "paused-probe",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-pause-probe",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--lock",
+          "@fact:lock:multisig-0"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "paused-probe"
+        },
+        {
+          "kind": "stall-window",
+          "alertFromRound": 2,
+          "pauseFromRound": 3
+        }
+      ],
+      "att": [
+        "ATT-16",
+        "ATT-30"
+      ]
+    },
+    {
+      "name": "refund-refused",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-refund",
+        "node": 1,
+        "part": "pause",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-p",
+          "--refused",
+          "escrow_entry_not_found"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "refund-refused"
+        }
+      ]
+    }
+  ]
+}

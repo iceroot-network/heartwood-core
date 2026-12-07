@@ -1,0 +1,51 @@
+# The WebAssembly cross-path check: keys and signatures made by the pure-Rust path under wasm32
+# and checked natively, and the reverse. A workspace of its own, with its own lockfile.
+[package]
+name = "mldsa-wasm-check"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "mldsa-wasm-check"
+path = "src/main.rs"
+
+# The SDK cross-language check: native side of sdk-check/run.js.
+[[bin]]
+name = "mldsa-sdk-check"
+path = "src/sdk.rs"
+
+[dependencies]
+heartwood-primitives = { path = "../../../packages/primitives" }
+zeroize = "=1.9.0"
+
+# The exports of the module that Node loads, and the browser's randomness the primitives crate asks
+# for on this target.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+
+[workspace]
+
+# The crates that decide whether an ML-DSA-65 signature is valid are committed under vendor/, byte
+# for byte as published (each .crate's SHA-256 is in vendor/CRATES.txt, every file's in
+# vendor/MANIFEST.sha256; tools/check-vendor.sh checks both, this block in all four workspaces
+# against each other, and the lockfiles). The registry stays the source of everything else: there
+# is no [source] replacement and no `cargo vendor` of the whole tree. A change to any of these
+# crates is a consensus change.
+[patch.crates-io]
+cmov = { path = "../../../vendor/cmov-0.5.4" }
+cpufeatures = { path = "../../../vendor/cpufeatures-0.3.1" }
+crypto-common = { path = "../../../vendor/crypto-common-0.2.2" }
+ctutils = { path = "../../../vendor/ctutils-0.4.7" }
+digest = { path = "../../../vendor/digest-0.11.3" }
+hybrid-array = { path = "../../../vendor/hybrid-array-0.4.15" }
+keccak = { path = "../../../vendor/keccak-0.2.2" }
+ml-dsa = { path = "../../../vendor/ml-dsa-0.1.1" }
+module-lattice = { path = "../../../vendor/module-lattice-0.2.3" }
+shake = { path = "../../../vendor/shake-0.1.0" }
+signature = { path = "../../../vendor/signature-3.0.0" }
+sponge-cursor = { path = "../../../vendor/sponge-cursor-0.1.0" }

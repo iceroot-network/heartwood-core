@@ -1,0 +1,470 @@
+"""Mutation score of the committed vectors.
+
+Each mutation is one small change to the reference (a threshold, an off-by-one, an order, a guard
+or a restore). The score runs the vector check against the mutated reference: a mutation is
+caught when the regenerated vectors differ from the committed ones, which is what a port with the
+same slip would fail. A mutation that escapes shows a rule the vectors do not pin.
+
+    python3 -m finality_ref mutation-score [WORKERS]
+"""
+import concurrent.futures
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import List, Tuple
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VECDIR = os.path.normpath(os.path.join(HERE, "..", "vectors"))
+
+# (module, text to replace, replacement, what it breaks)
+MUTATIONS: List[Tuple[str, str, str, str]] = [
+    ("setchange.py", "finalized_at_parent >= pending.election_height", "finalized_at_parent > pending.election_height",
+     "effect needs finalized strictly above the election height"),
+    ("setchange.py", "height > evidence_height and rnd < withheld_until", "height >= evidence_height and rnd < withheld_until",
+     "withheld from the evidence height itself"),
+    ("setchange.py", "height > evidence_height and rnd < withheld_until", "height > evidence_height and rnd <= withheld_until",
+     "withheld through the bound round"),
+    ("setchange.py", "<= seats_per_change", "<= seats_per_change + 1", "one-seat bound one too loose"),
+    ("setchange.py", "<= seats_per_change", "<= 1", "seats per change ignored"),
+    ("setchange.py", "evidence_round // k + 1 + p.jail_election_checks", "evidence_round // k + p.jail_election_checks",
+     "jail one check short"),
+    ("setchange.py", "rnd >= jail_end and rnd >= withheld_until", "rnd > jail_end and rnd >= withheld_until",
+     "evidence refused in the first free round"),
+    ("worlds.py", "check_here = r > 0", "check_here = True", "a check in the round the genesis block opens"),
+    ("setchange.py", "return check_u32(\"set sequence\", check_u32(\"set sequence\", sequence) + 1)", "return sequence + 1",
+     "set sequence overflow"),
+    ("setchange.py", "return check_u32(\"withheld bound\", evidence_round + p.withheld_rounds)", "return evidence_round + p.withheld_rounds",
+     "withheld bound overflow"),
+    ("setchange.py", "ineligible = [v for v in seated if v not in eligible_set]", "ineligible = [v for v in seated if v in jailed]",
+     "only a jailed seated validator leaves first, a resigned one waits for its rank"),
+    ("setchange.py", "ineligible = [v for v in seated if v not in eligible_set]", "ineligible = []",
+     "a seated validator that is not eligible never leaves first"),
+    ("setchange.py", "leaving = max(leaving_pool, key=", "leaving = min(leaving_pool, key=",
+     "the first of the ineligible seated validators in the ranking leaves, not the last"),
+    ("setchange.py", "leaving_pool = [v for v in ineligible if v in jailed] or ineligible", "leaving_pool = ineligible",
+     "a jailed seated validator is pooled with the other seated validators that are not eligible"),
+    ("setchange.py", "leaving_pool = [v for v in ineligible if v in jailed] or ineligible",
+     "leaving_pool = [v for v in ineligible if v not in jailed] or ineligible",
+     "a seated validator that is resigned or not registered leaves before a jailed one"),
+    ("setchange.py", "        return (leaving, enter_pool[0])", "        return (leaving, enter_pool[-1])",
+     "the lowest-ranked eligible validator enters in place of an ineligible one"),
+    ("setchange.py", "        if not enter_pool:\n            return None\n",
+     "        if not enter_pool:\n            outside = [v for v in ranking if v not in seated_set]\n"
+     "            return (max(leaving_pool, key=lambda v: (pos.get(v, len(pos)), v)), outside[0]) if outside else None\n",
+     "an ineligible seated validator is recorded as leaving, with a validator that is not eligible entering, when nobody eligible can enter"),    ("setchange.py", "    leaving = max(out, key=lambda v: (pos.get(v, len(pos)), v))\n    return (leaving, inside[0])",
+     "    leaving = min(out, key=lambda v: (pos.get(v, len(pos)), v))\n    return (leaving, inside[0])",
+     "with every seated validator eligible the highest-ranked one outside the top leaves"),
+    ("recovery.py", "r.round <= block_round", "r.round < block_round", "a record is not due in its own round"),
+    ("recovery.py", "rec.anchor_height < parent_finalized", "rec.anchor_height <= parent_finalized",
+     "a record at the finalized height is void"),
+    ("recovery.py", "rec.set_id <= parent_sequence", "rec.set_id < parent_sequence", "an equal sequence is accepted"),
+    ("recovery.py", "if rec.anchor_height < old.finalized:", "if False:", "re-anchor below the finalized height"),
+    ("recovery.py", "tip=old.tip,", "tip=rec.anchor_height,", "the tip moves down at a re-anchor"),
+    ("recovery.py", "if rec.anchor_height > old.tip:", "if False:", "re-anchor above the tip"),
+    ("recovery.py", "rec.round < max(release_round, finalized_round)", "rec.round <= max(release_round, finalized_round)",
+     "install refused in the release round"),
+    ("recovery.py", "anchor_height >= m for m", "anchor_height > m for m", "anchor bound too strict"),
+    ("tally.py", "n >= lo_reach and n in own", "n > lo_reach and n in own", "floor walk stops at the reach floor"),
+    ("tally.py", "while n > finalized and", "while n >= finalized and", "floor walk goes through the finalized height"),
+    ("tally.py", "if mhpf < 0 or mhpf >= height:", "if mhpf < 0 or mhpf > height:", "MHPF equal to the height accepted"),
+    ("tally.py", "self.val[u.validator] = u.vstate", "u.vstate", "revert does not restore the producer's state"),
+    ("tally.py", "self.val[k].own_blocks = lst", "lst", "revert does not restore pruned own-block lists"),
+    ("tally.py", "if bh > self.finalized and bh >= lo_reach]", "if bh >= self.finalized and bh >= lo_reach]",
+     "own blocks at the finalized height are kept"),
+    ("tally.py", "if j <= self.finalized or j < lo_reach:", "if j < self.finalized or j < lo_reach:",
+     "counts at the finalized height are kept"),
+    ("tally.py", "if height > U32_MAX:", "if height > U32_MAX + 1:", "height overflow off by one"),
+    ("forkchoice.py", "tip_height > finalized_height", "tip_height >= finalized_height", "demotion at the finalized height"),
+    ("forkchoice.py", "if candidate.height != current.height:", "if candidate.height > current.height:",
+     "a lower height falls through to the slot flag"),
+    ("forkchoice.py", "(not current.received_in_slot) and candidate.received_in_slot", "(not current.received_in_slot)",
+     "slot flag of the candidate ignored"),
+    ("forkchoice.py", "leaf.height > finalized_height", "leaf.height >= finalized_height",
+     "re-selection: a leaf at the finalized height is eligible"),
+    ("forkchoice.py", "            and not leaf.in_pair\n", "", "re-selection: a demoted pair member is eligible"),
+    ("forkchoice.py", "leaf.chain_valid\n            and ", "",
+     "re-selection: a leaf of a chain that failed validation is eligible"),
+    ("forkchoice.py", "key=lambda l: l.block_id)", "key=lambda l: l.block_id, reverse=True)",
+     "re-selection: a full tie between leaves goes to the higher block id"),
+    ("forkchoice.py", "tip, tip_view = None, parent", "tip, tip_view = None, TipView(-1, -1, False, True)",
+     "re-selection: the parent is not the tip the leaves are compared with"),
+    ("forkchoice.py", "prefer(tip_view, leaf.view()) == TAKE", "prefer(parent, leaf.view()) == TAKE",
+     "re-selection: each leaf is compared with the parent, not with the best so far"),
+    ("forkchoice.py", "tip, tip_view = leaf.block_id, leaf.view()", "tip, tip_view = leaf.block_id, tip_view",
+     "re-selection: the best so far is not updated when a leaf is taken"),
+    ("forkchoice.py", "finalized_height) != \"RevertTip\":\n        return Reselect(\"Keep\", None)",
+     "finalized_height) != \"RevertTip\":\n        pass",
+     "re-selection: leaves are looked at when nothing is reverted"),
+    ("forkchoice.py", "return \"parent\" if self.tip is None else self.tip.hex()", "return \"parent\" if self.tip is None else \"current\"",
+     "re-selection: the taken leaf is reported as the current tip"),
+    ("forkchoice.py", "has_eligible_child = {b.parent_id for b in blocks if b.block_id in eligible}",
+     "has_eligible_child = {b.parent_id for b in blocks}",
+     "re-selection: the candidates are the childless blocks of the held tree"),
+    ("forkchoice.py", "b.block_id not in (reverted_id, parent_id)", "b.block_id not in (reverted_id,)",
+     "re-selection: the parent of the reverted block is a candidate"),
+    ("forkchoice.py", "prefer(tip_view, leaf.view()) == TAKE",
+     "prefer(tip_view, leaf.view()) == TAKE and leaf.height >= tip_view.height",
+     "re-selection: a leaf lower than the best so far is not taken, whatever its MHP"),
+    ("evidence.py", "b.mhpf < a.height", "b.mhpf <= a.height", "overlap condition off by one"),
+    ("evidence.py", "b.height <= a.height", "b.height < a.height", "double forge needs a lower height"),
+    ("evidence.py", "b.mhp < a.mhp", "b.mhp <= a.mhp", "equal prevoted heights contradict"),
+    ("evidence.py", "if pos != len(data):", "if False:", "trailing bytes accepted"),
+    ("evidence.py", "ha.height < first_evidence_height", "ha.height <= first_evidence_height",
+     "evidence at the first height refused"),
+    ("stall.py", "rounds_since_progress >= p.stall_pause_rounds", "rounds_since_progress > p.stall_pause_rounds",
+     "pause one round late"),
+    ("stall.py", "rounds_since_progress >= p.stall_alert_rounds", "rounds_since_progress > p.stall_alert_rounds",
+     "stalled level one round late (the alert threshold)"),
+    ("stall.py", "\"validator_registration\",", "", "registration not allowed in a pause"),
+    ("rounds.py", "(attested_round, attested_round + 1)", "(attested_round,)", "attestation valid in its round only"),
+    ("rounds.py", "(slot - self.origin) // self.n", "(slot - self.origin + 1) // self.n", "round of a slot off by one"),
+    ("validity.py", "chain_latest_own >= max(0, height - reach)", "chain_latest_own > max(0, height - reach)",
+     "rule 3: a block at the edge of the reach is ignored"),
+    ("validity.py", "mhpf < chain_latest_own:", "mhpf <= chain_latest_own:", "rule 3: MHPF equal to the latest block refused"),
+    ("validity.py", "if mhpf >= height:", "if mhpf > height:", "rule 1: MHPF equal to the height accepted"),
+    ("validity.py", "return gated_sequence if phase == ENFORCED else 0", "return gated_sequence",
+     "set hash sequence moves in the shadow"),
+    ("header.py", " and (h.set_hash is None or h.set_hash == bytes(32))", "", "rule 0 ignores the set hash"),
+    ("params.py", "return (2 * seats) // 3 + 1", "return (2 * seats) // 3", "threshold without the plus one"),
+    ("proofchain.py", "rnd > e[\"fin_round\"]", "rnd >= e[\"fin_round\"]", "proof: the effect may sit in the finalizing round"),
+    ("proofchain.py", "if lv not in live.table or en in live.table:", "if lv not in live.table:",
+     "proof: an election may name a seated entrant"),
+    ("proofchain.py", "live.pend_keys.append((rnd + (2 if last_of_round else 1), a, k))",
+     "live.pend_keys.append((rnd + (2 if last_of_round else 0), a, k))",
+     "proof: a rotation takes effect in its own round"),
+    ("proofchain.py", "live.pend_keys.append((rnd + (2 if last_of_round else 1), a, k))",
+     "live.pend_keys.append((rnd + (1 if last_of_round else 1), a, k))",
+     "proof: a rotation in the last block of a round takes effect one round early"),
+    ("proofchain.py", "if any(x[1] == a and x[0] > rnd for x in live.pend_keys):", "if False:",
+     "proof: a second rotation while one is pending"),
+    ("proofchain.py", "if not opens:", "if False:", "proof: an election need not open a round"),
+    ("proofchain.py", "if not is_check_round(rnd, p):", "if False:", "proof: an election outside a check round"),
+    ("proofchain.py", "if live.table[prod] != key:", "if False:", "proof: the signing key is not compared"),
+    ("proofchain.py", "int(hs[0][\"height\"]) <= floor", "int(hs[0][\"height\"]) < floor", "proof: segments may touch"),
+    ("proofchain.py", "if proof.get(\"binding\") != binding:", "if False:", "proof: chain binding ignored"),
+    ("proofchain.py", "if live.election is not None:\n                    raise Refused(\"election_pending\")",
+     "if False:\n                    raise Refused(\"election_pending\")", "proof: a second election while one is pending"),
+    ("proofchain.py", "if header_id(h) != str(h[\"id\"]):", "if False:", "proof: the identifier of a header is not recomputed"),
+    ("proofchain.py", "if str(h[\"prev\"]) != str(hs[i - 1][\"id\"]):", "if False:",
+     "proof: a header need not name the header before it"),
+    ("proofchain.py", "elif live.last_height == height - 1 and str(h[\"prev\"]) != live.last_id:", "elif False:",
+     "proof: the first header need not name the trusted block or the end of the previous segment"),
+    ("proofchain.py", "and str(h[\"id\"]) != target_id:", "and False:", "proof: the target is named by height only"),
+    ("signingrecord.py", "if rec[\"height\"] < 1:", "if rec[\"height\"] < 0:", "record: height 0 accepted"),
+    ("signingrecord.py", "elif rec[\"maxHeightPreviouslyForged\"] > rec[\"height\"]:",
+     "elif rec[\"maxHeightPreviouslyForged\"] > rec[\"height\"] + 1:", "record: a triple one above the block, unconfirmed"),
+    ("signingrecord.py", "if old is None or rec[\"slot\"] > old[\"slot\"]:", "if old is None or rec[\"slot\"] >= old[\"slot\"]:",
+     "record: the later of two equal slots wins"),
+    ("signingrecord.py", "\"maxHeightPreviouslyForged\": height, \"maxHeightPrevoted\": 0,",
+     "\"maxHeightPreviouslyForged\": height, \"maxHeightPrevoted\": height,", "record: the converted prevoted height"),
+    ("reliability.py", "rnd, idx = scheme.block_round(h1, s1), s % n", "rnd, idx = scheme.block_round(h1, s1), (s + 1) % n",
+     "reliability: before the activation an empty slot belongs to the next index"),
+    ("reliability.py", "if s >= origin and r < last_round:", "if s >= origin and r <= last_round:",
+     "reliability: the open round counts as complete"),
+    ("statedigest.py", "return _u32(s.max_prevoted) + _u32(s.max_precommitted) + _u32(s.seat_start)",
+     "return _u32(s.max_precommitted) + _u32(s.max_prevoted) + _u32(s.seat_start)",
+     "state: a validator's prevoted and precommitted heights swapped in the record"),
+    ("statedigest.py", "hashes.append(section_hash(FINALITY, finality))", "hashes.append(finality)",
+     "state: the ninth hash is the payload itself, not its section hash"),
+    ("statedigest.py", "b\"\\x01\" + _u32(c[0]) + _u32(c[1])", "b\"\\x01\" + _u32(c[1]) + _u32(c[0])",
+     "undo: a height's prevotes and precommits swapped"),
+    ("statedigest.py", "return fields_from_entry_height + 1", "return fields_from_entry_height",
+     "state: the genesis block is judged by the lift"),
+    ("statedigest.py", "return 107 + 21 * reach + 84 * seats", "return 107 + 21 * reach + 36 * seats",
+     "undo: the bound counts a seat change as a pruned list"),
+    ("statedigest.py", "t.val[id_of(u.producer)] = u.before.copy()", "u.before.copy()",
+     "undo: a revert through the part does not restore the producer"),
+    ("rounds.py", "def fresh_genesis(n: int = 53, origin_round: int = 1)", "def fresh_genesis(n: int = 53, origin_round: int = 0)",
+     "the first round of a fresh network is numbered 0"),
+    ("worlds.py", "jail_next, withheld_next = dict(jail_end), dict(withheld)", "jail_next, withheld_next = jail_end, withheld",
+     "evidence seen by its own round's check"),
+    ("forkchoice.py", "if mode == ENFORCED and candidate.max_height_prevoted != current.max_height_prevoted:",
+     "if candidate.max_height_prevoted != current.max_height_prevoted:",
+     "fork choice: the prevoted height is compared where finality is not enforced"),
+    ("forkchoice.py", "if mode == ENFORCED and candidate.max_height_prevoted != current.max_height_prevoted:",
+     "if mode == NOT_ENFORCED and candidate.max_height_prevoted != current.max_height_prevoted:",
+     "fork choice: the prevoted height is compared only where finality is not enforced"),
+    ("forkchoice.py", "    if not candidate.contains_finalized:\n        return REFUSE\n    if mode == ENFORCED",
+     "    if mode == ENFORCED and not candidate.contains_finalized:\n        return REFUSE\n    if mode == ENFORCED",
+     "fork choice: a branch without the protected block is not refused where finality is not enforced"),
+    ("setchange.py", "return not any(r > last_penalty_round for r in header_rounds)",
+     "return not any(r >= last_penalty_round for r in header_rounds)",
+     "a header in the round of the last penalty is enough for a new evidence"),
+    ("setchange.py", "return not any(r > last_penalty_round for r in header_rounds)",
+     "return not all(r > last_penalty_round for r in header_rounds)",
+     "a new evidence needs every header above the last penalty, not one"),
+    ("setchange.py", "    if last_penalty_round is None:\n        return False\n    check_u32(\"last penalty round\"",
+     "    if last_penalty_round is None:\n        return True\n    check_u32(\"last penalty round\"",
+     "with no penalty recorded the evidence is refused"),
+    # ---- the account-record model of a proof (authorization) ----
+    ("proofchain.py", "return None if signers == [addr_key(account)] else \"record_unknown\"", "return None",
+     "authorization: an account with no record accepts any signer"),
+    ("proofchain.py", "return None if signers == [addr_key(account)] else \"record_unknown\"",
+     "return None if signers and signers[0] == addr_key(account) else \"record_unknown\"",
+     "authorization: an account with no record accepts its address key among others"),
+    ("proofchain.py", "return None if signers == rec[\"keys\"] else \"authorization\"", "return None",
+     "authorization: a recorded account key is not compared"),
+    ("proofchain.py", "return None if sorted(signers) == sorted(rec[\"keys\"]) else \"authorization\"",
+     "return None if signers and set(signers) <= set(rec[\"keys\"]) else \"authorization\"",
+     "authorization: one of the two keys of a second-key record is enough"),
+    ("proofchain.py", "len(set(signers)) == len(signers) and set(signers) <= set(rec[\"keys\"]) and len(signers) >= rec[\"threshold\"]",
+     "set(signers) <= set(rec[\"keys\"]) and len(signers) >= rec[\"threshold\"]",
+     "authorization: a member that signs twice counts twice"),
+    ("proofchain.py", "len(set(signers)) == len(signers) and set(signers) <= set(rec[\"keys\"]) and len(signers) >= rec[\"threshold\"]",
+     "len(set(signers)) == len(signers) and len(signers) >= rec[\"threshold\"]",
+     "authorization: a signer that is no member counts"),
+    ("proofchain.py", "len(set(signers)) == len(signers) and set(signers) <= set(rec[\"keys\"]) and len(signers) >= rec[\"threshold\"]",
+     "len(set(signers)) == len(signers) and set(signers) <= set(rec[\"keys\"]) and len(signers) >= 1",
+     "authorization: a multisig needs one signer, not its threshold"),
+    ("proofchain.py", "    return judge(a, rec, signers)", "    return None", "authorization: the verdict is never asked"),
+    ("proofchain.py", "    if ev.get(\"inclusion\") is not True:", "    if False:", "authorization: the inclusion verdict is ignored"),
+    ("proofchain.py", "    if ev.get(\"possession\") is not True:", "    if False:", "authorization: the possession verdict is ignored"),
+    ("proofchain.py", "live.records[a] = rec           # in force at once", "live.records[a] = live.records[a]           # in force at once",
+     "authorization: a record change is not held"),
+    ("proofchain.py", "live.records[e[\"entering\"]] = UNBOUND", "live.records[e[\"entering\"]] = {\"form\": 1, \"keys\": [e[\"key\"]]}",
+     "authorization: an entrant's account record is its consensus key"),
+    ("proofchain.py", "live.records[e[\"entering\"]] = UNBOUND", "live.records[e[\"entering\"]] = None",
+     "silent seat: an entrant authorizes with its address key (record 00 for an entrant)"),
+    ("proofchain.py", "if live.silent.get(prod, -1) > tally.finalized:", "if False:",
+     "silent seat: its headers count while its update is not final"),
+    ("proofchain.py", "if live.silent.get(prod, -1) > tally.finalized:", "if live.silent.get(prod, -1) > tally.finalized + 1:",
+     "silent seat: counted again one block before its update is final"),
+    ("proofchain.py", "live.silent[a] = max(live.silent.get(a, -1), live.held.pop(a))", "live.held.pop(a)",
+     "silent seat: an update in force does not silence the seat"),
+    ("proofchain.py", "live.silent[a] = max(live.silent.get(a, -1), live.held.pop(a))", "live.silent[a] = live.held.pop(a)",
+     "silent seat: an update in force shortens the silence an entrant already has"),
+    ("proofchain.py", "                live.silent[e[\"entering\"]] = height\n", "                pass\n",
+     "entrant: it adds votes from the header that seats it"),
+    ("proofchain.py", "live.silent[e[\"entering\"]] = height",
+     "live.silent[e[\"entering\"]] = max(live.silent.get(e[\"entering\"], -1), height - 1)",
+     "entrant: counted again one block before the header that seats it is final"),
+    ("proofchain.py", "live.silent[e[\"entering\"]] = height",
+     "live.silent[e[\"entering\"]] = max(live.silent.get(e[\"entering\"], -1), e[\"height\"])",
+     "entrant: silent until its election block is final, not the header that seats it"),
+    ("proofchain.py", "if e is not None and (opens or gap_start) and (live.records is not None or (",
+     "if e is not None and (live.records is not None or (",
+     "proof: an effect may be read at a header that does not open a round"),
+    ("proofchain.py", "if e is not None and (opens or gap_start) and (live.records is not None or (",
+     "if e is not None and (opens or gap_start) and (False or (",
+     "proof: an effect ahead of the election block's finality is refused in a trust with records"),
+    ("proofchain.py", "                if live.unbound(a):\n                    live.held[a] = height",
+     "                if False:\n                    live.held[a] = height", "silent seat: no update of an unbound account is held"),
+    ("proofchain.py", "if not live.unbound(a):             # an unbound seat's change", "if True:             # an unbound seat's change",
+     "unbound: a record change of an unbound seat takes effect"),
+    ("proofchain.py", "if self.records is None or a not in self.table or self.records.get(a) == UNBOUND:",
+     "if self.records is None or a not in self.table:", "unbound: an unbound seat's signers are judged"),
+    ("proofchain.py", "    known, rec = live.record_of(a)\n    if not known:\n        return None\n",
+     "    known, rec = live.record_of(a)\n    if not known:\n        return \"authorization\"\n",
+     "authorization: an unseated sender is unauthorized, not unseated"),
+    ("proofchain.py", "if len(events) > MAX_EVENTS:", "if len(events) >= MAX_EVENTS:", "proof: a header may carry one event fewer than the cap"),
+    ("proofchain.py", "if len(events) > MAX_EVENTS:", "if len(events) > MAX_EVENTS + 1:", "proof: a header may carry one event more than the cap"),
+    ("proofchain.py", "raise Refused(\"proof_limit\")", "raise Refused(\"event_shape\")", "proof: an over-cap event count is a shape error"),
+    ("proofchain.py", "    if fs < first:\n        raise Refused(\"segment_not_final\")", "    if False:\n        raise Refused(\"segment_not_final\")",
+     "proof: an authority segment need not end at a final header"),
+    ("proofchain.py", "e[\"fin_height\"] is not None and height - 1 >= e[\"fin_height\"] and rnd > e[\"fin_round\"])):",
+     "height - 1 >= (e[\"fin_height\"] or 0) and rnd > e[\"fin_round\"])):",
+     "proof: the gate of an effect is open while the election block is not final (a trust without records)"),
+    ("proofchain.py", "                if found is None:\n                    raise Refused(\"target_not_final\")",
+     "                if found is None:\n                    raise Refused(\"target_missing\")",
+     "proof: a target that is not final is reported as missing"),
+    ("proofchain.py", "    if opener is None or opener > fs:", "    if opener is None:",
+     "successor: returned although the extension stops before the opener"),
+    ("proofchain.py", "    need = max(rounds[found] + 1, rounds[target] + 2)", "    need = rounds[target] + 2",
+     "successor: the round after the finalizing header's is not waited for"),
+    ("proofchain.py", "\"round\": rounds[target], \"table\"", "\"round\": rounds[found], \"table\"",
+     "successor: the round of the point is the finalizing header's"),
+    ("proofchain.py", "        out[\"records_from\"] = snap.records_from", "        out[\"records_from\"] = 0",
+     "successor: the height the records were taken from is forgotten"),
+    ("proofchain.py", "\"snap\": snaps.get(target)", "\"snap\": snaps.get(fs)",
+     "successor: the state is taken at the last final header, not at the target"),
+    ("proofchain.py", "info[\"snaps\"][due].election is e", "info[\"snaps\"][opener].election is e",
+     "successor: the election of the target need only be applied by the opener, not at its due round start"),
+    ("proofchain.py", "                    and int(h[\"height\"]) - 1 >= e[\"fin_height\"] and int(h[\"round\"]) > e[\"fin_round\"]), None)",
+     "                    ), None)",
+     "successor: the due round start of the election may precede the header that made its block final"),
+    ("proofchain.py", "and int(h[\"height\"]) - 1 >= e[\"fin_height\"] and", "and int(h[\"height\"]) - 1 > e[\"fin_height\"] and",
+     "successor: the due round start of the election may not be the round start right after the header that made its block final"),
+    # 26 Nov 2026: one-token changes of the single conditions of the due round start in `_successor` (proofchain.py) that no
+    # stored vector kills are not listed. Dropping "opens a round", dropping "parent at or above fin", dropping "round above fin_round" and `>=` for "round above
+    # the previous header's" give the same verdicts as the rule on every input tried (rounds never fall, so a header above the
+    # finalizing header with a round above its round opens a round when it is the first such header); `>=` for "above the
+    # target" differs only where the election is due at the target's own header and is not applied there. The entry above
+    # drops both bounds on the finalizing header together, and the next entry is `h - 1 >= fin_height` -> `h - 1 > fin_height`
+    # (a round start right after the finalizing header is skipped, so a moved election that a finality stall leaves pending
+    # there is let through), which the stalled moved record kills.
+    # mutated either: for an election the proof itself shows, the due start is never later than the opener, so the due rule
+    # covers it; the check matters for a trusted point whose election and finalizing header come from outside, and
+    # tests/test_fin4_successor.py pins that case.
+    ("proofchain.py", "            held = [x for x in live.pend_keys if x[1] == e[\"entering\"] and x[0] <= rnd]\n",
+     "            held = [x for x in live.pend_keys if x[1] == e[\"entering\"] and x[0] <= rnd]\n"
+     "            for _, _, k in sorted(held):\n                after[e[\"entering\"]] = k\n",
+     "entrant: the held updates are applied over the key the election names"),
+    ("proofchain.py", "x[1] == e[\"entering\"] and x[0] <= rnd]", "x[1] == e[\"entering\"] and x[0] < rnd]",
+     "entrant: an update enacted in the effect round itself is not dropped at the effect"),
+    ("proofchain.py", "x[1] == e[\"entering\"] and x[0] <= rnd]", "x[1] == e[\"entering\"]]",
+     "entrant: an update enacted after the effect round is dropped at the effect"),
+    # 25 Nov 2026: no mutation turns the entrant branch of unbound() (proofchain.py) into `return False`. It is equivalent:
+    # the entrant's update is held at a height below the header that seats it, and that header sets silent[entrant] to its own
+    # height unconditionally, so folding the held height into silent never raises it. It depends on two facts: silent[entering]
+    # is set unconditionally at the seating, and silent is read only where the tally passes a seat over. If either changes,
+    # bring the mutation back.
+    ("proofchain.py", "                live.records.pop(e[\"leaving\"], None)", "                pass",
+     "authorization: the record of the seat that leaves is kept"),
+    ("proofchain.py", "                if a not in live.table and not (live.election is not None and live.election[\"entering\"] == a):",
+     "                if a not in live.table:", "entrant: the entrant of a pending election may not update its key"),
+    ("proofchain.py", "                if a not in live.table and not (live.election is not None and live.election[\"entering\"] == a):",
+     "                if a not in live.table and not (live.election is not None):",
+     "entrant: any account may update its key while an election is pending"),
+    # ---- the recovery record's round start, its chains, the tally part of form 2, the start checks ----
+    ("recoveryworld.py", "parent_round < r.round <= block_round", "parent_round < r.round == block_round",
+     "recovery: a record due only in its own round, lost after an empty round"),
+    ("recoveryworld.py", "parent_round < r.round <= block_round", "parent_round <= r.round <= block_round",
+     "recovery: a record at the parent's round decided again"),
+    ("recoveryworld.py", "return REJECT, SEQUENCE if rec.set_id <= sequence else ANCHOR",
+     "return REJECT, ANCHOR if not anchor_is_ancestor else SEQUENCE", "recovery: the anchor reason named before the sequence"),
+    ("recoveryworld.py", "ancestor = rec.anchor_height <= parent_height and id_at", "ancestor = id_at",
+     "recovery: an anchor above the parent's height judged by the id the chain later holds there"),
+    ("recoveryworld.py", "listed = all(a in registered for a in rec.validators)", "listed = True",
+     "recovery: listed accounts not checked"),
+    ("recoveryworld.py", "            finalized, sequence = rec.anchor_height, rec.set_id", "            pass",
+     "recovery: a later record decided on the parent's state, not on the state the earlier one left"),
+    ("recoveryworld.py", "    for rec in due:\n", "    for rec in due[:1]:\n", "recovery: the second record due at one block skipped"),
+    ("recoveryworld.py", "seq, pend = applied[-1].set_id, None", "seq, pend = applied[-1].set_id, pending",
+     "recovery: the pending change kept"),
+    ("recoveryworld.py", "seq, pend = applied[-1].set_id, None", "seq, pend = rules.sequence + 1, None",
+     "recovery: the sequence one more instead of the set id"),
+    ("recoveryworld.py", "decide_in_order(due, tally.finalized, rules.sequence, tally.tip,",
+     "decide_in_order(due, tally.finalized, rules.sequence + (pending is not None and takes_effect(pending, tally.finalized, True)), tally.tip,",
+     "recovery: step 0 after the effect (the sequence it compares is the one after a due change)"),
+    ("recoveryworld.py", "last_advance = rnd if applied else rules.stall[0]", "last_advance = rules.stall[0]",
+     "recovery: the crossing block judged under the pause"),
+    ("recoveryworld.py", "last_advance = rnd if applied else rules.stall[0]", "last_advance = rnd if decisions else rules.stall[0]",
+     "recovery: a void record frees the block of the pause"),
+    ("recoveryworld.py", "\"mhp\": tally.expected, \"level\"", "\"mhp\": before.expected, \"level\"",
+     "recovery: rule 2 at the crossing block against the parent's expected height"),
+    ("recoveryworld.py", "advance=(first and bool(applied)) or tally.finalized > fin_before",
+     "advance=tally.finalized > fin_before", "recovery: the stall record not set at the applying block"),
+    ("recoveryworld.py", "between = [v for v in ranking if v in seated]", "between = [v for v in ranking if v in new_seated]",
+     "recovery: the missed slots of the empty rounds before the crossing charged to the record's set"),
+    ("recoveryworld.py", "        for v in sorted(due_keys):", "        for v in ([] if applied else sorted(due_keys)):",
+     "recovery: the key updates due at the crossing round start not enacted there"),
+    ("recoveryworld.py", "part = f2.encode_form2(before, bu) if first and applied", "part = f2.encode_form2(tally, bu) if first and applied",
+     "form 2: the re-anchored tally written in place of the tally after the parent"),
+    ("tallyform2.py", "return part.undo.finalized if part.before is None else part.before.finalized", "return part.undo.finalized",
+     "form 2: the finalized height before the block taken as the re-anchored one"),
+    ("tallyform2.py", "    if not opened_round:\n", "    if False:\n", "form 2: read at a block that opens no round"),
+    ("tallyform2.py", "    if not rules_from:\n", "    if False:\n", "form 2: read on a chain without the enforcement key"),
+    ("tallyform2.py", "    if t_tip != tip:\n", "    if False:\n", "form 2: a tally record of another tip read"),
+    ("tallyform2.py", "    if part.before is not None:\n", "    if False:\n", "form 2: the revert keeps the re-anchored tally"),
+    ("recovery.py", "if held.get((r.round, r.set_id)) != r.record_hash:", "if (r.round, r.set_id) not in held:",
+     "restart: a decided record compared without its hash"),
+    ("recovery.py", "if c.round <= tip_round and", "if c.round < tip_round and",
+     "restart: an undecided record of the tip's round accepted"),
+    ("recovery.py", "        if not listed_registered:\n", "        if False:\n", "install: listed accounts not checked"),
+    ("recovery.py", "if rec.anchor_height < parent_finalized:",
+     "if rec.anchor_height < parent_finalized and rec.set_id > parent_sequence and anchor_is_ancestor:",
+     "recovery: void tested after reject (a stale record below the finalized height makes the block invalid)"),
+    ("recovery.py", "return Tally.anchored(old.p, rec.anchor_height, members, tip=old.tip, mutations=old.mut)",
+     "t = Tally.anchored(old.p, rec.anchor_height, members, tip=old.tip, mutations=old.mut)\n"
+     "    [setattr(s, 'seat_start', old.tip + 1) for s in t.val.values()]\n    return t",
+     "recovery: the re-anchored members seated from the crossing block, not from the anchor + 1"),
+    ("recovery.py", "return Tally.anchored(old.p, rec.anchor_height, members, tip=old.tip, mutations=old.mut)",
+     "t = Tally.anchored(old.p, rec.anchor_height, members, tip=old.tip, mutations=old.mut)\n"
+     "    [t.val.__setitem__(k, s.copy()) for k, s in old.val.items() if k in t.val]\n    return t",
+     "recovery: the fields of members that stay kept at the re-anchor"),
+    # ---- the finality-rules section and the rules parts of the undo record and the chain record ----
+    ("rulesrecord.py", "return b\"\\x01\" + _u32(e) + _b32(leaving) + _b32(entering)",
+     "return b\"\\x01\" + _u32(e) + _b32(entering) + _b32(leaving)", "rules: the leaving and entering accounts of a pending change swapped"),
+    ("rulesrecord.py", "    return _u32(sequence) + _pending(pending)", "    return _u32(sequence + 1) + _pending(pending)",
+     "rules: the set sequence written plus one"),
+    ("rulesrecord.py", "    return _u32(stall[0]) + _u32(stall[1])", "    return _u32(stall[1]) + _u32(stall[0])",
+     "rules: the round and the height of the last advance swapped"),
+    ("rulesrecord.py", "    return b\"\".join(_u32(x) for x in rec)", "    return b\"\".join(_u32(x) for i, x in enumerate(rec) if i != 1)",
+     "rules: the withheld bound left out of a penalty record"),
+    ("rulesrecord.py", "    pairs = sorted(s.pairs)\n", "    pairs = sorted(s.pairs, key=lambda t: (t[0], t[2], t[1]))\n",
+     "rules: the pairs of an accused ordered by their second block id"),
+    ("rulesrecord.py", "    b += _u32(len(s.history))\n    for a in sorted(s.history):\n",
+     "    kept = sorted(a for a in s.history if s.history[a][1])\n    b += _u32(len(kept))\n    for a in kept:\n",
+     "rules: the validators that never replaced a key left out of the key history"),
+    ("rulesrecord.py", "        s.history[account] = (e.round, [])", "        s.history[account] = (1, [])",
+     "rules: a validator registered after the genesis block written as in force since round 1"),
+    ("rulesrecord.py", "    return LIFT\n", "    return LIFT - 1\n", "rules: the section written at height 1"),
+    ("rulesrecord.py", "    return lift is not None and height >= lift", "    return lift is not None and height > lift",
+     "rules: the section not written at the lift"),
+    ("rulesrecord.py", "    if not rules_from or fields_from_entry is None:", "    if fields_from_entry is None:",
+     "rules: the section written on a chain that lifts the fields without the enforcement key"),
+    ("rulesrecord.py", "hashes = list(eight) + [section_hash(FINALITY, finality), section_hash(RULES, rules)]",
+     "hashes = list(eight) + [section_hash(RULES, rules), section_hash(FINALITY, finality)]",
+     "rules: the ninth and the tenth section hashes swapped in the height digest"),
+    ("rulesrecord.py", "    return bytes([PART_FORM]) + _set_change(s.sequence, s.pending) + _stall(s.stall)",
+     "    return bytes([PART_FORM]) + _set_change(s.sequence, s.pending) + _stall((s.stall[0], s.stall[0]))",
+     "chain part: the stall height written as its round"),
+    ("rulesrecord.py", "        touched[account] = (since, len(entries))", "        touched[account] = (since, len(entries) + 1)",
+     "undo: the number of history entries before the block off by one"),
+    ("rulesrecord.py", "        s.stall = u.stall\n", "        pass\n", "undo: a revert does not restore the stall record"),
+    ("rulesrecord.py", "        records[accused] = s.penalties.get(accused)", "        records[accused] = None",
+     "undo: a repeated penalty's record before the block written as none"),
+    ("rulesrecord.py", "            s.history[a] = (h[0], s.history[a][1][:h[1]])", "            s.history[a] = (h[0], s.history[a][1])",
+     "undo: a revert keeps the history entry the block added"),
+    ("rulesrecord.py", "(not recovery and step not in (0, 1))", "(not recovery and step not in (0,))",
+     "undo: the revert refuses the effect of a set change"),
+    ("rulesrecord.py", "        s.penalties[accused] = (jail_end_round(e.round, p), withheld_until_round(e.round, p), height, e.round)",
+     "        s.penalties[accused] = (jail_end_round(e.round, p), withheld_until_round(e.round, p), height - 1, e.round)",
+     "rules: the evidence height one below the block that recorded it"),
+    ("rulesrecord.py", "        s.history[account] = (e.round, entries + [(_b32(kid), since, e.round - 1)])",
+     "        s.history[account] = (e.round, [(_b32(kid), since, e.round - 1)] + entries)",
+     "rules: a replaced key put first in the history, not last"),
+    ("rulesrecord.py", "    return 1 + 74 + 9 + 12 + 49 * records + 96 * pairs + 41 * histories",
+     "    return 1 + 74 + 9 + 12 + 49 * records + 64 * pairs + 41 * histories", "undo: the bound counts a pair without its accused"),
+]
+
+
+def _run_one(work: str, idx: int, mod: str, old: str, new: str, vecdir: str, timeout: int):
+    dest = os.path.join(work, "m%d" % idx)
+    shutil.copytree(HERE, os.path.join(dest, "finality_ref"), ignore=shutil.ignore_patterns("__pycache__"))
+    path = os.path.join(dest, "finality_ref", mod)
+    with open(path) as f:
+        src = f.read()
+    if src.count(old) != 1:
+        return idx, "bad mutation (%d matches)" % src.count(old)
+    with open(path, "w") as f:
+        f.write(src.replace(old, new))
+    outs = []
+    try:
+        for d in (vecdir,):
+            r = subprocess.run([sys.executable, "-m", "finality_ref", "vectors", "check", d], cwd=dest,
+                               capture_output=True, text=True, timeout=timeout)
+            outs.append(r)
+            if r.returncode != 0:
+                break
+    except subprocess.TimeoutExpired:
+        return idx, "caught (timeout)"
+    shutil.rmtree(dest, ignore_errors=True)
+    if all(r.returncode == 0 for r in outs):
+        return idx, "ESCAPED"
+    return idx, "caught" if any("MISMATCH" in r.stdout for r in outs) else "caught (error)"
+
+
+def score(workers: int = 3, vecdir: str = VECDIR, timeout: int = 600, only=None):
+    """Returns [(module, change, what, verdict)] and prints a summary line."""
+    results = []
+    with tempfile.TemporaryDirectory() as work:
+        jobs = [(i, m) for i, m in enumerate(MUTATIONS) if only is None or i in only]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_one, work, i, m[0], m[1], m[2], vecdir, timeout) for i, m in jobs]
+            verdicts = dict(f.result() for f in futs)
+    for i, m in jobs:
+        results.append((m[0], m[1], m[3], verdicts[i]))
+    return results
+
+
+def main(argv):
+    workers = int(argv[0]) if argv else 3
+    res = score(workers)
+    bad = [r for r in res if not r[3].startswith("caught")]
+    for mod, old, what, v in res:
+        print("%-9s %-12s %s" % (v, mod, what))
+    print("mutations: %d, caught: %d, escaped or invalid: %d" % (len(res), len(res) - len(bad), len(bad)))
+    return 1 if bad else 0

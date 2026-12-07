@@ -1,0 +1,5 @@
+# Test files under a crate's tests/ that NO test target builds, each named with its reason (tools/check-test-targets.sh).
+# One line per file: <path relative to the workspace root><TAB><reason>. A file not built and not listed fails the check;
+# a listed file that a target does build, or that no longer exists, fails it too (the list stays exact).
+packages/p2p-wire/tests/codecs.rs	excluded until the route codecs are rewritten
+packages/p2p-wire/tests/replies.rs	excluded until the route codecs are rewritten

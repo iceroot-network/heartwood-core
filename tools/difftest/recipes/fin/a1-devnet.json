@@ -1,0 +1,70 @@
+{
+  "format": "heartwood-fin-recipe/1",
+  "id": "a1-devnet",
+  "title": "Gate A1, live: one 2-round devnet run with rounds by slot from the first round start, node D's forger stopped from slot 20 of round 1 until three of its own slots have passed",
+  "kind": "run",
+  "run": "a1-live",
+  "gate": "A1",
+  "rounds": 2,
+  "topology": "fin-topology",
+  "chain": {
+    "genesis": "fresh, development profile",
+    "milestones": {
+      "height": 1,
+      "finality.roundsBySlot": true
+    },
+    "reach": 15
+  },
+  "uses": [
+    "devnet init --rounds-by-slot (the milestones file of the chain carries finality.roundsBySlot: true at height 1)",
+    "devnet init --seat-split 17,10,9,9,8 (the five nodes host 17, 10, 9, 9 and 8 of the 53 seats)",
+    "tools/fin_indexer.py (the indexer step: an indexer following node A, built with the gate launcher's tree builder)"
+  ],
+  "indexer": {
+    "follows": "A"
+  },
+  "steps": [
+    {
+      "at": {
+        "round": 1,
+        "slot": 20
+      },
+      "do": {
+        "action": "stop-forger",
+        "node": "D"
+      }
+    },
+    {
+      "at": {
+        "afterOwnSlots": 3
+      },
+      "do": {
+        "action": "start-forger",
+        "node": "D"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "kind": "nodes-agree",
+      "what": "every node holds one block at every height of the run and the same chain; rounds are counted by slot from the genesis block (height 1), so no node crosses an activation here (provisional)"
+    },
+    {
+      "kind": "round-opens-by-slot",
+      "what": "round 2 opens by slot: its first block is the first block at or past slot 53, with 53 slots per round, and each block or miss is recorded per slot"
+    },
+    {
+      "kind": "rounds-agree",
+      "what": "/round/validators agrees across the nodes, with consensus_key_id, vote_weight and ranking_rank on every seat"
+    },
+    {
+      "kind": "missed-slots",
+      "what": "every slot of node D's validators between the stop and the restart (at least three, by the restart rule) is recorded as missed on every node, and the indexer's missed slots equal the relays'"
+    },
+    {
+      "kind": "no-fork",
+      "what": "no fork and no sanction line in any node's log"
+    }
+  ],
+  "provisional": "The run starts with rounds by slot at height 1, so no node crosses an activation in it; the crossing of the plan's gate (the in-place switch at a round start) is not built, and this recipe stands in for it until it is"
+}

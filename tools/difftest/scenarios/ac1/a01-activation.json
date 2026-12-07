@@ -1,0 +1,55 @@
+{
+  "id": "S-AC1-01",
+  "title": "The cast is paid and its multisig account registered in round 1; a creation and a transfer of an asset id are refused one block before the release",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "setup",
+      "at": {
+        "height": 3
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-setup",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "setup"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ]
+    },
+    {
+      "name": "early",
+      "at": {
+        "activation": -2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-early",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "early"
+        }
+      ]
+    }
+  ]
+}

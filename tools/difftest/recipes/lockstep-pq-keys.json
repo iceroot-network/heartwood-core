@@ -1,0 +1,336 @@
+{
+  "wallets": [
+    "w1",
+    "w2",
+    "w3",
+    "w4"
+  ],
+  "pqWallets": [
+    "p1"
+  ],
+  "activation": 54,
+  "steps": [
+    {
+      "step": "online",
+      "round": 1,
+      "delegates": {
+        "allBut": [
+          "genesis_51",
+          "genesis_52",
+          "genesis_53"
+        ]
+      }
+    },
+    {
+      "step": "online",
+      "round": 2,
+      "delegates": {
+        "allBut": [
+          "genesis_51",
+          "genesis_52",
+          "genesis_53"
+        ]
+      }
+    },
+    {
+      "step": "transactions",
+      "height": 2,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "genesis-1",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "1000000000000"
+              ],
+              [
+                "w2",
+                "1000000000000"
+              ],
+              [
+                "w3",
+                "1000000000000"
+              ],
+              [
+                "w4",
+                "1000000000000"
+              ],
+              [
+                "p1",
+                "1000000000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 10,
+      "build": [
+        {
+          "kind": "secondSignature",
+          "sender": "w3",
+          "asset": {
+            "secondPassphrase": "second w3"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 11,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 56,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w3",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 58,
+      "build": [
+        {
+          "kind": "rotate",
+          "sender": "w3",
+          "asset": {
+            "target": "second",
+            "scheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 60,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w3",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 62,
+      "build": [
+        {
+          "kind": "secondSignature",
+          "sender": "w1",
+          "asset": {
+            "scheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 64,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 66,
+      "build": [
+        {
+          "kind": "delegateRegistration",
+          "sender": "w2",
+          "asset": {
+            "username": "nd1",
+            "consensusScheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 70,
+      "build": [
+        {
+          "kind": "rotate",
+          "sender": "p1",
+          "asset": {
+            "target": "account",
+            "scheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 72,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "p1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 74,
+      "build": [
+        {
+          "kind": "rotate",
+          "sender": "w4",
+          "asset": {
+            "target": "account",
+            "scheme": "ml-dsa-65"
+          }
+        },
+        {
+          "kind": "transfer",
+          "sender": "w4",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 76,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w4",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "5000000"
+              ]
+            ]
+          }
+        },
+        {
+          "kind": "rotate",
+          "sender": "w4",
+          "asset": {
+            "target": "account",
+            "scheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 80,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w4",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "5000000"
+              ]
+            ]
+          }
+        },
+        {
+          "kind": "burn",
+          "sender": "p1",
+          "asset": {
+            "amount": "100000000"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 82,
+      "build": [
+        {
+          "kind": "vote",
+          "sender": "p1",
+          "asset": {
+            "votes": [
+              [
+                "genesis_5",
+                "100"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 84,
+      "build": [
+        {
+          "kind": "delegateResignation",
+          "sender": "w2",
+          "asset": {
+            "resignationType": 0
+          }
+        }
+      ]
+    }
+  ]
+}

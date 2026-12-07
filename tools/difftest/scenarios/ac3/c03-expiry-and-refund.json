@@ -1,0 +1,256 @@
+{
+  "id": "S-AC3-03",
+  "title": "A claim included above the expiry while the expiry is not yet final is valid; a refund is refused until the expiry height is final, then accepted; a claim after the refund is refused; a claim of a lock whose expiry is final is refused",
+  "run": "ac-3",
+  "steps": [
+    {
+      "name": "lock-b",
+      "at": {
+        "activation": 10
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "b",
+          "--expiry",
+          "@tip+12",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-b"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "lock-c",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "c",
+          "--expiry",
+          "@tip+12",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-c"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "lock-d",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-lock",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--label",
+          "d",
+          "--expiry",
+          "@tip+12",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "lock-d"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "claim-c-late",
+      "at": {
+        "afterBlocks": 16
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-c",
+          "--secret",
+          "@fact:secret:htlc-c",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-c-late"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:htlc-c",
+          "state": "claimed",
+          "expiryFinal": false
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "refund-early",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-refund",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-b",
+          "--refused",
+          "htlc_not_expired",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "refund-early"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "refund",
+      "at": {
+        "height": 162
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-refund",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-b",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "refund"
+        },
+        {
+          "kind": "lock-view",
+          "lock": "@fact:lock:htlc-b",
+          "state": "refunded"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "claim-after-refund",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-b",
+          "--secret",
+          "@fact:secret:htlc-b",
+          "--refused",
+          "escrow_entry_not_found",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-after-refund"
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    },
+    {
+      "name": "claim-d-final",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "htlc-claim",
+        "node": 1,
+        "part": "htlc",
+        "args": [
+          "--lock",
+          "@fact:lock:htlc-d",
+          "--secret",
+          "@fact:secret:htlc-d",
+          "--refused",
+          "htlc_expired",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "claim-d-final"
+        }
+      ],
+      "att": [
+        "ATT-03"
+      ]
+    }
+  ]
+}

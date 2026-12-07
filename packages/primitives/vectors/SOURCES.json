@@ -1,0 +1,23 @@
+{
+    "description": "Published ML-DSA-65 test vectors, fetched once from their source URL on the date given and committed unchanged. Each file must have the SHA-256 listed here.",
+    "files": [
+        {
+            "id": "wycheproof-verify",
+            "file": "wycheproof/mldsa_65_verify_test.json",
+            "url": "https://raw.githubusercontent.com/C2SP/wycheproof/main/testvectors_v1/mldsa_65_verify_test.json",
+            "retrieved": "2026-10-13",
+            "sha256": "1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034",
+            "license": "Apache-2.0",
+            "content": "C2SP Wycheproof ML-DSA-65 verification: 25 groups, 210 tests (79 valid, 131 invalid), 203 of them with an empty context"
+        },
+        {
+            "id": "wycheproof-sign-seed",
+            "file": "wycheproof/mldsa_65_sign_seed_test.json",
+            "url": "https://raw.githubusercontent.com/C2SP/wycheproof/main/testvectors_v1/mldsa_65_sign_seed_test.json",
+            "retrieved": "2026-10-13",
+            "sha256": "e26b2bb9ab8d45ed570ba6828c7e40b6fa3e1545bb8bc2c449c77531760133e0",
+            "license": "Apache-2.0",
+            "content": "C2SP Wycheproof ML-DSA-65 key generation from a seed and signing: 42 groups, 3 of them with a seed that is not 32 bytes; 105 tests (101 valid, 4 invalid), 102 of them in the 39 groups with a 32-byte seed"
+        }
+    ]
+}

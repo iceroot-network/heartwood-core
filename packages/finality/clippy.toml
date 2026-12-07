@@ -1,0 +1,12 @@
+# Lints of heartwood-finality, a consensus crate: the same result on every machine. No hash-ordered
+# collections, no clock and no float arithmetic.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order differs between runs; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "iteration order differs between runs; use BTreeSet" },
+    { path = "std::time::SystemTime", reason = "consensus code takes the time as an argument" },
+    { path = "std::time::Instant", reason = "consensus code takes the time as an argument" },
+]
+disallowed-methods = [
+    { path = "f64::round", reason = "no float arithmetic in the finality rules" },
+    { path = "f64::mul_add", reason = "no float arithmetic in the finality rules" },
+]

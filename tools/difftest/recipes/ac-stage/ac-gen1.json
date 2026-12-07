@@ -1,0 +1,164 @@
+{
+  "format": "heartwood-ac-stage/1",
+  "run": "ac-gen1",
+  "gate": "AC-GEN1",
+  "title": "From height 1 on ID's distribution profile: the Team account's vote and lock rehearsal, the flagship-shape rehearsal",
+  "rounds": 3,
+  "topology": {
+    "separateRelayAndForger": true,
+    "nodes": [
+      {
+        "node": 1,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 2,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 3,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 4,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 5,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      }
+    ]
+  },
+  "genesis": "distribution",
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "1:seedbed.assets=true",
+    "--milestone-entry",
+    "1:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "1:seedbed.htlc=true",
+    "--milestone-entry",
+    "1:seedbed.swaps=true",
+    "--milestone-entry",
+    "1:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "1:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "1:htlc.minLockBlocks=10",
+    "--milestone-entry",
+    "1:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0,\"swap\":0}"
+  ],
+  "activations": [],
+  "scenarios": [],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "dist-genesis",
+      "what": "the distribution genesis builder (live_id::dist::build) writes the chain from the init's milestone file, which holds the asset entries at height 1"
+    },
+    {
+      "token": "team-lock-tool",
+      "what": "heartwood genesis team-lock build/verify makes the 16 drafts of the schedule"
+    },
+    {
+      "token": "start-swaps",
+      "what": "a node starts with every asset feature"
+    },
+    {
+      "token": "txgen-gen1",
+      "what": "the generator's Team-account stages: vote with 20 or more entries, submit a signed draft (2 of the Team account's 3 keys), the flagship-shape rehearsal under a neutral name"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan"
+    }
+  ],
+  "steps": [
+    {
+      "when": "before-forgers",
+      "name": "build-genesis",
+      "does": "devnet init with every asset feature at height 1, then the distribution genesis (53 validator seats on the five nodes, the seven pools 2-of-3, locally made non-production signed request files; no three-wallet fallback), verified"
+    },
+    {
+      "when": "height 1",
+      "name": "genesis-refusal",
+      "does": "a genesis built with a group-3 body is refused by the builder and the same block by the processor (D33)"
+    },
+    {
+      "when": "round 1 start",
+      "name": "team-balance",
+      "does": "assert the Team account holds 20,000,000 ROOT and its eligibility weight at round 1's snapshot is zero above the threshold (genesis has no votes)"
+    },
+    {
+      "when": "round 1 start + 4",
+      "name": "team-vote",
+      "does": "the Team account votes with 20 or more entries",
+      "needs": "txgen-gen1"
+    },
+    {
+      "when": "round 1 start + 12",
+      "name": "team-lock",
+      "does": "the 16 drafts of the schedule (1,125,000 ROOT each) are signed by 2 of the Team account's 3 keys and submitted as ordinary transactions, each paying its per-entry surcharge",
+      "needs": "team-lock-tool"
+    },
+    {
+      "when": "round 1 end",
+      "name": "team-lock-judge",
+      "does": "exactly 16 open entries totalling 18,000,000 ROOT; the Team liquid balance is 2,000,000 ROOT less its actual fees"
+    },
+    {
+      "when": "round 2 start + 2",
+      "name": "team-weight",
+      "does": "the Team account's recorded vote counts with its liquid balance under the snapshot's supply-based threshold, while a pool of 10,000,000 ROOT or more that also voted carries none"
+    },
+    {
+      "when": "round 1 start + 20",
+      "name": "flagship-shape",
+      "does": "a plain account converted to 2-of-3 creates an asset with a fixed supply, a hosted metadata document and a distribution list, proposes the asset authority to a second 2-of-3 account which accepts, vests part of the supply to three accounts in time-locked entries, distributes the rest by transfers, locks part in a hash lock and exits part with a memo blob; an exit naming ROOT is refused",
+      "needs": "txgen-gen1"
+    },
+    {
+      "when": "round 3 start",
+      "name": "views",
+      "does": "every node's /asset shows the new holder and the counters, /asset/exits shows the exit with its memo"
+    }
+  ],
+  "limits": {
+    "team_initial_root": 20000000,
+    "team_tranches": 16,
+    "team_tranche_root": 1125000,
+    "team_locked_root": 18000000,
+    "team_liquid_root": 2000000
+  }
+}

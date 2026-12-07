@@ -1,0 +1,154 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-14",
+  "title": "A second offence after release: the evidence of a double sign while jailed is refused, the double sign after the jail and the withheld period end is applied",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin14",
+  "rounds": 5,
+  "accounts": [
+    "c1"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1",
+    "1:finality.jailElectionChecks=1",
+    "1:finality.withheldRounds=1"
+  ],
+  "funding": {
+    "c1": "1000000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    }
+  ],
+  "twotips": [
+    {
+      "slot": 10,
+      "producer": 11,
+      "sibling": true,
+      "child_on_second": false
+    },
+    {
+      "slot": 69,
+      "producer": 17,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 145,
+      "producer": 40,
+      "sibling": false,
+      "child_on_second": false
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 262,
+      "max": 262
+    },
+    "missedSlots": {
+      "min": 2,
+      "max": 2
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 80,
+      "max": 80
+    },
+    "levels": {
+      "ok": {
+        "min": 262,
+        "max": 262
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 208,
+        "max": 208
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 4,
+        "leaving": "v9",
+        "entering": "c1"
+      },
+      {
+        "electionRound": 5,
+        "effectRound": null,
+        "leaving": "v43",
+        "entering": "v9"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    },
+    "jailed": [
+      {
+        "validator": "v9",
+        "slot": 10,
+        "round": 1,
+        "height": 11,
+        "jailEnd": 3,
+        "withheldUntil": 2
+      },
+      {
+        "validator": "v9",
+        "slot": 145,
+        "round": 3,
+        "height": 145,
+        "jailEnd": 5,
+        "withheldUntil": 4
+      }
+    ],
+    "evidence": {
+      "carried": {
+        "min": 2,
+        "max": 2
+      },
+      "refused": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    "withheldBlocks": {
+      "min": 0,
+      "max": 0
+    }
+  },
+  "note": "Led by the state machine, J 1 check and R 1 round. One validator (at forging index 10 in round 1, 16 in round 2 and 39 in round 3) double signs in its slot of each of the first three rounds: on the same parent (slot 10), on the same parent with the next block built on the second (slot 69), and on the parent's parent (slot 145). The first evidence jails it in rounds 1 and 2; the evidence of round 2 is refused (evidence_accused_jailed); in round 3 it is released and the evidence of its third pair is applied again. No vote is cast, so the seated list keeps one order in rounds 1 to 3 and the shuffle of each round's number puts the one validator at those indices."
+}

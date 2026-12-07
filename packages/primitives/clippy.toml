@@ -1,0 +1,21 @@
+# Lints of heartwood-primitives, a consensus crate: the same result on every machine. No
+# hash-ordered collections, no clock, and no float arithmetic whose rounding differs between
+# machines or from the reference.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order differs between runs; use IndexMap or BTreeMap" },
+    { path = "std::collections::HashSet", reason = "iteration order differs between runs; use IndexSet or BTreeSet" },
+    { path = "std::time::SystemTime", reason = "consensus code takes the time as an argument" },
+    { path = "std::time::Instant", reason = "consensus code takes the time as an argument" },
+    { path = "ml_dsa::SigningKey", reason = "only mldsa's backend files call the ML-DSA libraries" },
+    { path = "ml_dsa::ExpandedSigningKey", reason = "only mldsa's backend files call the ML-DSA libraries" },
+    { path = "ml_dsa::VerifyingKey", reason = "only mldsa's backend files call the ML-DSA libraries" },
+    { path = "ml_dsa::Signature", reason = "only mldsa's backend files call the ML-DSA libraries" },
+    { path = "aws_lc_rs::signature::PqdsaKeyPair", reason = "only mldsa's backend files call the ML-DSA libraries" },
+    { path = "aws_lc_rs::signature::UnparsedPublicKey", reason = "only mldsa's backend files call the ML-DSA libraries" },
+]
+disallowed-methods = [
+    { path = "f64::round", reason = "JavaScript's Math.round rounds halves differently" },
+    { path = "ml_dsa::ExpandedSigningKey::from_expanded", reason = "a signing key is its seed only; an expanded key is never read back" },
+    { path = "aws_lc_rs::signature::PqdsaKeyPair::from_raw_private_key", reason = "a signing key is its seed only; an expanded key is never read back" },
+    { path = "f64::mul_add", reason = "a fused multiply-add rounds differently from JavaScript" },
+]

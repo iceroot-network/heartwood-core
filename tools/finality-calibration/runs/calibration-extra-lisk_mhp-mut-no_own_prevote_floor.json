@@ -1,0 +1,652 @@
+{
+ "blocks": 32775,
+ "blocks_compared": 32775,
+ "blocks_generated": 41554,
+ "chains": 60,
+ "chains_rejected": 15,
+ "corpus_sha256_of_chain_hashes": "a9781fd4388e0e0f2d7f0a3b9633f31abd55be44ac84c8f79ee7b9d5f25808c2",
+ "expected_rejections_missing": 0,
+ "first_differences": [
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 523,
+    "fin": 447,
+    "mhp": 0,
+    "pc": 292,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 185,
+     "lisk": "9b2fcc4e77834c49",
+     "ref": "391028b5ab652379"
+    },
+    "fin": {
+     "height": 261,
+     "lisk": 0,
+     "ref": 93
+    },
+    "pc": {
+     "height": 185,
+     "lisk": 0,
+     "ref": 88
+    }
+   },
+   "generated": 707,
+   "hash": "6e7c44dfb06ef481",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190002
+  },
+  {
+   "blocks": 672,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 97,
+   "diff": {
+    "dg": 4,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 2,
+    "pv": 0
+   },
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 94,
+     "lisk": "897c184024d0a2c0",
+     "ref": "d7e0983c8328ac88"
+    },
+    "pc": {
+     "height": 94,
+     "lisk": 0,
+     "ref": 11
+    }
+   },
+   "generated": 672,
+   "hash": "b814d4902d5025e9",
+   "profile": "switch + lowball",
+   "rejected": {
+    "error": "BFTError: ",
+    "index": 97
+   },
+   "rejected_at_height": 98,
+   "rejected_header_breaks_rule3": true,
+   "seats": 101,
+   "seed": 190003
+  },
+  {
+   "blocks": 587,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 587,
+   "diff": {
+    "dg": 482,
+    "fin": 410,
+    "mhp": 0,
+    "pc": 91,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 363,
+   "first": {
+    "dg": {
+     "height": 106,
+     "lisk": "03083cdab1d70996",
+     "ref": "ab1aa3bab7730633"
+    },
+    "fin": {
+     "height": 178,
+     "lisk": 0,
+     "ref": 10
+    },
+    "pc": {
+     "height": 106,
+     "lisk": 0,
+     "ref": 10
+    }
+   },
+   "generated": 587,
+   "hash": "ec60ce0c70851f79",
+   "profile": "byzantine + miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190005
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 531,
+    "fin": 446,
+    "mhp": 0,
+    "pc": 349,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 177,
+     "lisk": "7a69eb75c5a619f3",
+     "ref": "eb0b6ef5cc80153d"
+    },
+    "fin": {
+     "height": 262,
+     "lisk": 0,
+     "ref": 54
+    },
+    "pc": {
+     "height": 177,
+     "lisk": 0,
+     "ref": 54
+    }
+   },
+   "generated": 707,
+   "hash": "188e425de32e1ddf",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190010
+  },
+  {
+   "blocks": 675,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 111,
+   "diff": {
+    "dg": 24,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 7,
+    "pv": 0
+   },
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 88,
+     "lisk": "8a1b155c4c5ff30f",
+     "ref": "638d99d061d8c0d0"
+    },
+    "pc": {
+     "height": 88,
+     "lisk": 0,
+     "ref": 5
+    }
+   },
+   "generated": 675,
+   "hash": "068e1892aba5ad7a",
+   "profile": "switch + lowball",
+   "rejected": {
+    "error": "BFTError: ",
+    "index": 111
+   },
+   "rejected_at_height": 112,
+   "rejected_header_breaks_rule3": true,
+   "seats": 101,
+   "seed": 190011
+  },
+  {
+   "blocks": 607,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 607,
+   "diff": {
+    "dg": 519,
+    "fin": 453,
+    "mhp": 0,
+    "pc": 112,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 410,
+   "first": {
+    "dg": {
+     "height": 89,
+     "lisk": "ea820ca7f2bceea1",
+     "ref": "f59428787652ac57"
+    },
+    "fin": {
+     "height": 155,
+     "lisk": 0,
+     "ref": 2
+    },
+    "pc": {
+     "height": 89,
+     "lisk": 0,
+     "ref": 4
+    }
+   },
+   "generated": 607,
+   "hash": "2b74c54aedb8850c",
+   "profile": "byzantine + miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190013
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 521,
+    "fin": 441,
+    "mhp": 0,
+    "pc": 312,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 187,
+     "lisk": "98f56935953a1f9b",
+     "ref": "cd5e45674ed24570"
+    },
+    "fin": {
+     "height": 267,
+     "lisk": 0,
+     "ref": 72
+    },
+    "pc": {
+     "height": 187,
+     "lisk": 0,
+     "ref": 72
+    }
+   },
+   "generated": 707,
+   "hash": "999e4b8878b1253d",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190018
+  },
+  {
+   "blocks": 671,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 108,
+   "diff": {
+    "dg": 21,
+    "fin": 0,
+    "mhp": 0,
+    "pc": 5,
+    "pv": 0
+   },
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 88,
+     "lisk": "f243d53952bd33d9",
+     "ref": "be8f575eb213d6f5"
+    },
+    "pc": {
+     "height": 88,
+     "lisk": 0,
+     "ref": 15
+    }
+   },
+   "generated": 671,
+   "hash": "616a75f81e244f89",
+   "profile": "switch + lowball",
+   "rejected": {
+    "error": "BFTError: ",
+    "index": 108
+   },
+   "rejected_at_height": 109,
+   "rejected_header_breaks_rule3": true,
+   "seats": 101,
+   "seed": 190019
+  },
+  {
+   "blocks": 592,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 592,
+   "diff": {
+    "dg": 471,
+    "fin": 389,
+    "mhp": 0,
+    "pc": 108,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 381,
+   "first": {
+    "dg": {
+     "height": 122,
+     "lisk": "40d759f83da48e4d",
+     "ref": "449492cc5edf1cbe"
+    },
+    "fin": {
+     "height": 204,
+     "lisk": 0,
+     "ref": 6
+    },
+    "pc": {
+     "height": 122,
+     "lisk": 0,
+     "ref": 20
+    }
+   },
+   "generated": 592,
+   "hash": "f111a223d6ac573e",
+   "profile": "byzantine + miss",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190021
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 516,
+    "fin": 440,
+    "mhp": 0,
+    "pc": 336,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 0,
+   "first": {
+    "dg": {
+     "height": 192,
+     "lisk": "fc25db488aa2ca58",
+     "ref": "d44092a74cb63e79"
+    },
+    "fin": {
+     "height": 268,
+     "lisk": 0,
+     "ref": 77
+    },
+    "pc": {
+     "height": 192,
+     "lisk": 0,
+     "ref": 77
+    }
+   },
+   "generated": 707,
+   "hash": "b6d15f4af9fa0416",
+   "profile": "switch heavy",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 190026
+  }
+ ],
+ "mode": "lisk_mhp",
+ "reference_mutation": [
+  "no_own_prevote_floor"
+ ],
+ "seconds": 46,
+ "seed_base": 190000,
+ "set": "extra",
+ "summary": {
+  "byzantine + miss": {
+   "blocks": 4192,
+   "blocks_compared": 4192,
+   "blocks_generated": 4192,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 7,
+   "chains_with_diff_fin": 7,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 7,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 3511,
+   "diff_fin": 3011,
+   "diff_mhp": 0,
+   "diff_pc": 756,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "lowball": {
+   "blocks": 721,
+   "blocks_compared": 721,
+   "blocks_generated": 4949,
+   "blocks_not_compared": 4228,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 7,
+   "chains_expected_to_reject": 7,
+   "chains_rejected": 7,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 7,
+   "rejection_height_max": 108,
+   "rejection_height_min": 102,
+   "unexpected_rejections": 0
+  },
+  "offline 33 + switch": {
+   "blocks": 3332,
+   "blocks_compared": 3332,
+   "blocks_generated": 3332,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 1218,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "rotating outage": {
+   "blocks": 4056,
+   "blocks_compared": 4056,
+   "blocks_generated": 4056,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "short fixed stall": {
+   "blocks": 6192,
+   "blocks_compared": 6192,
+   "blocks_generated": 6192,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "switch + lowball": {
+   "blocks": 814,
+   "blocks_compared": 814,
+   "blocks_generated": 5365,
+   "blocks_not_compared": 4551,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 8,
+   "chains_rejected": 8,
+   "chains_with_diff_dg": 7,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 7,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 97,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 25,
+   "diff_pv": 0,
+   "expect_reject": "headers whose previous forged height lies below the producer's latest block (rule 3 of the reference): the module refuses them as contradicting the producer's latest block (areHeadersContradicting, finality_manager.js line 194), with a BFTError",
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 8,
+   "rejection_height_max": 113,
+   "rejection_height_min": 91,
+   "unexpected_rejections": 0
+  },
+  "switch heavy": {
+   "blocks": 5656,
+   "blocks_compared": 5656,
+   "blocks_generated": 5656,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 8,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 8,
+   "chains_with_diff_fin": 8,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 8,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 4164,
+   "diff_fin": 3547,
+   "diff_mhp": 0,
+   "diff_pc": 2607,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "two fixed stalls": {
+   "blocks": 7812,
+   "blocks_compared": 7812,
+   "blocks_generated": 7812,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 685,
+   "chains": 7,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  }
+ },
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "d006c4f83f2295ed2fc177013cf658cd52e137dd",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "total_diff": {
+  "dg": 7772,
+  "fin": 6558,
+  "mhp": 0,
+  "pc": 3388,
+  "pv": 0
+ },
+ "unexpected_rejections": 0
+}

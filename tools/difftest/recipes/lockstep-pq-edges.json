@@ -1,0 +1,306 @@
+{
+  "wallets": [
+    "w1",
+    "w2",
+    "w3"
+  ],
+  "pqWallets": [
+    "p1"
+  ],
+  "activation": 54,
+  "steps": [
+    {
+      "step": "online",
+      "round": 1,
+      "delegates": {
+        "allBut": [
+          "genesis_51",
+          "genesis_52",
+          "genesis_53"
+        ]
+      }
+    },
+    {
+      "step": "online",
+      "round": 2,
+      "delegates": {
+        "allBut": [
+          "genesis_51",
+          "genesis_52",
+          "genesis_53"
+        ]
+      }
+    },
+    {
+      "step": "transactions",
+      "height": 2,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "genesis-1",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "1000000000000"
+              ],
+              [
+                "w2",
+                "1000000000000"
+              ],
+              [
+                "w3",
+                "1000000000000"
+              ],
+              [
+                "p1",
+                "1000000000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 10,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 53,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        },
+        {
+          "kind": "transfer",
+          "sender": "w3",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          },
+          "version": 4,
+          "refused": "ERR_BAD_DATA",
+          "buildAt": 54,
+          "because": [
+            "version 4 not supported",
+            "invalid sender public key"
+          ]
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 54,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          },
+          "version": 3,
+          "refused": "ERR_BAD_DATA",
+          "buildAt": 53,
+          "because": [
+            "version 3 not supported",
+            "unsupported transaction version 3"
+          ]
+        },
+        {
+          "kind": "transfer",
+          "sender": "p1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 56,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w2",
+          "asset": {
+            "recipients": [
+              [
+                "w1",
+                "5000000"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 58,
+      "build": [
+        {
+          "kind": "ipfs",
+          "sender": "w3",
+          "asset": {
+            "hash": "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
+          },
+          "refused": "ERR_BAD_DATA",
+          "because": [
+            "version 3 not supported",
+            "unsupported transaction version 3"
+          ]
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 59,
+      "build": [
+        {
+          "kind": "vote",
+          "sender": "w3",
+          "asset": {
+            "votes": [
+              [
+                "genesis_52",
+                "100"
+              ]
+            ]
+          },
+          "refused": "ERR_OFFLINE"
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 60,
+      "build": [
+        {
+          "kind": "rotate",
+          "sender": "w1",
+          "asset": {
+            "target": "account",
+            "scheme": "ml-dsa-65"
+          }
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 62,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w1",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          },
+          "signer": "secp256k1",
+          "refused": "ERR_APPLY",
+          "because": [
+            "not of its key's scheme",
+            "witness of member 0 has scheme"
+          ]
+        },
+        {
+          "kind": "rotate",
+          "sender": "w1",
+          "asset": {
+            "target": "account",
+            "scheme": "secp256k1"
+          },
+          "refused": "ERR_APPLY",
+          "because": [
+            "lower scheme",
+            "scheme is below"
+          ]
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 63,
+      "build": [
+        {
+          "kind": "rotate",
+          "sender": "genesis_20",
+          "asset": {
+            "target": "account",
+            "scheme": "ml-dsa-65"
+          },
+          "refused": "ERR_APPLY",
+          "because": [
+            "delegate's keys do not change",
+            "delegate account's key cannot change"
+          ]
+        }
+      ]
+    },
+    {
+      "step": "transactions",
+      "height": 64,
+      "build": [
+        {
+          "kind": "transfer",
+          "sender": "w3",
+          "asset": {
+            "recipients": [
+              [
+                "w2",
+                "5000000"
+              ]
+            ]
+          },
+          "carry": false,
+          "refused": "ERR_APPLY",
+          "because": [
+            "carries its key",
+            "at the first use"
+          ]
+        }
+      ]
+    }
+  ]
+}

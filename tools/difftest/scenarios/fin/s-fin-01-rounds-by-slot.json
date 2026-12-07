@@ -1,0 +1,74 @@
+{
+  "format": "heartwood-fin-scenario/1",
+  "id": "S-FIN-01",
+  "title": "Rounds by slot over five rounds with validators down for stretches of slots",
+  "gate": "A1",
+  "seed": "fin01",
+  "rounds": 5,
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "funding": {
+    "a1": "1000000000000",
+    "a2": "0"
+  },
+  "down": [
+    {
+      "validator": "v7",
+      "from": 1,
+      "to": 60
+    },
+    {
+      "validator": "v20",
+      "from": 100,
+      "to": 200
+    },
+    {
+      "validator": "v33",
+      "from": 1,
+      "to": 263
+    }
+  ],
+  "silent": [
+    [
+      20,
+      24
+    ]
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    },
+    {
+      "at": 90,
+      "kind": "transfer",
+      "sender": "a1",
+      "to": [
+        [
+          "a2",
+          "100000000"
+        ]
+      ]
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 252,
+      "max": 252
+    },
+    "missedSlots": {
+      "min": 12,
+      "max": 12
+    },
+    "emptyRounds": []
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "format": "heartwood-ac-stage/1",
+  "run": "ac-soak",
+  "gate": "AC-SOAK",
+  "title": "The soak: five rounds, every operation in the mix at 20 or more transactions a block, two forger restarts and one relay restart",
+  "rounds": 5,
+  "topology": {
+    "separateRelayAndForger": true,
+    "nodes": [
+      {
+        "node": 1,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 2,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 3,
+        "seats": 11,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 4,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 5,
+        "seats": 10,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      }
+    ]
+  },
+  "genesis": "development",
+  "init": [
+    "--seat-split",
+    "11,11,11,10,10",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "1:seedbed.assets=true",
+    "--milestone-entry",
+    "1:seedbed.timeLocks=true",
+    "--milestone-entry",
+    "1:seedbed.htlc=true",
+    "--milestone-entry",
+    "1:seedbed.swaps=true",
+    "--milestone-entry",
+    "1:timeLocks.maxEntries=256",
+    "--milestone-entry",
+    "1:timeLocks.minEntryWholeUnits=1",
+    "--milestone-entry",
+    "1:htlc.minLockBlocks=10",
+    "--milestone-entry",
+    "1:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000,\"timeLockTransfer\":32000,\"timeLockClaim\":0,\"htlcLock\":32000,\"htlcClaim\":0,\"htlcRefund\":0,\"swap\":0}"
+  ],
+  "activations": [],
+  "scenarios": [],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "needs": [
+    {
+      "token": "txgen-soak-mix",
+      "what": "a generator mode that posts the full mix (transfers, burns, votes, asset operations, time-locked transfers and claims, hash locks, swaps) at 20 or more transactions a block for the length of the run"
+    },
+    {
+      "token": "start-swaps",
+      "what": "a node starts with every asset feature"
+    },
+    {
+      "token": "memory-sampler",
+      "what": "the run samples every node process's resident memory once a block (the pids recorded at start)"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan"
+    }
+  ],
+  "steps": [
+    {
+      "when": "round 1 start",
+      "name": "mix-on",
+      "does": "the generator's full mix starts at an average of at least 20 transactions a block",
+      "needs": "txgen-soak-mix"
+    },
+    {
+      "when": "round 2 start + 10",
+      "name": "restart-forger-1",
+      "does": "node 2's forger is stopped (killed) by its recorded process id and started again; a full round follows in which its validators attest again",
+      "needs": "txgen-soak-mix"
+    },
+    {
+      "when": "round 3 start + 10",
+      "name": "restart-relay",
+      "does": "node 3's relay is stopped by its recorded process id and started again; a full round follows",
+      "needs": "txgen-soak-mix"
+    },
+    {
+      "when": "round 4 start + 10",
+      "name": "restart-forger-2",
+      "does": "node 4's forger is stopped (killed) by its recorded process id and started again; the last round follows in which its validators attest again",
+      "needs": "txgen-soak-mix"
+    },
+    {
+      "when": "every block",
+      "name": "sample",
+      "does": "memory of every node process (relay and forger) is read and written with the height",
+      "needs": "memory-sampler"
+    },
+    {
+      "when": "end",
+      "name": "judge",
+      "does": "no fork, no invariant stop, restart equality, memory growth at most 25 percent across the run, at least 20 transactions a block on average, disk bytes per open escrow entry recorded"
+    }
+  ],
+  "limits": {
+    "min_tx_per_block": 20,
+    "max_memory_growth_percent": 25,
+    "forger_restarts": 2,
+    "relay_restarts": 1
+  }
+}

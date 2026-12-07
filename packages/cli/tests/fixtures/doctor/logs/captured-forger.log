@@ -1,0 +1,10 @@
+[2026-10-02 13:00:00.743] INFO: Heartwood Core 4.3.1-heartwood.0.1.0: a forger of node4 on devnet
+[2026-10-02 13:00:01.033] INFO: Waiting for relay to become ready
+[2026-10-02 13:00:01.282] ERROR: emitEvent: unable to find any local hosts ‼️
+[2026-10-02 13:00:02.022] INFO: Loaded 2 validator(s): tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj, tice1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6mcvt
+[2026-10-02 13:00:02.023] INFO: Forger Manager started
+[2026-10-02 13:00:03.008] INFO: A validator of this forger is due to forge next
+[2026-10-02 13:00:04.049] INFO: Validator tice1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6mcvt forged a new block abababababababababababababababababababababababababababababababab at height 2
+[2026-10-02 13:00:07.007] DEBUG: The relay's quorum does not allow forging
+[2026-10-02 13:00:08.045] INFO: Validator tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj sends block abababababababababababababababababababababababababababababababab at height 2 again
+[2026-10-02 13:00:09.005] WARNING: Validator will not sign: slot 81 is below slot 82, which this validator has already signed

@@ -1,0 +1,21 @@
+{
+  "title": "A 27/26 delegate partition under a full load, then the heal, timed to the convergence",
+  "family": "load",
+  "topology": "mixed-3-3",
+  "rounds": 4,
+  "roundsReason": "a settle round, a round of full blocks while every relay comes to count every delegate (its pings), the partition in the third round, then the heal and the convergence",
+  "seeds": [1],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "load", "via": "t1", "perBlock": 150, "atRoundStart": "+1"},
+    {"step": "wait", "atRoundStart": "+2"},
+    {"step": "partition", "groups": [["t1", "t2", "h1"], ["t3", "h2", "h3"]]},
+    {"step": "wait", "seconds": 150},
+    {"step": "heal"},
+    {"check": "converged", "withinRounds": 1},
+    {"check": "everyForgerProducing"},
+    {"check": "footprintWithinBudget"},
+    {"check": "noCrash"}
+  ]
+}

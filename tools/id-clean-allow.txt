@@ -1,0 +1,28 @@
+# Files that may name the removed words (tools/id-clean-check.sh matches whole files; a line ending in / is a directory).
+# Each entry has a one-line reason; files that do not need an entry are fixed rather than listed.
+# The doctor, packages/forger/src/signing_record_by_key/tests.rs must pass without an entry.
+#
+# A. The production refusal map and its refusal-hint tests: the old names are what is refused.
+packages/crypto/src/managers/hints.rs
+packages/crypto/src/managers/tests.rs
+packages/kernel/src/config/names.rs
+packages/kernel/src/config/schema_id.rs
+packages/kernel/tests/config.rs
+# B. Test-only misbehaviour mode:
+packages/forger/src/malicious.rs
+# its tests: keys of the misbehaviour test mode.
+packages/forger/tests/malicious.rs
+# the scripted relay of those tests only (used by no other test).
+packages/forger/tests/support/mock_relay.rs
+# C. Kept field strings of the internal round and network-state records on the wire (Rust names and comments use validator words; each literal is marked in place).
+packages/p2p-wire/src/internal.rs
+packages/p2p-wire/src/internal/tests.rs
+# the test of the answer keys of those records.
+packages/p2p-wire/tests/round_answer_keys.rs
+# the one `delegate` field of a round's wallet record.
+packages/core/src/app/rounds.rs
+# D. Stored vector words: field names of stored vector records that must not change a byte.
+# reads `activeDelegates` from the stored milestone file.
+packages/kernel/tests/common/mod.rs
+# writes `maxDelegates` into the record it compares with the stored vector.
+packages/kernel/tests/vectors.rs

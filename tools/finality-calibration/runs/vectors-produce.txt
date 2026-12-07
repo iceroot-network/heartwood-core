@@ -1,0 +1,11 @@
+finality-ref vector production
+date 2026-11-05T06:07:58Z  python Python 3.12.3  tools commit 938aca8bfd6bc4b29fae925d3083d50e60e9e7fb
+command: python3 -m finality_ref vectors write DIR (DIR empty), then compare with tools/finality-ref/vectors
+vf1.jsonl  class V-F1  records  2060  bytes  1316712  sha256 630374e6b3b77ff0b9ff4a6f06958fe6588394f59f842ec5eb43ccc24d612609  regenerated == committed
+vf2.jsonl  class V-F2  records   327  bytes   554983  sha256 62cdd99eb0433a1392170a87bf96b9dfbba3afdffa77999834db42f13576e944  regenerated == committed
+vf3.jsonl  class V-F3  records   763  bytes  4349635  sha256 4356aeaed212f08c004c6f3d1f2ec97f47ee7135506145f0be7630f83ef74c1d  regenerated == committed
+vf4.jsonl  class V-F4  records   423  bytes   975403  sha256 3a6d3f1d0390f6b024892957dc5a3f94f7122c4c87ab3b31a110e5fbaa0d9494  regenerated == committed
+vf5.jsonl  class V-F5  records   482  bytes   517969  sha256 1b0a635c2d232e8a7bdacd6541275cf5a203544e6e39f3cd015c6a8f8d01aa6e  regenerated == committed
+vf6.jsonl  class V-F6  records   383  bytes  2642780  sha256 3407f972385faf249aee071f78541f3503178984d8ae6fcf2cc6cbd7c463fb3b  regenerated == committed
+vf7.jsonl  class V-F7  records   261  bytes   347778  sha256 f6294495dda359f68884953001361372d798cf0f2497a2aafd208a75de3f7703  regenerated == committed
+classes 7, records 4699 manifest identical

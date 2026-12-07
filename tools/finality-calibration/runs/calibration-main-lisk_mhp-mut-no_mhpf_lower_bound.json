@@ -1,0 +1,656 @@
+{
+ "blocks": 43834,
+ "blocks_compared": 43834,
+ "blocks_generated": 43834,
+ "chains": 60,
+ "chains_rejected": 0,
+ "corpus_sha256_of_chain_hashes": "9f23d951c61b9e2514428966629b0a300fcda4d478a6c37c24a09d8cbde6faaa",
+ "expected_rejections_missing": 0,
+ "first_differences": [
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 703,
+    "fin": 513,
+    "mhp": 640,
+    "pc": 617,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 543,
+   "first": {
+    "dg": {
+     "height": 5,
+     "lisk": "f5e08a9351e44a51",
+     "ref": "01d98f4acd9426fd"
+    },
+    "fin": {
+     "height": 195,
+     "lisk": 0,
+     "ref": 10
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "fb15c8d196c3f77a",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90003
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 701,
+    "fin": 528,
+    "mhp": 640,
+    "pc": 609,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 534,
+   "first": {
+    "dg": {
+     "height": 7,
+     "lisk": "4e54be48a3376c37",
+     "ref": "e8397cdcd8c0413f"
+    },
+    "fin": {
+     "height": 180,
+     "lisk": 0,
+     "ref": 8
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 70,
+     "lisk": 0,
+     "ref": 2
+    }
+   },
+   "generated": 707,
+   "hash": "1c5c2689ff977a6e",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90004
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 689,
+    "fin": 527,
+    "mhp": 638,
+    "pc": 618,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 539,
+   "first": {
+    "dg": {
+     "height": 19,
+     "lisk": "b04b2e2f8db04ff6",
+     "ref": "e05b5dc399009c47"
+    },
+    "fin": {
+     "height": 181,
+     "lisk": 0,
+     "ref": 28
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "5ca689b0fa9412ad",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90009
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 699,
+    "fin": 525,
+    "mhp": 636,
+    "pc": 608,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 539,
+   "first": {
+    "dg": {
+     "height": 9,
+     "lisk": "ea0a0d361810ff6a",
+     "ref": "164f2d56f6318c0f"
+    },
+    "fin": {
+     "height": 174,
+     "lisk": 0,
+     "ref": 7
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "7e710320ca1becc3",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90010
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 704,
+    "fin": 532,
+    "mhp": 632,
+    "pc": 619,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 541,
+   "first": {
+    "dg": {
+     "height": 4,
+     "lisk": "060805737ecad3f2",
+     "ref": "e8cc7780b4790589"
+    },
+    "fin": {
+     "height": 175,
+     "lisk": 0,
+     "ref": 17
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "9e83636ae7068da5",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90015
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 703,
+    "fin": 536,
+    "mhp": 635,
+    "pc": 606,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 545,
+   "first": {
+    "dg": {
+     "height": 5,
+     "lisk": "f5e08a9351e44a51",
+     "ref": "01d98f4acd9426fd"
+    },
+    "fin": {
+     "height": 172,
+     "lisk": 0,
+     "ref": 1
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "aae168b4ddc23b3b",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90016
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 702,
+    "fin": 533,
+    "mhp": 632,
+    "pc": 622,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 541,
+   "first": {
+    "dg": {
+     "height": 6,
+     "lisk": "94f4e5a6678b7ddd",
+     "ref": "c5021edef6148e59"
+    },
+    "fin": {
+     "height": 172,
+     "lisk": 0,
+     "ref": 26
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "f6e5affa01571f40",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90021
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 699,
+    "fin": 530,
+    "mhp": 640,
+    "pc": 612,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 537,
+   "first": {
+    "dg": {
+     "height": 9,
+     "lisk": "3453fc9587d1f60c",
+     "ref": "164f2d56f6318c0f"
+    },
+    "fin": {
+     "height": 178,
+     "lisk": 0,
+     "ref": 13
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "932dddb2529ca4a1",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90022
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 704,
+    "fin": 513,
+    "mhp": 637,
+    "pc": 616,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 537,
+   "first": {
+    "dg": {
+     "height": 4,
+     "lisk": "c35fccb69dfc684d",
+     "ref": "e8cc7780b4790589"
+    },
+    "fin": {
+     "height": 195,
+     "lisk": 0,
+     "ref": 24
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "391d9a76270db4ff",
+   "profile": "switch",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90027
+  },
+  {
+   "blocks": 707,
+   "blocks_with_sticky_prevoted_height": 0,
+   "compared": 707,
+   "diff": {
+    "dg": 700,
+    "fin": 534,
+    "mhp": 640,
+    "pc": 591,
+    "pv": 0
+   },
+   "expect_reject": null,
+   "final": 540,
+   "first": {
+    "dg": {
+     "height": 8,
+     "lisk": "4e2b97bc0509468f",
+     "ref": "fa67ecbb2a151aab"
+    },
+    "fin": {
+     "height": 174,
+     "lisk": 0,
+     "ref": 8
+    },
+    "mhp": {
+     "height": 68,
+     "lisk": 0,
+     "ref": 1
+    },
+    "pc": {
+     "height": 69,
+     "lisk": 0,
+     "ref": 1
+    }
+   },
+   "generated": 707,
+   "hash": "6a7c4e50583179ca",
+   "profile": "byzantine",
+   "rejected": null,
+   "rejected_at_height": null,
+   "rejected_header_breaks_rule3": null,
+   "seats": 101,
+   "seed": 90028
+  }
+ ],
+ "mode": "lisk_mhp",
+ "reference_mutation": [
+  "no_mhpf_lower_bound"
+ ],
+ "seconds": 48,
+ "seed_base": 90000,
+ "set": "main",
+ "summary": {
+  "byzantine": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 10,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 7005,
+   "diff_fin": 5123,
+   "diff_mhp": 6219,
+   "diff_pc": 5893,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "long stall": {
+   "blocks": 10540,
+   "blocks_compared": 10540,
+   "blocks_generated": 10540,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 1986,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "miss": {
+   "blocks": 6414,
+   "blocks_compared": 6414,
+   "blocks_generated": 6414,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "offline": {
+   "blocks": 5670,
+   "blocks_compared": 5670,
+   "blocks_generated": 5670,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "plain": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 0,
+   "chains_with_diff_fin": 0,
+   "chains_with_diff_mhp": 0,
+   "chains_with_diff_pc": 0,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 0,
+   "diff_fin": 0,
+   "diff_mhp": 0,
+   "diff_pc": 0,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  },
+  "switch": {
+   "blocks": 7070,
+   "blocks_compared": 7070,
+   "blocks_generated": 7070,
+   "blocks_not_compared": 0,
+   "blocks_with_sticky_prevoted_height": 0,
+   "chains": 10,
+   "chains_expected_to_reject": 0,
+   "chains_rejected": 0,
+   "chains_with_diff_dg": 10,
+   "chains_with_diff_fin": 10,
+   "chains_with_diff_mhp": 10,
+   "chains_with_diff_pc": 10,
+   "chains_with_diff_pv": 0,
+   "diff_dg": 7016,
+   "diff_fin": 5155,
+   "diff_mhp": 6334,
+   "diff_pc": 6141,
+   "diff_pv": 0,
+   "expect_reject": null,
+   "expected_rejections_missing": 0,
+   "rejected_by_lisk": 0,
+   "rejection_height_max": null,
+   "rejection_height_min": null,
+   "unexpected_rejections": 0
+  }
+ },
+ "tools": {
+  "installed_package_equals_vendored": {
+   "bft.js": true,
+   "constant.js": true,
+   "finality_manager.js": true,
+   "fork_choice_rule.js": true,
+   "header_contradicting.js": true,
+   "types.js": true
+  },
+  "lisk_packages": {
+   "@liskhq/lisk-bft": "0.3.4",
+   "@liskhq/lisk-chain": "0.3.4",
+   "@liskhq/lisk-codec": "0.2.2",
+   "@liskhq/lisk-cryptography": "3.3.0",
+   "@liskhq/lisk-db": "0.2.1",
+   "@liskhq/lisk-tree": "0.2.2",
+   "@liskhq/lisk-utils": "0.2.1",
+   "@liskhq/lisk-validator": "0.6.2"
+  },
+  "node": "v22.23.3",
+  "python": "3.12.3",
+  "tool_commit": "d006c4f83f2295ed2fc177013cf658cd52e137dd",
+  "vendor_sha256": {
+   "bft.js": "8eb931252093d18075c643e33e40041a20b1e3b9c592acbeed1eabe39ab43ed9",
+   "constant.js": "e3527e54ca99eab2c04b0e4cd5a3674b03c2cd6ee07573ad30fd54056ca7a221",
+   "finality_manager.js": "2e84f8046dc40b14da8a15f463c8d9252a4c3891e181022de49015b9eec7db0e",
+   "fork_choice_rule.js": "d2aaf1aad9f694f50c55a72cd740da13d80c4decc97065da71929771882479bf",
+   "header_contradicting.js": "871bd0c18a62c73b6053930f56c2b3b12e8b51928e78058e14442516f869babd",
+   "package.json": "7a31f7aa698f1e8d74485469636c08dac45f90b897e326a49cb458605ab4439d",
+   "types.js": "5dad7c1365d8301e9a6a2f029f5e6195aa13f7e4cf1ae00f993543abb6d75b86"
+  }
+ },
+ "total_diff": {
+  "dg": 14021,
+  "fin": 10278,
+  "mhp": 12553,
+  "pc": 12034,
+  "pv": 0
+ },
+ "unexpected_rejections": 0
+}

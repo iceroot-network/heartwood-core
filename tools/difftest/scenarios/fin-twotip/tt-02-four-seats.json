@@ -1,0 +1,38 @@
+{
+  "format": "heartwood-fin-twotip/1",
+  "id": "TT-02",
+  "title": "Four seats, one of them down, five rounds: pairs of each shape among three forging validators",
+  "rounds": 5,
+  "seats": 4,
+  "twotips": [
+    {
+      "slot": 5,
+      "producer": 2,
+      "sibling": true,
+      "child_on_second": true
+    },
+    {
+      "slot": 10,
+      "producer": 3,
+      "sibling": false,
+      "child_on_second": false
+    },
+    {
+      "slot": 13,
+      "producer": 2,
+      "sibling": true,
+      "child_on_second": false
+    },
+    {
+      "slot": 17,
+      "producer": 2,
+      "sibling": false,
+      "child_on_second": true
+    }
+  ],
+  "voters": [
+    1,
+    2,
+    3
+  ]
+}

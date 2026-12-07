@@ -1,0 +1,91 @@
+{
+  "id": "S-AC2-05",
+  "title": "Missed slots and the collation: a transfer unlocking two slots after the next block is admitted by the pool and left out of the block two slots later",
+  "run": "ac-2",
+  "steps": [
+    {
+      "name": "stop-4",
+      "at": {
+        "activation": 60
+      },
+      "do": {
+        "action": "stop",
+        "node": 4,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "stop-5",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "stop",
+        "node": 5,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "near",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "lock-near",
+        "node": 1,
+        "part": "locks",
+        "args": [
+          "--slot",
+          "@slot",
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "near"
+        }
+      ]
+    },
+    {
+      "name": "back-4",
+      "at": {
+        "afterBlocks": 8
+      },
+      "do": {
+        "action": "start",
+        "node": 4,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "back-5",
+      "at": {
+        "afterBlocks": 1
+      },
+      "do": {
+        "action": "start",
+        "node": 5,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "settled",
+      "at": {
+        "afterBlocks": 10
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        },
+        {
+          "kind": "tx-absent",
+          "tx": "@fact:tx:lock-near"
+        }
+      ]
+    }
+  ]
+}

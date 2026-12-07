@@ -1,0 +1,30 @@
+{
+  "id": "S-AC1-07",
+  "title": "The seven bodies refused at decode, asked of the production body readers: the node's decoder judges them on the stored records",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "builder-refusals",
+      "at": {
+        "activation": 34
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-builder-refusals",
+        "node": 1,
+        "part": "assets"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "builder-refusals"
+        }
+      ],
+      "att": [
+        "ATT-10",
+        "ATT-27",
+        "ATT-28"
+      ]
+    }
+  ]
+}

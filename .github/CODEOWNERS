@@ -1,0 +1,68 @@
+# Code owners of Heartwood Core.
+#
+# The only owner named is @NayiemW, who GitHub lists as an admin of this repository and whom the
+# organisation's README names as the lead of Mono Labs R&D LLC. No team and no maintainers file
+# exists; adding owners or a team is a maintainer decision (governance/maintainer-decisions.md).
+#
+# This file does nothing by itself. A code-owner review is required only where branch protection or a
+# ruleset turns on "Require review from Code Owners". That setting is not on when this file was written.
+# See governance/policy-persistence.md.
+#
+# The last matching pattern wins.
+
+# Governance and security policy
+/AGENTS.md                  @NayiemW
+/CLAUDE.md                  @NayiemW
+/llms.txt                   @NayiemW
+/SECURITY.md                @NayiemW
+/CONTRIBUTING.md            @NayiemW
+/VALIDATOR_POLICY.md        @NayiemW
+/governance/                @NayiemW
+AGENTS.md                   @NayiemW
+CLAUDE.md                   @NayiemW
+
+# Repository automation and templates
+/.github/                   @NayiemW
+
+# Consensus
+/packages/state/            @NayiemW
+/packages/finality/         @NayiemW
+/packages/transactions/     @NayiemW
+/packages/blockchain/       @NayiemW
+/packages/pool/             @NayiemW
+/packages/forger/           @NayiemW
+/packages/database/         @NayiemW
+/packages/p2p/              @NayiemW
+/packages/p2p-wire/         @NayiemW
+/packages/kernel/           @NayiemW
+/docs/spec/                 @NayiemW
+/docs/finality.md           @NayiemW
+/vectors/                   @NayiemW
+/tools/idref/               @NayiemW
+/tools/finality-ref/        @NayiemW
+/tools/oracle-n1/           @NayiemW
+
+# Cryptography, keys and secrets
+/packages/primitives/       @NayiemW
+/packages/crypto/           @NayiemW
+/packages/keystore/         @NayiemW
+/packages/memlock/          @NayiemW
+/docs/keystore-format.md    @NayiemW
+/docs/hardening.md          @NayiemW
+
+# Supply chain and build gates
+/vendor/                    @NayiemW
+/Cargo.toml                 @NayiemW
+/Cargo.lock                 @NayiemW
+/deny.toml                  @NayiemW
+/deny-tools.toml            @NayiemW
+/mutants.toml               @NayiemW
+/.cargo/                    @NayiemW
+/Makefile                   @NayiemW
+/fuzz/                      @NayiemW
+/tools/check-*.sh           @NayiemW
+/tools/release/             @NayiemW
+
+# Licence and notices
+/LICENSE                    @NayiemW
+/NOTICE                     @NayiemW

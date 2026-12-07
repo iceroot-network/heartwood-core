@@ -1,0 +1,368 @@
+{
+  "format": "heartwood-fin-scenario/2",
+  "id": "S-FIN-11",
+  "title": "A resignation frees its seat at the next check: the resigned seated validator leaves and the best eligible validator without a seat enters, though it ranks below every seated one",
+  "gate": "A3",
+  "leader": "rust",
+  "seed": "fin11",
+  "rounds": 5,
+  "accounts": [
+    "c1",
+    "w1",
+    "w2",
+    "w3"
+  ],
+  "milestone": [
+    "1:finality.fieldsFrom=true",
+    "1:finality.rulesFrom=true",
+    "1:finality.electionCheckRounds=1"
+  ],
+  "funding": {
+    "c1": "1000000000000",
+    "w1": "1000000000000",
+    "w2": "1000000000000",
+    "w3": "1000000000000",
+    "v20": "100000000000"
+  },
+  "down": [],
+  "silent": [],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "c1",
+      "name": "seatless"
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w1",
+      "votes": [
+        [
+          "v1",
+          5
+        ],
+        [
+          "v2",
+          5
+        ],
+        [
+          "v3",
+          5
+        ],
+        [
+          "v4",
+          5
+        ],
+        [
+          "v5",
+          5
+        ],
+        [
+          "v6",
+          5
+        ],
+        [
+          "v7",
+          5
+        ],
+        [
+          "v8",
+          5
+        ],
+        [
+          "v9",
+          5
+        ],
+        [
+          "v10",
+          5
+        ],
+        [
+          "v11",
+          5
+        ],
+        [
+          "v12",
+          5
+        ],
+        [
+          "v13",
+          5
+        ],
+        [
+          "v14",
+          5
+        ],
+        [
+          "v15",
+          5
+        ],
+        [
+          "v16",
+          5
+        ],
+        [
+          "v17",
+          5
+        ],
+        [
+          "v18",
+          5
+        ],
+        [
+          "v19",
+          5
+        ],
+        [
+          "v20",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w2",
+      "votes": [
+        [
+          "v21",
+          5
+        ],
+        [
+          "v22",
+          5
+        ],
+        [
+          "v23",
+          5
+        ],
+        [
+          "v24",
+          5
+        ],
+        [
+          "v25",
+          5
+        ],
+        [
+          "v26",
+          5
+        ],
+        [
+          "v27",
+          5
+        ],
+        [
+          "v28",
+          5
+        ],
+        [
+          "v29",
+          5
+        ],
+        [
+          "v30",
+          5
+        ],
+        [
+          "v31",
+          5
+        ],
+        [
+          "v32",
+          5
+        ],
+        [
+          "v33",
+          5
+        ],
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 4,
+      "kind": "vote",
+      "sender": "w3",
+      "votes": [
+        [
+          "v34",
+          5
+        ],
+        [
+          "v35",
+          5
+        ],
+        [
+          "v36",
+          5
+        ],
+        [
+          "v37",
+          5
+        ],
+        [
+          "v38",
+          5
+        ],
+        [
+          "v39",
+          5
+        ],
+        [
+          "v40",
+          5
+        ],
+        [
+          "v41",
+          5
+        ],
+        [
+          "v42",
+          5
+        ],
+        [
+          "v43",
+          5
+        ],
+        [
+          "v44",
+          5
+        ],
+        [
+          "v45",
+          5
+        ],
+        [
+          "v46",
+          5
+        ],
+        [
+          "v47",
+          5
+        ],
+        [
+          "v48",
+          5
+        ],
+        [
+          "v49",
+          5
+        ],
+        [
+          "v50",
+          5
+        ],
+        [
+          "v51",
+          5
+        ],
+        [
+          "v52",
+          5
+        ],
+        [
+          "v53",
+          5
+        ]
+      ]
+    },
+    {
+      "at": 8,
+      "kind": "resign",
+      "sender": "v20",
+      "permanent": false
+    }
+  ],
+  "expect": {
+    "blocks": {
+      "min": 264,
+      "max": 264
+    },
+    "missedSlots": {
+      "min": 0,
+      "max": 0
+    },
+    "emptyRounds": [],
+    "pausedBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "firstFinalized": {
+      "min": 86,
+      "max": 86
+    },
+    "levels": {
+      "ok": {
+        "min": 264,
+        "max": 264
+      },
+      "stalled": {
+        "min": 0,
+        "max": 0
+      },
+      "paused": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "verdicts": {
+      "refused": {
+        "min": 0,
+        "max": 0
+      },
+      "counted": {
+        "min": 0,
+        "max": 0
+      },
+      "floorInReach": {
+        "min": 210,
+        "max": 210
+      }
+    },
+    "stickyBlocks": {
+      "min": 0,
+      "max": 0
+    },
+    "seatChanges": [
+      {
+        "electionRound": 2,
+        "effectRound": 4,
+        "leaving": "v20",
+        "entering": "c1"
+      }
+    ],
+    "setSequence": {
+      "min": 1,
+      "max": 1
+    }
+  },
+  "note": "Led by the state machine. The registration makes a 54th active validator, so the resignation of the seated v20 at height 8 is taken; v20 keeps its seat and forges until the check of round 2 replaces it with the registrant, which holds no vote."
+}

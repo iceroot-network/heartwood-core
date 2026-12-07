@@ -1,0 +1,122 @@
+{
+  "id": "S-ID-L11",
+  "title": "Relay and forger restarts; forger failover between relays with the signing record respected; a forger holding 11 consensus keys keeps one link per key to each relay, and a local process connecting from the forger's address pushes none of them off",
+  "run": "id-b",
+  "steps": [
+    {
+      "name": "links",
+      "at": {
+        "height": 12
+      },
+      "check": [
+        {
+          "kind": "links",
+          "forger": 1,
+          "relay": 1,
+          "equals": 11
+        },
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        }
+      ]
+    },
+    {
+      "name": "local-process",
+      "at": {
+        "afterBlocks": 4
+      },
+      "do": {
+        "action": "localConnect",
+        "node": 1,
+        "seconds": 12
+      },
+      "check": [
+        {
+          "kind": "links",
+          "forger": 1,
+          "relay": 1,
+          "equals": 11
+        }
+      ]
+    },
+    {
+      "name": "relay-down",
+      "at": {
+        "height": 24
+      },
+      "do": {
+        "action": "stop",
+        "node": 2,
+        "role": "relay",
+        "kill": true
+      }
+    },
+    {
+      "name": "relay-up",
+      "at": {
+        "height": 36
+      },
+      "do": {
+        "action": "start",
+        "node": 2,
+        "role": "relay"
+      }
+    },
+    {
+      "name": "failover-forges",
+      "at": {
+        "height": 40
+      },
+      "check": [
+        {
+          "kind": "hosted-produced",
+          "node": 2,
+          "from": 25,
+          "to": 36,
+          "min": 1
+        }
+      ]
+    },
+    {
+      "name": "forger-restart",
+      "at": {
+        "height": 44
+      },
+      "do": {
+        "action": "restart",
+        "node": 3,
+        "role": "forger"
+      }
+    },
+    {
+      "name": "relay-restart",
+      "at": {
+        "afterBlocks": 6
+      },
+      "do": {
+        "action": "restart",
+        "node": 4,
+        "role": "relay"
+      }
+    },
+    {
+      "name": "settled",
+      "at": {
+        "afterBlocks": 10
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 2
+        },
+        {
+          "kind": "links",
+          "forger": 1,
+          "relay": 1,
+          "equals": 11
+        }
+      ]
+    }
+  ]
+}

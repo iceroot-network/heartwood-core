@@ -1,0 +1,1869 @@
+{
+ "format": "heartwood-team-lock-cases/1",
+ "status": "DRAFT: not approved for a public network",
+ "cases": [
+  {
+   "note": "genesis on the epoch, the default block time",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:00Z",
+     "unlockUnix": 1803859200,
+     "unlockSlot": 972000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:00Z",
+     "unlockUnix": 1811808000,
+     "unlockSlot": 1965600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:00Z",
+     "unlockUnix": 1819756800,
+     "unlockSlot": 2959200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:00Z",
+     "unlockUnix": 1827619200,
+     "unlockSlot": 3942000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:00Z",
+     "unlockUnix": 1835481600,
+     "unlockSlot": 4924800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:00Z",
+     "unlockUnix": 1843430400,
+     "unlockSlot": 5918400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:00Z",
+     "unlockUnix": 1851379200,
+     "unlockSlot": 6912000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:00Z",
+     "unlockUnix": 1859241600,
+     "unlockSlot": 7894800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:00Z",
+     "unlockUnix": 1867017600,
+     "unlockSlot": 8866800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:00Z",
+     "unlockUnix": 1874966400,
+     "unlockSlot": 9860400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:00Z",
+     "unlockUnix": 1882915200,
+     "unlockSlot": 10854000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:00Z",
+     "unlockUnix": 1890777600,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:00Z",
+     "unlockUnix": 1898553600,
+     "unlockSlot": 12808800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:00Z",
+     "unlockUnix": 1906502400,
+     "unlockSlot": 13802400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:00Z",
+     "unlockUnix": 1914451200,
+     "unlockSlot": 14796000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:00Z",
+     "unlockUnix": 1922313600,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "one-second slots",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 1,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:00Z",
+     "unlockUnix": 1803859200,
+     "unlockSlot": 7776000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:00Z",
+     "unlockUnix": 1811808000,
+     "unlockSlot": 15724800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:00Z",
+     "unlockUnix": 1819756800,
+     "unlockSlot": 23673600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:00Z",
+     "unlockUnix": 1827619200,
+     "unlockSlot": 31536000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:00Z",
+     "unlockUnix": 1835481600,
+     "unlockSlot": 39398400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:00Z",
+     "unlockUnix": 1843430400,
+     "unlockSlot": 47347200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:00Z",
+     "unlockUnix": 1851379200,
+     "unlockSlot": 55296000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:00Z",
+     "unlockUnix": 1859241600,
+     "unlockSlot": 63158400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:00Z",
+     "unlockUnix": 1867017600,
+     "unlockSlot": 70934400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:00Z",
+     "unlockUnix": 1874966400,
+     "unlockSlot": 78883200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:00Z",
+     "unlockUnix": 1882915200,
+     "unlockSlot": 86832000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:00Z",
+     "unlockUnix": 1890777600,
+     "unlockSlot": 94694400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:00Z",
+     "unlockUnix": 1898553600,
+     "unlockSlot": 102470400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:00Z",
+     "unlockUnix": 1906502400,
+     "unlockSlot": 110419200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:00Z",
+     "unlockUnix": 1914451200,
+     "unlockSlot": 118368000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:00Z",
+     "unlockUnix": 1922313600,
+     "unlockSlot": 126230400,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "one-hour slots",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 3600,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:00Z",
+     "unlockUnix": 1803859200,
+     "unlockSlot": 2160,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:00Z",
+     "unlockUnix": 1811808000,
+     "unlockSlot": 4368,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:00Z",
+     "unlockUnix": 1819756800,
+     "unlockSlot": 6576,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:00Z",
+     "unlockUnix": 1827619200,
+     "unlockSlot": 8760,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:00Z",
+     "unlockUnix": 1835481600,
+     "unlockSlot": 10944,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:00Z",
+     "unlockUnix": 1843430400,
+     "unlockSlot": 13152,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:00Z",
+     "unlockUnix": 1851379200,
+     "unlockSlot": 15360,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:00Z",
+     "unlockUnix": 1859241600,
+     "unlockSlot": 17544,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:00Z",
+     "unlockUnix": 1867017600,
+     "unlockSlot": 19704,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:00Z",
+     "unlockUnix": 1874966400,
+     "unlockSlot": 21912,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:00Z",
+     "unlockUnix": 1882915200,
+     "unlockSlot": 24120,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:00Z",
+     "unlockUnix": 1890777600,
+     "unlockSlot": 26304,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:00Z",
+     "unlockUnix": 1898553600,
+     "unlockSlot": 28464,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:00Z",
+     "unlockUnix": 1906502400,
+     "unlockSlot": 30672,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:00Z",
+     "unlockUnix": 1914451200,
+     "unlockSlot": 32880,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:00Z",
+     "unlockUnix": 1922313600,
+     "unlockSlot": 35064,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "day 31 from January: April clamps to 30, July and October do not",
+   "epoch": "2027-01-31T00:00:00Z",
+   "genesisDate": "2027-01-31T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-04-30T00:00:00Z",
+     "unlockUnix": 1809043200,
+     "unlockSlot": 961200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-07-31T00:00:00Z",
+     "unlockUnix": 1816992000,
+     "unlockSlot": 1954800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-10-31T00:00:00Z",
+     "unlockUnix": 1824940800,
+     "unlockSlot": 2948400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2028-01-31T00:00:00Z",
+     "unlockUnix": 1832889600,
+     "unlockSlot": 3942000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-04-30T00:00:00Z",
+     "unlockUnix": 1840665600,
+     "unlockSlot": 4914000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-07-31T00:00:00Z",
+     "unlockUnix": 1848614400,
+     "unlockSlot": 5907600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-10-31T00:00:00Z",
+     "unlockUnix": 1856563200,
+     "unlockSlot": 6901200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2029-01-31T00:00:00Z",
+     "unlockUnix": 1864512000,
+     "unlockSlot": 7894800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-04-30T00:00:00Z",
+     "unlockUnix": 1872201600,
+     "unlockSlot": 8856000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-07-31T00:00:00Z",
+     "unlockUnix": 1880150400,
+     "unlockSlot": 9849600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-10-31T00:00:00Z",
+     "unlockUnix": 1888099200,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2030-01-31T00:00:00Z",
+     "unlockUnix": 1896048000,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-04-30T00:00:00Z",
+     "unlockUnix": 1903737600,
+     "unlockSlot": 12798000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-07-31T00:00:00Z",
+     "unlockUnix": 1911686400,
+     "unlockSlot": 13791600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-10-31T00:00:00Z",
+     "unlockUnix": 1919635200,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2031-01-31T00:00:00Z",
+     "unlockUnix": 1927584000,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "day 31 from May: November clamps to 30 and February to 29 in the leap year",
+   "epoch": "2027-05-31T12:30:45Z",
+   "genesisDate": "2027-05-31T12:30:45Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-08-31T12:30:45Z",
+     "unlockUnix": 1819715445,
+     "unlockSlot": 993600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-11-30T12:30:45Z",
+     "unlockUnix": 1827577845,
+     "unlockSlot": 1976400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2028-02-29T12:30:45Z",
+     "unlockUnix": 1835440245,
+     "unlockSlot": 2959200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2028-05-31T12:30:45Z",
+     "unlockUnix": 1843389045,
+     "unlockSlot": 3952800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-08-31T12:30:45Z",
+     "unlockUnix": 1851337845,
+     "unlockSlot": 4946400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-11-30T12:30:45Z",
+     "unlockUnix": 1859200245,
+     "unlockSlot": 5929200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2029-02-28T12:30:45Z",
+     "unlockUnix": 1866976245,
+     "unlockSlot": 6901200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2029-05-31T12:30:45Z",
+     "unlockUnix": 1874925045,
+     "unlockSlot": 7894800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-08-31T12:30:45Z",
+     "unlockUnix": 1882873845,
+     "unlockSlot": 8888400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-11-30T12:30:45Z",
+     "unlockUnix": 1890736245,
+     "unlockSlot": 9871200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2030-02-28T12:30:45Z",
+     "unlockUnix": 1898512245,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2030-05-31T12:30:45Z",
+     "unlockUnix": 1906461045,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-08-31T12:30:45Z",
+     "unlockUnix": 1914409845,
+     "unlockSlot": 12830400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-11-30T12:30:45Z",
+     "unlockUnix": 1922272245,
+     "unlockSlot": 13813200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2031-02-28T12:30:45Z",
+     "unlockUnix": 1930048245,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2031-05-31T12:30:45Z",
+     "unlockUnix": 1937997045,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "day 30: February clamps to 28 and to 29 in the leap year",
+   "epoch": "2026-11-30T00:00:00Z",
+   "genesisDate": "2026-11-30T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-02-28T00:00:00Z",
+     "unlockUnix": 1803772800,
+     "unlockSlot": 972000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-05-30T00:00:00Z",
+     "unlockUnix": 1811635200,
+     "unlockSlot": 1954800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-08-30T00:00:00Z",
+     "unlockUnix": 1819584000,
+     "unlockSlot": 2948400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-11-30T00:00:00Z",
+     "unlockUnix": 1827532800,
+     "unlockSlot": 3942000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-02-29T00:00:00Z",
+     "unlockUnix": 1835395200,
+     "unlockSlot": 4924800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-05-30T00:00:00Z",
+     "unlockUnix": 1843257600,
+     "unlockSlot": 5907600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-08-30T00:00:00Z",
+     "unlockUnix": 1851206400,
+     "unlockSlot": 6901200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-11-30T00:00:00Z",
+     "unlockUnix": 1859155200,
+     "unlockSlot": 7894800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-02-28T00:00:00Z",
+     "unlockUnix": 1866931200,
+     "unlockSlot": 8866800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-05-30T00:00:00Z",
+     "unlockUnix": 1874793600,
+     "unlockSlot": 9849600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-08-30T00:00:00Z",
+     "unlockUnix": 1882742400,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-11-30T00:00:00Z",
+     "unlockUnix": 1890691200,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-02-28T00:00:00Z",
+     "unlockUnix": 1898467200,
+     "unlockSlot": 12808800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-05-30T00:00:00Z",
+     "unlockUnix": 1906329600,
+     "unlockSlot": 13791600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-08-30T00:00:00Z",
+     "unlockUnix": 1914278400,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-11-30T00:00:00Z",
+     "unlockUnix": 1922227200,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a leap day: 28 February after one year, 29 in 2032",
+   "epoch": "2028-02-29T00:00:00Z",
+   "genesisDate": "2028-02-29T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2028-05-29T00:00:00Z",
+     "unlockUnix": 1843171200,
+     "unlockSlot": 972000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2028-08-29T00:00:00Z",
+     "unlockUnix": 1851120000,
+     "unlockSlot": 1965600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2028-11-29T00:00:00Z",
+     "unlockUnix": 1859068800,
+     "unlockSlot": 2959200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2029-02-28T00:00:00Z",
+     "unlockUnix": 1866931200,
+     "unlockSlot": 3942000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2029-05-29T00:00:00Z",
+     "unlockUnix": 1874707200,
+     "unlockSlot": 4914000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2029-08-29T00:00:00Z",
+     "unlockUnix": 1882656000,
+     "unlockSlot": 5907600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2029-11-29T00:00:00Z",
+     "unlockUnix": 1890604800,
+     "unlockSlot": 6901200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2030-02-28T00:00:00Z",
+     "unlockUnix": 1898467200,
+     "unlockSlot": 7884000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2030-05-29T00:00:00Z",
+     "unlockUnix": 1906243200,
+     "unlockSlot": 8856000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2030-08-29T00:00:00Z",
+     "unlockUnix": 1914192000,
+     "unlockSlot": 9849600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2030-11-29T00:00:00Z",
+     "unlockUnix": 1922140800,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2031-02-28T00:00:00Z",
+     "unlockUnix": 1930003200,
+     "unlockSlot": 11826000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2031-05-29T00:00:00Z",
+     "unlockUnix": 1937779200,
+     "unlockSlot": 12798000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2031-08-29T00:00:00Z",
+     "unlockUnix": 1945728000,
+     "unlockSlot": 13791600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2031-11-29T00:00:00Z",
+     "unlockUnix": 1953676800,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2032-02-29T00:00:00Z",
+     "unlockUnix": 1961625600,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "the last second of a year",
+   "epoch": "2027-12-31T23:59:59Z",
+   "genesisDate": "2027-12-31T23:59:59Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2028-03-31T23:59:59Z",
+     "unlockUnix": 1838159999,
+     "unlockSlot": 982800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2028-06-30T23:59:59Z",
+     "unlockUnix": 1846022399,
+     "unlockSlot": 1965600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2028-09-30T23:59:59Z",
+     "unlockUnix": 1853971199,
+     "unlockSlot": 2959200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2028-12-31T23:59:59Z",
+     "unlockUnix": 1861919999,
+     "unlockSlot": 3952800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2029-03-31T23:59:59Z",
+     "unlockUnix": 1869695999,
+     "unlockSlot": 4924800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2029-06-30T23:59:59Z",
+     "unlockUnix": 1877558399,
+     "unlockSlot": 5907600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2029-09-30T23:59:59Z",
+     "unlockUnix": 1885507199,
+     "unlockSlot": 6901200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2029-12-31T23:59:59Z",
+     "unlockUnix": 1893455999,
+     "unlockSlot": 7894800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2030-03-31T23:59:59Z",
+     "unlockUnix": 1901231999,
+     "unlockSlot": 8866800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2030-06-30T23:59:59Z",
+     "unlockUnix": 1909094399,
+     "unlockSlot": 9849600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2030-09-30T23:59:59Z",
+     "unlockUnix": 1917043199,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2030-12-31T23:59:59Z",
+     "unlockUnix": 1924991999,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2031-03-31T23:59:59Z",
+     "unlockUnix": 1932767999,
+     "unlockSlot": 12808800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2031-06-30T23:59:59Z",
+     "unlockUnix": 1940630399,
+     "unlockSlot": 13791600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2031-09-30T23:59:59Z",
+     "unlockUnix": 1948579199,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2031-12-31T23:59:59Z",
+     "unlockUnix": 1956527999,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a genesis date 3 seconds after the epoch: slots round up",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:03Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:03Z",
+     "unlockUnix": 1803859203,
+     "unlockSlot": 972001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:03Z",
+     "unlockUnix": 1811808003,
+     "unlockSlot": 1965601,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:03Z",
+     "unlockUnix": 1819756803,
+     "unlockSlot": 2959201,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:03Z",
+     "unlockUnix": 1827619203,
+     "unlockSlot": 3942001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:03Z",
+     "unlockUnix": 1835481603,
+     "unlockSlot": 4924801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:03Z",
+     "unlockUnix": 1843430403,
+     "unlockSlot": 5918401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:03Z",
+     "unlockUnix": 1851379203,
+     "unlockSlot": 6912001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:03Z",
+     "unlockUnix": 1859241603,
+     "unlockSlot": 7894801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:03Z",
+     "unlockUnix": 1867017603,
+     "unlockSlot": 8866801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:03Z",
+     "unlockUnix": 1874966403,
+     "unlockSlot": 9860401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:03Z",
+     "unlockUnix": 1882915203,
+     "unlockSlot": 10854001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:03Z",
+     "unlockUnix": 1890777603,
+     "unlockSlot": 11836801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:03Z",
+     "unlockUnix": 1898553603,
+     "unlockSlot": 12808801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:03Z",
+     "unlockUnix": 1906502403,
+     "unlockSlot": 13802401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:03Z",
+     "unlockUnix": 1914451203,
+     "unlockSlot": 14796001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:03Z",
+     "unlockUnix": 1922313603,
+     "unlockSlot": 15778801,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a block time that divides no unlock instant",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:05Z",
+   "blockTime": 7,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:05Z",
+     "unlockUnix": 1803859205,
+     "unlockSlot": 1110858,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:05Z",
+     "unlockUnix": 1811808005,
+     "unlockSlot": 2246401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:05Z",
+     "unlockUnix": 1819756805,
+     "unlockSlot": 3381944,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:05Z",
+     "unlockUnix": 1827619205,
+     "unlockSlot": 4505144,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:05Z",
+     "unlockUnix": 1835481605,
+     "unlockSlot": 5628344,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:05Z",
+     "unlockUnix": 1843430405,
+     "unlockSlot": 6763887,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:05Z",
+     "unlockUnix": 1851379205,
+     "unlockSlot": 7899430,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:05Z",
+     "unlockUnix": 1859241605,
+     "unlockSlot": 9022630,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:05Z",
+     "unlockUnix": 1867017605,
+     "unlockSlot": 10133487,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:05Z",
+     "unlockUnix": 1874966405,
+     "unlockSlot": 11269030,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:05Z",
+     "unlockUnix": 1882915205,
+     "unlockSlot": 12404573,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:05Z",
+     "unlockUnix": 1890777605,
+     "unlockSlot": 13527773,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:05Z",
+     "unlockUnix": 1898553605,
+     "unlockSlot": 14638630,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:05Z",
+     "unlockUnix": 1906502405,
+     "unlockSlot": 15774173,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:05Z",
+     "unlockUnix": 1914451205,
+     "unlockSlot": 16909715,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:05Z",
+     "unlockUnix": 1922313605,
+     "unlockSlot": 18032915,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "an unlock instant that falls exactly on a slot start",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:08Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-03-01T00:00:08Z",
+     "unlockUnix": 1803859208,
+     "unlockSlot": 972001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-06-01T00:00:08Z",
+     "unlockUnix": 1811808008,
+     "unlockSlot": 1965601,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-09-01T00:00:08Z",
+     "unlockUnix": 1819756808,
+     "unlockSlot": 2959201,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2027-12-01T00:00:08Z",
+     "unlockUnix": 1827619208,
+     "unlockSlot": 3942001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-03-01T00:00:08Z",
+     "unlockUnix": 1835481608,
+     "unlockSlot": 4924801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-06-01T00:00:08Z",
+     "unlockUnix": 1843430408,
+     "unlockSlot": 5918401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-09-01T00:00:08Z",
+     "unlockUnix": 1851379208,
+     "unlockSlot": 6912001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2028-12-01T00:00:08Z",
+     "unlockUnix": 1859241608,
+     "unlockSlot": 7894801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-03-01T00:00:08Z",
+     "unlockUnix": 1867017608,
+     "unlockSlot": 8866801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-06-01T00:00:08Z",
+     "unlockUnix": 1874966408,
+     "unlockSlot": 9860401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-09-01T00:00:08Z",
+     "unlockUnix": 1882915208,
+     "unlockSlot": 10854001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2029-12-01T00:00:08Z",
+     "unlockUnix": 1890777608,
+     "unlockSlot": 11836801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-03-01T00:00:08Z",
+     "unlockUnix": 1898553608,
+     "unlockSlot": 12808801,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-06-01T00:00:08Z",
+     "unlockUnix": 1906502408,
+     "unlockSlot": 13802401,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-09-01T00:00:08Z",
+     "unlockUnix": 1914451208,
+     "unlockSlot": 14796001,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2030-12-01T00:00:08Z",
+     "unlockUnix": 1922313608,
+     "unlockSlot": 15778801,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a genesis date months after the epoch",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2027-03-15T06:00:00Z",
+   "blockTime": 60,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2027-06-15T06:00:00Z",
+     "unlockUnix": 1813039200,
+     "unlockSlot": 282600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2027-09-15T06:00:00Z",
+     "unlockUnix": 1820988000,
+     "unlockSlot": 415080,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2027-12-15T06:00:00Z",
+     "unlockUnix": 1828850400,
+     "unlockSlot": 546120,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2028-03-15T06:00:00Z",
+     "unlockUnix": 1836712800,
+     "unlockSlot": 677160,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2028-06-15T06:00:00Z",
+     "unlockUnix": 1844661600,
+     "unlockSlot": 809640,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2028-09-15T06:00:00Z",
+     "unlockUnix": 1852610400,
+     "unlockSlot": 942120,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2028-12-15T06:00:00Z",
+     "unlockUnix": 1860472800,
+     "unlockSlot": 1073160,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2029-03-15T06:00:00Z",
+     "unlockUnix": 1868248800,
+     "unlockSlot": 1202760,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2029-06-15T06:00:00Z",
+     "unlockUnix": 1876197600,
+     "unlockSlot": 1335240,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2029-09-15T06:00:00Z",
+     "unlockUnix": 1884146400,
+     "unlockSlot": 1467720,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2029-12-15T06:00:00Z",
+     "unlockUnix": 1892008800,
+     "unlockSlot": 1598760,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2030-03-15T06:00:00Z",
+     "unlockUnix": 1899784800,
+     "unlockSlot": 1728360,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2030-06-15T06:00:00Z",
+     "unlockUnix": 1907733600,
+     "unlockSlot": 1860840,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2030-09-15T06:00:00Z",
+     "unlockUnix": 1915682400,
+     "unlockSlot": 1993320,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2030-12-15T06:00:00Z",
+     "unlockUnix": 1923544800,
+     "unlockSlot": 2124360,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2031-03-15T06:00:00Z",
+     "unlockUnix": 1931320800,
+     "unlockSlot": 2253960,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a leap-day genesis date after the epoch",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2028-02-29T13:14:15Z",
+   "blockTime": 13,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2028-05-29T13:14:15Z",
+     "unlockUnix": 1843218855,
+     "unlockSlot": 3625820,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2028-08-29T13:14:15Z",
+     "unlockUnix": 1851167655,
+     "unlockSlot": 4237266,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2028-11-29T13:14:15Z",
+     "unlockUnix": 1859116455,
+     "unlockSlot": 4848712,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2029-02-28T13:14:15Z",
+     "unlockUnix": 1866978855,
+     "unlockSlot": 5453512,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2029-05-29T13:14:15Z",
+     "unlockUnix": 1874754855,
+     "unlockSlot": 6051666,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2029-08-29T13:14:15Z",
+     "unlockUnix": 1882703655,
+     "unlockSlot": 6663112,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2029-11-29T13:14:15Z",
+     "unlockUnix": 1890652455,
+     "unlockSlot": 7274559,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2030-02-28T13:14:15Z",
+     "unlockUnix": 1898514855,
+     "unlockSlot": 7879359,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2030-05-29T13:14:15Z",
+     "unlockUnix": 1906290855,
+     "unlockSlot": 8477512,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2030-08-29T13:14:15Z",
+     "unlockUnix": 1914239655,
+     "unlockSlot": 9088959,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2030-11-29T13:14:15Z",
+     "unlockUnix": 1922188455,
+     "unlockSlot": 9700405,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2031-02-28T13:14:15Z",
+     "unlockUnix": 1930050855,
+     "unlockSlot": 10305205,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2031-05-29T13:14:15Z",
+     "unlockUnix": 1937826855,
+     "unlockSlot": 10903359,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2031-08-29T13:14:15Z",
+     "unlockUnix": 1945775655,
+     "unlockSlot": 11514805,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2031-11-29T13:14:15Z",
+     "unlockUnix": 1953724455,
+     "unlockSlot": 12126251,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2032-02-29T13:14:15Z",
+     "unlockUnix": 1961673255,
+     "unlockSlot": 12737697,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "the year 2100 is not a leap year",
+   "epoch": "2100-01-01T00:00:00Z",
+   "genesisDate": "2100-01-31T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "2100-04-30T00:00:00Z",
+     "unlockUnix": 4112726400,
+     "unlockSlot": 1285200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "2100-07-31T00:00:00Z",
+     "unlockUnix": 4120675200,
+     "unlockSlot": 2278800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "2100-10-31T00:00:00Z",
+     "unlockUnix": 4128624000,
+     "unlockSlot": 3272400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "2101-01-31T00:00:00Z",
+     "unlockUnix": 4136572800,
+     "unlockSlot": 4266000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "2101-04-30T00:00:00Z",
+     "unlockUnix": 4144262400,
+     "unlockSlot": 5227200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "2101-07-31T00:00:00Z",
+     "unlockUnix": 4152211200,
+     "unlockSlot": 6220800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "2101-10-31T00:00:00Z",
+     "unlockUnix": 4160160000,
+     "unlockSlot": 7214400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "2102-01-31T00:00:00Z",
+     "unlockUnix": 4168108800,
+     "unlockSlot": 8208000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "2102-04-30T00:00:00Z",
+     "unlockUnix": 4175798400,
+     "unlockSlot": 9169200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "2102-07-31T00:00:00Z",
+     "unlockUnix": 4183747200,
+     "unlockSlot": 10162800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "2102-10-31T00:00:00Z",
+     "unlockUnix": 4191696000,
+     "unlockSlot": 11156400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "2103-01-31T00:00:00Z",
+     "unlockUnix": 4199644800,
+     "unlockSlot": 12150000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "2103-04-30T00:00:00Z",
+     "unlockUnix": 4207334400,
+     "unlockSlot": 13111200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "2103-07-31T00:00:00Z",
+     "unlockUnix": 4215283200,
+     "unlockSlot": 14104800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "2103-10-31T00:00:00Z",
+     "unlockUnix": 4223232000,
+     "unlockSlot": 15098400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "2104-01-31T00:00:00Z",
+     "unlockUnix": 4231180800,
+     "unlockSlot": 16092000,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "the Unix epoch",
+   "epoch": "1970-01-01T00:00:00Z",
+   "genesisDate": "1970-01-01T00:00:00Z",
+   "blockTime": 8,
+   "tranches": [
+    {
+     "index": 1,
+     "unlockTime": "1970-04-01T00:00:00Z",
+     "unlockUnix": 7776000,
+     "unlockSlot": 972000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 2,
+     "unlockTime": "1970-07-01T00:00:00Z",
+     "unlockUnix": 15638400,
+     "unlockSlot": 1954800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 3,
+     "unlockTime": "1970-10-01T00:00:00Z",
+     "unlockUnix": 23587200,
+     "unlockSlot": 2948400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 4,
+     "unlockTime": "1971-01-01T00:00:00Z",
+     "unlockUnix": 31536000,
+     "unlockSlot": 3942000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 5,
+     "unlockTime": "1971-04-01T00:00:00Z",
+     "unlockUnix": 39312000,
+     "unlockSlot": 4914000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 6,
+     "unlockTime": "1971-07-01T00:00:00Z",
+     "unlockUnix": 47174400,
+     "unlockSlot": 5896800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 7,
+     "unlockTime": "1971-10-01T00:00:00Z",
+     "unlockUnix": 55123200,
+     "unlockSlot": 6890400,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 8,
+     "unlockTime": "1972-01-01T00:00:00Z",
+     "unlockUnix": 63072000,
+     "unlockSlot": 7884000,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 9,
+     "unlockTime": "1972-04-01T00:00:00Z",
+     "unlockUnix": 70934400,
+     "unlockSlot": 8866800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 10,
+     "unlockTime": "1972-07-01T00:00:00Z",
+     "unlockUnix": 78796800,
+     "unlockSlot": 9849600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 11,
+     "unlockTime": "1972-10-01T00:00:00Z",
+     "unlockUnix": 86745600,
+     "unlockSlot": 10843200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 12,
+     "unlockTime": "1973-01-01T00:00:00Z",
+     "unlockUnix": 94694400,
+     "unlockSlot": 11836800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 13,
+     "unlockTime": "1973-04-01T00:00:00Z",
+     "unlockUnix": 102470400,
+     "unlockSlot": 12808800,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 14,
+     "unlockTime": "1973-07-01T00:00:00Z",
+     "unlockUnix": 110332800,
+     "unlockSlot": 13791600,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 15,
+     "unlockTime": "1973-10-01T00:00:00Z",
+     "unlockUnix": 118281600,
+     "unlockSlot": 14785200,
+     "amount": "1125000000000000000000000"
+    },
+    {
+     "index": 16,
+     "unlockTime": "1974-01-01T00:00:00Z",
+     "unlockUnix": 126230400,
+     "unlockSlot": 15778800,
+     "amount": "1125000000000000000000000"
+    }
+   ]
+  },
+  {
+   "note": "a genesis date before the epoch",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-11-30T23:59:59Z",
+   "blockTime": 8,
+   "refused": "genesis_before_epoch"
+  },
+  {
+   "note": "a block time of 0",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 0,
+   "refused": "bad_block_time"
+  },
+  {
+   "note": "a block time above 3,600",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 3601,
+   "refused": "bad_block_time"
+  },
+  {
+   "note": "an epoch in the wrong form",
+   "epoch": "2026-12-01 00:00:00",
+   "genesisDate": "2026-12-01T00:00:00Z",
+   "blockTime": 8,
+   "refused": "bad_time"
+  },
+  {
+   "note": "an epoch that is not a calendar day",
+   "epoch": "2027-02-29T00:00:00Z",
+   "genesisDate": "2027-03-01T00:00:00Z",
+   "blockTime": 8,
+   "refused": "bad_time"
+  },
+  {
+   "note": "a genesis date with a fraction",
+   "epoch": "2026-12-01T00:00:00Z",
+   "genesisDate": "2026-12-01T00:00:00.000Z",
+   "blockTime": 8,
+   "refused": "bad_time"
+  },
+  {
+   "note": "a first unlock more than 2^32 seconds after the epoch",
+   "epoch": "1970-01-01T00:00:00Z",
+   "genesisDate": "2105-12-01T00:00:00Z",
+   "blockTime": 1,
+   "refused": "slot_overflow"
+  },
+  {
+   "note": "a first unlock whose slot fits a u32 but whose first second does not",
+   "epoch": "1970-01-01T00:00:00Z",
+   "genesisDate": "2105-12-01T00:00:00Z",
+   "blockTime": 8,
+   "refused": "slot_overflow"
+  },
+  {
+   "note": "an epoch before 1970",
+   "epoch": "1969-12-31T23:59:59Z",
+   "genesisDate": "1970-01-01T00:00:00Z",
+   "blockTime": 8,
+   "refused": "bad_time"
+  }
+ ]
+}

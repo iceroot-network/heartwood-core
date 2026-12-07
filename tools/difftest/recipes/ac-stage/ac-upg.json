@@ -1,0 +1,166 @@
+{
+  "format": "heartwood-ac-stage/1",
+  "run": "ac-upg",
+  "gate": "AC-UPG",
+  "title": "The upgrade in place: a FIN-release node restarted on the AC release at about height 40, one forger left on the FIN release",
+  "rounds": 2,
+  "genesis": "development",
+  "topology": {
+    "separateRelayAndForger": true,
+    "nodes": [
+      {
+        "node": 1,
+        "seats": 9,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 2,
+        "seats": 9,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 3,
+        "seats": 9,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 4,
+        "seats": 9,
+        "release": "ac",
+        "relay": true,
+        "forger": true
+      },
+      {
+        "node": 5,
+        "seats": 9,
+        "release": "ac",
+        "relay": true,
+        "forger": true,
+        "forgerRelease": "fin"
+      },
+      {
+        "node": 6,
+        "seats": 8,
+        "release": "fin",
+        "relay": true,
+        "forger": true,
+        "upgradeAtHeight": 40
+      },
+      {
+        "node": 7,
+        "seats": 0,
+        "release": "fin",
+        "relay": true,
+        "forger": false,
+        "follower": true
+      },
+      {
+        "node": 8,
+        "seats": 0,
+        "release": "fin",
+        "relay": true,
+        "forger": false,
+        "follower": true
+      }
+    ]
+  },
+  "init": [
+    "--seat-split",
+    "9,9,9,9,9,8",
+    "--rounds-by-slot",
+    "--fields-from",
+    "--milestone-entry",
+    "1:finality.rulesFrom=true",
+    "--milestone-entry",
+    "1:finality.electionCheckRounds=1",
+    "--milestone-entry",
+    "50:seedbed.assets=true",
+    "--milestone-entry",
+    "50:protocolVersion=2",
+    "--milestone-entry",
+    "50:dynamicFees.addonBytes={\"assetCreate\":2400000,\"assetExit\":0,\"assetMetadataUpdate\":32000,\"authorityAccept\":32000,\"authorityCancel\":32000,\"authorityPropose\":32000,\"authorityRenounce\":32000}"
+  ],
+  "activations": [
+    {
+      "round": 2,
+      "features": [
+        "assets"
+      ]
+    }
+  ],
+  "scenarios": [
+    "ac-1"
+  ],
+  "forgers": {
+    "start": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
+  },
+  "needs": [
+    {
+      "token": "late-entry",
+      "what": "a milestone entry at height 50 on a chain by slot, above the tip of the node that is upgraded in place (an entry at or below a node's tip that the node did not store stops it starting); it takes effect at round 2's first block, 54"
+    },
+    {
+      "token": "fin-release-binary",
+      "what": "the previous finality release binary (from FIN_REL_FILE), each FIN-release node with the FIN milestone file"
+    },
+    {
+      "token": "seat-split-six",
+      "what": "devnet init takes a seat split over six forging nodes (9/9/9/9/9/8) and two relay-only followers; if the tool takes only five nodes the split is written by the recipe (FIN assumption 14)"
+    },
+    {
+      "token": "follower-refusal-log",
+      "what": "each FIN-release follower's relay log is read for the refusal its asset-release peers give it after the activation: the hello refusal on the protocol version: the asset-activation entry sets protocolVersion 2 (the finality release's nodes stay on 1 and are refused incompatible_protocol; no p2p.minimumVersions floor is set, a version floor needs a software version step that does not exist: one binary of 0.1.0 is both releases)"
+    },
+    {
+      "token": "ac-exec",
+      "what": "the executor of a plan"
+    }
+  ],
+  "steps": [
+    {
+      "when": "before-forgers",
+      "name": "binaries",
+      "does": "each node starts with its release's binary: nodes 1-4 and the relay of node 5 the AC release, node 6 and the followers 7-8 the FIN release; node 5's forger process stays on the FIN release (9 seats)"
+    },
+    {
+      "when": "height 40",
+      "name": "upgrade",
+      "does": "node 6's relay and forger are stopped by their recorded process ids and started again on the AC release on the same data directory, relay and forger both (FIN D28's runbook)"
+    },
+    {
+      "when": "height 41",
+      "name": "upgrade-reads",
+      "does": "the upgraded node reads FIN's state rows and stays on the tips of the five AC nodes"
+    },
+    {
+      "when": "activation + 1",
+      "name": "activation-rows",
+      "does": "the upgraded node runs ac1-asset-record and ac2-escrow at the activation and passes restart equality after it"
+    },
+    {
+      "when": "activation + 2",
+      "name": "refusals",
+      "does": "each FIN follower's relay log shows the refusal its asset-release peers give it after the activation (hello refusal on the protocol version, or p2p.minimumVersions when a version step exists); the FIN-release forger of node 5 is refused the round by its relay with incompatible_protocol while the other 44 seats keep the chain above the forging gate (27) and finality (36) moving; no fork among the AC nodes",
+      "needs": "follower-refusal-log"
+    }
+  ],
+  "limits": {
+    "seats_total": 53,
+    "seats_fin_forger": 9,
+    "gate_forging": 27,
+    "gate_finality": 36
+  }
+}

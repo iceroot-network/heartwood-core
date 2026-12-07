@@ -1,0 +1,78 @@
+# Banned word roots, list version 1. DRAFT for review. PROVISIONAL (banned-words).
+# One lowercase root per line. A name is refused when it contains a root as a substring.
+# The roots were checked against a harvest of English text, not against a standard 100,000-word
+# dictionary; the check (tools/idref, idref.banned) must be repeated against one before the list is final.
+# Roots that still appear inside some token of that harvest are annotated with the reviewed hits.
+# Slurs and hate terms are left for the reviewing team to supply.
+anilingus
+arsehole
+assclown
+asshole
+asswipe
+# bastard: the word itself
+bastard
+bestiality
+# bitch: derivatives, and a joined program token
+bitch
+blowjob
+bollocks
+bukkake
+buttplug
+clitoris
+cretin
+cumdump
+cumshot
+cunnilingus
+# cunt: one token of program text and the place name Scunthorpe; open for the reviewers
+cunt
+dickhead
+dildo
+dumbass
+ejaculat
+faggot
+fellatio
+fisting
+# fuck: hits in program text only as derivatives or a language name
+fuck
+gangbang
+handjob
+# hentai: the word itself
+hentai
+hitler
+incest
+jizz
+kike
+lolita
+masturbat
+molest
+nazi
+necrophil
+orgasm
+paedophile
+pedophile
+# penis: program tokens only
+penis
+# porn: joined tokens and one name
+porn
+# pussy: the word itself
+pussy
+# rapey: inside grapey; open for the reviewers
+rapey
+rapist
+rimjob
+scammer
+scrotum
+# shit: hits are personal names written with these letters and the English word mishit; open for the reviewers
+shit
+# slut: program tokens (for example identifiers) only
+slut
+sodomize
+sodomy
+titties
+# vagina: one token
+vagina
+vulva
+# wanker, wanking: the shorter root wank is inside swank, swanky and swankier
+wanker
+wanking
+whore

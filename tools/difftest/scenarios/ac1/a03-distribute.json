@@ -1,0 +1,43 @@
+{
+  "id": "S-AC1-03",
+  "title": "The supply distributed by two 256-recipient transfers and a 12-recipient transfer",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "distribute",
+      "at": {
+        "activation": 6
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "asset-distribute",
+        "node": 1,
+        "part": "assets",
+        "args": [
+          "--activation",
+          "@activation"
+        ]
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "distribute"
+        },
+        {
+          "kind": "asset-balances",
+          "asset": "@fact:asset:first",
+          "each": "100",
+          "accounts": [
+            "@fact:account:holder"
+          ]
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:first",
+          "issued": "1000000000",
+          "burned": "0"
+        }
+      ]
+    }
+  ]
+}

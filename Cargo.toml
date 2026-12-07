@@ -1,0 +1,232 @@
+[workspace]
+resolver = "3"
+# The crates that build on the formats written so far. Every crate above them leaves for `exclude`
+# until the milestone that rewrites it brings it back (see EXCLUDED_UNTIL in the Makefile).
+members = [
+    "packages/primitives",
+    "packages/crypto",
+    "packages/kernel",
+    "packages/logger",
+    "packages/keystore",
+    "packages/memlock",
+    "packages/state",
+    "packages/finality",
+    "packages/transactions",
+    "tools/difftest",
+    "packages/p2p-wire",
+    "packages/p2p",
+    "packages/forger",
+    "packages/database",
+    "packages/pool",
+    "packages/blockchain",
+    "packages/api",
+    "packages/indexer",
+    "packages/cli",
+    "packages/core",
+    "tools/txgen",
+]
+# cargo-fuzz targets live in fuzz/ and build with their own manifest; the ML-DSA-65 differential
+# harness (tools/mldsa-diff, with its WebAssembly check) is a workspace of its own too; vendor/ holds
+# the verifier's crates (see [patch.crates-io] below) and none of them is a member. The crates
+# below packages/ and tools/ that consume the removed formats are excluded until their milestone.
+exclude = ["fuzz", "tools/mldsa-diff", "vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+repository = "https://github.com/iceroot-network/heartwood-core"
+homepage = "https://iceroot.com"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+# `keccak_backend` is the cfg the keccak crate reads (see .cargo/config.toml): the start-up
+# self-test reads it too.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(keccak_backend, values("soft", "aarch64_sha3", "simd128", "simd256", "simd512"))'] }
+
+[workspace.dependencies]
+heartwood-api = { path = "packages/api" }
+heartwood-blockchain = { path = "packages/blockchain" }
+heartwood-cli = { path = "packages/cli" }
+heartwood-core = { path = "packages/core" }
+heartwood-crypto = { path = "packages/crypto" }
+heartwood-database = { path = "packages/database" }
+heartwood-finality = { path = "packages/finality" }
+heartwood-forger = { path = "packages/forger" }
+heartwood-indexer = { path = "packages/indexer" }
+heartwood-kernel = { path = "packages/kernel" }
+heartwood-keystore = { path = "packages/keystore" }
+heartwood-memlock = { path = "packages/memlock" }
+heartwood-logger = { path = "packages/logger" }
+heartwood-p2p = { path = "packages/p2p" }
+heartwood-p2p-wire = { path = "packages/p2p-wire" }
+heartwood-pool = { path = "packages/pool" }
+heartwood-primitives = { path = "packages/primitives" }
+heartwood-state = { path = "packages/state" }
+heartwood-transactions = { path = "packages/transactions" }
+
+# The post-quantum signature scheme ML-DSA-65 (heartwood-primitives only). ml-dsa is the one
+# verifier that decides, on every target, and signs only on wasm32 and in tests; aws-lc-rs signs
+# everywhere else (hedged) and cross-checks signatures the verifier accepted, never deciding. The
+# twelve crates named below (aws-lc-rs and aws-lc-sys excepted, which only cross-check) are the ones
+# committed under vendor/; each is pinned exactly because a verdict must not change under a lockfile
+# refresh. The rest of the verifier's tree (typenum, subtle, zeroize, num-traits, block-buffer,
+# const-oid and the other registry crates listed in vendor/LOCKED.txt) is not committed: Cargo.lock
+# holds it by checksum, the Makefile builds with --locked, and tools/check-vendor.sh requires the
+# lockfiles to agree with vendor/LOCKED.txt. Changing any of these versions is a consensus change.
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "zeroize"] }
+shake = "=0.1.0"
+sponge-cursor = "=0.1.0"
+keccak = "=0.2.2"
+module-lattice = "=0.2.3"
+hybrid-array = "=0.4.15"
+ctutils = "=0.4.7"
+cmov = "=0.5.4"
+crypto-common = "=0.2.2"
+digest = "=0.11.3"
+signature = "=3.0.0"
+cpufeatures = "=0.3.1"
+aws-lc-rs = "=1.18.1"
+aws-lc-sys = "=0.45.0"
+
+# Hashes and encodings. sha2 shares digest 0.11.
+sha2 = { version = "0.11", features = ["zeroize"] }
+
+# zeroize and getrandom are in the verifier's tree (vendor/LOCKED.txt), so they are pinned exactly.
+zeroize = "=1.9.0"
+getrandom = "=0.4.3"
+
+# The peer-to-peer client (heartwood-p2p; the harness and the fuzz targets use them too): tokio on
+# its long-term-support line, each crate naming the features it needs; tokio-tungstenite 0.29 with
+# only `connect` and `handshake`, so no TLS stack; futures-util for the WebSocket's sink and stream
+# helpers; rand for the random samples of peers, seeded from the operating system (a fixed seed
+# only behind the p2p crate's `difftest` test seam).
+tokio = { version = "~1.53", default-features = false }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+rand = "0.9"
+# The live-run harness binds a socket to a chosen loopback source address before it connects, so
+# that the flood arm is a client of its own to the node (heartwood-difftest only; std cannot do
+# that). Pinned exactly; the version tokio already uses; MIT or Apache-2.0.
+socket2 = { version = "=0.6.5", default-features = false }
+# The TLS 1.3 transport profile of the peer-to-peer crate (heartwood-p2p's `tls` feature): rustls
+# with the aws-lc-rs provider, pinned exactly (0.23.46 and 0.103.16 are the first releases without the
+# advisories filed against 0.23.45 and 0.103.15), with default features off so that TLS 1.2, session
+# tickets of the stock configuration and the logging facade are not compiled in. Heartwood's own
+# ML-DSA-65 signer and verifier (heartwood-primitives) are the only signature code the handshake
+# calls; AWS-LC serves the key exchange, the record protection and the hashes. aws-lc-rs itself
+# stays at the version the primitives crate pins, so that one copy serves both. rustls-webpki is
+# listed only to hold its version: rustls checks the signature through it.
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-webpki = { version = "=0.103.16", default-features = false, features = ["aws-lc-rs", "std"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
+# The seed refresh of heartwood-core (the one web PKI client of the node, which the specification
+# keeps outside every consensus and peer-to-peer crate) trusts the certificate roots bundled in this
+# crate, a copy of the Mozilla list that ages with each release; the platform's roots are not used.
+# Licence CDLA-Permissive-2.0; its one dependency is
+# rustls-pki-types, which the lockfile already holds.
+webpki-roots = "=1.0.10"
+
+# Base WebSocket frame/handshake utilities (`derive_accept_key` via `handshake`).
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+
+# The served API (heartwood-api only): axum 0.8 on hyper 1, without its default features, so the
+# query grammar, JSON bodies, CORS and error bodies are the crate's own and match the reference's;
+# hyper-util for the accept loop's tokio glue.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+hyper = { version = "1.11.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+# The API's tests call the router in process (`ServiceExt::oneshot`); axum itself depends on this
+# crate with the same feature, so it adds no code to the tree.
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+
+# The commands (heartwood-cli and heartwood-core, the relay's binary, only): clap 4.6 with derive
+# and the help, usage and error texts; nix 0.31 for the supervisor's signals and process calls,
+# the process's own user id and the user and group lookups for the recovery commands' check of the
+# temp directory, and the doctor's reads (opens that follow no final link, `statvfs`, a probe
+# pipe's non-blocking flag), and the terminal's echo switch for the key commands' passphrase
+# prompt (`term`), and the key commands' limit on core files (`resource`), and the
+# memory maps of the secret memory (`mman`, used by heartwood-memlock), with no other module.
+# Every child process gets an explicit argv, never a shell string.
+clap = { version = "4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+nix = { version = "0.31.3", default-features = false, features = ["signal", "process", "fs", "user", "term", "resource", "mman"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+indexmap = "2.14"
+thiserror = "2"
+
+# Storage. SQLite, compiled from the bundled source; heartwood-database and heartwood-pool are the
+# only crates that may depend on it. `cache` gives `prepare_cached`; `functions` lets the API's
+# read-only connections register the byte-wise LIKE and the asset containment of the reference's
+# queries, and `hooks` their progress handler, which interrupts a read after 3 s; `load_extension`
+# must never be enabled, and `backup` is left off until a command needs it. The default features
+# are off because they add a WebAssembly build of SQLite that no target here uses.
+rusqlite = { version = "0.41.0", default-features = false, features = ["bundled", "cache", "functions", "hooks"] }
+
+# Logging. The facade is tracing without its attribute macros; the subscriber, the appender and
+# gzip serve heartwood-logger only. The logger writes the reference's line format itself on the
+# subscriber's registry, without ANSI colours from the subscriber; the `fmt` feature is on only
+# because tracing-appender's writer needs it. tracing-appender gives each output a writer thread
+# that never drops a line and flushes when its guard drops; it brings about nine small crates
+# (crossbeam-channel, symlink, time and their dependencies), which a hand-written writer thread
+# would save at the cost of code the logger's line budget has no room for.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+tracing-appender = "0.2.5"
+flate2 = "1.1.10"
+
+# The encrypted key file (heartwood-keystore only): Argon2id for the passphrase and XChaCha20-Poly1305
+# for the seed, both from RustCrypto and pure Rust, each pinned exactly because a different
+# version must not change what a file decrypts to. Neither is reachable by a peer, a block or any
+# consensus rule. argon2 without its default features has no `rayon` and no PHC string support
+# (the file format is the keystore's own).
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+
+# Tests only.
+num-bigint = "0.5"
+hex = "0.4"
+proptest = "1.11"
+
+# A panic ends the process in a release build, so no task goes on in a node that is half alive: the
+# supervisor restarts it, and one SQLite transaction per job keeps the store whole. The release
+# profile unwinds so that a panic inside the signature verifier can be caught and the signature
+# refused (heartwood-primitives' dispatch); a panic hook, installed by the binary and again last by
+# each role, aborts the process on every panic outside that dispatch. Tests and fuzzing unwind.
+[profile.release]
+overflow-checks = true
+panic = "unwind"
+
+# The key file's key derivation runs a 19 MiB to 256 MiB Argon2id: the crates that do it are built
+# with optimisations in the test and debug profiles too, or the keystore's tests would take minutes.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release.package."*"]
+overflow-checks = false
+
+# The crates that decide whether an ML-DSA-65 signature is valid are committed under vendor/, byte
+# for byte as published (each .crate's SHA-256 is in vendor/CRATES.txt, every file's in
+# vendor/MANIFEST.sha256; tools/check-vendor.sh checks both, this block in all four workspaces
+# against each other, and the lockfiles). The registry stays the source of everything else: there
+# is no [source] replacement and no `cargo vendor` of the whole tree. A change to any of these
+# crates is a consensus change.
+[patch.crates-io]
+cmov = { path = "vendor/cmov-0.5.4" }
+cpufeatures = { path = "vendor/cpufeatures-0.3.1" }
+crypto-common = { path = "vendor/crypto-common-0.2.2" }
+ctutils = { path = "vendor/ctutils-0.4.7" }
+digest = { path = "vendor/digest-0.11.3" }
+hybrid-array = { path = "vendor/hybrid-array-0.4.15" }
+keccak = { path = "vendor/keccak-0.2.2" }
+ml-dsa = { path = "vendor/ml-dsa-0.1.1" }
+module-lattice = { path = "vendor/module-lattice-0.2.3" }
+shake = { path = "vendor/shake-0.1.0" }
+signature = { path = "vendor/signature-3.0.0" }
+sponge-cursor = { path = "vendor/sponge-cursor-0.1.0" }

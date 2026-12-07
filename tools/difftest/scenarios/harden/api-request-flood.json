@@ -1,0 +1,18 @@
+{
+  "title": "An API request flood at and above the rate limit",
+  "family": "api",
+  "topology": "mixed-3-2",
+  "rounds": 2,
+  "seeds": [1],
+  "victims": ["t1", "h1"],
+  "settleRound": 1,
+  "steps": [
+    {"step": "attack", "args": ["api", "--mode", "many-clients", "--count", "200", "--rate", "200"],
+     "from": "attacker-1", "victims": ["t1", "h1"], "minDelivered": 160},
+    {"step": "attack", "args": ["requests", "--route", "getBlocks", "--rate", "50", "--duration", "10"],
+     "from": "attacker-1", "victims": ["t1", "h1"], "minDelivered": 1},
+    {"check": "verdictsAgree", "input": "lastAttack"},
+    {"check": "converged", "withinRounds": 2},
+    {"check": "noCrash"}
+  ]
+}

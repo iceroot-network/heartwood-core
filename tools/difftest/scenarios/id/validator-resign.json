@@ -1,0 +1,37 @@
+{
+  "format": "heartwood-n1-scenario/1",
+  "name": "validator-resign",
+  "seed": "vz1",
+  "rounds": 1,
+  "tier": "ladder",
+  "accounts": [
+    "a1",
+    "a2"
+  ],
+  "intents": [
+    {
+      "at": 3,
+      "kind": "register",
+      "sender": "a1",
+      "name": "firstextra"
+    },
+    {
+      "at": 4,
+      "kind": "register",
+      "sender": "a2",
+      "name": "secondextra"
+    },
+    {
+      "at": 6,
+      "kind": "resign",
+      "sender": "v9",
+      "permanent": false
+    },
+    {
+      "at": 7,
+      "kind": "resign",
+      "sender": "v10",
+      "permanent": true
+    }
+  ]
+}

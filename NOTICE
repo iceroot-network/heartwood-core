@@ -1,0 +1,72 @@
+Heartwood Core
+
+Heartwood Core is a new implementation in Rust. Its protocol design inherits from ARK Core and
+Solar Core. Heartwood Core is a fresh chain: it is not compared with Solar Core, and
+docs/compatibility.md states what it is compatible with. Heartwood Core credits both projects:
+
+  ARK Core
+  Copyright (c) Ark Ecosystem
+  MIT License
+  https://github.com/ArkEcosystem/core
+
+  Solar Core
+  Copyright (c) Solar Network
+  CC-BY-ND-4.0
+  https://github.com/Solar-network/core
+
+The copyright holder of Solar Core also publishes Heartwood Core and licenses the code in this repository that is adapted from Solar Core under the Apache License, Version 2.0 (see LICENSE).
+
+It also contains the emoji table of node-emoji 1.11.0, in packages/logger/src/emoji.tsv, with the
+MIT License notice of node-emoji at the top of that file:
+
+  node-emoji
+  Copyright (c) 2014 Daniel Bugl
+  MIT License
+  https://github.com/omnidan/node-emoji
+
+It also contains test vectors of Project Wycheproof, in packages/primitives/vectors/wycheproof/,
+committed unchanged with their sources in packages/primitives/vectors/SOURCES.json and distributed
+under the Apache License, Version 2.0:
+
+  Project Wycheproof
+  Apache License 2.0
+  https://github.com/C2SP/wycheproof
+
+Where code in this repository is adapted from ARK Core, the MIT License notice of ARK Core applies
+to that code. The notice reads:
+
+  The MIT License (MIT)
+
+  Copyright (c) ARK Ecosystem <info@ark.io>
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of
+  this software and associated documentation files (the "Software"), to deal in
+  the Software without restriction, including without limitation the rights to
+  use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+  the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+  FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+  IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+The frame format of the peer-to-peer port (heartwood-p2p-wire) and the client session on it
+(the nes module of heartwood-p2p: the hello, request ids, timeouts, heartbeat and reconnection)
+follow nes, the WebSocket library that Solar Core carries as
+@solar-network/nes, which is distributed under the BSD 3-Clause License. Its notice reads:
+
+  Copyright (c) 2016-2020, Sideway Inc, and project contributors
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+  Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+  Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+  The names of any contributors may not be used to endorse or promote products derived from this software without specific prior written permission.
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS AND CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

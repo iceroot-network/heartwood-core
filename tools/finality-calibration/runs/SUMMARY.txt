@@ -1,0 +1,102 @@
+Calibration against the vendored Lisk BFT module 0.3.4 (real dependencies)
+
+Differences per set (blocks that differ in: finalized, prevoted height, own prevote, own precommit, vote counts)
+set       mode        chains generated  compared  rejected  differences  commit
+changes   as_given       120     90726     90726         0  0/0/0/0/0  d006c4f8
+changes   lisk_mhp       120     90726     90726         0  0/0/0/0/0  d006c4f8
+extra     as_given       600    416976    329309       150  0/0/0/0/0  d006c4f8
+extra     lisk_mhp       600    416976    329309       150  0/0/0/0/0  d006c4f8
+iceroot   lisk_mhp       300    114899    114899         0  0/0/0/0/0  d006c4f8
+main      as_given      1000    729352    729352         0  0/0/0/0/0  d006c4f8
+main      lisk_mhp      1000    729352    729352         0  0/0/0/0/0  d006c4f8
+shadow    unverified     120     84840     84840         0  40744/37153/0/35748/71885  d006c4f8
+small     lisk_mhp       160     20322     20322         0  0/0/0/0/0  d006c4f8
+
+Blocks per profile, compared and generated (a chain the module refuses is compared up to the block before the refused one;
+'declared' = the profile is declared expected to reject, a refusal in any other profile or no refusal in a declared one fails the run)
+set       mode       profile              chains generated  compared rejected at height refusals
+changes   as_given   one seat per round       60     46137     46137        0 -         none
+changes   as_given   up to three per round     60     44589     44589        0 -         none
+changes   lisk_mhp   one seat per round       60     46137     46137        0 -         none
+changes   lisk_mhp   up to three per round     60     44589     44589        0 -         none
+extra     as_given   byzantine + miss         75     45046     45046        0 -         none
+extra     as_given   lowball                  75     53025      7756       75 102-117   declared
+extra     as_given   offline 33 + switch      75     35700     35700        0 -         none
+extra     as_given   rotating outage          75     38025     38025        0 -         none
+extra     as_given   short fixed stall        75     58050     58050        0 -         none
+extra     as_given   switch + lowball         75     50405      8007       75 91-164    declared
+extra     as_given   switch heavy             75     53025     53025        0 -         none
+extra     as_given   two fixed stalls         75     83700     83700        0 -         none
+extra     lisk_mhp   byzantine + miss         75     45046     45046        0 -         none
+extra     lisk_mhp   lowball                  75     53025      7756       75 102-117   declared
+extra     lisk_mhp   offline 33 + switch      75     35700     35700        0 -         none
+extra     lisk_mhp   rotating outage          75     38025     38025        0 -         none
+extra     lisk_mhp   short fixed stall        75     58050     58050        0 -         none
+extra     lisk_mhp   switch + lowball         75     50405      8007       75 91-164    declared
+extra     lisk_mhp   switch heavy             75     53025     53025        0 -         none
+extra     lisk_mhp   two fixed stalls         75     83700     83700        0 -         none
+iceroot   lisk_mhp   byzantine                50     18550     18550        0 -         none
+iceroot   lisk_mhp   long stall               50     27500     27500        0 -         none
+iceroot   lisk_mhp   miss                     50     16699     16699        0 -         none
+iceroot   lisk_mhp   offline                  50     15050     15050        0 -         none
+iceroot   lisk_mhp   plain                    50     18550     18550        0 -         none
+iceroot   lisk_mhp   switch                   50     18550     18550        0 -         none
+main      as_given   byzantine               166    117362    117362        0 -         none
+main      as_given   long stall              166    174964    174964        0 -         none
+main      as_given   miss                    167    106199    106199        0 -         none
+main      as_given   offline                 167     94689     94689        0 -         none
+main      as_given   plain                   167    118069    118069        0 -         none
+main      as_given   switch                  167    118069    118069        0 -         none
+main      lisk_mhp   byzantine               166    117362    117362        0 -         none
+main      lisk_mhp   long stall              166    174964    174964        0 -         none
+main      lisk_mhp   miss                    167    106199    106199        0 -         none
+main      lisk_mhp   offline                 167     94689     94689        0 -         none
+main      lisk_mhp   plain                   167    118069    118069        0 -         none
+main      lisk_mhp   switch                  167    118069    118069        0 -         none
+shadow    unverified below latest block       60     42420     42420        0 -         none
+shadow    unverified below latest block + switch     60     42420     42420        0 -         none
+small     lisk_mhp   10 seats                 40      4441      4441        0 -         none
+small     lisk_mhp   13 seats                 40      5743      5743        0 -         none
+small     lisk_mhp   16 seats                 40      7074      7074        0 -         none
+small     lisk_mhp   7 seats                  40      3064      3064        0 -         none
+
+Blocks per profile held by the sticky rule (the prevoted height older than the reach), main set, lisk_mhp:
+  byzantine    chains  166 blocks  117362 sticky      0
+  long stall   chains  166 blocks  174964 sticky  32666
+  miss         chains  167 blocks  106199 sticky      0
+  offline      chains  167 blocks   94689 sticky      0
+  plain        chains  167 blocks  118069 sticky      0
+  switch       chains  167 blocks  118069 sticky      0
+
+Check of the check: the reference with one of its own mutations switched on, over the first 60 chains of the set
+(differing blocks: finalized, prevoted height, own prevote, own precommit, vote counts)
+  expected_mhp_not_sticky    extra    0/685/0/0/0
+  expected_mhp_not_sticky    main     0/1986/0/0/0
+  no_mhpf_lower_bound        extra    2850/11983/0/10460/13913
+  no_mhpf_lower_bound        main     10278/12553/0/12034/14021
+  no_own_prevote_floor       extra    6558/0/0/3388/7772
+  no_own_prevote_floor       main     10942/0/0/1931/12364
+  no_ownlatest_floor         extra    0/0/0/0/0   <- no difference: not reachable on chains the module accepts
+  no_ownlatest_floor         main     0/0/0/0/0   <- no difference: not reachable on chains the module accepts
+  no_ownlatest_floor         shadow   0/0/0/0/0   <- no difference: not reachable on chains the module accepts
+  precommit_after_prevote    extra    12287/0/0/11798/23265
+  precommit_after_prevote    main     20078/0/0/23253/37123
+  precommit_end_at_mhp       extra    0/0/0/0/0   <- no difference: not reachable on chains the module accepts
+  precommit_end_at_mhp       main     0/0/0/0/0   <- no difference: not reachable on chains the module accepts
+  reach_two_rounds           extra    2155/11/0/31/13041
+  reach_two_rounds           main     2066/0/0/0/7330
+  threshold_floor            extra    17306/24731/0/23025/23999
+  threshold_floor            main     34351/39595/0/38986/37584
+
+Verdicts on plain values (verdicts.py)
+  contradiction predicate: 104976 ordered pairs of 324 headers, 0 differences
+  fork choice: 1764 cases, 0 differences; tie break 18 cases, 2 differences, 0 with the last block in an earlier slot
+  streams: 27187 headers in 48 streams; rule 2 670, rule 3 454, contradicting 454; module: wrong prevoted height 414, contradicting 446; with 3n-1 headers cached the module and rule 2 agree on 15741 of 15741 headers (414 of them with rule 2 violated); headers with rule 2 violated before the cache is full (the module does not check): 256; unexplained 0
+  rule 3 headers the module accepted: 0
+  compliance (reward rule) against rule 3: no / ref accepts: 3213; no / ref refuses (rule 3): 295; yes / ref accepts: 23520; yes / ref refuses (rule 3): 159
+  parameters: 4 seats T=3/3 reach=11/11 ok; 7 seats T=5/5 reach=20/20 ok; 13 seats T=9/9 reach=38/38 ok; 53 seats T=36/36 reach=158/158 ok; 101 seats T=68/68 reach=302/302 ok
+  standby validator: {'lisk_counts_block_of_active_validator': True, 'lisk_counts_block_of_standby_validator': False, 'ref_counts_every_seated_producer': True, 'ref_refuses_unseated_producer': True}
+
+Published figures, 400 runs per row
+  101 validators, threshold 68: best case ref 135, module 135; first block of a round ref 151.8 (se 0.1), module 151.8; all blocks ref 154.2, module 154.2; identical finalized sequences True
+  53 validators, threshold 36: best case ref 71, module 71; first block of a round ref 79.7 (se 0.1), module 79.7; all blocks ref 81.1, module 81.1; identical finalized sequences True

@@ -1,0 +1,131 @@
+{
+ "classes_without_twin": [
+  "ac-bodies",
+  "ac-docs",
+  "ac-fees",
+  "ac-fields",
+  "ac-ids"
+ ],
+ "files": [
+  {
+   "bytes": 8396534,
+   "class": "ac-rules",
+   "file": "ac-rules.jsonl",
+   "operations": {
+    "apply": 769,
+    "replay": 14
+   },
+   "records": 783,
+   "sha256": "12fbb68e0ea7aa78bda0c97d7644333f17926f4a8df754bc27a112ab147c3c7b"
+  },
+  {
+   "bytes": 1984162,
+   "class": "ac-swap",
+   "file": "ac-swap.jsonl",
+   "operations": {
+    "apply": 107,
+    "replay": 4
+   },
+   "records": 111,
+   "sha256": "79db57a10ea1a6ea69a1ac4b54125d074a753276cef92b5728269667cf57143d"
+  }
+ ],
+ "fixtures": {
+  "fixtures/sign-requests.json": {
+   "bytes": 241489,
+   "sha256": "4a0bb40b287cacf5c74563e90f81fd20bb44512f13434d9248657381dc0c4296"
+  },
+  "fixtures/signatures.json": {
+   "bytes": 7584601,
+   "sha256": "5b8867869e7454f5e8047c64f5573392a335e6da872f3801f2738ca9c89a8c77"
+  }
+ },
+ "format": "heartwood-vectors/2",
+ "generator": "tools/seedbed-model (python3 -B -m seedbed vectors --signed)",
+ "keys": {
+  "bytes": 167250,
+  "file": "ac-keys.json",
+  "keys": 535,
+  "sha256": "6dcc883e2dd1721a9a24fe5abcf562c24de6d8370baf8aa7e737bd9bc69b4f05"
+ },
+ "left_out": {
+  "ids": {
+   "ac-rules": [
+    "ac-rules:17",
+    "ac-rules:252",
+    "ac-rules:253",
+    "ac-rules:261",
+    "ac-rules:270",
+    "ac-rules:271",
+    "ac-rules:279",
+    "ac-rules:288",
+    "ac-rules:289",
+    "ac-rules:297",
+    "ac-rules:323",
+    "ac-rules:340",
+    "ac-rules:357",
+    "ac-rules:374",
+    "ac-rules:391",
+    "ac-rules:408",
+    "ac-rules:425",
+    "ac-rules:442",
+    "ac-rules:459",
+    "ac-rules:476",
+    "ac-rules:493",
+    "ac-rules:510",
+    "ac-rules:526",
+    "ac-rules:540",
+    "ac-rules:557"
+   ],
+   "ac-swap": [
+    "ac-swap:34",
+    "ac-swap:36",
+    "ac-swap:37",
+    "ac-swap:38",
+    "ac-swap:39",
+    "ac-swap:43",
+    "ac-swap:44",
+    "ac-swap:45",
+    "ac-swap:46",
+    "ac-swap:47",
+    "ac-swap:49",
+    "ac-swap:50",
+    "ac-swap:51",
+    "ac-swap:55",
+    "ac-swap:56",
+    "ac-swap:57",
+    "ac-swap:58",
+    "ac-swap:60",
+    "ac-swap:62",
+    "ac-swap:68",
+    "ac-swap:69"
+   ]
+  },
+  "reason": "model-level records of vectors/ac: a description entry marked `valid: false` (a signature made over another message) or the refusal `offer_invalid_signature`; the automated tooling writes no such record with real keys",
+  "records": 46
+ },
+ "operations_without_twin": {
+  "ac-swap": [
+   "offer.file",
+   "offer.file_parse"
+  ]
+ },
+ "setups": {
+  "bytes": 1488735,
+  "file": "ac-setups.jsonl",
+  "records": 67,
+  "sha256": "fb7ce7b79cd4c39b408af86d18c0395a1ab42f3497947b58d41c6d23be47ef2f"
+ },
+ "signatures": "real ML-DSA-65, deterministic (FIPS 204, rnd = 0), made by tools/sign-fixtures and accepted by both verifiers",
+ "spec_sha256": "ffb12412e0cee4b502b70ea35ec39717c8931b9e738ec6b8d262bddebb2a3b2d",
+ "status": "the twin of vectors/ac with real keys: vectors/ac is the rule set; candidates as it is",
+ "total_records": 894,
+ "twin_of": {
+  "directory": "vectors/ac",
+  "files": {
+   "ac-rules.jsonl": "78367ca08ac5db6aaadc1062491f061fafddea357439569b9590864666839bff",
+   "ac-setups.jsonl": "d32c37ad4c4121db408c99cc590658fee407573cfa104e2054aed380e6b24c90",
+   "ac-swap.jsonl": "5b8eadd1c7ff590289db0b74638ddaf34cb85c3fb67f97c3cf8c4449e9225360"
+  }
+ }
+}

@@ -1,0 +1,123 @@
+{
+ "format": "heartwood-judge/1",
+ "ok": true,
+ "reference": {
+  "version": "4.3.1",
+  "commit": "23a7d941e5e906305b3e2a0beea1bb9f38ab9a7c",
+  "tree": "a4df428c8612290af2e7c8139a23d31eb057ce8f",
+  "seriesSha256": "ff7a3841c59986b13c553762840c5c342c9360e9ea2008208ed449b61c90464d"
+ },
+ "oracle": {
+  "mode": "container",
+  "image": "sha256:2353a6827497338897b5e28e39148e7e4e65fd04b55a79f43d340ce51146ecf8",
+  "node": "v18.20.8"
+ },
+ "blocks": 264,
+ "tip": 265,
+ "lines": 2073,
+ "reverts": 904,
+ "reapplies": 904,
+ "finalChainDigest": "6e307b41e355f622bdecaed0adf582287b320331f73eb71e2a757574b0a955a2",
+ "failures": [],
+ "anchors": {
+  "A1": {
+   "ok": true,
+   "rounds": 6,
+   "rows": 318,
+   "differences": []
+  },
+  "A2": {
+   "ok": true,
+   "rows": 8,
+   "headlessRows": 8,
+   "excluded": [],
+   "refusedWithoutHeight": 0,
+   "onlyNode": [],
+   "onlyHeadless": []
+  },
+  "A3": {
+   "ok": true,
+   "blocks": 264,
+   "differences": []
+  },
+  "A4": {
+   "ok": true,
+   "checkpoints": [
+    {
+     "file": "reference/checkpoints/h000000265.json",
+     "height": 265,
+     "wallets": 350,
+     "delegates": 56,
+     "differences": []
+    }
+   ]
+  },
+  "A5": {
+   "ok": true,
+   "archives": [
+    {
+     "from": 1,
+     "to": 265,
+     "verified": true
+    }
+   ]
+  },
+  "A6": {
+   "ok": true,
+   "restarts": [
+    {
+     "height": 177,
+     "path": "rebuild",
+     "file": "reference/restarts/h000000177.json",
+     "differences": []
+    },
+    {
+     "height": 177,
+     "path": "saved",
+     "file": "reference/restarts/h000000177.json",
+     "differences": []
+    }
+   ]
+  }
+ },
+ "restarts": {
+  "ok": true,
+  "plan": {
+   "kind": "every",
+   "seed": "244056527601691632",
+   "heights": 265,
+   "reverts": [
+    1,
+    54
+   ]
+  },
+  "modes": {
+   "rebuild": {
+    "restarts": 265,
+    "refused": 0,
+    "lines": 2780,
+    "differences": [],
+    "failures": [],
+    "finalChainDigest": "337f5709c44d849cd2505de6a2f5f0f1efeea408f3a8963cf9322863860fcb6e",
+    "ok": true
+   },
+   "saved": {
+    "restarts": 265,
+    "refused": 0,
+    "lines": 2780,
+    "differences": [],
+    "failures": [],
+    "finalChainDigest": "337f5709c44d849cd2505de6a2f5f0f1efeea408f3a8963cf9322863860fcb6e",
+    "ok": true
+   }
+  }
+ },
+ "processor": {
+  "ok": true,
+  "blocks": 264,
+  "lines": 2073,
+  "jobs": 1168,
+  "notAccepted": [],
+  "differences": []
+ }
+}

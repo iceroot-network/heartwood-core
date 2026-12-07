@@ -1,0 +1,17 @@
+{
+  "id": "account-key-rotation-keeps-the-address",
+  "title": "An account rotates its key to ML-DSA-65 and keeps its address; the new key signs what follows, the old key signs nothing, and a rotation delivered after its follow-up is judged in order",
+  "levels": ["L3"],
+  "network": "devnet",
+  "genesisSeed": "solar-devnet",
+  "settleBlocks": 0,
+  "actors": {"alice": {"seed": 1}, "bob": {"seed": 2}, "carol": {"seed": 3}, "payee": {"seed": 4}},
+  "steps": [
+    {"name": "fund the wallets", "at": {"height": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "fund", "type": "transfer", "from": "genesis", "fee": "10000000", "to": [["alice", "100000000000"], ["bob", "100000000000"], ["carol", "100000000000"], ["payee", "100000000000"]]}]},
+    {"name": "rotations", "at": {"height": 56}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "rotate-alice", "type": "keyRotate", "from": "alice", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}, {"ref": "rotate-bob", "type": "keyRotate", "from": "bob", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}], "check": {"accept": ["rotate-alice", "rotate-bob"]}},
+    {"name": "the new key signs, the old key does not", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "alice-pays", "type": "transfer", "from": "alice", "nonce": 2, "to": [["payee", "100000000"]]}, {"ref": "alice-pays-old-key", "type": "transfer", "from": "alice", "nonce": 3, "to": [["payee", "200000000"]], "asset": {"signedWith": "previous"}}, {"ref": "bob-pays-old-key", "type": "transfer", "from": "bob", "nonce": 2, "to": [["payee", "300000000"]], "asset": {"signedWith": "previous"}}], "check": {"accept": ["alice-pays"], "invalid": ["alice-pays-old-key", "bob-pays-old-key"]}},
+    {"name": "a follow-up before its rotation", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "carol-pays-early", "type": "transfer", "from": "carol", "nonce": 2, "to": [["payee", "400000000"]], "asset": {"signedWith": "next"}}, {"ref": "rotate-carol", "type": "keyRotate", "from": "carol", "nonce": 1, "asset": {"target": "primary", "scheme": "ml-dsa-65"}}], "check": {"accept": ["rotate-carol"], "invalid": ["carol-pays-early"]}},
+    {"name": "the follow-up once the rotation is in a block", "at": {"afterBlocks": 2}, "do": "submit", "node": 1, "via": "api", "txs": [{"ref": "carol-pays", "type": "transfer", "from": "carol", "nonce": 2, "to": [["payee", "400000000"]]}], "check": {"accept": ["carol-pays"]}},
+    {"name": "what was kept", "at": {"afterBlocks": 3}, "check": {"forged": ["rotate-alice", "rotate-bob", "rotate-carol", "alice-pays", "carol-pays"], "absent": ["alice-pays-old-key", "bob-pays-old-key", "carol-pays-early"], "api": {"projection": "wallets"}, "digest": true, "invariant": ["supply", "singleTip"], "withinBlocks": 3}}
+  ]
+}

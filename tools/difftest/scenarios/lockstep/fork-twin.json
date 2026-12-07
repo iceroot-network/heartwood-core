@@ -1,0 +1,114 @@
+{
+  "format": "heartwood-ac-twin/1",
+  "id": "AC3-FORK-TWIN",
+  "kind": "fork",
+  "title": "The twin of the fork drill: a claim above the expiry height on the losing branch, the expiry final first on the winning one and the refund applied; the finalized prefix shows one end of the lock",
+  "minLockBlocks": 10,
+  "accounts": [
+    "a1",
+    "a2",
+    "a3"
+  ],
+  "common": [
+    {
+      "ctx": {
+        "height": 10,
+        "finalized": 5,
+        "paused": false
+      },
+      "do": "lock",
+      "sender": "a1",
+      "recipient": "a2",
+      "amount": 5,
+      "secret": "s1",
+      "expiry": {
+        "height": 30
+      },
+      "name": "L",
+      "expect": "ok"
+    }
+  ],
+  "loser": [
+    {
+      "ctx": {
+        "height": 32,
+        "finalized": 25,
+        "paused": false
+      },
+      "do": "claim",
+      "who": "a3",
+      "lock": "L",
+      "secret": "s1",
+      "expect": "ok"
+    },
+    {
+      "ctx": {
+        "height": 33,
+        "finalized": 25,
+        "paused": false
+      },
+      "do": "refund",
+      "who": "a1",
+      "lock": "L",
+      "expect": "escrow_entry_not_found"
+    }
+  ],
+  "winner": [
+    {
+      "ctx": {
+        "height": 33,
+        "finalized": 30,
+        "paused": false
+      },
+      "do": "claim",
+      "who": "a3",
+      "lock": "L",
+      "secret": "s1",
+      "expect": "htlc_expired"
+    },
+    {
+      "ctx": {
+        "height": 34,
+        "finalized": 30,
+        "paused": false
+      },
+      "do": "refund",
+      "who": "a3",
+      "lock": "L",
+      "expect": "not_lock_sender"
+    },
+    {
+      "ctx": {
+        "height": 35,
+        "finalized": 30,
+        "paused": false
+      },
+      "do": "refund",
+      "who": "a1",
+      "lock": "L",
+      "expect": "ok"
+    },
+    {
+      "ctx": {
+        "height": 36,
+        "finalized": 30,
+        "paused": false
+      },
+      "do": "claim",
+      "who": "a3",
+      "lock": "L",
+      "secret": "s1",
+      "expect": "escrow_entry_not_found"
+    }
+  ],
+  "credited": {
+    "loser": {
+      "a2": 5,
+      "a1": 0
+    },
+    "winner": {
+      "a1": 5,
+      "a2": 0
+    }
+  }
+}

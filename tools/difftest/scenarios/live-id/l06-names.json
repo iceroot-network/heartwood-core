@@ -1,0 +1,50 @@
+{
+  "id": "S-ID-L06",
+  "title": "Names: register, authorize, claim into a fresh account; a claim into a used account, a validator's name transfer, reserved and banned names refused",
+  "run": "id-a",
+  "steps": [
+    {
+      "name": "fund",
+      "at": {
+        "height": 20
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "fund",
+        "node": 1,
+        "part": "names"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "fund"
+        }
+      ]
+    },
+    {
+      "name": "names-edge",
+      "at": {
+        "afterBlocks": 2
+      },
+      "do": {
+        "action": "txgen",
+        "stage": "names-edge",
+        "node": 1,
+        "part": "names"
+      },
+      "check": [
+        {
+          "kind": "txgen-ok",
+          "step": "names-edge"
+        },
+        {
+          "kind": "chain-has",
+          "types": [
+            "NAME_REGISTER",
+            "NAME_CLAIM"
+          ]
+        }
+      ]
+    }
+  ]
+}

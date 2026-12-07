@@ -1,0 +1,28 @@
+{
+  "id": "S-AC1-10",
+  "title": "/asset is identical on all five nodes, and /asset/list gives the same assets",
+  "run": "ac-1",
+  "steps": [
+    {
+      "name": "views",
+      "at": {
+        "activation": 50
+      },
+      "check": [
+        {
+          "kind": "nodes-agree",
+          "within": 1
+        },
+        {
+          "kind": "asset-same"
+        },
+        {
+          "kind": "asset-view",
+          "asset": "@fact:asset:second",
+          "name": "Spread",
+          "hasMetadata": false
+        }
+      ]
+    }
+  ]
+}
