@@ -42,10 +42,17 @@ This file applies the repository's own settings. Where a rule is enforced by a t
   - bans: classical signature crates, `ring`, `openssl-sys`, `native-tls` and others are denied, and
     `wrappers` limit which crate may depend on `ml-dsa`, `aws-lc-rs`, `rusqlite`, `argon2`,
     `chacha20poly1305` and more;
-  - licences: an allow-list. Heartwood is Apache-2.0 ([LICENSE](../LICENSE)); third-party attribution
-    is in [NOTICE](../NOTICE).
+  - licences: an allow-list. From this version on, Heartwood is AGPL-3.0-only ([LICENSE](../LICENSE)),
+    and the standalone crates `heartwood-primitives`, `heartwood-crypto`, `heartwood-keystore` and
+    `heartwood-memlock` are Apache-2.0 ([REUSE.toml](../REUSE.toml) lists every path). `deny.toml`
+    allows AGPL-3.0-only for each of our own AGPL crates by name, so a dependency from outside under
+    the AGPL still fails. An Apache-2.0 crate must never depend, even as a dev-dependency, on an
+    AGPL-3.0-only crate: `make licences` checks it. Third-party attribution is in
+    [NOTICE](../NOTICE).
 - **Never bypass an audit.** Do not add an advisory ignore, a licence exception, a ban exception or a
-  wrapper to `deny.toml` or `deny-tools.toml` to get past a failure. Report the advisory instead.
+  wrapper to `deny.toml` or `deny-tools.toml` to get past a failure. Report the advisory instead. The
+  one licence exception that exists is the named AGPL-3.0-only line of each of our own crates in
+  `deny.toml`; a new AGPL-3.0-only crate needs a maintainer to add its line.
 - **Do not touch the lockfile by habit.** `Cargo.lock` is committed and every cargo command uses
   `--locked`. Do not run `cargo update`, add or bump a dependency, or change a feature flag of a
   dependency, unless a maintainer asked for that change. A new dependency needs a reason, a

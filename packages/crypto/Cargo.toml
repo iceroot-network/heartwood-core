@@ -4,7 +4,7 @@ description = "Byte-exact transactions, blocks, keys, signatures and milestone r
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 [lints]

@@ -7,7 +7,7 @@ failed, say so. If you could not run a check, say why.
 
 `make check` is the main gate (`make -n check` shows it). It is not offline: `check-vendor` is one of its
 prerequisites and downloads crates (see below). Its prerequisites, from the `Makefile`:
-`build clippy fmt-check test test-integration release-check layers stubs test-targets fuzz-manifest
+`build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest
 partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor`, plus
 `test-memlock test-keystore`.
 
@@ -38,11 +38,12 @@ written.
 | --- | --- | --- |
 | `make check` | The main gate; includes `check-vendor` | Rust 1.98, time; network, `curl` and `jq` (or `CHECK_VENDOR_OFFLINE=1` with a warm registry cache); `tokei` for ceilings |
 | `make clippy`, `make fmt-check`, `make doc`, `make layers`, `make stubs`, `make release-check` | Single checks | Rust |
+| `make licences` | Each crate's licence agrees with `REUSE.toml`; no Apache-2.0 crate depends on an AGPL-3.0-only crate (reads manifests only) | Python 3.11 or later |
 | `make test`, `make test-integration`, `make test-memlock`, `make test-keystore` | Tests | Rust |
 | `cargo test --locked -p <crate>` | One crate | Rust |
 | `make selftest` | ML-DSA-65 start-up self-test | Rust |
 | `make check-vendor`, `make check-vendor-test` | Vendored crates against published ones | Network, `curl`, `jq` |
-| `make deny` | Advisories, licences, bans | Network, `cargo-deny` |
+| `make deny` | Advisories, licences, bans (AGPL-3.0-only is allowed for our own crates only, by name) | Network, `cargo-deny` |
 | `make id-vectors-check`, `make idref-test`, `make id-check` | Offline conformance references | Python, Node |
 | `make ops-doc-check` | Runs the operator guide's `sh` blocks | Linux network namespaces; builds a release binary; refuses to run within 40 minutes of 00:00 UTC |
 | `make mldsa-diff CASES=20000` | Differential run | Long; the default is a million cases |

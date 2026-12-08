@@ -1,7 +1,7 @@
 # Heartwood Core: Rust checks and the differential-test workflow. `make help` lists the targets.
 #
 #   make check          build, clippy (warnings are errors), fmt check, tests (the integration-tagged
-#                       ones too), the release check, the crate layers, rustdoc (warnings are
+#                       ones too), the release check, the crate layers, the crate licences, rustdoc (warnings are
 #                       errors), and the review ceilings where tokei is installed
 #   make deny           advisories, licences, sources and bans of every dependency (cargo-deny;
 #                       needs the network, so it is not part of make check)
@@ -141,7 +141,7 @@ need-criteria = $(if $(BASELINE_CRITERIA),,$(error set BASELINE_CRITERIA, the ba
 
 .PHONY: help check build clippy fmt fmt-check test release-check \
         l1 corpus-import corpus-judge corpus-verify l2 l2-synthetic l2-restart crash-test pool-bench \
-        layers lines lines-compiled lines-if-tokei l2-processor relay-binary relay-image live live-check api-compare doc \
+        layers licences lines lines-compiled lines-if-tokei l2-processor relay-binary relay-image live live-check api-compare doc \
         test-integration rollback-replay p2p-compare await-report scenario suites live-resources \
         stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test l1-long fuzz-long fuzz-pq2 ledger-merge gate-baseline gated
 
@@ -149,7 +149,7 @@ help: ## this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | awk -F'\t' '{ printf "  make %-15s %s\n", $$1, $$2 }'
 	@echo "Variables: VECTORS=$(VECTORS) TOOLCHAIN_ENV=$(TOOLCHAIN_ENV) CORPUS=$(CORPUS)"
 
-check: build clippy fmt-check test test-integration release-check layers stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor ## build, clippy, fmt check, tests, release check, layers, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+check: build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
 
 build: ## cargo build (the workspace members)
 	$(TOOLCHAIN) && cargo build --locked
@@ -297,6 +297,13 @@ pool-bench: ## the cost of the forger's sign-and-record step and of the ML-DSA-6
 
 layers: ## crate edges follow the layers; no async, storage or HTTP crate in the consensus crates
 	$(TOOLCHAIN) && tools/check-layers.sh
+
+# Each crate's licence agrees with REUSE.toml, an Apache-2.0 crate carries its own LICENSE, and no
+# Apache-2.0 crate depends (in any table, dev included) on an AGPL-3.0-only crate. Reads manifests
+# only: no cargo command, no network.
+licences: ## every crate's licence agrees with REUSE.toml; no Apache-2.0 crate depends on an AGPL-3.0-only crate
+	tools/check-licences.sh
+	tools/check-licences-test.sh
 
 .PHONY: excluded
 excluded: ## the crates and tools that are not workspace members yet, with the milestone that brings each back

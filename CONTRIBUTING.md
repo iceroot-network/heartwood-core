@@ -7,6 +7,19 @@ reporting a security problem, stop and read [SECURITY.md](SECURITY.md) instead; 
 The organisation's own CONTRIBUTING.md (in the `iceroot-network/.github` repository) is the source for
 the branch rules below. If the two ever disagree, ask a maintainer.
 
+## Licence of contributions
+
+Outside pull requests are not merged yet. We need a contributor licence
+agreement first, and it is not live. When it is live, you will sign it once
+before your first pull request can be merged. Until then, please do not open
+pull requests with code, text or other files.
+
+Issues are welcome. Please open one for a bug, a question or an idea. Private
+security reports are welcome too. Send them as [SECURITY.md](SECURITY.md)
+describes. Do not put exploit details in a public issue.
+
+Everything in this repository is licensed as the [README](README.md) says.
+
 ## Branches
 
 - `prod` is the protected default branch. A change reaches it only through a pull request from this
@@ -62,8 +75,8 @@ require code-owner review.
 ## Style
 
 Write documentation in plain, concrete English. Say "validator" for a network validator. Preserve licence
-notices and compatibility identifiers when using third-party code ([NOTICE](NOTICE)). Heartwood Core is
-licensed under the [Apache License, Version 2.0](LICENSE).
+notices and compatibility identifiers when using third-party code ([NOTICE](NOTICE)). The licence of
+each path is in the [README](README.md#license) and in [REUSE.toml](REUSE.toml).
 
 ## Rewards
 

@@ -1,20 +1,42 @@
 Heartwood Core
+Copyright (C) 2026 Mono Labs R&D LLC
 
-Heartwood Core is a new implementation in Rust. Its protocol design inherits from ARK Core and
-Solar Core. Heartwood Core is a fresh chain: it is not compared with Solar Core, and
-docs/compatibility.md states what it is compatible with. Heartwood Core credits both projects:
+Heartwood Core is licensed under the GNU Affero General Public License, version
+3 only, with the additional terms in ADDITIONAL_TERMS.md (see LICENSE). The
+standalone cryptographic crates, the test vectors and the devnet fixtures are
+licensed under the Apache License, Version 2.0. The documentation is licensed
+under Creative Commons Attribution 4.0 International. REUSE.toml lists the
+licence of every path.
+
+Attribution required by the additional terms: copies and modified versions must
+keep a reasonable attribution to Heartwood Core and Mono Labs R&D LLC in their
+copyright notices and legal attribution sections. For example:
+
+  Derived from Heartwood Core, originally developed by Mono Labs R&D LLC.
+
+Mono Labs R&D LLC
+28 Geary St STE 650, Suite 568
+San Francisco, CA 94108
+legal@mono-labs.org
+
+The names and logos of IceRoot and Heartwood are not licensed. See TRADEMARK.md.
+
+Heartwood Core is a new implementation in Rust. Its protocol design is inherited
+from ARK Core and Solar Core. Heartwood Core is a fresh chain: it is not
+compared with Solar Core, and docs/compatibility.md states what it is compatible
+with. Heartwood Core credits both projects:
 
   ARK Core
   Copyright (c) Ark Ecosystem
   MIT License
   https://github.com/ArkEcosystem/core
+  The MIT notice of ARK Core is kept below.
 
   Solar Core
-  Copyright (c) Solar Network
-  CC-BY-ND-4.0
   https://github.com/Solar-network/core
 
-The copyright holder of Solar Core also publishes Heartwood Core and licenses the code in this repository that is adapted from Solar Core under the Apache License, Version 2.0 (see LICENSE).
+Mono Labs R&D LLC holds the rights to the Solar Core material adapted in this
+repository. It licenses that material under the licences of this repository.
 
 It also contains the emoji table of node-emoji 1.11.0, in packages/logger/src/emoji.tsv, with the
 MIT License notice of node-emoji at the top of that file:

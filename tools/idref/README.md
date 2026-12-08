@@ -38,5 +38,5 @@ are kept on `SECURITY_TEST_LIST` in `idref/vecclasses.py` for a maintainer's run
 ## Licence
 
 `idref/bech32m.py` is adapted from the BIP-350 reference code (MIT, Pieter Wuille); the notice is in
-`idref/NOTICE`. The BIP-350 test strings are in the tests and in class `I01`. The rest is Apache-2.0, like
-the repository.
+`idref/NOTICE`. The BIP-350 test strings are in the tests and in class `I01`. The rest follows the
+repository's licence for tools (AGPL-3.0-only; see `REUSE.toml`).
