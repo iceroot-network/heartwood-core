@@ -97,7 +97,7 @@ jobs:
         # missing. Each part runs on its own runner, so each has the runner's whole disk.
         include:
           - part: lint
-            targets: fmt-check clippy layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test lines-if-tokei check-vendor
+            targets: check-prereqs fmt-check clippy layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test lines-if-tokei check-vendor
           - part: docs
             targets: build doc release-check
           - part: unit

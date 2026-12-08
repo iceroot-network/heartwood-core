@@ -375,8 +375,8 @@ mod tests {
             chain.effective_block = Some(effective);
             chain.entry_opens_round = Some(!off_round);
             // From the effective block on the releases differ: the new rules are in force.
-            for at in (effective as usize - 1)..12 {
-                chain.current[at].push('x');
+            for current in &mut chain.current[effective as usize - 1..12] {
+                current.push('x');
             }
         }
         chain
