@@ -544,7 +544,7 @@ const RELEASED: u64 = u64::MAX;
 impl Progress {
     /// Count `bytes` queued against the budget.
     fn charge(&self, bytes: u64) {
-        let charged = (self.held).fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+        let charged = (self.held).try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
             (held != RELEASED).then(|| held.saturating_add(bytes))
         });
         if charged.is_ok() {
@@ -554,12 +554,12 @@ impl Progress {
 
     /// Give back `bytes` of what was queued, as they are written.
     fn discharge(&self, bytes: u64) {
-        let held = (self.held).fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+        let held = (self.held).try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
             (held != RELEASED).then(|| held.saturating_sub(bytes))
         });
         let given = held.map_or(0, |held| held.min(bytes));
         if given > 0 {
-            let _ = (self.budget.used).fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            let _ = (self.budget.used).try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 Some(used.saturating_sub(given))
             });
         }
@@ -569,7 +569,7 @@ impl Progress {
     fn release(&self) {
         let held = self.held.swap(RELEASED, Ordering::AcqRel);
         if held != RELEASED {
-            let _ = (self.budget.used).fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            let _ = (self.budget.used).try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 Some(used.saturating_sub(held))
             });
         }

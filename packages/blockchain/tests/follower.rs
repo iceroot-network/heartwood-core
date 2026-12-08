@@ -289,7 +289,7 @@ impl Network for Scripted {
         self.0.pages.lock().unwrap().push((peer, after, limit));
         let waits = &self.0.page_waits;
         if waits
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .is_ok()
@@ -506,7 +506,7 @@ impl Hands {
         }
         if self
             .busy
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .is_ok()
