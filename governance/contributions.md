@@ -32,6 +32,12 @@ says how an AI-assisted change should be made.
   and what it costs in memory, disk and time.
 - **Do not copy in code you cannot account for.** Preserve licence notices ([NOTICE](../NOTICE)) and
   check the licence against `deny.toml`.
+- **Keep the licence direction.** An Apache-2.0 crate (`heartwood-primitives`, `heartwood-crypto`,
+  `heartwood-keystore`, `heartwood-memlock`, and the tools that use only them) must not depend on an
+  AGPL-3.0-only crate, even as a dev-dependency. `make licences` fails if it does. A new file needs a
+  licence in [REUSE.toml](../REUSE.toml).
+- **Outside pull requests wait.** They are not merged until the contributor licence agreement is
+  live ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 ## Tests
 

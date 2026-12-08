@@ -35,7 +35,10 @@ exclude = ["fuzz", "tools/mldsa-diff", "vendor"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
-license = "Apache-2.0"
+# AGPL-3.0-only is the default, so a new crate is AGPL unless it says otherwise. The standalone crates
+# heartwood-primitives, heartwood-crypto, heartwood-keystore and heartwood-memlock set their own
+# license = "Apache-2.0". REUSE.toml lists every path; make licences checks the two agree.
+license = "AGPL-3.0-only"
 repository = "https://github.com/iceroot-network/heartwood-core"
 homepage = "https://iceroot.com"
 publish = false

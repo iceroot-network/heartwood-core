@@ -10,9 +10,14 @@ Heartwood Core is the Rust node software of the IceRoot network. It holds the co
 peer-to-peer code (`packages/p2p`, `packages/p2p-wire`). The specification in [docs/spec/](docs/spec/README.md)
 is a draft, and it wins over the code where the two differ.
 
-Heartwood Core is licensed under the [Apache License, Version 2.0](LICENSE). Every contribution is
-made under the same licence. Keep the attribution in [NOTICE](NOTICE), and do not bring in code or a
-dependency whose licence `deny.toml` does not allow.
+From this version on, Heartwood Core is licensed under the [GNU Affero General Public License,
+version 3 only](LICENSE), with the [additional terms](ADDITIONAL_TERMS.md). The standalone
+cryptographic crates (`heartwood-primitives`, `heartwood-crypto`, `heartwood-keystore`,
+`heartwood-memlock`), the test vectors and the devnet fixtures are Apache-2.0, and the documentation
+is CC-BY-4.0. [REUSE.toml](REUSE.toml) lists the licence of every path. An Apache-2.0 crate must never
+depend, even as a dev-dependency, on an AGPL-3.0-only crate (`make licences` checks it). Outside pull
+requests are not merged until the contributor licence agreement is live. Keep the attribution in
+[NOTICE](NOTICE), and do not bring in code or a dependency whose licence `deny.toml` does not allow.
 
 You are a contributor, not a maintainer. Maintainer authority and what it covers are in
 [governance/transparency-and-authority.md](governance/transparency-and-authority.md).
@@ -24,6 +29,10 @@ While the testnet candidate is frozen, do not change anything under `packages/`,
 `mutants.toml`, `.cargo/`, `Makefile`, or any genesis or network data, unless a maintainer has said so
 for that change in this session. Read
 [governance/release-and-freeze.md](governance/release-and-freeze.md) first.
+
+One named exception is in force: the owner's licence change of 8 December 2026 (licence files and
+licence checks only, no behaviour change). The words of the exception are in
+[governance/release-and-freeze.md](governance/release-and-freeze.md). Nothing else is allowed under it.
 
 ## Rules that always apply
 
@@ -87,10 +96,11 @@ say in your report which you ran and which you only recommend.
 
 ```sh
 make check        # the main gate (check-vendor needs the network): build, clippy, fmt-check, test,
-                  # test-integration, release-check, layers, stubs, test-targets, fuzz-manifest, doc,
+                  # test-integration, release-check, layers, licences, stubs, test-targets, fuzz-manifest, doc,
                   # check-vendor and more
 make release-check
 make layers
+make licences     # crate licences against REUSE.toml; no Apache-2.0 crate depends on an AGPL-3.0-only crate
 make selftest
 sh governance/check-governance.sh   # the governance files themselves
 ```

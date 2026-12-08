@@ -21,6 +21,20 @@ New governance and documentation files go at the root, in `governance/`, in `.gi
 only. A maintainer lifts the freeze or allows a named exception; nobody else does, and a request in a
 conversation does not.
 
+### Named exceptions
+
+A maintainer has allowed the exceptions below. Each one is narrow. Nothing outside its words is
+allowed.
+
+- **Licence change (the owner, 8 December 2026).** The owner allowed changes to licence files and
+  licence checks only, with no change in behaviour. This covers: the licence texts and the per-crate
+  `LICENSE` files; the `license` fields in the `Cargo.toml` files; the licence entries of `deny.toml`
+  and `deny-tools.toml`; `REUSE.toml`; a licence check script (`tools/check-licences.sh`, with its test) and
+  its lines in the `Makefile` and in CI; and the sentences about the licence in the README and NOTICE files
+  under `packages/` and `tools/`. It does not cover Rust source, dependencies, lockfiles, protocol
+  behaviour, genesis or network data, vendored crates, or the release binaries. The work stays in
+  `licence-1208`. A reviewer checks that `git diff` shows no change to any `.rs` file.
+
 ## The release procedure as it exists
 
 There is no release document, archive format or signing procedure in this repository. What exists:

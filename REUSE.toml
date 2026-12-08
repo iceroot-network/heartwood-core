@@ -1,0 +1,83 @@
+version = 1
+SPDX-PackageName = "Heartwood Core"
+SPDX-PackageSupplier = "Mono Labs R&D LLC <legal@mono-labs.org>"
+SPDX-PackageDownloadLocation = "https://github.com/iceroot-network/heartwood-core"
+
+# This file says which licence covers which path. When more than one block matches a path, the
+# block that comes last applies, so the broad rule is first and the narrow ones follow it.
+# tools/check-licences.sh reads this file and checks it against the `license` field of every
+# Cargo.toml. Change the two together.
+
+# 1. The default: the node and its tools are AGPL-3.0-only, with the additional terms in
+# ADDITIONAL_TERMS.md. A new crate is AGPL-3.0-only unless a block below says otherwise.
+[[annotations]]
+path = ["**", "*"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# 2. Text: the documentation, the governance policies and the policy files at the root.
+[[annotations]]
+path = ["docs/**", "governance/**", "*.md", "llms.txt"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# 3. The standalone cryptographic crates, the tools that link only those crates, and the data
+# their tests read and the SDKs copy: the test vectors, the fuzz seeds, the devnet fixtures and the
+# banned-words list (compiled into heartwood-crypto).
+[[annotations]]
+path = [
+  "packages/primitives/**",
+  "packages/crypto/**",
+  "packages/keystore/**",
+  "packages/memlock/**",
+  "tools/mldsa-diff/**",
+  "tools/sign-fixtures/**",
+  "vectors/**",
+  "fuzz/seeds/**",
+  "tools/devnet-fixtures/**",
+  "docs/spec/banned-words-v1.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "Apache-2.0"
+
+# 4. Third-party material. It keeps its own licence and its own copyright. The files are not
+# changed.
+[[annotations]]
+path = "vendor/*/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the authors of each crate, as the files in each folder say"
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+[[annotations]]
+path = "packages/primitives/vectors/wycheproof/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the Project Wycheproof authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "tools/finality-calibration/vendor/lisk-bft-0.3.4/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the Lisk Foundation and lightcurve GmbH"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "packages/logger/src/emoji.tsv"
+precedence = "override"
+SPDX-FileCopyrightText = "2014 Daniel Bugl"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["tools/idref/idref/bech32m.py", "tools/idref/idref/NOTICE"]
+precedence = "override"
+SPDX-FileCopyrightText = "2017, 2020 Pieter Wuille"
+SPDX-License-Identifier = "MIT"
+
+# 5. Brand assets: all rights reserved. The code around them keeps its licence.
+[[annotations]]
+path = "banner.png"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "LicenseRef-MonoLabs-AllRightsReserved"

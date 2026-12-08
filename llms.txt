@@ -41,5 +41,5 @@
 ## Optional
 
 - [Doctor MCP server](docs/doctor-mcp.md): the diagnostic as a read-only tool for agents
-- [LICENSE](LICENSE): Apache License 2.0
+- [LICENSE](LICENSE): GNU AGPL-3.0-only, with [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md); the standalone cryptographic crates, the vectors and the fixtures are Apache-2.0; the documentation is CC-BY-4.0 ([REUSE.toml](REUSE.toml) lists every path)
 - [NOTICE](NOTICE): third-party attribution

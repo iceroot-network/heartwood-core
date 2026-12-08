@@ -40,6 +40,8 @@ AI-written text, tests and claims must be checked by the author. See `AGENTS.md`
 - [ ] No check, test, lint, audit or limit was weakened, skipped or removed to make this pass.
 - [ ] No vulnerability is described here. (Report those privately: `SECURITY.md`.)
 - [ ] Documentation is updated for any change in behaviour.
+- [ ] Licence: new files are covered by `REUSE.toml`, an Apache-2.0 crate depends on no AGPL-3.0-only
+      crate, and outside pull requests wait for the contributor licence agreement (`CONTRIBUTING.md`).
 - [ ] Regression test added for any bug fix.
 
 ## Production promotion

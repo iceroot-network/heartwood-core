@@ -4,7 +4,7 @@ description = "Secret bytes in memory of their own: pages locked out of swap, le
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 publish.workspace = true
 
 # This crate does not take the workspace lints: they forbid unsafe code everywhere, and `forbid`

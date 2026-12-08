@@ -117,7 +117,10 @@ The vector records follow the same rule: every signature in a vector is real, an
 ```text
 Cargo.toml            workspace: edition 2024, resolver 3, rust-version 1.98, workspace lints
 Makefile              `make help` lists the targets
-NOTICE                credits for ARK Core, Solar Core and node-emoji, and the licence notice of nes
+NOTICE                the copyright line, the attribution the additional terms ask for, credits for ARK Core, Solar Core and node-emoji, and the licence notice of nes
+LICENSE, LICENSES/    the AGPL-3.0-only text and the text of every licence in REUSE.toml
+REUSE.toml            the licence of every path
+ADDITIONAL_TERMS.md, TRADEMARK.md, COPYRIGHT.md   the additional terms, the trademark policy, the copyright notice
 docs/spec/            the specification (the source of truth)
 docs/operating.md     the operator guide
 docs/hardening.md     the validator hardening guide (first draft)
@@ -154,7 +157,7 @@ tools/sign-fixtures/  the signature fixtures of the vectors (deterministic ML-DS
 tools/txgen/          the transaction generator
 tools/mldsa-diff/     the ML-DSA-65 differential harness, its WebAssembly check and its SDK check
 tools/devnet-fixtures/  the public seed fixture of the development networks
-tools/check-*.sh      layers, line ceilings, stubs, vendored copies; tools/gate-record.sh the gate records
+tools/check-*.sh      layers, licences, line ceilings, stubs, vendored copies; tools/gate-record.sh the gate records
 tools/ops-doc-check.sh  runs the operator guide's command blocks on two private machines
 vectors/id/           the specification vectors (I01 to I20), their fixtures and manifest
 vendor/               the verifier's crates, vendored; `make check-vendor` compares them
@@ -182,10 +185,11 @@ the earlier tooling are described under "Earlier tooling".
 
 ```sh
 make check          # build, clippy (warnings are errors), fmt --check, test, the integration-tagged tests,
-                    # release check, layers, stubs, rustdoc (warnings are errors), line ceilings, vendored copies
+                    # release check, layers, licences, stubs, rustdoc (warnings are errors), line ceilings, vendored copies
 make id-check       # the offline conformance checks: idref-test, id-vectors-check
 make id-vec GATE=all STRICT=   # the vector runner, lenient
 make layers lines stubs doc    # crate edges, code lines per crate against their ceilings, stub files, rustdoc
+make licences       # each crate's licence against REUSE.toml; no Apache-2.0 crate depends on an AGPL-3.0-only crate
 make deny           # advisories, licences, sources and bans of every dependency (needs the network)
 make release-check  # the release packages build without the test seams
 make migration-drill
@@ -445,4 +449,4 @@ milestone that rewrites each brings it back. Its command line today is `difftest
 
 ## Licence
 
-Heartwood Core is licensed under the [Apache License, Version 2.0](../LICENSE). [NOTICE](../NOTICE) lists the projects Heartwood Core credits; code adapted from ARK Core keeps its MIT notice.
+From this version on, Heartwood Core is licensed under the [GNU Affero General Public License, version 3 only](../LICENSE), with the [additional terms](../ADDITIONAL_TERMS.md). The standalone cryptographic crates (`heartwood-primitives`, `heartwood-crypto`, `heartwood-keystore`, `heartwood-memlock`), the test vectors, the devnet fixtures and the banned-words list are Apache-2.0. This documentation is CC-BY-4.0. [REUSE.toml](../REUSE.toml) lists the licence of every path. Releases up to and including `v0.1.0-testnet.1` were published under Apache-2.0 and stay under it. [NOTICE](../NOTICE) lists the projects Heartwood Core credits; code adapted from ARK Core keeps its MIT notice.

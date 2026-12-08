@@ -30,7 +30,10 @@ ignore = [
 
 [licenses]
 # The licences the dependencies use today, each compatible with the project's own Apache-2.0.
-# A crate offered under a choice of licences needs only one of them here.
+# A crate offered under a choice of licences needs only one of them here. This graph holds only
+# Apache-2.0 crates of the project (the differential tool, its WebAssembly check, and the one
+# crate they read, heartwood-primitives), so AGPL-3.0-only is not allowed here at all: an AGPL
+# crate in this graph would be an Apache-2.0 crate that depends on AGPL code.
 allow = [
     "Apache-2.0",   # the project's own licence, and most dependencies
     "MIT",          # most dependencies

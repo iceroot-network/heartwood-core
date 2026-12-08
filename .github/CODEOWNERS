@@ -65,4 +65,12 @@ CLAUDE.md                   @NayiemW
 
 # Licence and notices
 /LICENSE                    @NayiemW
+/LICENSES/                  @NayiemW
 /NOTICE                     @NayiemW
+/REUSE.toml                 @NayiemW
+/ADDITIONAL_TERMS.md        @NayiemW
+/COPYRIGHT.md               @NayiemW
+/TRADEMARK.md               @NayiemW
+/packages/*/LICENSE         @NayiemW
+/tools/*/LICENSE            @NayiemW
+/tools/mldsa-diff/wasm-check/LICENSE @NayiemW

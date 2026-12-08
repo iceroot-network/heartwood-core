@@ -1,0 +1,22 @@
+Copyright (C) Mono Labs R&D LLC. All rights reserved.
+
+This material is not licensed. No licence or other right is granted to copy,
+modify, distribute, display, publish or otherwise use it, except where Mono Labs
+R&D LLC gives you written permission (TRADEMARK.md gives some permissions) or
+where the law gives you the right without permission.
+
+This text covers brand material such as logos, wordmarks, app icons, banners,
+social images, avatars and the roots artwork. It also covers the page copy and
+legal text of the IceRoot website, where the repository says so. The code
+around this material has its own licence. That licence does not cover the
+material named here.
+
+The names IceRoot, Heartwood, Heartwood Core, ROOT and Seedbed are trademarks of
+Mono Labs R&D LLC. See TRADEMARK.md for what you may and may not do with them.
+
+To ask for permission, write to:
+
+  Mono Labs R&D LLC
+  28 Geary St STE 650, Suite 568
+  San Francisco, CA 94108
+  legal@mono-labs.org

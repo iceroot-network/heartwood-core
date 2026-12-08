@@ -26,10 +26,13 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# The licences the dependencies use today, each compatible with the project's own Apache-2.0.
-# A crate offered under a choice of licences needs only one of them here.
+# The licences the dependencies use today, each compatible with the project's own licences
+# (AGPL-3.0-only for the node and its tools, Apache-2.0 for the standalone crates). A crate offered
+# under a choice of licences needs only one of them here. AGPL-3.0-only is not on this list: it is
+# allowed for the workspace's own crates one by one, in `exceptions` below, so that a dependency
+# from outside under the AGPL still fails.
 allow = [
-    "Apache-2.0",   # the project's own licence, and most dependencies
+    "Apache-2.0",   # the standalone crates' own licence, and most dependencies
     "MIT",          # most dependencies
     "BSD-3-Clause", # subtle; matchit (MIT and BSD-3-Clause)
     "ISC",          # aws-lc-rs and aws-lc-sys (ISC AND (Apache-2.0 OR ISC) AND ...), untrusted
@@ -38,6 +41,29 @@ allow = [
     "Zlib",         # foldhash
 ]
 exceptions = [
+    # The workspace's own crates that are AGPL-3.0-only (REUSE.toml, tools/check-licences.sh). Each is
+    # named: no crate from outside may use this licence. The Apache-2.0 crates (heartwood-primitives,
+    # heartwood-crypto, heartwood-keystore, heartwood-memlock) need no entry. A crate added later
+    # that is AGPL-3.0-only needs its own line here, which a maintainer must allow.
+    { crate = "heartwood-api", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-attack", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-blockchain", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-cli", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-core", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-database", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-difftest", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-finality", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-forger", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-fuzz", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-indexer", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-kernel", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-logger", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-p2p", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-p2p-wire", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-pool", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-state", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-transactions", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-txgen", allow = ["AGPL-3.0-only"] },
     # The fuzz targets' libFuzzer bindings ((MIT or Apache-2.0) and NCSA); never in a release build.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
     # The bundled certificate roots of the seed-list fetch in heartwood-core: webpki-roots is Mozilla's root list as
@@ -52,7 +78,8 @@ unused-allowed-license = "allow"
 unused-license-exception = "allow"
 
 [licenses.private]
-# The workspace's own crates are checked too: each must declare Apache-2.0.
+# The workspace's own crates are checked too: each must declare AGPL-3.0-only (and have its line in
+# `exceptions` above) or Apache-2.0.
 ignore = false
 
 [bans]

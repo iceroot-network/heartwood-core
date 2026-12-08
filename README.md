@@ -36,7 +36,7 @@ Run the core verification suites:
 
 | Command | Purpose |
 | --- | --- |
-| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
+| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
 | `make selftest` | `ML-DSA-65` start-up self-test |
 | `make check-vendor-test` | Verify vendored cryptographic verifier crates against `vendor/LOCKED.txt` and `vendor/MANIFEST.sha256` |
 | `make deny` | Audit dependency advisories, licenses, bans, and sources (`deny.toml` and `deny-tools.toml`) |
@@ -80,7 +80,7 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 ## Governance, Security & Contributing
 
 - [Security Policy](SECURITY.md) - private vulnerability reporting channels and responsible disclosure rules.
-- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements.
+- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements. Outside pull requests are not merged until the contributor licence agreement is live. Issues and private security reports are welcome.
 - [Validator Policy](VALIDATOR_POLICY.md) - validator operator expectations and one-validator-per-operator policy.
 - [Repository Policy](AGENTS.md) - engineering invariants and review rules (see also [governance/README.md](governance/README.md)).
 - [Code of Conduct](CODE_OF_CONDUCT.md) - community participation standards.
@@ -97,4 +97,32 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE). Third-party notices and credits are in [NOTICE](NOTICE).
+From this version on, Heartwood Core is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (AGPL-3.0-only),
+with the additional terms in [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md). The
+additional terms are allowed by section 7 of the AGPL. They ask you to keep the
+attribution to Heartwood Core and Mono Labs R&D LLC, to mark modified versions as
+modified, and not to suggest that Mono Labs endorses them. Forks may use their
+own name.
+
+Some parts have a different licence. [REUSE.toml](REUSE.toml) lists every path.
+
+| Material | Licence |
+| --- | --- |
+| The node: consensus, validator software, peer-to-peer networking, API, indexer, tools | AGPL-3.0-only |
+| Standalone cryptographic crates: `heartwood-primitives`, `heartwood-crypto`, `heartwood-keystore`, `heartwood-memlock`, and the tools that use only them | Apache-2.0 |
+| Test vectors, devnet fixtures and the banned-words list | Apache-2.0 |
+| Documentation and governance text | CC-BY-4.0 |
+| Third-party code under `vendor/` | Its own licence |
+| Names, logos and other brand assets | All rights reserved |
+
+Releases up to and including `v0.1.0-testnet.1` were published under
+Apache-2.0. They stay under Apache-2.0 for everyone who received them.
+
+The names IceRoot, Heartwood, Heartwood Core, ROOT and Seedbed are trademarks of
+Mono Labs R&D LLC. See [TRADEMARK.md](TRADEMARK.md). Copyright notices are in
+[COPYRIGHT.md](COPYRIGHT.md). Third-party notices and credits are in
+[NOTICE](NOTICE).
+
+`make licences` checks that every crate's licence agrees with REUSE.toml and that
+no Apache-2.0 crate depends on an AGPL-3.0-only crate.
