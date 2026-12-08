@@ -84,3 +84,9 @@ cargo test -p heartwood-primitives --all-features
 The known-answer tests (their names start with `kat`) run the published vectors through the public API. The same vectors,
 and signatures derived from them, are compared with a second implementation by the tools under
 `tools/mldsa-diff` and by the differential tests.
+
+## Licence
+
+Apache-2.0. This crate carries its own [LICENSE](LICENSE), so a copy of it alone keeps its licence. The
+rest of Heartwood Core is AGPL-3.0-only; this crate depends on none of it, and no Apache-2.0 crate may
+(`make licences` checks it). The Wycheproof vectors keep their own Apache-2.0 licence.
