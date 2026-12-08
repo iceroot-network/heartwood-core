@@ -49,6 +49,9 @@
 # change.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+for tool in curl jq cargo; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "check-vendor: $tool not found; install it and rerun" >&2; exit 1; }
+done
 root=$(pwd -P)
 
 # The registry crates in the ML-DSA crate's normal-dependency closure in the workspace whose

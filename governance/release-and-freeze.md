@@ -34,6 +34,15 @@ allowed.
   under `packages/` and `tools/`. It does not cover Rust source, dependencies, lockfiles, protocol
   behaviour, genesis or network data, vendored crates, or the release binaries. The work stays in
   `licence-1208`. A reviewer checks that `git diff` shows no change to any `.rs` file.
+- **Newer Rust and the `make check` prerequisites (the owner, 8 December 2026; issues #11 and #12).**
+  The owner allowed: renaming the six `fetch_update` calls to `try_update` (the same method under
+  its new name, in the standard library at Rust 1.98) in `packages/p2p/src/server/listener.rs` and
+  `packages/blockchain/tests/follower.rs`; one loop in `tools/difftest/src/levels/nminus1.rs`
+  written over a slice, for clippy on Rust 1.100; a `check-prereqs` step in the `Makefile` and a
+  check at the top of `tools/check-vendor.sh` that stop at once when `curl`, `jq` or `cargo` is
+  missing, with `check-prereqs` in the CI lint part's target list; and the requirement lines in
+  `docs/compatibility.md`. No change in behaviour, no
+  dependency, lockfile, format, genesis or network data. The work stays in `fix-1208`.
 
 ## The release procedure as it exists
 

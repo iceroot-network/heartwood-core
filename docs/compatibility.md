@@ -174,6 +174,8 @@ the earlier tooling are described under "Earlier tooling".
 - Python 3 with Unicode 15.0 or 15.1 for the vectors (`tools/idref/make-vectors.sh` refuses another).
 - Node 18 for `make wasm-check` and `make sdk-check`.
 - `tokei` for `make lines` and `make lines-compiled` (the line ceilings). `cargo-deny` for `make deny` (it needs the network).
+- `curl` and `jq` for `make check-vendor`, the last step of `make check` (it needs the network); `make check`
+  stops at once when either is missing. `rsync` as well for `make check-vendor-test`.
 - Nightly Rust and `cargo-fuzz` for the fuzz targets. `cargo-mutants` is optional (`make id-mutants`).
 - Docker, for container-based interoperability checks.
   OpenSSL 3.5 container runs; building the image needs network access. The OpenSSL programs `s_server` and `s_client` on the machine are used by
