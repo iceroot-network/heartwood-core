@@ -40,7 +40,8 @@ allowed.
   `packages/blockchain/tests/follower.rs`; one loop in `tools/difftest/src/levels/nminus1.rs`
   written over a slice, for clippy on Rust 1.100; a `check-prereqs` step in the `Makefile` and a
   check at the top of `tools/check-vendor.sh` that stop at once when `curl`, `jq` or `cargo` is
-  missing; and the requirement lines in `docs/compatibility.md`. No change in behaviour, no
+  missing, with `check-prereqs` in the CI lint part's target list; and the requirement lines in
+  `docs/compatibility.md`. No change in behaviour, no
   dependency, lockfile, format, genesis or network data. The work stays in `fix-1208`.
 
 ## The release procedure as it exists
