@@ -51,7 +51,9 @@ allowed.
   (`packages/cli/src/supervisor/mod.rs`, `packages/core/src/lib.rs`) with the default version floor
   that follows from it (`packages/core/src/options.rs`); ordering versions by the release they name,
   for log marks and the doctor only (`packages/kernel/src/utils/release.rs`,
-  `packages/p2p/src/utils/rules.rs`); and the tests, fixtures and docs for these. It does not cover the
+  `packages/p2p/src/utils/rules.rs`); the `heartwood-cli` line ceiling in `tools/check-lines.sh`
+  raised from 16,300 to 16,450, inside the owner's ceiling of 16,500 for that crate; and the tests,
+  fixtures and docs for these. It does not cover the
   version gate that admits or refuses peers (`is_valid_version`), wire formats, consensus, storage,
   dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
   devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
