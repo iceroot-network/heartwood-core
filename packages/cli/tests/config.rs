@@ -46,6 +46,29 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
+fn publish_names_where_the_crypto_files_come_from_for_the_network() {
+    for (network, says, not) in [
+        ("testnet", "join-bundle.tar.gz", "--chainOnly"),
+        ("devnet-a", "network generate --chainOnly", "join bundle"),
+        (
+            "othernet",
+            "copy this network's crypto files",
+            "--chainOnly",
+        ),
+    ] {
+        let mut instance = instance(&scratch(&format!("publish-{network}")));
+        instance.network = network.into();
+        let published = publish(&instance, false).unwrap();
+        assert_eq!(published.network, network);
+        let said = published.to_string();
+        assert!(said.contains(says), "{network}: {said}");
+        assert!(!said.contains(not), "{network}: {said}");
+        let crypto = instance.paths.config.join("crypto");
+        assert!(said.contains(&crypto.display().to_string()), "{said}");
+    }
+}
+
+#[test]
 fn publish_fills_an_empty_directory_and_refuses_an_existing_one_without_force() {
     let instance = instance(&scratch("publish"));
     let config = &instance.paths.config;
