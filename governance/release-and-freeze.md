@@ -43,6 +43,19 @@ allowed.
   missing, with `check-prereqs` in the CI lint part's target list; and the requirement lines in
   `docs/compatibility.md`. No change in behaviour, no
   dependency, lockfile, format, genesis or network data. The work stays in `fix-1208`.
+- **Relay feedback fixes and the plain version for `v0.1.0-testnet.2` (the owner, 9 December 2026;
+  pull request #18, issue #17).** The owner allowed: the node CLI changes from the relay operators'
+  feedback in `packages/cli` and `packages/core/src/commands/service.rs` (doctor checks and wording,
+  the `config publish` testnet hint, status uptime from the process start time, `service install
+  --passphrase-file`); the node version string becoming the plain crate version
+  (`packages/cli/src/supervisor/mod.rs`, `packages/core/src/lib.rs`) with the default version floor
+  that follows from it (`packages/core/src/options.rs`); ordering versions by the release they name,
+  for log marks and the doctor only (`packages/kernel/src/utils/release.rs`,
+  `packages/p2p/src/utils/rules.rs`); and the tests, fixtures and docs for these. It does not cover the
+  version gate that admits or refuses peers (`is_valid_version`), wire formats, consensus, storage,
+  dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
+  devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
+  work stays in `relay-feedback-1209`.
 
 ## The release procedure as it exists
 
