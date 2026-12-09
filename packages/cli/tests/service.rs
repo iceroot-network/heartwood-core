@@ -556,6 +556,8 @@ fn under_a_unit_status_names_the_manager_and_stop_and_restart_refuse() {
     assert_eq!(row.status, SupervisedStatus::OnlineSystemd);
     assert_eq!(row.status.name(), "online (systemd)");
     assert!(row.status.is_running() && row.pid == Some(bystander.id()));
+    // With no supervisor's start record, the uptime is the process's age.
+    assert!(row.uptime.is_some(), "{row:?}");
     // The doctor counts the manager as the node's supervisor: no "unsupervised" warning.
     let state = heartwood_cli::doctor::seams::role_state(row.status);
     assert_eq!(state, RoleState::Running { supervised: true });

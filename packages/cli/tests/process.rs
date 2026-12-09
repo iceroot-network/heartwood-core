@@ -173,10 +173,13 @@ fn the_process_table_reads_proc_on_linux() {
     );
     let from_proc = process_table::from_proc(own).unwrap();
     assert!(from_proc.rss_bytes > 0);
+    // The age comes from the process's start time; `ps` gives none.
+    assert!(from_proc.age.is_some(), "{from_proc:?}");
     // No process can have a pid above the kernel's largest.
     assert!(process_table::sample(4_194_305).is_err());
     if Path::new("/bin/ps").exists() {
         assert!(process_table::from_ps(own).unwrap().rss_bytes > 0);
+        assert_eq!(process_table::from_ps(own).unwrap().age, None);
         assert!(process_table::from_ps(4_194_305).is_err());
     }
 }

@@ -21,6 +21,9 @@ pub struct Sample {
     pub cpu_percent: f64,
     /// Resident memory, in bytes.
     pub rss_bytes: u64,
+    /// How long the process has run, from its start time in `/proc/<pid>/stat`; `None` from
+    /// `/bin/ps` or when the start time cannot be read.
+    pub age: Option<Duration>,
 }
 
 /// The resource use of `pid`.
@@ -32,8 +35,9 @@ pub fn sample(pid: u32) -> Result<Sample, ProcessError> {
     }
 }
 
-/// The resource use of `pid` from `/proc`: user and system time over the process's age, and
-/// `VmRSS`.
+/// The resource use of `pid` from `/proc`: user and system time over the process's age, `VmRSS`,
+/// and the age itself (the system's uptime minus the process's start time). `/proc/<pid>/stat`
+/// and `status` stay readable for a process that is not dumpable.
 pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
     let read = |path: String| at(Path::new(&path), fs::read_to_string(&path));
     let stat = read(format!("/proc/{pid}/stat"))?;
@@ -45,12 +49,13 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
         .unwrap_or_default();
     let field = |n: usize| fields.get(n - 3).copied().unwrap_or(0.0) / USER_HZ;
     let uptime = read("/proc/uptime".into())?;
-    let uptime: f64 = uptime
-        .split(' ')
-        .next()
-        .and_then(|up| up.parse().ok())
-        .unwrap_or(0.0);
-    let age = uptime - field(22);
+    let uptime: Option<f64> = uptime.split(' ').next().and_then(|up| up.parse().ok());
+    let start = fields.get(22 - 3).copied().filter(|ticks| *ticks > 0.0);
+    let age = uptime.unwrap_or(0.0) - field(22);
+    let known_age = uptime
+        .zip(start)
+        .map(|(up, ticks)| up - ticks / USER_HZ)
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
     let status = read(format!("/proc/{pid}/status"))?;
     let rss = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
     let rss_kb: u64 = rss
@@ -63,6 +68,7 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
             0.0
         },
         rss_bytes: rss_kb.saturating_mul(1024),
+        age: known_age,
     })
 }
 
@@ -77,6 +83,7 @@ pub fn from_ps(pid: u32) -> Result<Sample, ProcessError> {
         [cpu, kb] => Ok(Sample {
             cpu_percent: cpu.parse().unwrap_or(0.0),
             rss_bytes: kb.parse::<u64>().unwrap_or(0).saturating_mul(1024),
+            age: None,
         }),
         _ => at(ps, Err(std::io::Error::other(format!("no process {pid}")))),
     }
