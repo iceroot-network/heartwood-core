@@ -9,7 +9,6 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::Chain;
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding, Id, IdKind};
-use crate::doctor::sources::procfs::TcpState;
 use crate::doctor::view::{Reason, Source, Unknown};
 
 /// How many blocks behind the peers' median still counts as synced.
@@ -33,11 +32,9 @@ pub fn sync_proof(input: &CheckInput<'_>) -> Vec<Finding> {
             return Ok((Chain, (Fail, "not-ready"), facts));
         }
         let port = view.api_address()?.port();
-        let inodes = view.role_socket_inodes(crate::seams::Role::Relay)?;
+        let owner = view.role_listeners(crate::seams::Role::Relay)?;
         let rows = view.sockets()?.iter();
-        let listening = rows.filter(|row| {
-            row.state == TcpState::Listen && row.local.port() == port && inodes.contains(&row.inode)
-        });
+        let listening = rows.filter(|row| row.local.port() == port && owner.listens(row));
         let addresses: Vec<IpAddr> = listening.map(|row| row.local.ip()).collect();
         if addresses.is_empty() {
             return Err(Unknown::new(Source::Sockets, Reason::Missing));

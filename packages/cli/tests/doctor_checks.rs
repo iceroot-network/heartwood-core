@@ -433,6 +433,53 @@ fn sync_state_unknown_when_api_not_owned_by_relay() {
     }
 }
 
+/// Hides the descriptors of the relay (pid 4242) as Linux does for a process that is not
+/// dumpable, and gives its `/proc/<pid>/status` the user id `uid`.
+fn relay_not_dumpable(world: &mut FakeWorld, uid: u32) {
+    use heartwood_cli::doctor::seams::ProcFile;
+    world.procfs.fd_denied.push(4242);
+    let status = format!("Name:\theartwood\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nVmRSS:\t1024 kB\n");
+    let files = &mut world.procfs.files;
+    files.insert(ProcFile::PidStatus(4242).path(), status.into_bytes());
+}
+
+#[test]
+fn a_relay_whose_descriptors_are_hidden_is_matched_by_the_owner_of_its_listener() {
+    use heartwood_cli::doctor::view::Reason;
+    // The listener of `listening_at` belongs to user 1000, the relay's user: the API is read.
+    let mut world = full_world(
+        API_STATUS,
+        API_OPTIONS,
+        API_CONFIGURATION,
+        plain(API_BLOCK_2),
+    );
+    relay_not_dumpable(&mut world, 1000);
+    let finding = relay_finding(&world, "sync.state");
+    assert_eq!(
+        (finding.status, finding.advice.key),
+        (Status::Pass, "synced"),
+        "{finding:#?}"
+    );
+    for id in ["net.p2p-listen", "net.api-exposure"] {
+        let finding = relay_finding(&world, id);
+        assert_ne!(finding.status, Status::Unknown, "{id}: {finding:#?}");
+    }
+    // A listener of another user is not the relay's, so nothing is read from it.
+    let mut world = api_world(plain(API_STATUS));
+    world.api.answers.clear();
+    relay_not_dumpable(&mut world, 1001);
+    let finding = relay_finding(&world, "sync.state");
+    assert!(world.api.requests.borrow().is_empty());
+    assert_eq!(finding.status, Status::Unknown);
+    assert_eq!(reason_word(&finding), Some(Reason::Missing.name()));
+    // With the status unreadable as well, the hidden descriptors stay the reason.
+    let mut world = api_world(plain(API_STATUS));
+    world.procfs.fd_denied.push(4242);
+    let finding = relay_finding(&world, "sync.state");
+    assert_eq!(finding.status, Status::Unknown);
+    assert_eq!(reason_word(&finding), Some(Reason::Denied.name()));
+}
+
 #[test]
 fn a_healthy_node_passes_the_sync_state_and_the_run_reads_each_route_once() {
     let world = full_world(

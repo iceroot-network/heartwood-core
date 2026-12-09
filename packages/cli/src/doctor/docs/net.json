@@ -86,7 +86,7 @@
         "the socket table"
       ],
       "rules": {
-        "pass": "Every remoteAccess entry is a plain IP address, and the address a forger connects from is listed. With no forger, an empty list is fine.",
+        "pass": "Every remoteAccess entry is a plain IP address, and the address a forger connects from is listed. With no forger, an empty list is fine, and a list of plain addresses has nothing to be matched against.",
         "warn": "An entry is not a plain address (a prefix such as 10.0.0.0/24, or a host name), which the relay matches against nothing; or a public address is listed.",
         "fail": "The list is empty, or no entry matches the forger's address, while a forger is configured to use this relay.",
         "unknown": "The configuration or the forger's configuration could not be read.",
@@ -94,6 +94,7 @@
       },
       "advice": {
         "listed": "The remoteAccess list holds plain addresses only, and the forger's address is among them.",
+        "listed-no-forger": "The remoteAccess list holds plain addresses only. No forger was seen using this relay (none on this host names it, and no listed address is connected), so there is nothing to match them against.",
         "none-needed": "The remoteAccess list is empty, and no forger uses this relay.",
         "unmatched-entry": "{entries} remoteAccess entries match no address: this relay compares exact addresses only, so a prefix such as 10.0.0.0/24 or a host name admits nobody. List the forger's address itself. More: https://docs.iceroot.com/validators/doctor/#net-remote-access",
         "public-address": "A public address is listed in remoteAccess. Only your own forger's address belongs there. More: https://docs.iceroot.com/validators/doctor/#net-remote-access",

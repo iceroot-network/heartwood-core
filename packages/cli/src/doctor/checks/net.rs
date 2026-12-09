@@ -59,10 +59,10 @@ pub(super) fn int<T: TryInto<i64>>(n: T) -> Fact {
     Fact::Int(n.try_into().unwrap_or(i64::MAX))
 }
 
-/// The listening sockets of `role`.
+/// The listening sockets of `role` ([`View::role_listeners`]).
 fn listeners(view: &dyn View, role: Role) -> Result<Vec<SocketRow>, Unknown> {
-    let inodes = view.role_socket_inodes(role)?;
-    let own = |row: &&SocketRow| row.state == TcpState::Listen && inodes.contains(&row.inode);
+    let owner = view.role_listeners(role)?;
+    let own = |row: &&SocketRow| owner.listens(row);
     Ok(view.sockets()?.iter().filter(own).copied().collect())
 }
 
@@ -209,6 +209,8 @@ pub fn remote_access(input: &CheckInput<'_>) -> Vec<Finding> {
             (Status::Warn, "public-address")
         } else if entries == 0 {
             (Status::Pass, "none-needed")
+        } else if forger.is_none() {
+            (Status::Pass, "listed-no-forger")
         } else {
             (Status::Pass, "listed")
         };

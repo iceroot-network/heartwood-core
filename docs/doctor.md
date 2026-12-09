@@ -13,8 +13,15 @@ only its metadata, and a file that proves to be a key file by its device and ino
 another name) is closed unread. It never connects to a peer-to-peer port, and makes no network
 request except HTTP POSTs of read routes (`/network/list`, `/network/status`, `/network/options`,
 `/network/configuration` and `/block`) to its own relay's API on a loopback address: at most 12
-in a run, with no retry. Run the doctor as the node's user so it can confirm that the listening
-API socket belongs to the relay. Under another user it reports the sync state as unknown.
+in a run, with no retry. Before it reads the API it confirms that the listening API socket belongs
+to the relay. Run as root, it matches the socket against the relay's open descriptors
+(`/proc/<pid>/fd`). The relay makes itself not dumpable to protect its keys, and Linux then hides
+those descriptors from every other user, the node's own user included; the doctor then matches the
+relay's listening sockets by address, port and owner (the user id in `/proc/<pid>/status`), since
+only one socket can listen on an address and port. A listener of another user is not the relay's,
+and the sync state stays unknown. The forger is matched by its descriptors only, so as a user other
+than root the checks of the forger's sockets (such as `forger.link` and `net.forger-no-listener`) report unknown
+(not readable by this user).
 A run takes at most 5 seconds.
 
 Its only other programs are three fixed probes, each at its fixed path with `LANG=C` as its whole

@@ -1031,7 +1031,8 @@ bytes, which pass through one wiped read buffer on their way into a locked one.
 
 A process that is not dumpable also closes its `/proc/PID/fd`, `maps` and `environ` to other processes
 of its own user. `heartwood doctor` run as that user therefore cannot list a running forger's sockets
-and reports the checks that need them as unknown (only root can read them).
+and reports the checks that need them as unknown (only root can read them). It matches the relay's
+listening sockets by address, port and owner instead, so the relay's checks still run.
 
 ### The indexer
 
