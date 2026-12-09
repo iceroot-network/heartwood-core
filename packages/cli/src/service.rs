@@ -10,7 +10,10 @@
 //! the instance as `service install` resolved them (`HEARTWOOD_PATH_*`), so the node under the unit
 //! and the commands run where `service install` ran use one data directory, one lock and one
 //! signing record, whatever the manager's own environment holds. A system unit runs as the
-//! account that ran `service install` (`User=`), whose directories those are.
+//! account that ran `service install` (`User=`), whose directories those are. With
+//! `--passphrase-file`, the unit's command carries it, for a node whose key files are sealed: the
+//! path must be absolute (the unit runs in another directory), and it is quoted as systemd reads
+//! it.
 //!
 //! Only the sandboxing directives the host's systemd has are written, and a user unit gets none
 //! that need a mount namespace, which a user manager may not be allowed to make. No unit gets a
@@ -80,6 +83,14 @@ pub enum ServiceError {
     /// A lock or the manager's record of the instance could not be read.
     #[error(transparent)]
     Process(#[from] ProcessError),
+    /// The passphrase file given to `service install` cannot go into the unit's command.
+    #[error("--passphrase-file {}: {why}", path.display())]
+    PassphraseFile {
+        /// The file as given.
+        path: PathBuf,
+        /// Why it is refused.
+        why: String,
+    },
     /// `service uninstall` of a unit that is enabled or whose node runs: the file is kept.
     #[error(
         "{unit} is {why}, so its file is kept: disable it first, while the file is in place, \
@@ -138,6 +149,40 @@ fn word(text: &str) -> String {
     format!("\"{}\"", escaped.replace('%', "%%").replace('$', "$$"))
 }
 
+/// Whether `<role> run` takes `--passphrase-file`: each role's does today, and a new role is
+/// decided here.
+fn takes_passphrase_file(role: Role) -> bool {
+    match role {
+        Role::Relay | Role::Forger | Role::Core | Role::Indexer => true,
+    }
+}
+
+/// The words `--passphrase-file <file>` that `role`'s command carries: refused for a role whose
+/// `run` does not take the flag, for a relative path (the unit runs in another directory) and for
+/// a path that is not UTF-8 or holds a control character (a line break would start another
+/// setting).
+fn passphrase_words(role: Role, file: &Path) -> Result<String, ServiceError> {
+    let refused = |why: String| ServiceError::PassphraseFile {
+        path: file.to_path_buf(),
+        why,
+    };
+    if !takes_passphrase_file(role) {
+        return Err(refused(format!("`{role} run` takes no passphrase file")));
+    }
+    if !file.is_absolute() {
+        return Err(refused(
+            "not an absolute path: the unit does not run in this directory, so name the file \
+             from /"
+                .to_owned(),
+        ));
+    }
+    let text = file.to_str().unwrap_or("\0");
+    if text.chars().any(char::is_control) {
+        return Err(refused("not a UTF-8 path without control codes".to_owned()));
+    }
+    Ok(format!("--passphrase-file {}", word(text)))
+}
+
 /// An `Environment=` line that sets `name` to `value`: the assignment quoted where systemd would
 /// otherwise split it or read an escape, with the backslashes and quotes escaped and the
 /// specifier sign `%` doubled (systemd expands no `$` in it). A value that is not UTF-8 or holds
@@ -164,15 +209,25 @@ fn account() -> String {
     user.map_or_else(|| uid.to_string(), |user| user.name)
 }
 
-/// The unit's text for `role` of `instance` under `manager`, running `binary`, with the
-/// sandboxing of this host's systemd; a system unit runs as the account that runs this.
+/// The unit's text for `role` of `instance` under `manager`, running `binary` (with
+/// `--passphrase-file` when `passphrase_file` is given), with the sandboxing of this host's
+/// systemd; a system unit runs as the account that runs this.
 pub fn render(
     instance: &Instance,
     role: Role,
     manager: Manager,
     binary: &Path,
+    passphrase_file: Option<&Path>,
 ) -> Result<String, ServiceError> {
-    render_for(instance, role, manager, binary, host_version(), &account())
+    render_for(
+        instance,
+        role,
+        manager,
+        binary,
+        passphrase_file,
+        host_version(),
+        &account(),
+    )
 }
 
 /// [`render`] for a host whose systemd has `version` (no sandboxing for a host that is not
@@ -182,6 +237,7 @@ pub fn render_for(
     role: Role,
     manager: Manager,
     binary: &Path,
+    passphrase_file: Option<&Path>,
     version: Option<u32>,
     account: &str,
 ) -> Result<String, ServiceError> {
@@ -194,7 +250,10 @@ pub fn render_for(
     let (token, network) = (clean(&instance.token), clean(&instance.network));
     let user = manager == Manager::SystemdUser;
     let (t, n) = (format!("--token={token}"), format!("--network={network}"));
-    let exec = [text, role.name(), "run", &t, &n].map(word);
+    let mut exec = [text, role.name(), "run", &t, &n].map(word).join(" ");
+    if let Some(file) = passphrase_file {
+        exec = format!("{exec} {}", passphrase_words(role, file)?);
+    }
     let mut unit = format!(
         "[Unit]\nDescription=Heartwood {role} of {token} on {network}\n\
          StartLimitIntervalSec=10\nStartLimitBurst=5\n{}\n[Service]\nType=exec\n\
@@ -206,7 +265,7 @@ pub fn render_for(
         } else {
             "After=network-online.target\nWants=network-online.target\n"
         },
-        exec.join(" ")
+        exec
     );
     let paths = &instance.paths;
     for (kind, dir) in [
@@ -264,9 +323,10 @@ pub fn install(
     role: Role,
     manager: Manager,
     binary: &Path,
+    passphrase_file: Option<&Path>,
     dir: Option<&Path>,
 ) -> Result<Installed, ServiceError> {
-    let text = render(instance, role, manager, binary)?;
+    let text = render(instance, role, manager, binary, passphrase_file)?;
     let dir = unit_dir(manager, dir)?;
     let unit = unit_name(instance, role);
     fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
@@ -337,6 +397,7 @@ pub fn install_text(
     role: Role,
     manager: Manager,
     binary: &Path,
+    passphrase_file: Option<&Path>,
     dir: Option<&Path>,
 ) -> Result<String, ServiceError> {
     let (unit, user) = (unit_name(instance, role), manager == Manager::SystemdUser);
@@ -347,13 +408,13 @@ pub fn install_text(
     };
     let steps = format!("{ctl} daemon-reload\n{ctl} enable --now {unit}");
     if !user && dir.is_none() {
-        let text = render(instance, role, manager, binary)?;
+        let text = render(instance, role, manager, binary, passphrase_file)?;
         let steps = steps.replace('\n', "\n# ");
         return Ok(format!(
             "{text}\n# Save this as {SYSTEM_DIR}/{unit}, then run:\n# {steps}\n"
         ));
     }
-    let path = install(instance, role, manager, binary, dir)?.path;
+    let path = install(instance, role, manager, binary, passphrase_file, dir)?.path;
     Ok(format!(
         "Wrote {}\nTo enable it from the manager's unit directory, run:\n{steps}\n",
         path.display()

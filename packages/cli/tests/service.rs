@@ -38,7 +38,7 @@ fn render_for(
     binary: &Path,
     version: Option<u32>,
 ) -> Result<String, ServiceError> {
-    render_for_account(instance, role, manager, binary, version, ACCOUNT)
+    render_for_account(instance, role, manager, binary, None, version, ACCOUNT)
 }
 
 /// The instance of the golden units: the default directories of an account whose home is
@@ -284,6 +284,103 @@ fn a_binary_path_is_quoted_for_systemd_and_a_relative_one_refused() {
 }
 
 #[test]
+fn a_passphrase_file_goes_into_the_command_of_every_role_quoted_and_a_relative_one_refused() {
+    let root = scratch("passphrase");
+    let unit = |role, file: &str| {
+        render_for_account(
+            &instance(&root, role),
+            role,
+            Manager::SystemdUser,
+            Path::new(BINARY),
+            Some(Path::new(file)),
+            None,
+            ACCOUNT,
+        )
+    };
+    let exec = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("ExecStart="))
+            .unwrap()
+            .to_owned()
+    };
+    // Each role's `run` takes the flag, so each role's unit carries it, after the instance's.
+    for role in [Role::Relay, Role::Forger, Role::Core, Role::Indexer] {
+        let text = unit(role, "/etc/heartwood/pass").unwrap();
+        assert_eq!(
+            exec(&text),
+            format!(
+                "ExecStart=/usr/local/bin/heartwood {role} run --token=node1 --network=devnet \
+                 --passphrase-file /etc/heartwood/pass"
+            )
+        );
+    }
+    // A path with spaces, specifiers, variables and quotes is one word systemd reads back.
+    let text = unit(Role::Forger, "/srv/my keys/100%/$x\"y").unwrap();
+    assert!(
+        exec(&text).ends_with(" --passphrase-file \"/srv/my keys/100%%/$$x\\\"y\""),
+        "{text}"
+    );
+    // A relative path is refused, and the refusal says why.
+    for relative in ["pass", "./pass", "~/pass"] {
+        let refused = unit(Role::Relay, relative).unwrap_err();
+        assert!(
+            matches!(refused, ServiceError::PassphraseFile { .. })
+                && refused.to_string().contains("not an absolute path"),
+            "{refused}"
+        );
+    }
+    // A line break cannot start another setting, and a path that is not UTF-8 is refused.
+    assert!(unit(Role::Relay, "/etc/pass\nExecStartPre=/bin/evil").is_err());
+    use std::os::unix::ffi::OsStrExt;
+    let odd = Path::new(std::ffi::OsStr::from_bytes(b"/etc/\xff/pass"));
+    let refused = render_for_account(
+        &instance(&root, Role::Relay),
+        Role::Relay,
+        Manager::SystemdUser,
+        Path::new(BINARY),
+        Some(odd),
+        None,
+        ACCOUNT,
+    );
+    assert!(refused.is_err(), "{refused:?}");
+    // Without the flag the command is as it was, and `install` writes the flag it is given.
+    let plain = render_for(
+        &instance(&root, Role::Relay),
+        Role::Relay,
+        Manager::SystemdUser,
+        Path::new(BINARY),
+        None,
+    );
+    assert!(!exec(&plain.unwrap()).contains("passphrase"));
+    let out = root.join("units");
+    let relay = instance(&root, Role::Relay);
+    let file = Some(Path::new("/etc/heartwood/pass"));
+    let done = install(
+        &relay,
+        Role::Relay,
+        Manager::SystemdUser,
+        Path::new(BINARY),
+        file,
+        Some(&out),
+    );
+    let text = fs::read_to_string(done.unwrap().path).unwrap();
+    assert!(
+        exec(&text).ends_with(" --passphrase-file /etc/heartwood/pass"),
+        "{text}"
+    );
+    // A refused file writes no unit.
+    let refused = install_text(
+        &relay,
+        Role::Forger,
+        Manager::SystemdUser,
+        Path::new(BINARY),
+        Some(Path::new("pass")),
+        Some(&out),
+    );
+    assert!(refused.is_err() && !out.join("node1-devnet-forger.service").exists());
+}
+
+#[test]
 fn install_writes_the_unit_into_the_directory_and_uninstall_removes_it() {
     let root = scratch("install");
     let out = root.join("units");
@@ -294,6 +391,7 @@ fn install_writes_the_unit_into_the_directory_and_uninstall_removes_it() {
         Role::Relay,
         Manager::SystemdUser,
         binary,
+        None,
         Some(&out),
     )
     .unwrap();
@@ -302,7 +400,7 @@ fn install_writes_the_unit_into_the_directory_and_uninstall_removes_it() {
     let text = fs::read_to_string(&done.path).unwrap();
     assert_eq!(
         text,
-        render_unit(&relay, Role::Relay, Manager::SystemdUser, binary).unwrap()
+        render_unit(&relay, Role::Relay, Manager::SystemdUser, binary, None).unwrap()
     );
     assert_eq!(
         fs::metadata(&done.path).unwrap().permissions().mode() & 0o777,
@@ -316,6 +414,7 @@ fn install_writes_the_unit_into_the_directory_and_uninstall_removes_it() {
         Role::Forger,
         Manager::SystemdUser,
         binary,
+        None,
         Some(&out),
     )
     .unwrap();
@@ -332,6 +431,7 @@ fn install_writes_the_unit_into_the_directory_and_uninstall_removes_it() {
         Role::Relay,
         Manager::SystemdUser,
         binary,
+        None,
         Some(&out),
     )
     .unwrap_err();
@@ -355,6 +455,7 @@ fn the_text_the_commands_print_names_the_commands_that_enable_and_disable_the_un
         Role::Relay,
         Manager::SystemdUser,
         binary,
+        None,
         Some(&out),
     )
     .unwrap();
@@ -371,7 +472,15 @@ fn the_text_the_commands_print_names_the_commands_that_enable_and_disable_the_un
     );
     // A system unit with no directory is printed, and /etc is not written: the commands are
     // comments, so the text saved as the unit is still one.
-    let said = install_text(&relay, Role::Relay, Manager::SystemdSystem, binary, None).unwrap();
+    let said = install_text(
+        &relay,
+        Role::Relay,
+        Manager::SystemdSystem,
+        binary,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(said.starts_with("[Unit]\n"), "{said}");
     assert!(
         said.contains("# Save this as /etc/systemd/system/node1-devnet-relay.service"),
@@ -412,7 +521,7 @@ fn systemd_analyze_verifies_the_units() {
         for role in [Role::Relay, Role::Forger, Role::Core] {
             let out = root.join(format!("{manager:?}-{role}"));
             let relay = instance(&root, role);
-            let done = install(&relay, role, manager, &binary, Some(&out)).unwrap();
+            let done = install(&relay, role, manager, &binary, None, Some(&out)).unwrap();
             let verified = Command::new("systemd-analyze")
                 .args(flags)
                 .arg("verify")
@@ -467,9 +576,9 @@ fn no_service_manager_is_called() {
         let relay = instance(&out, Role::Relay);
         for manager in [Manager::SystemdUser, Manager::SystemdSystem] {
             for role in [Role::Relay, Role::Forger, Role::Core] {
-                install_text(&relay, role, manager, binary, Some(&out)).unwrap();
+                install_text(&relay, role, manager, binary, None, Some(&out)).unwrap();
                 if manager == Manager::SystemdSystem {
-                    install_text(&relay, role, manager, binary, None).unwrap();
+                    install_text(&relay, role, manager, binary, None, None).unwrap();
                     uninstall_text(&relay, role, manager, None).unwrap();
                 }
                 uninstall_text(&relay, role, manager, Some(&out)).unwrap();
@@ -533,7 +642,14 @@ fn under_a_unit_status_names_the_manager_and_stop_and_restart_refuse() {
     assert_eq!(row.status, SupervisedStatus::OnlineUnsupervised);
 
     // The unit's own environment is what the node's start records.
-    let unit = render_unit(&relay, Role::Relay, Manager::SystemdUser, Path::new(BINARY)).unwrap();
+    let unit = render_unit(
+        &relay,
+        Role::Relay,
+        Manager::SystemdUser,
+        Path::new(BINARY),
+        None,
+    )
+    .unwrap();
     let vars = unit_environment(&unit, "node1-devnet-relay.service");
     assert_eq!(
         vars.get(MANAGER_VARIABLE).map(String::as_str),
@@ -703,6 +819,7 @@ fn uninstall_keeps_a_unit_that_is_enabled_or_runs_and_says_to_disable_it_first()
         Role::Relay,
         Manager::SystemdUser,
         Path::new(BINARY),
+        None,
         Some(&out),
     )
     .unwrap();
@@ -762,7 +879,7 @@ fn uninstall_looks_for_the_enable_link_in_the_managers_own_and_runtime_directori
     };
     // With no directory the unit goes into the manager's own, and an enable link in its
     // target's directory there, or in the runtime directory, keeps it.
-    let placed = install(&relay, Role::Relay, user, binary, None).unwrap();
+    let placed = install(&relay, Role::Relay, user, binary, None, None).unwrap();
     assert_eq!(placed.path, own.join(unit));
     for base in [&own, &runtime] {
         let wants = base.join("default.target.wants");
@@ -772,7 +889,7 @@ fn uninstall_looks_for_the_enable_link_in_the_managers_own_and_runtime_directori
         assert!(placed.path.exists(), "{}", base.display());
         // A unit written elsewhere is kept too while the manager has it enabled.
         let out = root.join("units");
-        install(&relay, Role::Relay, user, binary, Some(&out)).unwrap();
+        install(&relay, Role::Relay, user, binary, None, Some(&out)).unwrap();
         in_use(Some(&out));
         assert!(out.join(unit).exists());
         fs::remove_file(wants.join(unit)).unwrap();
@@ -799,7 +916,7 @@ fn uninstall_looks_for_the_enable_link_in_the_managers_own_and_runtime_directori
     // A system unit written elsewhere is kept by its link in that directory's target.
     let system = Manager::SystemdSystem;
     let out = root.join("system");
-    let written = install(&relay, Role::Relay, system, binary, Some(&out)).unwrap();
+    let written = install(&relay, Role::Relay, system, binary, None, Some(&out)).unwrap();
     let wants = out.join("multi-user.target.wants");
     fs::create_dir_all(&wants).unwrap();
     std::os::unix::fs::symlink(&written.path, wants.join(unit)).unwrap();
@@ -876,6 +993,7 @@ fn a_system_unit_runs_as_the_account_that_installed_it_and_a_user_unit_names_non
             manager,
             Path::new(BINARY),
             None,
+            None,
             account,
         )
     };
@@ -904,6 +1022,7 @@ fn a_system_unit_runs_as_the_account_that_installed_it_and_a_user_unit_names_non
         Role::Relay,
         Manager::SystemdSystem,
         Path::new(BINARY),
+        None,
     );
     let rendered = rendered.unwrap();
     let uid = nix::unistd::geteuid();

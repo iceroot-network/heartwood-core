@@ -1172,9 +1172,21 @@ loginctl enable-linger "$USER"
 
 The last line lets a user unit run when you are not logged in. Run the forger and the relay as two
 units; start the relay first. A unit has no terminal, so a sealed key needs the passphrase file in the
-unit's command (the systemd credential above); `service install` does not write a credential, so edit
-the unit's `ExecStart` to add `--passphrase-file` after you read it (this is not built into the command:
-see section 22).
+unit's command. Give it to `service install` with `--passphrase-file PATH`, and the unit's `ExecStart`
+ends in `--passphrase-file PATH`; every role's `run` takes the flag (`relay`, `forger`, `core` and
+`indexer`):
+
+```text
+heartwood service install --role forger --network testnet --out ~/units --passphrase-file /srv/node/key-passphrase
+# ExecStart=/usr/local/bin/heartwood forger run --token=heartwood --network=testnet --passphrase-file /srv/node/key-passphrase
+```
+
+The path must be absolute (the unit does not run in your directory): a relative path is refused. A path
+with spaces or other characters systemd reads is quoted in the unit as systemd reads it back. The file
+is not read by `service install`; the node reads it at each start, under the rules of the passphrase
+file above (private to its user, not a link). `service install` writes no credential: to read the
+passphrase from a systemd credential (`%d/key-passphrase`, section 12), add the
+`LoadCredentialEncrypted=` line and edit the unit's `ExecStart` by hand (see section 22).
 
 To remove a unit, stop and disable it while its file is still in place, then remove the file and reload
 the manager (not run by the check either):
@@ -1815,7 +1827,7 @@ reporting form, or by email to legal@mono-labs.org.
 | Release signing | None, by design: checksums in two places are the check |
 | A command that registers or updates a validator's keys on the chain | Not built in the node: the wallet or SDK sends the transactions |
 | `network generate` without `--chainOnly` | Not built ("not yet built"); `config publish` and `config node-key` make the instance files |
-| `service install` with a systemd credential | Not built: edit the unit by hand to add `--passphrase-file` |
+| `service install` with a systemd credential | Not built: `--passphrase-file` takes an absolute path; for `%d/...` and `LoadCredentialEncrypted=`, edit the unit by hand |
 | Confirmation before forging with a missing or old signing record | Not built; a missing record is created empty |
 | Service units for anything but systemd | None: nodes run on Linux only |
 | Measured hardware minimums | Planning estimates (section 2); updated from public testnet telemetry |
