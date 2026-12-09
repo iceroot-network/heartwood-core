@@ -675,7 +675,8 @@ mod with_child {
                 Some(node.as_raw() as u32)
             )
         );
-        assert!(row.rss_bytes.is_some() && row.uptime.is_none());
+        // With no supervisor's start record, the uptime is the process's age.
+        assert!(row.rss_bytes.is_some() && row.uptime.is_some());
         let refused = process::start(&relay, &argv(&["run"]), &env(&[]), true);
         assert!(matches!(refused, Err(ProcessError::AlreadyRunning { .. })));
         process::stop(&relay).unwrap();

@@ -4,10 +4,10 @@
 //! through a synced temporary file and a rename).
 //!
 //! The template holds no crypto files: on a devnet they come from `network generate --chainOnly`
-//! or a copy, on the public test network from the release's join bundle; and no key file: the validators' key file is `config forger`'s and the relay's node key is
-//! `config node-key`'s. `--force` writes the template's files over the directory's and leaves
-//! every other file. The `.env` the template writes carries the network's default ports
-//! ([`default_ports`]).
+//! or a copy, on the public test network from the release's join bundle; and no key file: the
+//! validators' key file is `config forger`'s and the relay's node key is `config node-key`'s.
+//! `--force` writes the template's files over the directory's and leaves every other file. The
+//! `.env` the template writes carries the network's default ports ([`default_ports`]).
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions};
