@@ -1,17 +1,24 @@
-//! No network of this build turns on a feature of the asset release: the operations' rules are
-//! skeletons until their groups build them (a node does not start on milestones that turn one on,
-//! `heartwood_core::config::refuse_unbuilt_seedbed_at_start`). So no profile this build carries,
-//! no output of the development network generator and no milestones file in the tree names a
-//! `seedbed.*` key. Kept until the asset release turns its first feature on.
+//! The asset release's features are on only where the release turns them on: the public test
+//! network, whose shipped milestones turn on the four built features (`seedbed.assets`,
+//! `seedbed.timeLocks`, `seedbed.htlc`, `seedbed.swaps`; none is left in
+//! `heartwood_core::config::UNBUILT_SEEDBED_FEATURES`, so a node starts on them, which the core's
+//! own tests check). No output of the development network generator, no other network this build
+//! carries and no other milestones file in the tree names a `seedbed.*` key.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use heartwood_cli::network::generate;
 use heartwood_cli::{GenerateOptions, Profile};
+use heartwood_crypto::Milestones;
+use heartwood_crypto::transactions::registry::SeedbedFeature;
 use heartwood_kernel::ManualClock;
 use heartwood_kernel::config::embedded::{EMBEDDED_NAMES, embedded};
+use heartwood_primitives::Hrp;
 use serde_json::Value;
+
+/// The shipped milestones of the public test network, which turn the release's features on.
+const TESTNET_MILESTONES: &str = "packages/kernel/networks/testnet/milestones.json";
 
 /// A directory of its own under the system's temporary directory, removed when dropped.
 struct Dir(PathBuf);
@@ -96,8 +103,16 @@ fn the_development_generator_writes_no_seedbed_key_in_any_shape() {
 }
 
 #[test]
-fn no_network_this_build_carries_names_a_seedbed_key() {
-    for name in EMBEDDED_NAMES {
+fn the_testnet_turns_on_exactly_the_four_built_features_and_no_other_network_names_one() {
+    let testnet = embedded("testnet").expect("this build carries the testnet");
+    let milestones = Milestones::load(testnet.milestones, Hrp::Tice).expect("the testnet loads");
+    let on = |feature: SeedbedFeature| {
+        let mut entries = milestones.entries().iter();
+        entries.any(|entry| feature.is_on(&entry.values.seedbed_features()))
+    };
+    let turned_on: Vec<_> = SeedbedFeature::ALL.into_iter().filter(|f| on(*f)).collect();
+    assert_eq!(turned_on, SeedbedFeature::ALL);
+    for name in EMBEDDED_NAMES.into_iter().filter(|name| *name != "testnet") {
         if let Some(network) = embedded(name) {
             let value: Value = serde_json::from_str(network.milestones).expect("JSON");
             assert_eq!(seedbed_keys(&value), Vec::<String>::new(), "{name}");
@@ -125,7 +140,7 @@ fn milestone_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn no_milestones_file_in_the_tree_names_a_seedbed_key() {
+fn no_milestones_file_in_the_tree_but_the_testnet_names_a_seedbed_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for top in ["packages", "tools", "vectors", "docs", "fuzz"] {
@@ -133,6 +148,11 @@ fn no_milestones_file_in_the_tree_names_a_seedbed_key() {
     }
     // The node's devnet vector, the corpora's and fixtures' files, the scenario files.
     assert!(files.len() >= 8, "{files:?}");
+    // The shipped testnet is the one that turns the features on (the test above).
+    let testnet = root.join(TESTNET_MILESTONES);
+    let before = files.len();
+    files.retain(|path| *path != testnet);
+    assert_eq!(files.len(), before - 1, "{}", testnet.display());
     for path in files {
         let text = fs::read_to_string(&path).expect("a file");
         let value: Value = serde_json::from_str(&text).expect("JSON");

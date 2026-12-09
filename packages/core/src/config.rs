@@ -1084,6 +1084,21 @@ mod tests {
         assert_eq!(refuse_unbuilt_seedbed_at_start(&milestones), Ok(()));
     }
 
+    #[test]
+    fn the_embedded_testnet_turns_on_the_four_built_features_and_a_node_starts_on_them() {
+        use heartwood_crypto::transactions::registry::SeedbedFeature as F;
+        let dir = Scratch::new("embedded-testnet-seedbed");
+        write(dir.path(), "genesisBlock.json", "{}");
+        write(dir.path(), "exceptions.json", "{}");
+        let milestones = load_crypto("testnet", dir.path()).unwrap().milestones;
+        let on = |feature: F| {
+            let mut entries = milestones.entries().iter();
+            entries.any(|entry| feature.is_on(&entry.values.seedbed_features()))
+        };
+        assert!(F::ALL.into_iter().all(on));
+        assert_eq!(refuse_unbuilt_seedbed_at_start(&milestones), Ok(()));
+    }
+
     const MANIFEST: &str = "genesis-manifest.json";
 
     /// A tree that runs every role's profile, over the genesis `own`, whose manifest sits beside
