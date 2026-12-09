@@ -244,7 +244,11 @@ pub fn p2p(entry: &Value, env: &Env) -> Result<P2pOptions, OptionsError> {
 /// The version floor a node of `version` puts on its peers when neither the milestones nor the
 /// operator name one: `>=MAJOR.MINOR.0` of its own version, so that a node never refuses a peer of
 /// the version it runs. The p2p options' own default floor is the earlier node's (`^3.2`), which a
-/// node of this release would refuse itself under.
+/// node of this release would refuse itself under. A node reports its plain crate version, so the
+/// floor is `>=0.1.0` for 0.1.0; a node of `v0.1.0-testnet.1` reported `4.3.1-heartwood.0.1.0`
+/// and floored at `>=4.3.0`, which refuses 0.1.0, so a network without a milestone floor moves
+/// all its nodes to the plain version together. Off mainnet a prerelease satisfies a range, so
+/// `>=0.1.0` admits `4.3.1-heartwood.0.1.0`.
 pub fn own_version_floor(version: &str) -> Option<String> {
     let mut numbers = version
         .split(|c: char| !c.is_ascii_digit())
@@ -672,12 +676,29 @@ mod tests {
 
     #[test]
     fn a_node_floors_its_peers_at_its_own_minor_version() {
+        assert_eq!(own_version_floor("0.1.0").as_deref(), Some(">=0.1.0"));
+        // A node of v0.1.0-testnet.1 reported 4.3.1-heartwood.0.1.0 and floored at >=4.3.0.
         assert_eq!(
             own_version_floor("4.3.1-heartwood.0.1.0").as_deref(),
             Some(">=4.3.0")
         );
         assert_eq!(own_version_floor("0.10.7").as_deref(), Some(">=0.10.0"));
         assert_eq!(own_version_floor("heartwood"), None);
+    }
+
+    #[test]
+    fn the_own_floor_admits_this_node_and_a_testnet_1_node_of_its_release() {
+        use heartwood_crypto::{Hrp, Milestones};
+        use heartwood_p2p::utils::is_valid_version::is_valid_version;
+        let text = json!({"milestones": [{"height": 1, "activeValidators": 1, "blockTime": 8}]});
+        let milestones = Milestones::load(&text.to_string(), Hrp::Tice).unwrap();
+        let floor: Vec<String> = own_version_floor(crate::VERSION).into_iter().collect();
+        assert_eq!(crate::VERSION, env!("CARGO_PKG_VERSION"));
+        let earlier = format!("4.3.1-heartwood.{}", env!("CARGO_PKG_VERSION"));
+        for version in [crate::VERSION, earlier.as_str()] {
+            let valid = is_valid_version(Some(version), milestones.at(1), &floor, "devnet");
+            assert!(valid, "{version} under {floor:?}");
+        }
     }
 
     #[test]
@@ -694,7 +715,9 @@ mod tests {
     fn the_p2p_floor_is_the_nodes_own_unless_the_operator_names_one() {
         let env = Env::default();
         let unnamed = p2p(&json!({}), &env).unwrap();
-        assert_eq!(unnamed.minimum_versions, vec![">=4.3.0".to_owned()]);
+        let own: Vec<String> = own_version_floor(crate::VERSION).into_iter().collect();
+        assert_eq!(unnamed.minimum_versions, own);
+        assert_eq!(own_version_floor("0.1.0"), Some(">=0.1.0".to_owned()));
         let named = p2p(&json!({"minimumVersions": [">=4.4.0"]}), &env).unwrap();
         assert_eq!(named.minimum_versions, vec![">=4.4.0".to_owned()]);
     }

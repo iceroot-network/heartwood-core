@@ -55,9 +55,11 @@ There is no release document, archive format or signing procedure in this reposi
   enables a test seam (`difftest`, `mldsa-deterministic`, `malicious`, `devnet`, `test-child`,
   `migration-drill`, `recorder-switch`), and fails if `target/release` holds `heartwood-attack` or
   `heartwood-txgen`. `heartwood version --verbose` of a release build must print `features: none`.
-- **Version.** The node version string is `4.3.1-heartwood.` followed by the crate version
-  (`packages/core/src/lib.rs`). The workspace version in this checkout is 0.1.0 (`Cargo.toml`). The
-  two local version commits are not in this checkout. The peer version gate counts prerelease versions
+- **Version.** The node version string is the plain crate version
+  (`packages/cli/src/supervisor/mod.rs`, re-used by `packages/core/src/lib.rs`). `v0.1.0-testnet.1`
+  reported `4.3.1-heartwood.` followed by the crate version; from `v0.1.0-testnet.2` on (owner
+  decision, 9 Dec 2026) a node reports the plain version. The workspace version in this checkout is
+  0.1.0 (`Cargo.toml`). The two local version commits are not in this checkout. The peer version gate counts prerelease versions
   only when the network is not named `mainnet`; a mainnet release would need its version scheme
   reviewed. Do not change the version yourself.
 - **Network data.** A release for a public test network carries `network.json` and `milestones.json`

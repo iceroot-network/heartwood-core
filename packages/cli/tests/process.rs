@@ -88,7 +88,7 @@ fn the_table_has_the_references_columns_and_restarts() {
     let running = StatusRow {
         pid: Some(4242),
         name: "node1-devnet-relay".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Online,
         uptime: Some(Duration::from_secs(3_725)),
         restarts: 2,
@@ -98,7 +98,7 @@ fn the_table_has_the_references_columns_and_restarts() {
     let stopped = StatusRow {
         pid: None,
         name: "node1-devnet-forger".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Stopped,
         uptime: None,
         restarts: 0,
@@ -122,7 +122,7 @@ fn the_table_has_the_references_columns_and_restarts() {
         [
             "4242",
             "node1-devnet-relay",
-            "4.3.1-heartwood.0.1.0",
+            "0.1.0",
             "online",
             "1h 2m",
             "2",
@@ -135,7 +135,7 @@ fn the_table_has_the_references_columns_and_restarts() {
         [
             "-",
             "node1-devnet-forger",
-            "4.3.1-heartwood.0.1.0",
+            "0.1.0",
             "stopped",
             "-",
             "0",
@@ -209,7 +209,7 @@ fn status_gives_no_uptime_for_a_start_time_it_cannot_subtract() {
             restarts: 0,
             unstable: 0,
             last_exit: None,
-            version: "4.3.1-heartwood.0.1.0".into(),
+            version: "0.1.0".into(),
         };
         state.write(&relay.state_path()).unwrap();
         let row = heartwood_cli::process::status(&relay).unwrap();
@@ -287,7 +287,7 @@ fn online_state() -> SupervisorState {
         restarts: 0,
         unstable: 0,
         last_exit: None,
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
     }
 }
 

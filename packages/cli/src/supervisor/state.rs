@@ -118,7 +118,7 @@ mod tests {
                 restarts: 3,
                 unstable: 1,
                 last_exit: Some("exit status: 3".into()),
-                version: "4.3.1-heartwood.0.1.0".into(),
+                version: "0.1.0".into(),
             };
             state.write(&path).unwrap();
             assert_eq!(SupervisorState::read(&path).unwrap(), Some(state));

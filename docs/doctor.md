@@ -64,7 +64,9 @@ What the doctor reads of this node, and what it says it cannot:
   no address for a peer, so `peers.diversity` answers `unknown` and says so. The node's version
   comes from `/network/options` and the block time in force from `/network/configuration`
   (`version.installed`, `version.floor`); if a route cannot be read those checks fall back on the
-  supervisor's record of the version and on the configured block time. Block 2 for
+  supervisor's record of the version and on the configured block time. `version.peers` counts a
+  peer that reports `4.3.1-heartwood.<release>` (a `v0.1.0-testnet.1` node) as that release, so
+  peers of this release that have not upgraded yet are not newer. Block 2 for
   `onboarding.sync-proof` is read from `/block`; a chain with no block 2 is `fail` (not ready),
   not `unknown`. An API that answers for another chain than the configuration gives `unknown`
   with that reason. A node that cannot be reached or refuses (rate limit, starting, stopping or
@@ -176,7 +178,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "4.3.1-heartwood.0.1.0", "features": ["devnet"]},
+  "tool": {"version": "0.1.0", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},

@@ -56,7 +56,7 @@ fn running(root: &Path, instance: &Instance) -> std::fs::File {
         restarts: 3,
         unstable: 0,
         last_exit: None,
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
     };
     state.write(&instance.state_path()).unwrap();
     lock

@@ -97,7 +97,7 @@ fn process(state: SupervisedStatus, supervised: bool) -> ProcessFacts {
     let row = StatusRow {
         pid: running.then_some(4321),
         name: "solar-testnet".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: state,
         uptime: None,
         restarts: 0,
@@ -108,7 +108,7 @@ fn process(state: SupervisedStatus, supervised: bool) -> ProcessFacts {
         started_at_ms: None,
         restarts: 0,
         unstable: 0,
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
     });
     let state = heartwood_cli::doctor::seams::role_state(state);
     ProcessFacts {

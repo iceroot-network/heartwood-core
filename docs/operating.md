@@ -105,10 +105,12 @@ heartwood version
 heartwood version --verbose
 ```
 
-The version reads like `4.3.1-heartwood.0.1.0`: the text up to `-heartwood.` is a fixed label the node
-carries, and the rest is the Heartwood release. `--verbose` also prints the platform and the features
-the build has. A release build lists none (`features: none`); a build that lists `devnet`, `difftest`
-or `malicious` is a development or test build and does not belong on a validator.
+The version is the Heartwood release, such as `0.1.0`. The first public test network release
+(`v0.1.0-testnet.1`) reported `4.3.1-heartwood.0.1.0` instead, a fixed label followed by the
+release; `v0.1.0-testnet.2` and later report the plain release. `--verbose` also prints the platform
+and the features the build has. A release build lists none (`features: none`); a build that lists
+`devnet`, `difftest` or `malicious` is a development or test build and does not belong on a
+validator.
 
 **Verifying a download.** No binaries are published yet. When releases exist, the release page will
 carry the SHA-256 checksum of every download; compare that checksum with the one in the announcement,
@@ -1485,6 +1487,13 @@ version that the rule in force at each height accepts. The rule is the `p2p.mini
   warning with the height.
 - When a milestone names no floor, a node asks of its peers a floor of its own major and minor version
   (`>=MAJOR.MINOR.0`).
+- **The version format of `v0.1.0-testnet.2`.** A `v0.1.0-testnet.1` node reported
+  `4.3.1-heartwood.0.1.0`; later releases report the plain release, `0.1.0`. On the public test
+  network the milestones name the floor `>=0.1.0`, which both pass (a version with a `-` suffix counts
+  only off `mainnet`), so nodes of the two releases keep talking to each other while operators
+  upgrade. A network whose milestones name no floor, such as a devnet, falls back on each node's own
+  floor: a `v0.1.0-testnet.1` node asks for `>=4.3.0` and refuses `0.1.0`, so move every relay of such
+  a network to the new release at once.
 - Peers announce the next protocol version they will pass in their hello; a node that sees an
   activation it does not know only warns its operator and never halts or forges because of it
   ([wire.md](spec/wire.md)).

@@ -1,6 +1,8 @@
 //! Versions: the version floor, the installed and running versions, this build's features and the
 //! peers' versions.
 
+use heartwood_kernel::utils::release::release_of;
+
 use crate::doctor::checks::process::{
     Facts, absent, either, fin, guard, int, on_relay, relay, unknown_roles,
 };
@@ -126,9 +128,10 @@ pub fn build(input: &CheckInput<'_>) -> Vec<Finding> {
     vec![fin(input, Host, (Config, verdict, facts))]
 }
 
-/// The digit runs of a version, for comparing releases by number.
+/// The digit runs of the release a version names, for comparing releases by number: a peer of
+/// `v0.1.0-testnet.1`, which reports `4.3.1-heartwood.0.1.0`, counts as `0.1.0`.
 fn digits(text: &str) -> Vec<u64> {
-    let runs = text.split(|c: char| !c.is_ascii_digit());
+    let runs = release_of(text).split(|c: char| !c.is_ascii_digit());
     runs.filter(|run| !run.is_empty())
         .map(|run| run.parse().unwrap_or(0))
         .collect()
