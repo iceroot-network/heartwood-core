@@ -33,6 +33,7 @@ pub mod service;
 pub mod snapshot;
 pub mod supervise;
 pub mod top;
+pub mod update;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -145,6 +146,11 @@ pub enum Command {
     /// Supervise a started role (written by `start`).
     #[command(hide = true)]
     Supervise(supervise::Supervise),
+    /// Replace this binary with a signed release, and restart the roles that run it.
+    Update(Box<update::Update>),
+    /// Commands for `update` of an earlier binary (`internal parse-argv`).
+    #[command(subcommand, hide = true)]
+    Internal(update::Internal),
 }
 
 /// A role command was refused before its process operation.
@@ -556,8 +562,9 @@ pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
     }))
 }
 
-/// The version, with the platform this build runs on and the features it was built with (a test
-/// seam is named only in a build that has it).
+/// The version, with the release stamp, the platform this build runs on, the features it was built
+/// with (a test seam is named only in a build that has it) and the store schema it expects: the
+/// facts `update` asks a staged binary for.
 pub(crate) fn verbose_version() -> String {
     let features = [
         ("devnet", cfg!(feature = "devnet")),
@@ -571,8 +578,10 @@ pub(crate) fn verbose_version() -> String {
         |first| on.fold(first.to_owned(), |all, name| format!("{all}, {name}")),
     );
     let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
+    let release = crate::RELEASE.unwrap_or("none (built without a release stamp)");
+    let schema = heartwood_database::connection::SCHEMA_VERSION;
     format!(
-        "{}\ntarget: {arch}-{os}\nfeatures: {listed}",
+        "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}",
         crate::VERSION
     )
 }
@@ -600,6 +609,8 @@ pub fn run(command: Command) -> ExitCode {
         Command::Service(command) => service::run(command),
         Command::Core(command) => core::run(command),
         Command::Supervise(command) => supervise::run(command),
+        Command::Update(command) => update::run(*command),
+        Command::Internal(command) => update::run_internal(command),
         Command::Version { verbose: false } => {
             println!("{}", crate::VERSION);
             ExitCode::SUCCESS
@@ -633,11 +644,19 @@ mod tests {
     fn the_verbose_version_has_the_version_the_target_and_the_features_of_this_build() {
         let lines: Vec<String> = verbose_version().lines().map(str::to_owned).collect();
         assert_eq!(lines[0], crate::VERSION);
-        assert!(lines[1].starts_with("target: "), "{lines:?}");
-        let features = lines[2].strip_prefix("features: ").unwrap();
+        let release = lines[1].strip_prefix("release: ").unwrap();
+        assert_eq!(
+            release.starts_with('v'),
+            crate::RELEASE.is_some(),
+            "{lines:?}"
+        );
+        assert!(lines[2].starts_with("target: "), "{lines:?}");
+        let features = lines[3].strip_prefix("features: ").unwrap();
         assert_eq!(features.contains("devnet"), cfg!(feature = "devnet"));
         assert_eq!(features.contains("difftest"), cfg!(feature = "difftest"));
-        assert_eq!(lines.len(), 3);
+        let schema = heartwood_database::connection::SCHEMA_VERSION;
+        assert_eq!(lines[4], format!("store_schema: {schema}"));
+        assert_eq!(lines.len(), 5);
     }
 
     #[test]

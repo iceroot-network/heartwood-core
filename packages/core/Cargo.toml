@@ -65,6 +65,7 @@ heartwood-primitives.workspace = true
 heartwood-pool.workspace = true
 heartwood-state.workspace = true
 heartwood-transactions.workspace = true
+heartwood-update.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

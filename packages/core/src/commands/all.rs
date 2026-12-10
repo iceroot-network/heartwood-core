@@ -118,14 +118,14 @@ pub struct AllStatus {
 
 /// The process operations of this binary: through a role's systemd unit when one runs it or is
 /// installed for it ([`heartwood_cli::systemctl`]), else through the supervisor.
-struct Ops {
-    passphrases: PassphraseFlags,
-    quiet: bool,
+pub(crate) struct Ops {
+    pub(crate) passphrases: PassphraseFlags,
+    pub(crate) quiet: bool,
 }
 
 impl Ops {
     /// The command line that starts `instance` again, with the passphrase file given for its role.
-    fn argv(&self, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
+    pub(crate) fn argv(&self, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
         let file = match instance.role {
             Role::Forger | Role::Core => self.passphrases.passphrase_file.as_deref(),
             Role::Relay | Role::Indexer => self.passphrases.relay_passphrase_file.as_deref(),
@@ -179,27 +179,35 @@ impl Lifecycle for Ops {
     }
 
     fn synced(&self, instance: &Instance) -> Result<bool, String> {
-        use heartwood_cli::doctor::seams::NodeView;
-        let view = crate::doctor_view::CoreNodeView::from_process();
-        let facts = view.relay(instance).map_err(|e| e.to_string())?;
-        let bound = facts.api.ok_or("it serves no API to read its sync from")?;
-        let address = match bound.ip() {
-            ip if ip.is_unspecified() && ip.is_ipv4() => {
-                (std::net::Ipv4Addr::LOCALHOST, bound.port()).into()
-            }
-            ip if ip.is_unspecified() => (std::net::Ipv6Addr::LOCALHOST, bound.port()).into(),
-            _ => bound,
-        };
-        let api = heartwood_cli::http::LoopbackApi {
-            timeout: Duration::from_secs(5),
-        };
-        let status = api.node_status(address).map_err(|e| e.to_string())?;
-        Ok(status.synced)
+        let status = loopback().node_status(api_address(instance)?);
+        Ok(status.map_err(|e| e.to_string())?.synced)
+    }
+}
+
+/// The address of the API the relay or core `instance` serves, as this host reaches it.
+pub(crate) fn api_address(instance: &Instance) -> Result<std::net::SocketAddr, String> {
+    use heartwood_cli::doctor::seams::NodeView;
+    let view = crate::doctor_view::CoreNodeView::from_process();
+    let facts = view.relay(instance).map_err(|e| e.to_string())?;
+    let bound = facts.api.ok_or("it serves no API to read its sync from")?;
+    Ok(match bound.ip() {
+        ip if ip.is_unspecified() && ip.is_ipv4() => {
+            (std::net::Ipv4Addr::LOCALHOST, bound.port()).into()
+        }
+        ip if ip.is_unspecified() => (std::net::Ipv6Addr::LOCALHOST, bound.port()).into(),
+        _ => bound,
+    })
+}
+
+/// The client of a relay's API on this host.
+pub(crate) fn loopback() -> heartwood_cli::http::LoopbackApi {
+    heartwood_cli::http::LoopbackApi {
+        timeout: Duration::from_secs(5),
     }
 }
 
 /// The known roles of `tokens` on `network`.
-fn known(tokens: &[String], network: &Option<String>) -> Result<Vec<Known>, String> {
+pub(crate) fn known(tokens: &[String], network: &Option<String>) -> Result<Vec<Known>, String> {
     let instances = lifecycle::instances(tokens, network.as_deref()).map_err(|e| e.to_string())?;
     lifecycle::known_of(&instances).map_err(|e| e.to_string())
 }
