@@ -81,6 +81,10 @@ pub enum RoleArg {
     Relay,
     /// The forger.
     Forger,
+    /// The core role (a relay and its forger in one process).
+    Core,
+    /// The indexer.
+    Indexer,
     /// Every role present on this host.
     #[default]
     All,
@@ -272,6 +276,8 @@ fn run_checks(flags: &RunFlags) -> ExitCode {
         roles: match flags.role {
             RoleArg::Relay => RoleSelection::Relay,
             RoleArg::Forger => RoleSelection::Forger,
+            RoleArg::Core => RoleSelection::Core,
+            RoleArg::Indexer => RoleSelection::Indexer,
             RoleArg::All => RoleSelection::All,
         },
         checks: flags.checks.clone(),
@@ -403,7 +409,7 @@ mod tests {
             "--window 4m",
             "--window 25h",
             "--window 60",
-            "--role core",
+            "--role relays",
             "--fail-on unknown",
             "explain",
             "checks --network testnet",
@@ -412,6 +418,9 @@ mod tests {
             assert!(error.use_stderr(), "{bad}");
         }
         assert!(!line("--help").unwrap_err().use_stderr());
+        // Every role a node runs is a role the doctor takes.
+        assert_eq!(line("--role core").unwrap().run.role, RoleArg::Core);
+        assert_eq!(line("--role indexer").unwrap().run.role, RoleArg::Indexer);
     }
 
     #[test]

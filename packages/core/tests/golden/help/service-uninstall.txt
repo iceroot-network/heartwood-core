@@ -1,0 +1,11 @@
+Remove the unit of a role
+
+Usage: heartwood service uninstall [OPTIONS] --role <ROLE>
+
+Options:
+      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --role <ROLE>        The role the unit runs: relay, forger, core or indexer
+      --system             A system unit instead of a user unit
+      --out <OUT>          The directory the unit is written to or removed from, instead of the manager's own
+  -h, --help               Print help

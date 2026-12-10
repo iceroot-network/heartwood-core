@@ -1,0 +1,14 @@
+Start the known stopped relay or core of each token, wait for its sync, then its indexers; a forger (or a core, which forges) only with --forger
+
+Usage: heartwood start all [OPTIONS]
+
+Options:
+      --token <TOKEN>                 The token (repeat it for several; `heartwood`, or config.json's, when none is given)
+      --network <NETWORK>             The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -q, --quiet                         Print nothing but errors
+      --forger                        Also start the known stopped forgers (and a core), after the relays are synced
+      --no-wait                       Do not wait for the relays' sync (refused with --forger)
+      --sync-timeout <DURATION>       How long to wait for a relay's sync: a number with s, m or h [default: 10m]
+      --passphrase-file <PATH>        The passphrase file of a forger's (or a core's) encrypted key files
+      --relay-passphrase-file <PATH>  The passphrase file of a relay's (or an indexer's) encrypted node key
+  -h, --help                          Print help

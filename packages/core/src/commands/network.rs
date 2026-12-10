@@ -49,7 +49,7 @@ pub struct Generate {
     #[arg(long)]
     pub out: PathBuf,
     /// Write the chain definition and keys only.
-    #[arg(long = "chainOnly", alias = "chain-only")]
+    #[arg(long = "chain-only", alias = "chainOnly")]
     pub chain_only: bool,
     /// Overwrite a directory that is not empty.
     #[arg(long)]

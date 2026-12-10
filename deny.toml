@@ -64,6 +64,7 @@ exceptions = [
     { crate = "heartwood-state", allow = ["AGPL-3.0-only"] },
     { crate = "heartwood-transactions", allow = ["AGPL-3.0-only"] },
     { crate = "heartwood-txgen", allow = ["AGPL-3.0-only"] },
+    { crate = "heartwood-update", allow = ["AGPL-3.0-only"] },
     # The fuzz targets' libFuzzer bindings ((MIT or Apache-2.0) and NCSA); never in a release build.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
     # The bundled certificate roots of the seed-list fetch in heartwood-core: webpki-roots is Mozilla's root list as

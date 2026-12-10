@@ -16,10 +16,10 @@ use heartwood_cli::process::{self};
 use heartwood_cli::process_table::render;
 use heartwood_cli::seams::{Instance, Role, SupervisedStatus};
 use heartwood_cli::service::{
-    Manager, ServiceError, install, install_text, render as render_unit,
+    Manager, ServiceError, install, install_text, ordered_after, render as render_unit,
     render_for as render_for_account, uninstall, uninstall_text,
 };
-use heartwood_cli::supervisor::manager::{MANAGER_VARIABLE, ManagerRecord};
+use heartwood_cli::supervisor::manager::{MANAGER_VARIABLE, ManagerRecord, SCOPE_VARIABLE, Scope};
 use heartwood_cli::supervisor::signals::{is_locked, record_manager, take_lock};
 use heartwood_cli::supervisor::{RunDir, run_dir};
 use heartwood_kernel::paths::Paths;
@@ -176,6 +176,73 @@ fn units_equal_their_golden_files() {
         None,
     );
     assert_eq!(core.unwrap(), golden("user-core-unknown.service"));
+    // A forger's unit beside its relay's is ordered after it.
+    let forger = ordered_after(&user(Role::Forger).unwrap(), "node1-devnet-relay.service");
+    assert_eq!(forger, golden("user-forger-after-relay-255.service"));
+}
+
+#[test]
+fn a_unit_names_its_scope_which_the_start_records() {
+    let root = scratch("scope");
+    let relay = instance(&root, Role::Relay);
+    for (manager, scope) in [
+        (Manager::SystemdUser, Scope::User),
+        (Manager::SystemdSystem, Scope::System),
+    ] {
+        let unit = render_unit(&relay, Role::Relay, manager, Path::new(BINARY), None).unwrap();
+        let vars = unit_environment(&unit, "node1-devnet-relay.service");
+        assert_eq!(
+            vars.get(SCOPE_VARIABLE).map(String::as_str),
+            Some(scope.name())
+        );
+        run_dir(&relay).unwrap();
+        let dir = RunDir::beside(&relay.lock_path()).unwrap();
+        record_manager(&dir, &relay, &|name: &str| vars.get(name).cloned()).unwrap();
+        let record = ManagerRecord::read(&relay.manager_path()).unwrap().unwrap();
+        assert_eq!(record.scope, Some(scope));
+    }
+}
+
+#[test]
+fn a_forger_unit_is_ordered_after_its_relay_unit_only_when_that_one_is_installed_beside_it() {
+    let root = scratch("order");
+    let binary = Path::new(BINARY);
+    let relay = instance(&root, Role::Relay);
+    let (alone, beside) = (root.join("alone"), root.join("beside"));
+    let user = Manager::SystemdUser;
+    let forger = install(&relay, Role::Forger, user, binary, None, Some(&alone)).unwrap();
+    let text = fs::read_to_string(&forger.path).unwrap();
+    assert!(
+        !text.contains("After=") && !text.contains("Wants="),
+        "{text}"
+    );
+    install(&relay, Role::Relay, user, binary, None, Some(&beside)).unwrap();
+    let forger = install(&relay, Role::Forger, user, binary, None, Some(&beside)).unwrap();
+    let text = fs::read_to_string(&forger.path).unwrap();
+    let ordered = ordered_after(
+        &render_unit(&relay, Role::Forger, user, binary, None).unwrap(),
+        "node1-devnet-relay.service",
+    );
+    assert_eq!(text, ordered);
+    let head = text.split("[Service]").next().unwrap();
+    assert!(head.contains("After=node1-devnet-relay.service\nWants=node1-devnet-relay.service\n"));
+    // A relay and a core are ordered after nothing of the instance.
+    for role in [Role::Relay, Role::Core] {
+        let done = install(&relay, role, user, binary, None, Some(&beside)).unwrap();
+        let text = fs::read_to_string(&done.path).unwrap();
+        assert!(!text.contains("After=node1"), "{role}: {text}");
+    }
+    // A system unit keeps its network order and gains the relay's.
+    let system = root.join("system");
+    let manager = Manager::SystemdSystem;
+    install(&relay, Role::Relay, manager, binary, None, Some(&system)).unwrap();
+    let done = install(&relay, Role::Forger, manager, binary, None, Some(&system)).unwrap();
+    let text = fs::read_to_string(&done.path).unwrap();
+    assert!(text.contains("After=network-online.target\n"), "{text}");
+    assert!(
+        text.contains("After=node1-devnet-relay.service\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -534,6 +601,27 @@ fn systemd_analyze_verifies_the_units() {
                 "{manager:?} {role}: {said}"
             );
         }
+        // A forger ordered after its relay, both units side by side.
+        let out = root.join(format!("{manager:?}-ordered"));
+        let relay = instance(&root, Role::Relay);
+        let first = install(&relay, Role::Relay, manager, &binary, None, Some(&out)).unwrap();
+        let done = install(&relay, Role::Forger, manager, &binary, None, Some(&out)).unwrap();
+        assert!(
+            fs::read_to_string(&done.path)
+                .unwrap()
+                .contains("After=node1")
+        );
+        let verified = Command::new("systemd-analyze")
+            .args(flags)
+            .arg("verify")
+            .args([&first.path, &done.path])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&verified.stderr);
+        assert!(
+            verified.status.success() && said.trim().is_empty(),
+            "{manager:?} ordered: {said}"
+        );
     }
 }
 

@@ -1556,11 +1556,14 @@ fn listing(root: &Path) -> String {
 }
 
 /// The SHA-256 of the [`listing`] of the default devnet of five validators over the real
-/// generator, as `main` made it before the milestone entries: the files of a default devnet are
-/// unchanged byte for byte, the nodes' directories and the devnet's manifest included.
-/// The constant changes only when the files of a default devnet are changed on purpose.
+/// generator: the files of a default devnet are unchanged byte for byte, the nodes' directories
+/// and the devnet's manifest included. The constant changes only when the files of a default
+/// devnet are changed on purpose. It was re-taken for v0.1.0-testnet.3: the value it held did not
+/// match the tree of v0.1.0-testnet.1 either, which gives the one listing below, as every later
+/// tree does, on every run; the crate version has been 0.1.0 throughout. It was stale before the
+/// public history began.
 const DEFAULT_DEVNET_LISTING_SHA256: &str =
-    "6a75159dc913339f53e207cf1e0e54ef1774dbf5ed3ebc99e04ab6a91299864f";
+    "416f2404e7aafcbbd8ee7a1b212d2b0fe84d24a1f05d8344f208ed9c81a2c5c2";
 
 #[test]
 fn the_default_devnet_is_byte_for_byte_the_one_it_always_was() {
@@ -1586,9 +1589,9 @@ fn the_default_devnet_is_byte_for_byte_the_one_it_always_was() {
 /// The SHA-256 of the [`listing`] of the devnet of five validators by slot (`--rounds-by-slot`
 /// and nothing else) over the real generator, as the tree made it before the option that lifts the
 /// finality fields: the files of such a devnet are unchanged byte for byte. The constant changes
-/// only when the files of a devnet by slot are changed on purpose.
+/// only when the files of a devnet by slot are changed on purpose (re-taken with the one above).
 const BY_SLOT_DEVNET_LISTING_SHA256: &str =
-    "baff49915bd85fbe7f6123bf8cb3c7165fb5cf76d3832f0e6b36b39ae931776f";
+    "6691c4ee67e182ba579f411e66078e7b96a5440f73429ba268f4ca7709e72df0";
 
 #[test]
 fn the_devnet_by_slot_without_the_fields_option_is_byte_for_byte_the_one_it_was() {

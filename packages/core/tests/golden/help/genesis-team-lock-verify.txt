@@ -1,0 +1,12 @@
+Recompute a published schedule from its inputs and report every difference
+
+Usage: heartwood genesis team-lock verify [OPTIONS] --epoch <EPOCH> <SCHEDULE>
+
+Arguments:
+  <SCHEDULE>  The published schedule
+
+Options:
+      --epoch <EPOCH>                The network epoch the schedule must be for
+      --genesis-date <GENESIS_DATE>  The genesis date the schedule must count from; the epoch when absent
+      --block-time <BLOCK_TIME>      Seconds per slot, 1 to 3,600 [default: 8]
+  -h, --help                         Print help

@@ -17,6 +17,19 @@ path = "src/lib.rs"
 name = "heartwood"
 path = "src/main.rs"
 
+# The role commands through the binary with its stub node (the `test-program` seam).
+[[test]]
+name = "cli_matrix"
+path = "tests/cli_matrix.rs"
+required-features = ["test-program"]
+
+# heartwood update through the binary, offline, with a release key made in the test (`--release-key`
+# and the swap target exist only in a `test-program` build).
+[[test]]
+name = "update_cmd"
+path = "tests/update_cmd.rs"
+required-features = ["test-program"]
+
 [features]
 default = []
 # The local devnet's commands and a devnet node's addressing. Off by default: release artefacts are
@@ -34,6 +47,11 @@ difftest = [
 # Test-only misbehaviour mode, forwarded to the forger. Only the harness enables it; a release build
 # never does (`make release-check`, `heartwood version --verbose`).
 malicious = ["heartwood-forger/malicious"]
+# Test seam: with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub node that holds the role's
+# locks and waits for a signal, so the binary's command tests (`tests/cli_matrix.rs`) drive the real
+# supervisor without a chain. Only those tests enable it; a release build never does
+# (`make release-check`, `heartwood version --verbose`).
+test-program = []
 
 # The composition roots depend on every crate of the node, the forger and the commands.
 [dependencies]
@@ -54,6 +72,7 @@ heartwood-primitives.workspace = true
 heartwood-pool.workspace = true
 heartwood-state.workspace = true
 heartwood-transactions.workspace = true
+heartwood-update.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

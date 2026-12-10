@@ -1,0 +1,9 @@
+One status row per known role
+
+Usage: heartwood status all [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token (repeat it for several; `heartwood`, or config.json's, when none is given)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --json               The rows as JSON
+  -h, --help               Print help

@@ -1,0 +1,9 @@
+Stop the forger; one that is not running is left as it is
+
+Usage: heartwood forger stop [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -q, --quiet              Print nothing when it is done
+  -h, --help               Print help

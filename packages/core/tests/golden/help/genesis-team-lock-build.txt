@@ -1,0 +1,10 @@
+Write the 16-tranche schedule for an epoch, a genesis date and a block time
+
+Usage: heartwood genesis team-lock build [OPTIONS] --epoch <EPOCH> --out <OUT>
+
+Options:
+      --epoch <EPOCH>                The network epoch, such as `2026-12-01T00:00:00Z`
+      --genesis-date <GENESIS_DATE>  The instant the quarters count from; the epoch when absent
+      --block-time <BLOCK_TIME>      Seconds per slot, 1 to 3,600 [default: 8]
+      --out <OUT>                    The file to write; an existing file is not replaced
+  -h, --help                         Print help

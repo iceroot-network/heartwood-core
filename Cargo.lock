@@ -669,6 +669,7 @@ dependencies = [
  "heartwood-primitives",
  "heartwood-state",
  "heartwood-transactions",
+ "heartwood-update",
  "hex",
  "rusqlite",
  "rustls",
@@ -963,6 +964,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "heartwood-update"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "heartwood-primitives",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

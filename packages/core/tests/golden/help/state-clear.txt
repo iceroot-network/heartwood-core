@@ -1,0 +1,9 @@
+Clear the relay's state at its next start: it is replayed from the genesis block
+
+Usage: heartwood state clear [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -y, --yes                Write the marker without asking (`--force` is the earlier spelling)
+  -h, --help               Print help

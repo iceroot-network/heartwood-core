@@ -1,0 +1,7 @@
+Print the version
+
+Usage: heartwood version [OPTIONS]
+
+Options:
+      --verbose  Also the target and the enabled features
+  -h, --help     Print help

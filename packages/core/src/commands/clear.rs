@@ -1,5 +1,5 @@
-//! `heartwood pool clear` and `heartwood state clear`: the reference's markers for the relay's
-//! next start, written by [`heartwood_cli::recovery`].
+//! `heartwood pool clear` and `heartwood state clear`: the markers for the relay's next start,
+//! written by [`heartwood_cli::recovery`]; each says what it wrote.
 
 use std::process::ExitCode;
 
@@ -27,19 +27,19 @@ pub struct ClearFlags {
     /// The instance.
     #[command(flatten)]
     pub instance: InstanceFlags,
-    /// Write the marker without asking.
-    #[arg(long)]
-    pub force: bool,
+    /// Write the marker without asking (`--force` is the earlier spelling).
+    #[arg(long, short, alias = "force")]
+    pub yes: bool,
 }
 
 /// Run `command`; the process's exit status.
 pub fn run_pool(command: PoolCommand) -> ExitCode {
     let PoolCommand::Clear(flags) = command;
-    recovery::clear(&flags.instance, Marker::ClearPool, flags.force)
+    recovery::clear(&flags.instance, Marker::ClearPool, flags.yes)
 }
 
 /// Run `command`; the process's exit status.
 pub fn run_state(command: StateCommand) -> ExitCode {
     let StateCommand::Clear(flags) = command;
-    recovery::clear(&flags.instance, Marker::ClearSavedStates, flags.force)
+    recovery::clear(&flags.instance, Marker::ClearSavedStates, flags.yes)
 }

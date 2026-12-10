@@ -1,0 +1,15 @@
+The commands of a distribution genesis ceremony and the team lock schedule (DRAFT profile)
+
+Usage: heartwood genesis <COMMAND>
+
+Commands:
+  ceremony   Write `ceremony.json` for a network, with a fresh nonce
+  request    Make a signed request for the ceremony: a validator, a conversion or a name
+  attach     Add a wallet's account signature to an unsigned validator registration
+  assemble   Judge the inputs and build the genesis block and its manifest
+  verify     Rebuild the genesis from the published inputs and compare it with the published files
+  team-lock  Write or check the schedule of the team's time lock
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

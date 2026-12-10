@@ -1,0 +1,13 @@
+Several roles at once (`start all`, `stop all`, `restart all`, `status`)
+
+Usage: heartwood <start|stop|restart|status> all [OPTIONS]
+
+Commands:
+  start    Start the known stopped relay or core of each token, wait for its sync, then its indexers; a forger (or a core, which forges) only with --forger
+  stop     Stop every known role: forgers first, then indexers, then relays and cores
+  restart  Restart the roles that run now, forgers last and only after their relays are synced
+  status   One status row per known role
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

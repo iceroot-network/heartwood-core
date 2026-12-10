@@ -26,11 +26,11 @@ pub enum IndexerCommand {
 /// passphrase of the node key the indexer dials its relay with.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct IndexerRun {
-    /// The token of the node's directories (`heartwood` by default).
-    #[arg(long)]
+    /// The token.
+    #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
-    /// The network's name.
-    #[arg(long)]
+    /// The network.
+    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -68,9 +68,8 @@ pub struct IndexerStart {
     /// The indexer's flags.
     #[command(flatten)]
     pub run: IndexerRun,
-    /// Run the supervisor as a daemon, as the relay's command does by default;
-    /// `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the
-    /// node stops.
+    /// Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or
+    /// `--no-daemon` keeps it in the foreground until the node stops.
     #[arg(
         long,
         default_value_t = true,
@@ -79,21 +78,38 @@ pub struct IndexerStart {
         default_missing_value = "true"
     )]
     pub daemon: bool,
+    /// Print nothing when it is done.
+    #[arg(long, short)]
+    pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// Run `command`.
 pub fn run(command: IndexerCommand) -> ExitCode {
     match command {
+        #[cfg(feature = "test-program")]
+        IndexerCommand::Run(run)
+            if let Some(stub) = super::stub_node(Role::Indexer, &run.instance()) =>
+        {
+            stub
+        }
         IndexerCommand::Run(run) => crate::exit_with_status(crate::app::indexer::run_indexer(&run)),
         IndexerCommand::Start(start) => on_instance(
             Role::Indexer,
             &start.run.instance(),
             |i| -> Result<(), super::RoleError> {
                 super::core::refuse_running(i, &[Role::Core, Role::Relay])?;
+                let args = start.run.relay().args();
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 // A started indexer has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
                 crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
-                Ok(super::start(i, start.run.relay().args(), start.daemon)?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         IndexerCommand::Manage(command) => super::manage(Role::Indexer, command),

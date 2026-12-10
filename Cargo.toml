@@ -23,6 +23,7 @@ members = [
     "packages/indexer",
     "packages/cli",
     "packages/core",
+    "packages/update",
     "tools/txgen",
 ]
 # cargo-fuzz targets live in fuzz/ and build with their own manifest; the ML-DSA-65 differential
@@ -70,6 +71,7 @@ heartwood-pool = { path = "packages/pool" }
 heartwood-primitives = { path = "packages/primitives" }
 heartwood-state = { path = "packages/state" }
 heartwood-transactions = { path = "packages/transactions" }
+heartwood-update = { path = "packages/update" }
 
 # The post-quantum signature scheme ML-DSA-65 (heartwood-primitives only). ml-dsa is the one
 # verifier that decides, on every target, and signs only on wasm32 and in tests; aws-lc-rs signs

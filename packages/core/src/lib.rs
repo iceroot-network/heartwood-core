@@ -47,6 +47,7 @@ mod selftest;
 mod selftest_seams;
 pub mod signals;
 pub mod unlock;
+pub mod update_fetch;
 
 pub use self::selftest::install_abort_hook;
 
@@ -56,6 +57,15 @@ use std::process::ExitCode;
 /// ([`heartwood_cli::supervisor::VERSION`]). The nodes of `v0.1.0-testnet.1` reported
 /// `4.3.1-heartwood.<crate version>` ([`heartwood_kernel::utils::release`]).
 pub const VERSION: &str = heartwood_cli::supervisor::VERSION;
+
+/// The release this binary was built as (`v0.1.0-testnet.3`), stamped by the release build through
+/// the `HEARTWOOD_RELEASE` variable; `None` for a binary built without it (by hand, or a release up
+/// to `v0.1.0-testnet.2`). It is shown by `version --verbose` and read by `update`, and it never
+/// reaches [`VERSION`], the peer hello or the version gate.
+pub const RELEASE: Option<&str> = match option_env!("HEARTWOOD_RELEASE") {
+    Some(stamp) if !stamp.is_empty() => Some(stamp),
+    _ => None,
+};
 
 /// The exit status of a command's `result`: 0, or 1 with the error printed.
 pub fn exit<E: std::fmt::Display>(result: Result<(), E>) -> ExitCode {

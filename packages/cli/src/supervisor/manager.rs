@@ -3,8 +3,9 @@
 //! environment names a manager ([`MANAGER_VARIABLE`]), and removes a stale one otherwise; `top`
 //! and `status` read it, and `stop` refuses an instance a manager runs, naming the command to use.
 //!
-//! A JSON object: `manager` (`systemd`) and `unit` (the unit's name, such as
-//! `node1-devnet-relay.service`). It is written through a temporary file and a rename, in the run
+//! A JSON object: `manager` (`systemd`), `unit` (the unit's name, such as
+//! `node1-devnet-relay.service`) and, from a unit that names it ([`SCOPE_VARIABLE`]), `scope`
+//! (`user` or `system`). It is written through a temporary file and a rename, in the run
 //! directory held without following a link ([`RunDir`]), and read the same way, so a link in its
 //! place is refused on a read and replaced, never written through, on a write, as for the
 //! supervisor's state file.
@@ -25,6 +26,36 @@ pub const MANAGER_VARIABLE: &str = "HEARTWOOD_SERVICE_MANAGER";
 /// The variable that names the unit an instance runs as; the instance's own unit name
 /// ([`unit_name`]) when a manager is named without it.
 pub const UNIT_VARIABLE: &str = "HEARTWOOD_SERVICE_UNIT";
+
+/// The variable that names the manager's scope, `user` or `system`: a unit `service install`
+/// writes sets it.
+pub const SCOPE_VARIABLE: &str = "HEARTWOOD_SERVICE_SCOPE";
+
+/// The scope of a systemd unit: the user's own manager, or the system's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Scope {
+    /// A user unit (`systemctl --user`).
+    User,
+    /// A system unit (`systemctl`, as root).
+    System,
+}
+
+impl Scope {
+    /// The scope's name, in the record and in [`SCOPE_VARIABLE`].
+    pub const fn name(self) -> &'static str {
+        match self {
+            Scope::User => "user",
+            Scope::System => "system",
+        }
+    }
+
+    /// The scope `text` names.
+    pub fn named(text: &str) -> Option<Scope> {
+        [Scope::User, Scope::System]
+            .into_iter()
+            .find(|s| s.name() == text)
+    }
+}
 
 /// A service manager an instance can run under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,6 +92,8 @@ pub struct ManagerRecord {
     pub manager: ServiceManager,
     /// The unit the instance runs as.
     pub unit: String,
+    /// The unit's scope, when the unit names it (a unit written before it was recorded does not).
+    pub scope: Option<Scope>,
 }
 
 impl ManagerRecord {
@@ -74,7 +107,12 @@ impl ManagerRecord {
         let manager = ServiceManager::named(env(MANAGER_VARIABLE)?.trim())?;
         let unit = env(UNIT_VARIABLE).filter(|unit| !unit.is_empty());
         let unit = unit.unwrap_or_else(|| unit_name(instance));
-        Some(ManagerRecord { manager, unit })
+        let scope = env(SCOPE_VARIABLE).and_then(|scope| Scope::named(scope.trim()));
+        Some(ManagerRecord {
+            manager,
+            unit,
+            scope,
+        })
     }
 
     /// Read the record at `path`; `None` when there is none.
@@ -85,9 +123,17 @@ impl ManagerRecord {
         let invalid = |reason: String| invalid_state(path, reason);
         let manager: String = pick!(value, "manager").map_err(invalid)?;
         let manager = ServiceManager::named(&manager);
+        let scope: Option<String> = pick!(value, "scope").map_err(invalid)?;
+        let scope = match scope {
+            Some(scope) => {
+                Some(Scope::named(&scope).ok_or_else(|| invalid("an unknown scope".into()))?)
+            }
+            None => None,
+        };
         Ok(Some(ManagerRecord {
             manager: manager.ok_or_else(|| invalid("an unknown service manager".into()))?,
             unit: pick!(value, "unit").map_err(invalid)?,
+            scope,
         }))
     }
 
@@ -98,7 +144,11 @@ impl ManagerRecord {
 
     /// [`ManagerRecord::write`] in the run directory `dir`, which was checked.
     pub fn write_in(&self, dir: &RunDir, path: &Path) -> Result<(), ProcessError> {
-        let value = json!({ "manager": self.manager.name(), "unit": self.unit });
+        let (manager, unit) = (self.manager.name(), &self.unit);
+        let value = match self.scope {
+            Some(scope) => json!({ "manager": manager, "unit": unit, "scope": scope.name() }),
+            None => json!({ "manager": manager, "unit": unit }),
+        };
         write_json(dir, path, &value, 0o600)
     }
 
@@ -159,6 +209,16 @@ mod tests {
         };
         let named = ManagerRecord::from_env(&instance, &unit).unwrap();
         assert_eq!(named.unit, "heartwood@node1.service");
+        assert_eq!(named.scope, None);
+        let scoped = |name: &str| match name {
+            MANAGER_VARIABLE => Some("systemd".to_owned()),
+            SCOPE_VARIABLE => Some("user".to_owned()),
+            _ => None,
+        };
+        let scoped = ManagerRecord::from_env(&instance, &scoped).unwrap();
+        assert_eq!(scoped.scope, Some(Scope::User));
+        scoped.write(&path).unwrap();
+        assert_eq!(ManagerRecord::read(&path).unwrap(), Some(scoped));
         let other = |name: &str| (name == MANAGER_VARIABLE).then(|| "launchd".to_owned());
         assert_eq!(ManagerRecord::from_env(&instance, &other), None);
         assert_eq!(ManagerRecord::from_env(&instance, &|_| None), None);

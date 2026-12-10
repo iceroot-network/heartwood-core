@@ -51,6 +51,14 @@ impl Marker {
         }
     }
 
+    /// What the relay does at its next start once the marker is written.
+    pub fn effect(self) -> &'static str {
+        match self {
+            Marker::ClearPool => "the relay clears its pool at its next start",
+            Marker::ClearSavedStates => "the relay clears its saved states at its next start",
+        }
+    }
+
     /// The question the command asks before it writes the marker, the reference's word for word.
     #[rustfmt::skip]
     pub fn question(self) -> &'static str {
@@ -385,8 +393,8 @@ impl Confirm for io::Stdin {
 
 /// `pool clear` (`marker` [`Marker::ClearPool`]) or `state clear` ([`Marker::ClearSavedStates`]):
 /// the relay's instance of `flags`, resolved with the process's environment, home and working
-/// directory; the question on a terminal unless `force`; [`request`]; silence on success, the
-/// error's message and exit status 1 otherwise.
+/// directory; the question on a terminal unless `force` (`--yes`); [`request`]; the marker
+/// written and its effect on success, the error's message and exit status 1 otherwise.
 pub fn clear(flags: &InstanceFlags, marker: Marker, force: bool) -> ExitCode {
     let env = |name: &str| std::env::var(name).ok();
     let home = std::env::home_dir().unwrap_or_default();
@@ -394,6 +402,7 @@ pub fn clear(flags: &InstanceFlags, marker: Marker, force: bool) -> ExitCode {
     let done = resolve(Role::Relay, flags, &env, &home, &cwd)
         .map_err(RecoveryError::from)
         .and_then(|instance| request(&instance, marker, force, &mut io::stdin()))
+        .inspect(|path| println!("wrote {}: {}", path.display(), marker.effect()))
         .inspect_err(|error| eprintln!("{error}"));
     ExitCode::from(u8::from(done.is_err()))
 }

@@ -30,8 +30,8 @@ pub struct CoreRun {
     pub relay: RelayRun,
     /// Accepted for compatibility with the removed prompt.
     #[arg(
-        long = "skipPrompts", alias = "skip-prompts", default_value_t = false,
-        action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true"
+        long = "skip-prompts", alias = "skipPrompts", default_value_t = false,
+        action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true", hide = true
     )]
     pub skip_prompts: bool,
 }
@@ -42,9 +42,8 @@ pub struct CoreStart {
     /// The flags of `core run`.
     #[command(flatten)]
     pub run: CoreRun,
-    /// Run the supervisor as a daemon, as the reference's command does by default;
-    /// `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the
-    /// node stops.
+    /// Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or
+    /// `--no-daemon` keeps it in the foreground until the node stops.
     #[arg(
         long,
         default_value_t = true,
@@ -53,10 +52,17 @@ pub struct CoreStart {
         default_missing_value = "true"
     )]
     pub daemon: bool,
+    /// Print nothing when it is done.
+    #[arg(long, short)]
+    pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// Refuse a start while a process of `roles` of the instance runs, under its supervisor or not,
-/// naming the first that does, as the reference's starts abort on a running `<token>-<role>`: a
+/// naming the first that does, as the earlier node's starts aborted on a running role: a
 /// relay's or a forger's start on the core role, the core role's on itself, its forger and its
 /// relay (a running core process holds the relay's and the forger's locks, so it comes first).
 pub(crate) fn refuse_running(instance: &Instance, roles: &[Role]) -> Result<(), ProcessError> {
@@ -75,12 +81,22 @@ pub(crate) fn refuse_running(instance: &Instance, roles: &[Role]) -> Result<(), 
 /// Run `command`.
 pub fn run(command: CoreCommand) -> ExitCode {
     match command {
+        #[cfg(feature = "test-program")]
+        CoreCommand::Run(run)
+            if let Some(stub) = super::stub_node(Role::Core, &run.relay.instance()) =>
+        {
+            stub
+        }
         CoreCommand::Run(run) => crate::exit_with_status(crate::app::core::run_core(&run)),
         CoreCommand::Start(start) => on_instance(
             Role::Core,
             &start.run.relay.instance(),
             |i| -> Result<(), super::RoleError> {
                 refuse_running(i, &[Role::Core, Role::Forger, Role::Relay])?;
+                let args = start.run.relay.args();
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 // The started core role has no terminal: its forger's key file is checked here,
                 // by the rules of the forger's own start, and the file is named by its path.
                 // The relay's node key is checked by the relay's rules, one passphrase for both.
@@ -88,7 +104,7 @@ pub fn run(command: CoreCommand) -> ExitCode {
                     .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()));
                 crate::app::forger::check_keys(i, file.as_deref())?;
                 crate::app::relay::check_started_node_key(i, file.as_deref())?;
-                Ok(super::start(i, start.run.relay.args(), start.daemon)?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         CoreCommand::Manage(command) => super::manage(Role::Core, command),

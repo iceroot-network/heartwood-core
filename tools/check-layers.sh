@@ -33,7 +33,7 @@ declare -A ALLOWED=(
     # The indexer: its own SQLite, a validating non-forging follower of one relay (the processor and the follower of the
     # blockchain crate, the peer client of p2p), the search routes and the event stream. No database crate, no api crate.
     [heartwood-indexer]="heartwood-crypto heartwood-kernel heartwood-primitives heartwood-state heartwood-transactions heartwood-blockchain heartwood-p2p-wire heartwood-p2p"
-    [heartwood-core]="heartwood-crypto heartwood-kernel heartwood-logger heartwood-state heartwood-transactions heartwood-database heartwood-pool heartwood-p2p-wire heartwood-p2p heartwood-blockchain heartwood-api heartwood-forger heartwood-cli heartwood-primitives heartwood-indexer"
+    [heartwood-core]="heartwood-crypto heartwood-kernel heartwood-logger heartwood-state heartwood-transactions heartwood-database heartwood-pool heartwood-p2p-wire heartwood-p2p heartwood-blockchain heartwood-api heartwood-forger heartwood-cli heartwood-primitives heartwood-indexer heartwood-update"
     # The encrypted key file: the seeds' public keys and ids come from the primitives crate, nothing else.
     [heartwood-keystore]="heartwood-primitives heartwood-memlock"
     # The memory of the secrets: pages locked out of swap, wiped on drop. It depends on no
@@ -44,6 +44,9 @@ declare -A ALLOWED=(
     [heartwood-difftest]="heartwood-primitives heartwood-crypto heartwood-kernel heartwood-logger heartwood-p2p heartwood-p2p-wire heartwood-state heartwood-transactions heartwood-database heartwood-pool heartwood-blockchain heartwood-api heartwood-core heartwood-forger heartwood-cli heartwood-finality"
     # The attack tool builds against the product's codecs; no product crate depends on it.
     [heartwood-attack]="heartwood-crypto heartwood-kernel heartwood-p2p heartwood-p2p-wire"
+    # The offline half of `heartwood update` (the signed channel file and checksums, the archive reader,
+    # the swap and the rollback): the ML-DSA-65 verifier of the primitives crate, nothing else.
+    [heartwood-update]="heartwood-primitives"
     # The transaction generator builds with the client's crate alone.
     [heartwood-txgen]="heartwood-crypto heartwood-primitives"
 )

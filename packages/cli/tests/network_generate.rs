@@ -337,7 +337,7 @@ fn what_the_devnet_profile_does_not_take_is_refused_before_anything_is_written()
     assert!(matches!(refused, NetworkError::NotYetBuilt(_)));
     let said = refused.to_string();
     assert!(
-        said.contains("--chainOnly") && !said.contains("--chain-only"),
+        said.contains("--chain-only") && !said.contains("--chainOnly"),
         "{said}"
     );
     assert!(said.contains("config publish"), "{said}");

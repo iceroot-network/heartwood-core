@@ -516,8 +516,17 @@ mod with_child {
         let not_running = |result| matches!(result, Err(ProcessError::NotRunning { name }) if name == "node1-devnet-relay");
         assert!(not_running(process::stop(&relay)));
         assert!(not_running(process::restart(&relay, &env(&[]))));
-        assert!(not_running(process::log(&relay, 15, false, false)));
+        // A capture that does not exist is said to be missing, not taken for a stopped role.
+        let missing = process::log(&relay, 15, false, false);
+        assert!(
+            matches!(&missing, Err(ProcessError::NoLog { name, path }) if name == "node1-devnet-relay" && *path == relay.out_log_path()),
+            "{missing:?}"
+        );
         assert!(not_running(process::kill(&relay)));
+        assert_eq!(
+            process::stop_if_running(&relay),
+            Ok(process::Stopped::Already)
+        );
 
         process::start(&relay, &argv(&["run"]), &env(&[]), true).unwrap();
         let row = online(&relay);
@@ -533,6 +542,10 @@ mod with_child {
             SupervisedStatus::Stopped
         );
         assert!(not_running(process::stop(&relay)));
+        assert_eq!(
+            process::stop_if_running(&relay),
+            Ok(process::Stopped::Already)
+        );
         // The captures stay readable after the stop.
         process::log(&relay, 15, false, false).unwrap();
 
@@ -624,6 +637,58 @@ mod with_child {
         let out = fs::read_to_string(forger.out_log_path()).unwrap();
         assert!(out.contains("HW_TEST_VAR=first\n") && out.contains("HW_TEST_VAR=second\n"));
         process::stop(&forger).unwrap();
+    }
+
+    #[test]
+    fn a_restart_refuses_a_supervisor_in_the_foreground_and_a_recorded_program_that_is_gone() {
+        let root = scratch("restart-mode");
+        let relay = instance(&root, Role::Relay);
+        let _cleanup = Cleanup(&relay);
+        // A daemon supervisor leads its own session: a restart starts a daemon again.
+        process::start(&relay, &argv(&["run"]), &env(&[]), true).unwrap();
+        online(&relay);
+        assert_eq!(process::recorded_start(&relay).unwrap(), argv(&["run"]));
+        process::stop(&relay).unwrap();
+        // A supervisor in the foreground (`--no-daemon`) of another terminal: started again from
+        // here it would hold this caller, so the restart is refused and the node left running.
+        let foreground = {
+            let relay = relay.clone();
+            thread::spawn(move || process::start(&relay, &argv(&["run"]), &env(&[]), false))
+        };
+        online(&relay);
+        let pid = process::status(&relay).unwrap().pid;
+        for refused in [
+            process::recorded_start(&relay).map(|_| ()),
+            process::restart(&relay, &env(&[])),
+        ] {
+            assert!(
+                matches!(&refused, Err(ProcessError::Refused { reason, .. }) if reason.contains("runs in the foreground")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(process::status(&relay).unwrap().pid, pid);
+        process::stop(&relay).unwrap();
+        foreground.join().unwrap().unwrap();
+        // A program that was removed since the start: refused before anything is stopped.
+        let copy = root.join("gone-child");
+        fs::copy(CHILD, &copy).unwrap();
+        let args: Vec<OsString> = vec![copy.clone().into(), "run".into()];
+        process::start(&relay, &args, &env(&[]), true).unwrap();
+        online(&relay);
+        fs::remove_file(&copy).unwrap();
+        let refused = process::recorded_start(&relay);
+        assert!(
+            matches!(&refused, Err(ProcessError::Refused { reason, .. }) if reason.contains("no longer there")),
+            "{refused:?}"
+        );
+        let refused = process::restart(&relay, &env(&[]));
+        assert!(matches!(refused, Err(ProcessError::Refused { .. })));
+        assert!(process::status(&relay).unwrap().status.is_running());
+        assert_eq!(process::stop_if_running(&relay), Ok(process::Stopped::Now));
+        assert_eq!(
+            process::stop_if_running(&relay),
+            Ok(process::Stopped::Already)
+        );
     }
 
     /// Where `SIGINT` is ignored, as a background job of a non-interactive shell has it and

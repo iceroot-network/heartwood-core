@@ -966,12 +966,40 @@ CHECKS=(
     # heartwood-core goes from 10,750 to 10,800 for the forger run arguments of the split first-start flag; it measures 10,758.
     # heartwood-core goes from 10,750 to 10,950 for the api views of the security fixes (one voter walk per tip, the submission gate from the median of peer heights, the cap on outstanding API submissions, the lock-total cache); it measures 10,912 before the forger's run arguments.
     # heartwood-core goes from 10,950 to 11,000 for the zeroizing seeds and the exposure sentence of config forger from the security test; it measures 10,964.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:11000"
+    # heartwood-core goes from 11,000 to 11,450 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the hidden all
+    # group and its process operations, the per-role help, the idempotent stop, the checked restart, status and top --json, the stub node of the
+    # test-program seam); it measures 10,968 before it and 11,414 with it, nothing trimmed (the plan, order and argv helpers live in heartwood-cli).
+    # heartwood-core goes from 11,450 to 11,500 for lane 2 of the node CLI rebuild (start --supervisor, and the role commands and the all
+    # group routed through a role's systemd unit); it measures 11,437 before it and 11,498 with it, nothing trimmed.
+    # heartwood-core goes from 11,500 to 12,200 for lane 3b of the node CLI rebuild (heartwood update: its flags, the channel file and the
+    # staged release checked, the pre-flights, the restart around the replacement, --rollback, the test-only release key; its HTTPS download
+    # over the seed refresh's TLS client with the redirect and host checks; the release stamp and store schema of version --verbose;
+    # internal parse-argv); it measures 11,498 before it and 12,199 with it, rounded up to the next 50, nothing trimmed.
+    # heartwood-core goes from 12,200 to 12,250 for the review fixes of lane 3b (update --check of a binary update could not
+    # replace, the binary's directory checked before anything stops, the version floor and store schema checked on --rollback,
+    # the supervisors of the restarted roles left out of the other users of the binary, the test build's stand-in for the
+    # version floor); it measures 12,221 with them, rounded up to the next 50, nothing trimmed.
+    # heartwood-core goes from 12,250 to 12,300 for the fixes of the first test round of the node CLI rebuild (a rollback that keeps and
+    # restores the binary it replaces, the started file found from the node's start time, the settle after a start, the
+    # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
+    # to the next 50, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12300"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
     "heartwood-keystore:packages/keystore/src:900"
+    # heartwood-update is new (the owner's decision of 10 December 2026 for the command line rebuild): the offline half of
+    # `heartwood update` (the pinned release keys and the signature check, the tag order, the channel file, SHA256SUMS, the
+    # archive reader, the staging, the swap and rollback, the record and the lock). The plan gave it 1,200 (an estimate
+    # of 1,100); built, it measures 1,247 and gets 1,250, the measured count rounded up to the next 50, under the
+    # owner's leave of 10 December 2026 to raise the ceilings of this work as needed. The review fixes of lane 3b (the dry
+    # check that the binary's directory can be written, made before anything stops) take it to 1,265 and the ceiling to
+    # 1,300, nothing trimmed.
+    # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
+    # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
+    # nothing trimmed.
+    "heartwood-update:packages/update/src:1350"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1010,8 +1038,30 @@ CHECKS=(
     # check of the run directory and its files, the marker's ancestors, the restart back-off, the
     # key and value check of env set, the doctor's owner rule for the configuration directory); it
     # measures 16,271 with them, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:16450"
-    "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs:"
+    # heartwood-cli goes from 16,450 to 17,000 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the verb-first
+    # aliases, the lifecycle plan and order of the all group with its forger rule, the idempotent stop, the recorded restart mode, the log files,
+    # the JSON rows, top's filters); it measures 16,406 before it and 16,961 with it, nothing trimmed.
+    # heartwood-cli goes from 17,000 to 17,050 for the review fixes of that lane (the roles a running core or indexer holds, restart all checked as
+    # restart, the foreground refusal, the start all plan beside a core); it measures 17,001, nothing trimmed.
+    # heartwood-cli goes from 17,050 to 17,400 for lane 2 of the node CLI rebuild (the same start, stop, restart and log under a user systemd
+    # unit: the systemctl and journalctl calls, the session check, the unit's scope, the stale record, the forger's order after its relay);
+    # it measures 17,001 before it and 17,359 with it, nothing trimmed.
+    # heartwood-cli goes from 17,400 to 17,650 for lane 3b of the node CLI rebuild (the restart of heartwood update: the roles chosen, the
+    # program each restarts with, the order around the replacement, the check of a started process's file, the rollback); it measures
+    # 17,360 before it and 17,623 with it, rounded up to the next 50, nothing trimmed.
+    # heartwood-cli goes from 17,650 to 17,700 for the review fixes of lane 3b (a relay or core restart takes its running forger,
+    # stopped first and started after the sync; a forger restarted alone waits for its running relay's sync; the pids of a
+    # role's node and supervisor); it measures 17,658 with them, rounded up to the next 50, nothing trimmed.
+    # heartwood-cli goes from 17,700 to 17,800 for the last fixes of the CLI rebuild (the sync wait that names a forger only when one
+    # follows and fails at once for a relay that serves no API, the timeout that never overflows the clock, the usage line of a verb
+    # without a role and `help <verb>`, a started unit watched until it is active, the note of a forger unit's Wants=); it measures
+    # 17,776 with them, rounded up to the next 50, nothing trimmed.
+    # heartwood-cli goes from 17,800 to 17,900 for the fixes of the first test round of the node CLI rebuild (the started file found from the
+    # node's start time and its program, a token given twice, the relay or core that stands, a forger started with the plain
+    # command, the forger unit that wants a stopped relay, the settle after a start); it measures 17,884 with them, rounded up
+    # to the next 50, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17900"
+    "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
     "heartwood-cli operator commands:packages/cli/src/top.rs packages/cli/src/instance_index.rs packages/cli/src/env.rs packages/cli/src/config.rs packages/cli/src/service.rs:"

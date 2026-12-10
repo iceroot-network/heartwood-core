@@ -1,0 +1,18 @@
+Seal a key file's seed under a new passphrase
+
+Usage: heartwood key change-passphrase [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  The key file
+
+Options:
+      --passphrase-file <PASSPHRASE_FILE>
+          Read the current passphrase from this private file instead of asking for it
+      --new-passphrase-file <NEW_PASSPHRASE_FILE>
+          Read the new passphrase from this private file instead of asking for it
+      --memory-mib <MEMORY_MIB>
+          Argon2id memory in MiB (at least 19) [default: 256]
+      --iterations <ITERATIONS>
+          Argon2id passes (at least 2) [default: 3]
+  -h, --help
+          Print help

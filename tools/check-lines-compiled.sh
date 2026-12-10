@@ -139,6 +139,8 @@ DATA = {
     "packages/database/src/schema.sql": "the schema of the store, run as SQL",
     "packages/logger/src/emoji.tsv": "the emoji table of the log format",
     "packages/primitives/vectors/mldsa-selftest.bin": "the vector of the start-up self-test, read as bytes",
+    "packages/update/keys/primary.spki.der": "the pinned primary node release key (DER), read as bytes",
+    "packages/update/keys/standby.spki.der": "the pinned standby node release key (DER), read as bytes",
     "tools/devnet-fixtures/devnet-seeds.json": "the seeds of the devnet, read as text by heartwood-cli",
     # data-files-end
 }
