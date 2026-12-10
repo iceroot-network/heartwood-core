@@ -966,7 +966,7 @@ CHECKS=(
     # heartwood-core goes from 10,750 to 10,800 for the forger run arguments of the split first-start flag; it measures 10,758.
     # heartwood-core goes from 10,750 to 10,950 for the api views of the security fixes (one voter walk per tip, the submission gate from the median of peer heights, the cap on outstanding API submissions, the lock-total cache); it measures 10,912 before the forger's run arguments.
     # heartwood-core goes from 10,950 to 11,000 for the zeroizing seeds and the exposure sentence of config forger from the security test; it measures 10,964.
-    # heartwood-core goes from 11,000 to 11,450 for lane 1 of the node CLI rebuild (the owner's named exception of 10 December 2026: the hidden all
+    # heartwood-core goes from 11,000 to 11,450 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the hidden all
     # group and its process operations, the per-role help, the idempotent stop, the checked restart, status and top --json, the stub node of the
     # test-program seam); it measures 10,968 before it and 11,414 with it, nothing trimmed (the plan, order and argv helpers live in heartwood-cli).
     "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:11450"
@@ -1013,10 +1013,12 @@ CHECKS=(
     # check of the run directory and its files, the marker's ancestors, the restart back-off, the
     # key and value check of env set, the doctor's owner rule for the configuration directory); it
     # measures 16,271 with them, nothing trimmed.
-    # heartwood-cli goes from 16,450 to 17,000 for lane 1 of the node CLI rebuild (the owner's named exception of 10 December 2026: the verb-first
+    # heartwood-cli goes from 16,450 to 17,000 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the verb-first
     # aliases, the lifecycle plan and order of the all group with its forger rule, the idempotent stop, the recorded restart mode, the log files,
     # the JSON rows, top's filters); it measures 16,406 before it and 16,961 with it, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17000"
+    # heartwood-cli goes from 17,000 to 17,050 for the review fixes of that lane (the roles a running core or indexer holds, restart all checked as
+    # restart, the foreground refusal, the start all plan beside a core); it measures 17,001, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17050"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
