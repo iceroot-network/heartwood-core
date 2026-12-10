@@ -50,8 +50,8 @@ pub struct Update {
     #[arg(long)]
     pub check: bool,
     /// Install this release (vX.Y.Z-testnet.N) instead of the newest; an older one also needs --yes.
-    #[arg(long, value_name = "TAG")]
-    pub to: Option<String>,
+    #[arg(long, value_name = "TAG", value_parser = ReleaseTag::parse)]
+    pub to: Option<ReleaseTag>,
     /// Put the previous binary (heartwood.prev) back, and restart as an update does.
     #[arg(long, conflicts_with_all = ["check", "to", "reinstall", "release_dir"])]
     pub rollback: bool,
@@ -217,10 +217,7 @@ impl Run {
         }
         let channel = self.channel()?;
         let request = decide::Request {
-            to: (self.update.to.as_deref())
-                .map(ReleaseTag::parse)
-                .transpose()
-                .map_err(|e| e.to_string())?,
+            to: self.update.to.clone(),
             yes: self.yes(),
             reinstall: self.update.reinstall,
         };
@@ -432,6 +429,14 @@ impl Run {
                 Some(false) => return Err("nothing was changed".to_owned()),
                 None => return Err("no terminal to confirm on: pass --yes".to_owned()),
             }
+        }
+        // Test seam: what the operator does while the question waits (a test has no terminal).
+        #[cfg(feature = "test-program")]
+        if let Some(line) = std::env::var_os("HEARTWOOD_TEST_AT_QUESTION") {
+            let _ = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(line)
+                .status();
         }
         let ops = UpdateRun {
             ops,

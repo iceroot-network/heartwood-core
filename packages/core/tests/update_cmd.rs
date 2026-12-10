@@ -427,6 +427,22 @@ fn check_says_what_is_newer_and_changes_nothing() {
 }
 
 #[test]
+fn a_to_that_is_not_a_release_tag_is_a_usage_error_and_changes_nothing() {
+    let home = Home::new("to-garbage");
+    home.good_release();
+    let before = home.inode(&home.bin());
+    for tag in ["garbage", "0.1.0", "v1.2"] {
+        refused(
+            &home.update(&["--yes", "--to", tag]),
+            2,
+            "is not a release tag",
+        );
+    }
+    assert_eq!(home.inode(&home.bin()), before);
+    assert!(!home.update_dir().exists());
+}
+
+#[test]
 fn an_expired_or_missing_channel_file_is_an_error_and_never_up_to_date() {
     let home = Home::new("stale");
     home.publish(&script(TAG, "none"), &home.key);
@@ -886,6 +902,46 @@ fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_rel
     );
     assert_eq!(home.status("forger"), "stopped");
     assert_eq!(home.pid("relay"), relay_pid);
+}
+
+#[test]
+fn a_forger_stopped_while_the_question_waits_is_not_started_again() {
+    let home = Home::new("forger-moved");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["relay", "stop", "-q", "--network", "testnet"]));
+    ok(&home.update(&["--yes", "--no-restart"]));
+    // The plan is read while the forger runs; the operator stops it (moves it to another
+    // machine) before the restart: the run finds it stopped and never starts it.
+    let restart = ["--restart-forger", "--passphrase-file", &pass];
+    let mut command = rollback_command(&home, &restart);
+    command.env(
+        "HEARTWOOD_TEST_AT_QUESTION",
+        format!("'{BIN}' forger stop -q --network testnet"),
+    );
+    let stdout = ok(&command.output().unwrap());
+    assert!(
+        stdout.contains("restart: heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("already stopped: heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "not started: heartwood-testnet-forger was stopped before this run stopped it"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("started heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("forger"), "stopped");
 }
 
 #[test]

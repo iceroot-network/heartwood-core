@@ -52,6 +52,8 @@ struct Fake {
     start_fails: Option<&'static str>,
     /// The role that does not run the new file (until the old one is back).
     wrong_file: Option<&'static str>,
+    /// The roles found stopped already at their stop (stopped by another hand since the plan).
+    already: &'static [&'static str],
     /// Whether the replacement fails.
     swap_fails: bool,
     /// Whether the previous binary is in place again.
@@ -93,7 +95,10 @@ impl Lifecycle for Fake {
             let (name, seconds) = (instance.name(), 35);
             return Err(ProcessError::Timeout { name, seconds });
         }
-        Ok(Stopped::Now)
+        match self.already.iter().any(|r| self.is(Some(r), instance)) {
+            true => Ok(Stopped::Already),
+            false => Ok(Stopped::Now),
+        }
     }
 
     fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
@@ -488,6 +493,71 @@ fn a_relay_that_fails_to_start_is_rolled_back_and_no_forger_starts_without_its_s
     let acts = fake.acts();
     assert!(acts.contains(&"swap back".to_owned()), "{acts:?}");
     assert!(!acts.contains(&"start heartwood-devnet-forger".to_owned()));
+}
+
+#[test]
+fn a_forger_stopped_by_another_hand_after_the_plan_is_never_started() {
+    // The plan was made while the forger ran; before its stop, the operator stopped it (moved it
+    // to another machine). Whether the relay is chosen with it or the forger alone, and whether
+    // the relay comes up, rolls back or the replacement fails, the forger is not started.
+    let alone = vec![known("heartwood", Role::Forger, true)];
+    let forger_alone = plan(&relay_and_forger(), &chosen(&alone, &only(Role::Forger)));
+    let with_relay = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
+    for steps in [forger_alone, with_relay] {
+        let fakes = [
+            Fake::default(),
+            Fake {
+                wrong_file: Some("relay"),
+                ..Fake::default()
+            },
+            Fake {
+                swap_fails: true,
+                ..Fake::default()
+            },
+        ];
+        for mut fake in fakes {
+            fake.synced = true;
+            fake.already = &["forger"];
+            let (_, lines) = run(&steps, &fake);
+            let acts = fake.acts();
+            assert!(acts.contains(&"stop heartwood-devnet-forger".to_owned()));
+            assert!(
+                !acts.contains(&"start heartwood-devnet-forger".to_owned()),
+                "{acts:?}"
+            );
+            let line =
+                "not started: heartwood-devnet-forger was stopped before this run stopped it";
+            assert!(lines.contains(&line.to_owned()), "{lines:?}");
+        }
+    }
+}
+
+#[test]
+fn a_relay_stopped_by_another_hand_is_not_started_and_its_forger_stays_stopped() {
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        synced: true,
+        already: &["relay"],
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(
+        error.contains("relay was stopped before this run"),
+        "{error}"
+    );
+    assert!(
+        error.contains("left stopped: heartwood-devnet-forger"),
+        "{error}"
+    );
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop heartwood-devnet-relay",
+            "swap",
+        ]
+    );
 }
 
 #[test]

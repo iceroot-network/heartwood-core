@@ -14,6 +14,11 @@
 //!   new file ([`runs_file`]); wait for their sync when a forger follows; start the indexers and the
 //!   forgers, each checked the same way. A stop that fails ends the run before the binary is
 //!   replaced; a sync that does not come leaves the forgers stopped.
+//! - **Read again at the stop.** The plan is made from the running state read before the lock, the
+//!   download and the question; each stop reads it again. A role its stop finds already stopped
+//!   (stopped by another hand since, such as a forger moved to another machine) is not started by
+//!   the run, and no forger starts after a relay or core left so: only a role this run stopped
+//!   starts again.
 //! - **Rollback.** A relay or core that does not start on the new file is stopped again, the
 //!   previous binary is put back, and the same starts run on it; its forger starts only once it is
 //!   synced again.
@@ -145,6 +150,7 @@ pub fn execute(
         .unwrap_or(steps.len());
     let (head, tail) = steps.split_at(split);
     let mut left: Vec<String> = Vec::new();
+    let mut not_ours: Vec<String> = Vec::new();
     for step in head {
         match step {
             Step::Note(line) => say(line.clone()),
@@ -153,7 +159,10 @@ pub fn execute(
                     say(lifecycle::stopped(&instance.name()));
                     left.push(instance.name());
                 }
-                Ok(Stopped::Already) => say(lifecycle::already_stopped(&instance.name())),
+                Ok(Stopped::Already) => {
+                    say(lifecycle::already_stopped(&instance.name()));
+                    not_ours.push(instance.name());
+                }
                 Err(e) => {
                     let reason = format!("{e}: the binary was not replaced");
                     return Err(fail(reason, &left));
@@ -165,14 +174,14 @@ pub fn execute(
     if let Err(why) = ops.swap() {
         let reason = format!("the binary was not replaced: {why}");
         say(format!("{reason}; starting the stopped roles again on it"));
-        let again = start_phase(tail, ops, sync_timeout, say, &mut left);
+        let again = start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left);
         let reason = match again {
             Ok(()) => reason,
             Err(failure) => format!("{reason}; then {}", failure.reason),
         };
         return Err(fail(reason, &left));
     }
-    let failure = match start_phase(tail, ops, sync_timeout, say, &mut left) {
+    let failure = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
         Ok(()) => return Ok(()),
         Err(failure) if !failure.chain => return Err(fail(failure.reason, &left)),
         Err(failure) => failure.reason,
@@ -183,7 +192,7 @@ pub fn execute(
     let mut started: Vec<&Instance> = tail
         .iter()
         .filter_map(|s| match s {
-            Step::Start(i) if !left.contains(&i.name()) => Some(i),
+            Step::Start(i) if !left.contains(&i.name()) && !not_ours.contains(&i.name()) => Some(i),
             _ => None,
         })
         .collect();
@@ -199,7 +208,7 @@ pub fn execute(
         return Err(fail(reason, &left));
     }
     say("put the previous binary back".to_owned());
-    let reason = match start_phase(tail, ops, sync_timeout, say, &mut left) {
+    let reason = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
         Ok(()) => format!("{failure}: rolled back to the previous binary"),
         Err(again) => format!("{failure}; after the rollback: {}", again.reason),
     };
@@ -207,9 +216,12 @@ pub fn execute(
 }
 
 /// Run the starts and sync waits of `tail`, each started process checked to run the file at the
-/// replaced path; `left` loses each role started and gains the roles a failure leaves stopped.
+/// replaced path; `left` loses each role started and gains the roles a failure leaves stopped. A
+/// role in `not_ours` (found already stopped at its stop) is not started, and a sync wait for one
+/// fails at once.
 fn start_phase(
     tail: &[Step],
+    not_ours: &[String],
     ops: &dyn UpdateOps,
     sync_timeout: Duration,
     say: &mut dyn FnMut(String),
@@ -219,6 +231,9 @@ fn start_phase(
         match step {
             Step::Note(line) => say(line.clone()),
             Step::Stop(_) => {}
+            Step::Start(instance) if not_ours.contains(&instance.name()) => {
+                say(lifecycle::stopped_by_another(&instance.name()));
+            }
             Step::Start(instance) => {
                 let chain = matches!(instance.role, Role::Relay | Role::Core);
                 let name = instance.name();
@@ -234,9 +249,13 @@ fn start_phase(
                 }
             }
             Step::WaitSynced(instance) => {
-                if let Err(reason) = lifecycle::wait_synced(instance, ops, sync_timeout) {
+                let waited = match not_ours.contains(&instance.name()) {
+                    true => Err(lifecycle::not_started_no_forger(&instance.name())),
+                    false => lifecycle::wait_synced(instance, ops, sync_timeout),
+                };
+                if let Err(reason) = waited {
                     let rest = tail.iter().skip(at + 1).filter_map(|s| match s {
-                        Step::Start(i) => Some(i.name()),
+                        Step::Start(i) if !not_ours.contains(&i.name()) => Some(i.name()),
                         _ => None,
                     });
                     let rest: Vec<String> = rest.filter(|n| !left.contains(n)).collect();

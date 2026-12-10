@@ -48,6 +48,8 @@ struct Fake {
     check_fails: Option<String>,
     /// Whether every role reads as stopped already.
     already: bool,
+    /// The role that reads as stopped already (stopped by another hand since the plan).
+    already_one: Option<String>,
 }
 
 impl Lifecycle for Fake {
@@ -72,11 +74,13 @@ impl Lifecycle for Fake {
             let (name, seconds) = (instance.name(), 35);
             return Err(ProcessError::Timeout { name, seconds });
         }
-        Ok(if self.already {
-            Stopped::Already
-        } else {
-            Stopped::Now
-        })
+        Ok(
+            if self.already || self.already_one.as_deref() == Some(&instance.name()) {
+                Stopped::Already
+            } else {
+                Stopped::Now
+            },
+        )
     }
 
     fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
@@ -473,6 +477,46 @@ fn restart_all_starts_again_only_what_ran_and_a_forger_only_after_the_sync() {
     assert_eq!(
         acts(&fake).last().unwrap(),
         &format!("synced? {}", name("heartwood", Role::Relay))
+    );
+}
+
+#[test]
+fn restart_all_never_starts_a_role_stopped_by_another_hand_after_the_plan() {
+    let roles = [
+        known("heartwood", Role::Relay, true, Some(1)),
+        known("heartwood", Role::Forger, true, Some(2)),
+    ];
+    let steps = plan_restart(&roles);
+    // The forger was stopped (moved to another machine) after the plan was read: the relay
+    // restarts, the forger does not.
+    let forger = name("heartwood", Role::Forger);
+    let fake = Fake {
+        synced: true,
+        already_one: Some(forger.clone()),
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &fake);
+    assert_eq!(done, Ok(()));
+    assert!(!acts(&fake).contains(&format!("start {forger}")));
+    let line = format!("not started: {forger} was stopped before this run stopped it");
+    assert!(lines.contains(&line), "{lines:?}");
+    // The relay was: it is not started, its forger is left stopped, and the run fails at once.
+    let relay = name("heartwood", Role::Relay);
+    let fake = Fake {
+        synced: true,
+        already_one: Some(relay.clone()),
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("was stopped before this run"), "{error}");
+    assert!(
+        error.contains(&format!("left stopped: {forger}")),
+        "{error}"
+    );
+    assert_eq!(
+        acts(&fake),
+        [format!("stop {forger}"), format!("stop {relay}")]
     );
 }
 

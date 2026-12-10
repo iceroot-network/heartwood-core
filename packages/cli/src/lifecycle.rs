@@ -11,7 +11,9 @@
 //!   leftover is a validator moved to another machine: `start all` starts no forger, and no core
 //!   (which forges), unless asked ([`plan_start`] with `forger`). `restart all` starts again only
 //!   the roles it stopped itself, and a forger only after its relays are synced
-//!   ([`plan_restart`]).
+//!   ([`plan_restart`]). The running state the plan was made from is read again by each stop: a
+//!   role found already stopped there (stopped by another hand since, such as a forger moved to
+//!   another machine) is not started, and no forger starts after a relay or core left so.
 //! - **Relay or core.** They never run together. When both have state and neither runs,
 //!   `start all` takes the one started last; with no start time for either it refuses. A role that
 //!   cannot run beside the one taken (or the one running) is said and left: a split forger beside a
@@ -477,6 +479,7 @@ pub fn execute(
         }
     }
     let mut left: Vec<String> = Vec::new();
+    let mut not_ours: Vec<String> = Vec::new();
     for step in steps {
         match step {
             Step::Note(line) => say(line.clone()),
@@ -485,9 +488,15 @@ pub fn execute(
                     say(stopped(&instance.name()));
                     left.push(instance.name());
                 }
-                Ok(Stopped::Already) => say(already_stopped(&instance.name())),
+                Ok(Stopped::Already) => {
+                    say(already_stopped(&instance.name()));
+                    not_ours.push(instance.name());
+                }
                 Err(e) => return Err(fail(e.to_string(), &left)),
             },
+            Step::Start(instance) if not_ours.contains(&instance.name()) => {
+                say(stopped_by_another(&instance.name()));
+            }
             Step::Start(instance) => {
                 let row = ops
                     .start(instance)
@@ -496,12 +505,16 @@ pub fn execute(
                 say(started(&row.name, row.pid, ops.how(instance)));
             }
             Step::WaitSynced(instance) => {
-                wait_synced(instance, ops, sync_timeout).map_err(|why| {
+                let waited = match not_ours.contains(&instance.name()) {
+                    true => Err(not_started_no_forger(&instance.name())),
+                    false => wait_synced(instance, ops, sync_timeout),
+                };
+                waited.map_err(|why| {
                     let rest = steps_after(steps, step);
                     let mut left = left.clone();
                     left.extend(
                         rest.into_iter()
-                            .filter(|name| !left.contains(name))
+                            .filter(|name| !left.contains(name) && !not_ours.contains(name))
                             .collect::<Vec<_>>(),
                     );
                     fail(why, &left)
@@ -567,6 +580,20 @@ pub fn stopped(name: &str) -> String {
 /// `already stopped: <name>`.
 pub fn already_stopped(name: &str) -> String {
     format!("already stopped: {name}")
+}
+
+/// What a run that found `name` already stopped at its stop says instead of starting it: a role
+/// stopped by another hand since the run read it (a forger moved to another machine) is never
+/// started by the run.
+pub fn stopped_by_another(name: &str) -> String {
+    format!("not started: {name} was stopped before this run stopped it")
+}
+
+/// The failed sync wait of the relay or core `name` that a run found already stopped.
+pub fn not_started_no_forger(name: &str) -> String {
+    format!(
+        "{name} was stopped before this run stopped it and is not started: no forger was started"
+    )
 }
 
 /// `restarted <name> (pid N)`; the pid is left out while it is not known.
