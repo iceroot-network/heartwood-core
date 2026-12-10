@@ -409,7 +409,7 @@ mod tests {
             "--window 4m",
             "--window 25h",
             "--window 60",
-            "--role core",
+            "--role relays",
             "--fail-on unknown",
             "explain",
             "checks --network testnet",
@@ -418,6 +418,9 @@ mod tests {
             assert!(error.use_stderr(), "{bad}");
         }
         assert!(!line("--help").unwrap_err().use_stderr());
+        // Every role a node runs is a role the doctor takes.
+        assert_eq!(line("--role core").unwrap().run.role, RoleArg::Core);
+        assert_eq!(line("--role indexer").unwrap().run.role, RoleArg::Indexer);
     }
 
     #[test]
