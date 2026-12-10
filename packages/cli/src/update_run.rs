@@ -21,7 +21,8 @@
 //!   starts again.
 //! - **Rollback.** A relay or core that does not start on the new file is stopped again, the
 //!   previous binary is put back, and the same starts run on it; its forger starts only once it is
-//!   synced again. A rollback (`update --rollback`) keeps the binary it replaces, so that this
+//!   synced again. A forger or an indexer that does not start on the new file, or a sync that does
+//!   not come, leaves the new binary installed: the error says to run `update --rollback --restart`. A rollback (`update --rollback`) keeps the binary it replaces, so that this
 //!   undoing puts it back, and the roles that ran before run again on it.
 
 use std::fs;
@@ -186,7 +187,15 @@ pub fn execute(
     }
     let failure = match start_phase(tail, &not_ours, ops, sync_timeout, say, &mut left) {
         Ok(()) => return Ok(()),
-        Err(failure) if !failure.chain => return Err(fail(failure.reason, &left)),
+        Err(failure) if !failure.chain => {
+            // The new binary is installed and a role (a forger, an indexer, or a sync that did not
+            // come) is left stopped: say how to go back, as the relay's rollback does by itself.
+            let reason = format!(
+                "{}; the new binary is installed: `heartwood update --rollback --restart` puts the previous one back",
+                failure.reason
+            );
+            return Err(fail(reason, &left));
+        }
         Err(failure) => failure.reason,
     };
     // A relay or core did not come up on the new file: stop what this run started, put the

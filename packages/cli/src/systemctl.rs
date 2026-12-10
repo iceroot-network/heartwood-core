@@ -30,6 +30,7 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
@@ -373,6 +374,23 @@ impl UnitNode {
         Ok(())
     }
 
+    /// Keep the record of this unit beside the lock of the node it runs, when its start left none
+    /// (a unit written by hand, found by [`detect_unit`]): the stop that follows leaves nothing
+    /// running to find it by, and the start that follows must still go through the unit, whatever
+    /// its name. A node that its unit starts again takes the record away, as for any unit that
+    /// names no manager. An unwritable run directory leaves things as they were.
+    fn remember(&self, instance: &Instance) {
+        let path = instance.manager_path();
+        if matches!(ManagerRecord::read(&path), Ok(None)) {
+            let record = ManagerRecord {
+                manager: ServiceManager::Systemd,
+                unit: self.unit.clone(),
+                scope: Some(self.scope),
+            };
+            let _ = record.write(&path);
+        }
+    }
+
     /// Stop `instance` through this unit, a stopped node too (the manager may be about to start it
     /// again), and see its lock released.
     pub fn stop(
@@ -382,6 +400,9 @@ impl UnitNode {
     ) -> Result<Stopped, ProcessError> {
         let lock = instance.lock_path();
         let was = is_locked(&lock)?;
+        if was {
+            self.remember(instance);
+        }
         self.systemctl(instance, "stop", say)?;
         // systemctl returns once the unit's processes have exited; the lock is given a moment.
         let deadline = Instant::now() + RELEASE_WAIT;
@@ -458,7 +479,7 @@ pub fn start_through_unit(
     node_flags: bool,
     say: &mut dyn FnMut(String),
 ) -> Result<bool, ProcessError> {
-    let Some(unit) = unit_node(instance, &mut |w| eprintln!("warning: {w}"))? else {
+    let Some(unit) = unit_node(instance, &mut warn_once)? else {
         return Ok(false);
     };
     let refused = |reason: String| ProcessError::Refused {
@@ -488,10 +509,23 @@ pub fn start_through_unit(
     Ok(true)
 }
 
+/// Say a warning on standard error, once: a command that asks for the unit of a role at each of its
+/// steps (`start all` checks, starts and waits) would say the same stale record at every one.
+fn warn_once(warning: String) {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !said.contains(&warning) {
+        eprintln!("warning: {warning}");
+        said.push(warning);
+    }
+}
+
 /// The unit of `instance` for `stop`, `restart` and `log`, a stale record warned about on
 /// standard error.
 pub fn unit_of(instance: &Instance) -> Result<Option<UnitNode>, ProcessError> {
-    unit_node(instance, &mut |w| eprintln!("warning: {w}"))
+    unit_node(instance, &mut warn_once)
 }
 
 /// `log` of `instance` through its unit's journal, when it has a unit: `Ok` when it has none;

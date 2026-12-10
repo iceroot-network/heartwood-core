@@ -1167,6 +1167,18 @@ environment holds. If you move a directory later, install the unit again. Stop a
 to its own name and `HEARTWOOD_SERVICE_SCOPE` to `user` or `system`, which the node records at its
 start. Under a unit, `heartwood <role> status` reports `online (systemd)` and `top` lists the node.
 
+**A unit written by hand.** A unit that does not set those variables (a unit you wrote, or one from an
+earlier installation) leaves no record, and the node is still found: a node that runs without a
+supervisor and without a record is looked up by its process. If its control group
+(`/proc/<pid>/cgroup`) names a service unit, and `systemctl show --property=MainPID <unit>` (with
+`--user` for a unit under the user manager) names the node's process id as the unit's main process,
+the node is that unit's, and `status`, `top`, `stop`, `restart`, `log` and `update --restart` treat it
+as they treat a unit `service install` wrote. A node that is only a child of a service's main process
+(started by a script, or from a terminal that a service started) is not found, and stays `online
+(unsupervised)`. A user unit can be asked only from a login session (`XDG_RUNTIME_DIR`, see above); a
+node whose unit cannot be asked is `online (unsupervised)` too. `stop` keeps the unit's name in the
+node's run files (`<role>.manager.json`) so that the start that follows goes through the same unit.
+
 **The role commands go through the unit.** For a role whose unit is installed, `start`, `stop`,
 `restart` and `log` act through the service manager, so a stop never fights it and one node never
 runs twice:
@@ -1581,6 +1593,7 @@ heartwood start all --forger --no-wait --network testnet
 | 0 | Done, or nothing to do (a role already stopped, an update with nothing newer) |
 | 1 | Refused or failed: any step of `all` or `update`, a sync timeout included |
 | 2 | A usage error: an unknown command or flag, a missing role |
+| 3 | `heartwood update --check` only: the channel's newest release is older than the installed binary (nothing to update; not an update and not a failure) |
 
 `heartwood doctor` keeps its own codes, 0 to 3 ([the doctor](doctor.md)); `checkpoint verify` exits
 with 2 when it cannot check; a node exits with 70 on a conservation violation. `heartwood top` exits
@@ -1765,7 +1778,7 @@ heartwood update --reinstall               download, check and install the insta
 
 | Flag | What it does |
 | --- | --- |
-| `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...`; changes nothing. It is refused together with `--to` (it always names the newest release) |
+| `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...` (and then exits with 3, see the exit codes); changes nothing. It is refused together with `--to` (it always names the newest release) |
 | `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given |
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
 | `--reinstall` | Downloads, checks and installs the installed release again |

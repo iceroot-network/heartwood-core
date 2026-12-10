@@ -138,8 +138,15 @@ pub fn run_internal(command: Internal) -> ExitCode {
 pub fn run(update: Update) -> ExitCode {
     let quiet = update.quiet || update.json;
     let mut say = |line: String| super::say(quiet, line);
-    crate::exit(Run::new(update).and_then(|run| run.go(&mut say)))
+    match Run::new(update).and_then(|run| run.go(&mut say)) {
+        Ok(code) => code,
+        Err(error) => crate::exit(Err::<(), _>(error)),
+    }
 }
+
+/// The exit status of `update --check` when the channel's newest release is older than the
+/// installed one: not an update and not a failure, so that a script can tell it from "up to date".
+const BEHIND: u8 = 3;
 
 /// Seconds since 1970.
 fn now() -> u64 {
@@ -206,10 +213,15 @@ impl Run {
         Ok(Box::new(source))
     }
 
-    fn go(self, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn go(self, say: &mut dyn FnMut(String)) -> Result<ExitCode, String> {
         if self.update.check {
             return self.check(say);
         }
+        self.change(say).map(|()| ExitCode::SUCCESS)
+    }
+
+    /// Everything but `--check`: the install, the reinstall and the rollback.
+    fn change(self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let _lock =
             heartwood_update::lock::acquire(&self.update_dir()).map_err(|e| e.to_string())?;
         if self.update.rollback {
@@ -251,8 +263,9 @@ impl Run {
         channel.map_err(|e| format!("could not check for updates: {e}"))
     }
 
-    /// `--check`: the newest release against the installed one.
-    fn check(&self, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    /// `--check`: the newest release against the installed one; exit status [`BEHIND`] when the
+    /// channel is behind this binary.
+    fn check(&self, say: &mut dyn FnMut(String)) -> Result<ExitCode, String> {
         let channel = self.channel()?;
         let channel = channel.current().map_err(|e| e.to_string())?;
         let installed = crate::RELEASE.unwrap_or("none");
@@ -263,7 +276,15 @@ impl Run {
             self.network
         ));
         say(line);
-        Ok(())
+        Ok(match is_behind(installed, &channel.newest) {
+            true => ExitCode::from(BEHIND),
+            false => ExitCode::SUCCESS,
+        })
+    }
+
+    /// Say `line` now, as `say` does, from a place that has no `say` (the swap of the binary).
+    fn say_now(&self, line: String) {
+        super::say(self.update.quiet || self.update.json, line);
     }
 
     fn print_json(&self, text: &str) {
@@ -301,9 +322,10 @@ impl Run {
                 previous_tag: from,
                 now: now(),
             };
-            swap::install(&request, KeepOld::LinkOrCopy)
-                .map(drop)
-                .map_err(|e| e.to_string())
+            swap::install(&request, KeepOld::LinkOrCopy).map_err(|e| e.to_string())?;
+            // Said as the binary is replaced, before the roles start on it, not after their restart.
+            self.say_now(format!("installed {tag} at {}", self.target.display()));
+            Ok(())
         };
         let swap_back = || {
             swap::rollback(&self.target, &self.update_dir(), now())
@@ -311,7 +333,6 @@ impl Run {
                 .map_err(|e| e.to_string())
         };
         let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
-        say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
             r#"{{"installed":"{tag}","previous":"{installed}","restarted":{restarted:?}}}"#
         ));
@@ -571,6 +592,11 @@ fn check_line(installed: &str, newest: &ReleaseTag) -> (bool, String) {
     (newer, line)
 }
 
+/// Whether the channel's `newest` release is older than the `installed` stamp.
+fn is_behind(installed: &str, newest: &ReleaseTag) -> bool {
+    ReleaseTag::parse(installed).is_ok_and(|tag| *newest < tag)
+}
+
 /// What is installed: this binary's release stamp, if it has one.
 fn installed() -> Installed {
     match crate::RELEASE.map(ReleaseTag::parse) {
@@ -730,6 +756,8 @@ mod tests {
             says("v0.1.0-testnet.2"),
             (false, "up to date: v0.1.0-testnet.2".to_owned())
         );
+        assert!(!is_behind("v0.1.0-testnet.2", &newest) && !is_behind("none", &newest));
+        assert!(is_behind("v0.1.0-testnet.3", &newest) && !is_behind("v0.1.0-testnet.1", &newest));
         let (newer, line) = says("v0.1.0-testnet.3");
         assert!(
             !newer && line.starts_with("the channel is behind this binary"),

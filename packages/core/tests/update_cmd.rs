@@ -810,6 +810,16 @@ fn an_update_restarts_a_node_that_its_user_cannot_inspect() {
         "{stdout}"
     );
     assert!(!stdout.contains("rolling back"), "{stdout}");
+    // The binary is said installed as it is replaced, before the roles start on it.
+    let installed = at(&stdout, &format!("installed {TAG}"));
+    assert!(
+        installed > at(&stdout, "stopped heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert!(
+        installed < at(&stdout, "started heartwood-testnet-relay"),
+        "{stdout}"
+    );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay").unwrap(), pid);
@@ -965,6 +975,12 @@ fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_rel
     ];
     let out = rollback_with(&home, &restart);
     refused(&out, 1, "not synced after 2s");
+    // The new binary stays installed and the forger stopped: the error says how to go back.
+    refused(
+        &out,
+        1,
+        "`heartwood update --rollback --restart` puts the previous one back",
+    );
     let stdout = text(&out.stdout);
     assert!(
         stdout.contains("restart: heartwood-testnet-relay, heartwood-testnet-forger"),
