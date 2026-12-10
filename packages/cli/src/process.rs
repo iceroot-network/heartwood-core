@@ -317,6 +317,19 @@ pub fn restart(instance: &Instance, env: &Env) -> Result<(), ProcessError> {
     start(instance, &recorded.argv, env, recorded.daemon)
 }
 
+/// The process table row of `instance` just after its start, once its node's pid is known (at
+/// most a second; a row without it after that).
+pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let row = status(instance)?;
+        if row.pid.is_some() || Instant::now() >= deadline {
+            return Ok(row);
+        }
+        thread::sleep(POLL);
+    }
+}
+
 /// The process table row of `instance`.
 pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
     let state = SupervisorState::read(&instance.state_path())?;

@@ -17,6 +17,12 @@ path = "src/lib.rs"
 name = "heartwood"
 path = "src/main.rs"
 
+# The role commands through the binary with its stub node (the `test-program` seam).
+[[test]]
+name = "cli_matrix"
+path = "tests/cli_matrix.rs"
+required-features = ["test-program"]
+
 [features]
 default = []
 # The local devnet's commands and a devnet node's addressing. Off by default: release artefacts are

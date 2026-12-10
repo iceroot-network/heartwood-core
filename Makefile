@@ -658,6 +658,8 @@ SEAMS         += heartwood-forger:difftest heartwood-cli:test-child \
 # The binary's own seams (heartwood-core is a release package above), and the devnet features of the
 # crates it builds on.
 SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:devnet heartwood-p2p:devnet
+# The binary's stub node for its command tests (tests/cli_matrix.rs).
+SEAMS         += heartwood-core:test-program
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
 

@@ -22,7 +22,7 @@ use std::ffi::OsString;
 /// Every command of the tree that has a colon spelling, spaced: the colon spelling of each is
 /// the same words joined with `:` (`relay:start`, `config:node-key`). A command of one
 /// word (`top`, `version`) has none, and nor has a group that is no command (`relay`).
-const COMMANDS: [&str; 68] = [
+pub const COMMANDS: [&str; 68] = [
     "relay run",
     "relay start",
     "relay stop",

@@ -10,13 +10,12 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use heartwood_cli::errors::ProcessError;
-use heartwood_cli::instance::{InstanceFlags, NETWORK_HELP};
+use heartwood_cli::instance::NETWORK_HELP;
 use heartwood_cli::lifecycle::{
     self, Known, Lifecycle, PlanError, SYNC_TIMEOUT, Step, parse_duration,
 };
 use heartwood_cli::process::{self, Stopped};
 use heartwood_cli::seams::{NodeApi, StatusRow};
-use heartwood_cli::supervisor::signals::is_locked;
 use heartwood_cli::{Instance, Role, process_table};
 
 use super::say;
@@ -123,40 +122,13 @@ struct Ops {
 }
 
 impl Ops {
-    /// The node command line that starts `instance` again: the one it last ran, with the
-    /// passphrase file given for its role.
+    /// The command line that starts `instance` again, with the passphrase file given for its role.
     fn argv(&self, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
-        let refused = |reason: String| ProcessError::Refused {
-            name: instance.name(),
-            reason,
-        };
-        let Some(argv) = process::recorded_argv(instance)? else {
-            let reason = match heartwood_cli::service::installed_unit(instance) {
-                Some(unit) => format!("it has a systemd unit ({}): use systemctl", unit.display()),
-                None => format!(
-                    "no command line was recorded: start it with `heartwood {} start`",
-                    instance.role
-                ),
-            };
-            return Err(refused(reason));
-        };
-        if let Some(program) = argv.first().map(std::path::Path::new)
-            && !program.is_file()
-        {
-            let program = program.display();
-            return Err(refused(format!(
-                "its recorded program {program} is no longer there: start it with `heartwood {} start`",
-                instance.role
-            )));
-        }
         let file = match instance.role {
             Role::Forger | Role::Core => self.passphrases.passphrase_file.as_deref(),
             Role::Relay | Role::Indexer => self.passphrases.relay_passphrase_file.as_deref(),
         };
-        Ok(match file {
-            Some(file) => super::with_passphrase_file(&argv, file),
-            None => argv,
-        })
+        lifecycle::start_argv(instance, file)
     }
 }
 
@@ -170,14 +142,7 @@ impl Lifecycle for Ops {
     }
 
     fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
-        let stopped = process::stop_if_running(instance)?;
-        // Confirmed: neither the node's lock nor its supervisor's is held any more.
-        if is_locked(&instance.lock_path())? || is_locked(&instance.supervisor_lock_path())? {
-            let reason = "still holds its lock after the stop".to_owned();
-            let name = instance.name();
-            return Err(ProcessError::Refused { name, reason });
-        }
-        Ok(stopped)
+        lifecycle::stop_confirmed(instance)
     }
 
     fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
@@ -187,9 +152,8 @@ impl Lifecycle for Ops {
             Role::Indexer => &[Role::Core, Role::Relay],
         };
         super::core::refuse_running(instance, others)?;
-        let argv = self.argv(instance)?;
-        process::start(instance, &argv, &Vec::new(), true)?;
-        super::started_row(instance)
+        process::start(instance, &self.argv(instance)?, &Vec::new(), true)?;
+        process::started_row(instance)
     }
 
     fn synced(&self, instance: &Instance) -> Result<bool, String> {
@@ -212,33 +176,9 @@ impl Lifecycle for Ops {
     }
 }
 
-/// The four role instances of each token `tokens` names (the default token when none), on
-/// `network`.
-fn instances(tokens: &[String], network: &Option<String>) -> Result<Vec<Instance>, String> {
-    let env = |name: &str| std::env::var(name).ok();
-    let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
-    let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
-    let tokens: Vec<Option<String>> = match tokens.is_empty() {
-        true => vec![None],
-        false => tokens.iter().cloned().map(Some).collect(),
-    };
-    let mut found = Vec::new();
-    for token in tokens {
-        let flags = InstanceFlags {
-            token,
-            network: network.clone(),
-        };
-        for role in Role::ALL {
-            let instance = heartwood_cli::instance::resolve(role, &flags, &env, &home, &cwd);
-            found.push(instance.map_err(|e| e.to_string())?);
-        }
-    }
-    Ok(found)
-}
-
-/// The known roles of `flags`' tokens.
+/// The known roles of `tokens` on `network`.
 fn known(tokens: &[String], network: &Option<String>) -> Result<Vec<Known>, String> {
-    let instances = instances(tokens, network)?;
+    let instances = lifecycle::instances(tokens, network.as_deref()).map_err(|e| e.to_string())?;
     lifecycle::known_of(&instances).map_err(|e| e.to_string())
 }
 
@@ -303,18 +243,9 @@ pub fn run(command: AllCommand) -> ExitCode {
 /// Print one row per known role of `status`'s tokens, or the relay's stopped row when none is
 /// known.
 fn print_status(status: &AllStatus) -> Result<(), String> {
-    let instances = instances(&status.tokens, &status.network)?;
-    let known = lifecycle::known_of(&instances).map_err(|e| e.to_string())?;
-    let mut rows = Vec::new();
-    for k in &known {
-        rows.push(process::status(&k.instance).map_err(|e| e.to_string())?);
-    }
-    if rows.is_empty() {
-        let relay = instances.iter().find(|i| i.role == Role::Relay);
-        if let Some(relay) = relay {
-            rows.push(process::status(relay).map_err(|e| e.to_string())?);
-        }
-    }
+    let network = status.network.as_deref();
+    let instances = lifecycle::instances(&status.tokens, network).map_err(|e| e.to_string())?;
+    let rows = lifecycle::status_rows(&instances).map_err(|e| e.to_string())?;
     match status.json {
         true => print!("{}", process_table::render_json(&rows)),
         false => print!("{}", process_table::render(&rows)),

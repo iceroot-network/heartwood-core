@@ -15,12 +15,16 @@
 //! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]),
 //!   and a failed step ends the run, naming the roles it left stopped.
 
+use std::ffi::OsString;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::errors::ProcessError;
-use crate::process::Stopped;
+use crate::errors::{InstanceError, ProcessError};
+use crate::instance::InstanceFlags;
+use crate::process::{self, Stopped};
 use crate::seams::{Instance, Role, StatusRow};
+use crate::supervisor::signals::is_locked;
 use crate::supervisor::state::SupervisorState;
 
 /// How long `start all` and `restart all` wait for a relay's sync by default.
@@ -127,6 +131,122 @@ fn stop_rank(role: Role) -> u8 {
 /// Whether `role` serves a chain that a forger needs synced.
 fn serves_chain(role: Role) -> bool {
     matches!(role, Role::Relay | Role::Core)
+}
+
+/// The four role instances of each of `tokens` (the default token, or config.json's, when none is
+/// given) on `network`, resolved with the process's environment, home and working directory.
+pub fn instances(tokens: &[String], network: Option<&str>) -> Result<Vec<Instance>, InstanceError> {
+    let env = |name: &str| std::env::var(name).ok();
+    let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
+    let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
+    let tokens: Vec<Option<String>> = match tokens.is_empty() {
+        true => vec![None],
+        false => tokens.iter().cloned().map(Some).collect(),
+    };
+    let mut found = Vec::new();
+    for token in tokens {
+        let network = network.map(str::to_owned);
+        let flags = InstanceFlags { token, network };
+        for role in Role::ALL {
+            found.push(crate::instance::resolve(role, &flags, &env, &home, &cwd)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The status rows of the known roles among `instances`; the first relay's (stopped) row when
+/// none is known, so a bare `status` always shows a row.
+pub fn status_rows(instances: &[Instance]) -> Result<Vec<StatusRow>, ProcessError> {
+    let mut rows = Vec::new();
+    for k in known_of(instances)? {
+        rows.push(process::status(&k.instance)?);
+    }
+    if let (true, Some(relay)) = (
+        rows.is_empty(),
+        instances.iter().find(|i| i.role == Role::Relay),
+    ) {
+        rows.push(process::status(relay)?);
+    }
+    Ok(rows)
+}
+
+/// The node command line that starts the stopped `instance` again: the one it last ran, with
+/// `passphrase_file` as its `--passphrase-file` when given; refused when none was recorded (a
+/// role a unit runs, or one never started here) or its program is no longer on disk.
+pub fn start_argv(
+    instance: &Instance,
+    passphrase_file: Option<&Path>,
+) -> Result<Vec<OsString>, ProcessError> {
+    let refused = |reason: String| ProcessError::Refused {
+        name: instance.name(),
+        reason,
+    };
+    let role = instance.role;
+    let Some(argv) = process::recorded_argv(instance)? else {
+        return Err(refused(match crate::service::installed_unit(instance) {
+            Some(unit) => format!("it has a systemd unit ({}): use systemctl", unit.display()),
+            None => format!("no command line was recorded: start it with `heartwood {role} start`"),
+        }));
+    };
+    if let Some(program) = argv.first().map(Path::new)
+        && !program.is_file()
+    {
+        let program = program.display();
+        return Err(refused(format!(
+            "its recorded program {program} is no longer there: start it with `heartwood {role} start`"
+        )));
+    }
+    Ok(match passphrase_file {
+        Some(file) => with_passphrase_file(&argv, file),
+        None => argv,
+    })
+}
+
+/// The value of `flag` in `argv`, as `--flag value` or `--flag=value`.
+pub fn flag_value(argv: &[OsString], flag: &str) -> Option<PathBuf> {
+    let joined = format!("{flag}=");
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        let text = word.to_str();
+        if text == Some(flag) {
+            return words.next().map(PathBuf::from);
+        }
+        if let Some(value) = text.and_then(|t| t.strip_prefix(&joined)) {
+            return Some(PathBuf::from(value));
+        }
+    }
+    None
+}
+
+/// `argv` with its `--passphrase-file` set to `file` (made absolute), any it had replaced.
+pub fn with_passphrase_file(argv: &[OsString], file: &Path) -> Vec<OsString> {
+    let flag = "--passphrase-file";
+    let mut out = Vec::new();
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        match word.to_str() {
+            Some(text) if text == flag => {
+                words.next();
+            }
+            Some(text) if text.starts_with("--passphrase-file=") => {}
+            _ => out.push(word.clone()),
+        }
+    }
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    out.extend([flag.into(), file.into_os_string()]);
+    out
+}
+
+/// Stop `instance` ([`process::stop_if_running`]) and confirm that neither its node's lock nor
+/// its supervisor's is held any more.
+pub fn stop_confirmed(instance: &Instance) -> Result<Stopped, ProcessError> {
+    let stopped = process::stop_if_running(instance)?;
+    if is_locked(&instance.lock_path())? || is_locked(&instance.supervisor_lock_path())? {
+        let reason = "still holds its lock after the stop".to_owned();
+        let name = instance.name();
+        return Err(ProcessError::Refused { name, reason });
+    }
+    Ok(stopped)
 }
 
 /// The known roles of `token` and `network` among `instances` (the four roles of one instance),

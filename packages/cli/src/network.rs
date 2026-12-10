@@ -25,7 +25,7 @@
 //! every network. A profile file is the distribution genesis's, built by the ceremony commands,
 //! not by this one. The single-node instance files (`.env`, `app.json`, `peers.json`,
 //! `config.json`) follow the configuration templates, which another group rewrites: without
-//! `--chainOnly` the command refuses before it writes anything.
+//! `--chain-only` the command refuses before it writes anything.
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write;
@@ -99,7 +99,7 @@ fn is_development_name(name: &str) -> bool {
 pub fn generate(options: &GenerateOptions, clock: &dyn Clock) -> Result<Generated, NetworkError> {
     if !options.chain_only {
         return Err(NetworkError::NotYetBuilt(
-            "network generate without --chainOnly (it would also write the single-node instance files .env, app.json, peers.json and config.json): pass --chainOnly for the chain files and use config publish for the instance files",
+            "network generate without --chain-only (it would also write the single-node instance files .env, app.json, peers.json and config.json): pass --chain-only for the chain files and use config publish for the instance files",
         ));
     }
     match &options.profile {

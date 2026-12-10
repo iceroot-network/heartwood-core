@@ -35,7 +35,7 @@ pub mod supervise;
 pub mod top;
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -44,7 +44,6 @@ use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use heartwood_cli::instance::InstanceFlags;
 use heartwood_cli::lifecycle::{already_stopped, restarted, started, stopped};
 use heartwood_cli::process::Stopped;
-use heartwood_cli::seams::StatusRow;
 use heartwood_cli::{Instance, ProcessError, Role, process, process_table};
 
 /// What `heartwood --help` says after the command list.
@@ -96,7 +95,7 @@ pub enum Command {
     /// Several roles at once (`start all`, `stop all`, `restart all`, `status`).
     #[command(subcommand, hide = true)]
     All(all::AllCommand),
-    /// The token's running instances across its networks.
+    /// The token's running instances across its networks (exit 1 when none runs).
     Top(top::Top),
     /// An instance's configuration files, node key and forger keys.
     #[command(subcommand)]
@@ -334,65 +333,17 @@ pub(crate) fn start(
     argv.extend(args);
     process::start(instance, &argv, &Vec::new(), daemon)?;
     if daemon {
-        let row = started_row(instance)?;
+        let row = process::started_row(instance)?;
         say(quiet, started(&row.name, row.pid, "supervisor"));
     }
     Ok(())
-}
-
-/// The status row of `instance` just after its start, once its node's pid is known (at most a
-/// second; a row without it after that).
-pub(crate) fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
-    for _ in 0..20 {
-        let row = process::status(instance)?;
-        if row.pid.is_some() {
-            return Ok(row);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    process::status(instance)
-}
-
-/// The value of `flag` in `argv`, as `--flag value` or `--flag=value`.
-fn flag_value(argv: &[OsString], flag: &str) -> Option<PathBuf> {
-    let joined = format!("{flag}=");
-    let mut words = argv.iter();
-    while let Some(word) = words.next() {
-        let text = word.to_str();
-        if text == Some(flag) {
-            return words.next().map(PathBuf::from);
-        }
-        if let Some(value) = text.and_then(|t| t.strip_prefix(&joined)) {
-            return Some(PathBuf::from(value));
-        }
-    }
-    None
-}
-
-/// `argv` with its `--passphrase-file` set to `file` (absolute), any it had replaced.
-pub(crate) fn with_passphrase_file(argv: &[OsString], file: &Path) -> Vec<OsString> {
-    let flag = "--passphrase-file";
-    let mut out = Vec::new();
-    let mut words = argv.iter();
-    while let Some(word) = words.next() {
-        match word.to_str() {
-            Some(text) if text == flag => {
-                words.next();
-            }
-            Some(text) if text.starts_with("--passphrase-file=") => {}
-            _ => out.push(word.clone()),
-        }
-    }
-    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-    out.extend([flag.into(), file.into_os_string()]);
-    out
 }
 
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
 /// makes them: the forger's key file, the relay's node key, both for the core role, each opened
 /// with the passphrase file the command line names.
 pub(crate) fn start_checks(instance: &Instance, argv: &[OsString]) -> Result<(), RoleError> {
-    let file = flag_value(argv, "--passphrase-file");
+    let file = heartwood_cli::lifecycle::flag_value(argv, "--passphrase-file");
     let file = file.as_deref();
     match instance.role {
         Role::Forger => crate::app::forger::check_keys(instance, file)?,
@@ -480,7 +431,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 process::stop(i)?;
                 process::start(i, &recorded.argv, &Vec::new(), recorded.daemon)?;
                 if recorded.daemon {
-                    let row = started_row(i)?;
+                    let row = process::started_row(i)?;
                     say(flags.quiet, restarted(&row.name, row.pid));
                 }
                 Ok(())
