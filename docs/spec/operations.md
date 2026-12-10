@@ -30,7 +30,8 @@ for exactly one role, one account and one transaction.
 ## 2. Registry
 
 Every type below is active from height 1, except `EVIDENCE`, active only from the lift of a network that enforces
-finality, and the seven of group 3, taken only where `seedbed.assets` is in force. The four byte fields identifying an operation in a
+finality, and the thirteen of group 3, each taken only where its feature key is in force (`seedbed.assets`,
+`seedbed.timeLocks`, `seedbed.htlc` or `seedbed.swaps`, as `assets.md` section 2 assigns them). The four byte fields identifying an operation in a
 transaction are `type_group` (`u32`) and `type` (`u16`).
 
 | Group / type | Name | Body size in bytes | Signers | Surcharge (`fees.md`) |
@@ -52,17 +53,22 @@ transaction are `type_group` (`u32`) and `type` (`u16`).
 | 3 / 3 | `AUTHORITY_ACCEPT` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
 | 3 / 4 | `AUTHORITY_CANCEL` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
 | 3 / 5 | `AUTHORITY_RENOUNCE` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
+| 3 / 6 | `TIME_LOCK_TRANSFER` | `assets.md` section 4.4 | the account's keys | `assets.md` section 8 |
+| 3 / 7 | `TIME_LOCK_CLAIM` | `assets.md` section 4.5 | the account's keys | `assets.md` section 8 |
+| 3 / 8 | `HTLC_LOCK` | `assets.md` section 4.6 | the account's keys | `assets.md` section 8 |
+| 3 / 9 | `HTLC_CLAIM` | `assets.md` section 4.7 | the account's keys | `assets.md` section 8 |
+| 3 / 10 | `HTLC_REFUND` | `assets.md` section 4.8 | the account's keys | `assets.md` section 8 |
+| 3 / 11 | `SWAP` | `assets.md` section 4.9 | the taker's keys; the maker's witness is in the body | `assets.md` section 8 |
 | 3 / 12 | `ASSET_EXIT` | `assets.md` section 4.10 | the account's keys | `assets.md` section 8 |
 | 4 / 0 | `NAME_REGISTER` | 1 + len(name) | the account's keys | 125 ROOT |
 | 4 / 1 | `NAME_CLAIM` | 45 + len(name) + len(authorization) | the claimant's key | 125 ROOT |
 | 4 / 2 | `SHARE_DECLARE` | 35 | the account's keys | 25 ROOT |
 
 Reserved and refused: group 0 type 1 (finality evidence, section 7.14) on a network whose milestone
-values do not set `finality.rulesFrom`, and at the genesis block of every network; the thirteen
-types 3 / 6 to 3 / 11 of the asset group (activated by a later release, each when its feature key is
-true) and every group of 5 or above are reserved (`reserved_type`). The seven pairs of the asset group
-that the table lists are taken only at the blocks at which `seedbed.assets` is in force and are
-`reserved_type` at every other block; their names, bodies, rules and fees are those of `assets.md`
+values do not set `finality.rulesFrom`, and at the genesis block of every network; each of the
+thirteen pairs 3 / 0 to 3 / 12 at a block at which its feature key is not in force; and every group of 5
+or above (`reserved_type`). The thirteen pairs are taken only at the blocks at which their
+feature key is in force; their names, bodies, rules and fees are those of `assets.md`
 (sections 2, 4, 8 and 11), which the table points to. Every other pair not in the table
 (for example 0 / 2, 1 / 3, 2 / 1, 3 / 13, 4 / 3) is `unknown_type`: the answer `reserved_type` means
 "not yet", `unknown_type` means "never defined". The rest of the header is read only after the pair
