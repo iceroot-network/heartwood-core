@@ -86,6 +86,37 @@ fn parent(target: &Path) -> Result<&Path, UpdateError> {
         .ok_or_else(|| UpdateError::unsafe_path(target, "has no directory"))
 }
 
+/// The refusal of a binary whose directory this user cannot write in, given the error of a write
+/// at `path` there.
+fn unwritable(dir: &Path, path: &Path, error: &io::Error) -> UpdateError {
+    match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => UpdateError::unsafe_path(
+            dir,
+            "this user cannot write in the binary's directory; update it the way it was installed",
+        ),
+        _ => UpdateError::io(path, error),
+    }
+}
+
+/// Refuse, before anything is stopped, a `target` that [`install`] or [`rollback`] could not
+/// replace: a directory this user cannot write in (a file is made there and removed), or a file
+/// another user owns.
+pub fn check_writable(target: &Path) -> Result<(), UpdateError> {
+    let dir = parent(target)?;
+    let probe = sibling(target, "probe");
+    let _ = fs::remove_file(&probe);
+    let mut made = OpenOptions::new();
+    let file = (made.write(true).create_new(true).mode(0o600).open(&probe))
+        .map_err(|e| unwritable(dir, &probe, &e))?;
+    let mine = file.metadata().map(|meta| meta.uid()).at(&probe);
+    drop(file);
+    let _ = fs::remove_file(&probe);
+    if mine? != fs::metadata(target).at(target)?.uid() {
+        return Err(UpdateError::unsafe_path(target, "owned by another user"));
+    }
+    Ok(())
+}
+
 /// Write the staged binary to the temporary file `temp` (`O_EXCL`, mode 0755) and sync it.
 fn write_new(staged: &Path, temp: &Path) -> io::Result<()> {
     let mut source = fs::File::open(staged)?;
@@ -147,13 +178,7 @@ pub fn install(
     let target = request.target;
     let dir = parent(target)?;
     let temp = sibling(target, "new");
-    write_new(request.staged, &temp).map_err(|error| match error.kind() {
-        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => UpdateError::unsafe_path(
-            dir,
-            "this user cannot write in the binary's directory; update it the way it was installed",
-        ),
-        _ => UpdateError::io(&temp, &error),
-    })?;
+    write_new(request.staged, &temp).map_err(|error| unwritable(dir, &temp, &error))?;
     let outcome = swap(request, keep, &temp);
     if outcome.is_err() {
         let _ = fs::remove_file(&temp);

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use heartwood_update::record::InstalledRecord;
 use heartwood_update::swap::{
-    InstallRequest, KeepOld, install, prev_path, resolve_target, rollback,
+    InstallRequest, KeepOld, check_writable, install, prev_path, resolve_target, rollback,
 };
 use heartwood_update::{UpdateError, hex, sha256_file};
 use support::{TempDir, tag};
@@ -216,6 +216,23 @@ fn an_unwritable_directory_is_refused_and_nothing_changes() {
     assert_eq!(fs::read(&setup.target).unwrap(), OLD);
     assert!(!prev_path(&setup.target).exists());
     assert_eq!(InstalledRecord::read(&setup.update_dir).unwrap(), None);
+}
+
+#[test]
+fn the_dry_check_refuses_an_unwritable_directory_and_leaves_nothing_behind() {
+    let setup = setup();
+    check_writable(&setup.target).unwrap();
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    let bin = setup.dir.join("bin");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();
+    let error = check_writable(&setup.target).unwrap_err();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        matches!(&error, UpdateError::Unsafe { reason, .. } if reason.contains("cannot write")),
+        "{error:?}"
+    );
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
 }
 
 #[test]

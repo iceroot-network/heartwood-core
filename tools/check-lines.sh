@@ -975,7 +975,11 @@ CHECKS=(
     # staged release checked, the pre-flights, the restart around the replacement, --rollback, the test-only release key; its HTTPS download
     # over the seed refresh's TLS client with the redirect and host checks; the release stamp and store schema of version --verbose;
     # internal parse-argv); it measures 11,498 before it and 12,199 with it, rounded up to the next 50, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12200"
+    # heartwood-core goes from 12,200 to 12,250 for the review fixes of lane 3b (update --check of a binary update could not
+    # replace, the binary's directory checked before anything stops, the version floor and store schema checked on --rollback,
+    # the supervisors of the restarted roles left out of the other users of the binary, the test build's stand-in for the
+    # version floor); it measures 12,221 with them, rounded up to the next 50, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12250"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -985,8 +989,10 @@ CHECKS=(
     # `heartwood update` (the pinned release keys and the signature check, the tag order, the channel file, SHA256SUMS, the
     # archive reader, the staging, the swap and rollback, the record and the lock). The plan gave it 1,200 (an estimate
     # of 1,100); built, it measures 1,247 and gets 1,250, the measured count rounded up to the next 50, under the
-    # owner's leave of 10 December 2026 to raise the ceilings of this work as needed.
-    "heartwood-update:packages/update/src:1250"
+    # owner's leave of 10 December 2026 to raise the ceilings of this work as needed. The review fixes of lane 3b (the dry
+    # check that the binary's directory can be written, made before anything stops) take it to 1,265 and the ceiling to
+    # 1,300, nothing trimmed.
+    "heartwood-update:packages/update/src:1300"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1036,7 +1042,10 @@ CHECKS=(
     # heartwood-cli goes from 17,400 to 17,650 for lane 3b of the node CLI rebuild (the restart of heartwood update: the roles chosen, the
     # program each restarts with, the order around the replacement, the check of a started process's file, the rollback); it measures
     # 17,360 before it and 17,623 with it, rounded up to the next 50, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17650"
+    # heartwood-cli goes from 17,650 to 17,700 for the review fixes of lane 3b (a relay or core restart takes its running forger,
+    # stopped first and started after the sync; a forger restarted alone waits for its running relay's sync; the pids of a
+    # role's node and supervisor); it measures 17,658 with them, rounded up to the next 50, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17700"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
