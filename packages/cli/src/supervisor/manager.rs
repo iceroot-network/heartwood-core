@@ -144,10 +144,11 @@ impl ManagerRecord {
 
     /// [`ManagerRecord::write`] in the run directory `dir`, which was checked.
     pub fn write_in(&self, dir: &RunDir, path: &Path) -> Result<(), ProcessError> {
-        let mut value = json!({ "manager": self.manager.name(), "unit": self.unit });
-        if let Some(scope) = self.scope {
-            value["scope"] = scope.name().into();
-        }
+        let (manager, unit) = (self.manager.name(), &self.unit);
+        let value = match self.scope {
+            Some(scope) => json!({ "manager": manager, "unit": unit, "scope": scope.name() }),
+            None => json!({ "manager": manager, "unit": unit }),
+        };
         write_json(dir, path, &value, 0o600)
     }
 
