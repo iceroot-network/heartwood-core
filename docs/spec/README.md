@@ -33,7 +33,7 @@ statements" below). Every other statement is intended to be exact.
 | `api.md` | The node API |
 | `indexer.md` | The indexer API, the received table, events, measurement formulas |
 | `../finality.md` | The finality rules: the tally, the validator-set hash, evidence, jailing, recovery (outside this directory; cited by section) |
-| `assets.md`, `assets-whitepaper-claims.md`, `asset-metadata.md`, `verified-assets.md` | The asset release, in force from height 1 on the public test network (`protocolVersion` 2, milestone keys `seedbed.assets`, `seedbed.timeLocks`, `seedbed.htlc` and `seedbed.swaps`; a network that sets none of them has no asset layer): native assets, locks and the swap, the whitepaper claims they state, the hosted metadata document and verified-asset lists (the last two are read outside consensus). The four files are still marked draft |
+| `assets.md`, `assets-whitepaper-claims.md`, `asset-metadata.md`, `verified-assets.md` | The asset release, in force from height 1 on the public test network (`protocolVersion` 2, milestone keys `seedbed.assets`, `seedbed.timeLocks`, `seedbed.htlc` and `seedbed.swaps`; a network that sets none of them has no asset layer): native assets, locks and the swap, the whitepaper claims they state, the hosted metadata document and verified-asset lists (the last two are read outside consensus). Three of the four files (`assets.md`, `asset-metadata.md` and `verified-assets.md`) are still marked draft |
 | `banned-words-v1.txt` | The banned-words list read by `names.md` |
 
 Whitepaper sections behind `primitives.md` and `transactions.md`: "Post-quantum cryptography" and
@@ -57,11 +57,11 @@ the consensus rules.
 ## Conventions
 
 **Integers.** Every integer in a message body and inside every hash is fixed-width and little-endian.
-There are no variable-length integers, so every integer has one encoding. Two places use big-endian,
-and neither is hashed or signed: the header of a wire frame (the request id, the status and the
-heartbeat fields; `wire.md`, "Framing and routes"), and the node database, which stores amounts as
-16-byte big-endian values so that byte order equals numeric order. The key derivation of `genesis.md`
-also writes its child index big-endian, as an input of that derivation.
+There are no variable-length integers, so every integer has one encoding. Three places use big-endian:
+the header of a wire frame (the request id, the status and the heartbeat fields; `wire.md`, "Framing
+and routes"); the node database, which stores amounts as 16-byte big-endian values so that byte order
+equals numeric order; and the inputs of two derivations whose results are never sent or signed, the
+child index of the key derivation in `genesis.md` and the attestation rank in `wire.md`.
 
 **Arithmetic.** Every sum of amounts and fees is computed in checked 128-bit unsigned arithmetic.
 An overflow is the typed refusal `amount_overflow`, never a wrap or a panic. A product of an amount
@@ -142,7 +142,7 @@ genesis_hash_standin = bf5f853553b87f45ec9b186fd944d1f6b640d6a93f0fca3c1ae025439
 standin_rule = SHA-256 of the ASCII text spec-example/genesis-hash
 ```
 
-and the tags of the identity layer have these lengths (all at most 31, and every signing message has
+and the tags listed in the block below have these lengths (all at most 31, and every signing message has
 the length `1 + len(tag) + 72`):
 
 ```example tag_lengths
