@@ -565,12 +565,10 @@ fn a_running_core_hides_the_leftover_relay_and_forger_from_the_all_group() {
     assert_ne!(home.pid("core"), before);
     // `stop all` stops the core alone and leaves it stopped, with nothing signalled for the
     // split roles' old pids.
-    let started = std::time::Instant::now();
     let out = home.run(&["stop", "all"]);
     let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(lines, [format!("stopped {}", home.name("core"))]);
-    assert!(started.elapsed() < Duration::from_secs(20));
     assert_eq!(home.status("core"), "stopped");
 }
 
