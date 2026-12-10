@@ -971,7 +971,11 @@ CHECKS=(
     # test-program seam); it measures 10,968 before it and 11,414 with it, nothing trimmed (the plan, order and argv helpers live in heartwood-cli).
     # heartwood-core goes from 11,450 to 11,500 for lane 2 of the node CLI rebuild (start --supervisor, and the role commands and the all
     # group routed through a role's systemd unit); it measures 11,437 before it and 11,498 with it, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:11500"
+    # heartwood-core goes from 11,500 to 12,200 for lane 3b of the node CLI rebuild (heartwood update: its flags, the channel file and the
+    # staged release checked, the pre-flights, the restart around the replacement, --rollback, the test-only release key; its HTTPS download
+    # over the seed refresh's TLS client with the redirect and host checks; the release stamp and store schema of version --verbose;
+    # internal parse-argv); it measures 11,498 before it and 12,199 with it, rounded up to the next 50, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12200"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1029,7 +1033,10 @@ CHECKS=(
     # heartwood-cli goes from 17,050 to 17,400 for lane 2 of the node CLI rebuild (the same start, stop, restart and log under a user systemd
     # unit: the systemctl and journalctl calls, the session check, the unit's scope, the stale record, the forger's order after its relay);
     # it measures 17,001 before it and 17,359 with it, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17400"
+    # heartwood-cli goes from 17,400 to 17,650 for lane 3b of the node CLI rebuild (the restart of heartwood update: the roles chosen, the
+    # program each restarts with, the order around the replacement, the check of a started process's file, the rollback); it measures
+    # 17,360 before it and 17,623 with it, rounded up to the next 50, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17650"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
