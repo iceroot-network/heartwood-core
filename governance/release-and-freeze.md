@@ -89,7 +89,11 @@ allowed.
   `heartwood-cli` to 17,700, measured 17,658; `heartwood-core` to 12,250, measured 12,221;
   `heartwood-update` to 1,300, measured 1,265; the last fixes: `heartwood-cli` to 17,800, measured
   17,776; `heartwood-core` stays at 12,250, measured 12,247; `heartwood-update` stays at 1,300,
-  measured 1,288). It does not cover the node version string (`VERSION`) and the peer hello,
+  measured 1,288; the fixes of the first test round (the restart check that no longer reads a node's
+  `/proc/<pid>/exe`, a rollback that keeps the binary it replaces, a token given twice, the relay or
+  core tie-break, a forger started with the plain command, the forger unit that wants a stopped relay,
+  the settle after a start, the messages of `update --check`): `heartwood-cli` to 17,900, measured
+  17,884; `heartwood-core` to 12,300, measured 12,282; `heartwood-update` to 1,350, measured 1,340). It does not cover the node version string (`VERSION`) and the peer hello,
   the version gate that admits or refuses peers, wire formats, consensus, storage formats, genesis
   or network data, vendored crates or any new third-party dependency, which stay unchanged.
   Release packaging and signing stay outside this repository, and the GPG check stays the

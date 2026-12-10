@@ -1512,7 +1512,7 @@ supervisor's state file in `<data>/run`, a service manager's record or an instal
 | --- | --- |
 | `heartwood status` or `heartwood status all` | One row per known role, or one stopped relay row when no role is known; `--json` prints the rows as JSON |
 | `heartwood stop all` | Stops the forgers first, then the indexers, then the relays and cores, each confirmed by its locks being released. Roles already stopped are named and left; with nothing known it says `nothing to stop: no role is known here` |
-| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers. **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
+| `heartwood start all` | Starts the known stopped relay or core of each token, waits until it is in sync (`--sync-timeout`, default `10m`), then starts its indexers. **It starts a forger, or a core (which forges), only when `--forger` is given**; without it it says `forger not started: <name>: pass --forger to start it`, after the `started` line of the relay and before the wait for its sync. `--no-wait` skips the sync wait and is refused together with `--forger`. With nothing known it says ``nothing to start: no role is known here; start it the first time with `heartwood relay start` ``. `--sync-timeout` is at most `168h` |
 | `heartwood restart all` | Restarts only the roles that run now, in the order of an upgrade: forgers stopped first, then indexers, then relays and cores; relays and cores started again, their sync waited for, then indexers and forgers. A role it finds already stopped when it comes to stop it (stopped by another hand meanwhile) is not started |
 | `heartwood log all` | Refused: name one role |
 
@@ -1527,13 +1527,33 @@ same without the last words. A relay that serves no API (a relay profile without
 never be read for its sync: the wait fails at once, with `--no-wait` named when no forger follows.
 
 - **Relay or core.** They never run together. When both have state and neither runs, `start all`
-  takes the one started last (from the start time in its state file), and refuses with
+  takes the one that stands when only one does (it has a unit, or its supervisor's last run did not
+  end `errored`: a core that started and died at once loses to a relay with a unit), else the one
+  started last (from the start time in its state file), and refuses with
   `both <relay> and <core> have state and neither has a start time: name one` when neither has one.
 - **Passphrases.** `start all` and `restart all` start a role with the command line its supervisor
   recorded, or its unit's. A forger or a core with sealed keys that recorded no `--passphrase-file`
   needs `--passphrase-file PATH`; a relay or an indexer with a sealed node key needs
   `--relay-passphrase-file PATH`. Every start is checked, the keys included, before any role is
-  stopped or started.
+  stopped or started. A forger that was never started by the supervisor here (known only by an old
+  service manager's record, for instance after you moved it from a unit to the supervisor) is started
+  with the plain command `heartwood forger start` would run, `<this program> forger run --token T
+  --network N`, and the `--passphrase-file` you give; a forger with a unit file installed is started
+  through the unit.
+- **A forger unit that wants a stopped relay.** The forger's unit has `Wants=` on the relay's unit,
+  so `systemctl start` of the forger also starts a stopped relay, and does not wait for its sync. A
+  run that would start such a forger while that relay does not run, and does not start the relay
+  earlier in the same run (as `start all --forger` does), is refused before anything is stopped, with
+  `<forger>: its unit wants <relay>, which does not run: ...` and the advice to start the relay with
+  `heartwood start relay`, wait until it is synced, and run the command again. This is the case of
+  `restart all` and `update --restart` with only the forger running.
+- **A token twice.** `--token` given twice with the same token (from `config.json` and on the command
+  line) is one token: its roles are stopped, started and listed once.
+- **A node that dies at its start.** `heartwood <role> start`, `restart` and `start all` watch the node
+  for a third of a second after the supervisor starts it. A node that has exited and left the role
+  `errored` in that time is not a started node: the command exits with status 1 and says
+  `it exited at its start (exit status: N): <the last line of its error log>`, then names
+  `heartwood <role> log --error`.
 - **Several tokens.** Stop order: all forgers, then indexers, then relays and cores. Start order:
   relays and cores, the wait for their sync, indexers, then forgers (only with `--forger`).
 - A bare `start`, `stop` or `restart` is a usage error (exit status 2), because a command that
@@ -1745,7 +1765,7 @@ heartwood update --reinstall               download, check and install the insta
 
 | Flag | What it does |
 | --- | --- |
-| `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>` or `up to date: <installed>`; changes nothing. It is refused together with `--to` (it always names the newest release) |
+| `--check` | Reads the network's channel file and says `update available: <installed> -> <newest>`, `up to date: <installed>`, or, when the channel's newest release is older than the installed one, `the channel is behind this binary: ...`; changes nothing. It is refused together with `--to` (it always names the newest release) |
 | `--to TAG` | Installs `TAG` (`vX.Y.Z-testnet.N` on the test network, `vX.Y.Z` on mainnet) instead of the newest. A tag older than the installed one is refused unless `--yes` is also given |
 | `--rollback` | Puts `heartwood.prev` back and restarts as an update does (below) |
 | `--reinstall` | Downloads, checks and installs the installed release again |
@@ -1771,7 +1791,8 @@ heartwood update --reinstall               download, check and install the insta
    fixed GitHub release named `channel`. It holds the network, the newest release, the lowest
    release still supported, when it was issued and when it expires (at most 180 days later). Its
    signature is checked before it is read. If it cannot be fetched or checked, `update` exits with
-   status 1 and says `could not check for updates: ...`, never "up to date". When it has expired it
+   status 1 and says `could not check for updates: ...`, never "up to date" (a channel file whose
+   signature file is missing says `its signature <name> cannot be read, so it is not trusted`). When it has expired it
    says `channel file is stale (issued <date>): the release list may be withheld` and exits with 1:
    a list that someone holds back is an error, not "up to date". `--to TAG` still works then. A tag
    below the lowest supported release is refused.
@@ -1831,8 +1852,12 @@ no terminal, or with `--no-restart`, none, and it says
 
 **The order.** Stop the forgers, then the indexers, then the relays and cores, each confirmed by its
 locks being released; replace the binary; start the relays and cores, each checked to run the new
-file (its `/proc/<pid>/exe` is the new file); wait for their sync; start the indexers and the forgers,
-each checked the same way. A stop that fails ends the update before the binary is replaced. A role
+file; wait for their sync; start the indexers and the forgers, each checked the same way. The check
+never reads the node's own `/proc/<pid>/exe`: a node that holds keys is not dumpable
+(`PR_SET_DUMPABLE 0`), so its own user cannot read that link. A role runs the new file when its node
+(and its supervisor) started after the binary was replaced, from its start time in `/proc/<pid>/stat`,
+and the program its restart runs (its unit's `ExecStart`, or the command line its supervisor
+recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
 `--sync-timeout` leaves its forger stopped, and the exit status is 1.
 
@@ -1853,7 +1878,11 @@ relay (`heartwood stop all`), copy `<data>/database` as in step 3 above, run
 `heartwood update --yes`, then `heartwood start all --forger`.
 
 **`--rollback`** puts `heartwood.prev` back after checking its SHA-256 against `installed.json`, with
-the same checks of the version floor and the store schema, and restarts the same way. It is refused
+the same checks of the version floor and the store schema, and restarts the same way. It keeps the
+binary it replaces for the length of the run: when a relay or core does not come up on the binary put
+back, that binary is put back in turn (and `heartwood.prev` and `installed.json` are as they were), and
+the roles that ran before start again on it. No role that ran before is left stopped by a rollback that
+could be undone. It is refused
 when `update` has installed nothing on this machine (`cannot roll back: update has installed nothing
 here`), or when `heartwood.prev` is missing or does not match (`cannot roll back: ... is missing or does
 not match the SHA-256 in installed.json`).
@@ -2159,6 +2188,8 @@ By symptom:
 - "the store has schema ...: back up the database first": copy `<data>/database` first (section 19),
   then give `--yes`.
 - "another update is running (pid N)": wait for it.
+- "<forger>: its unit wants <relay>, which does not run ...": see section 17, "Several roles at once":
+  start the relay, wait for its sync, run the update again.
 
 **The relay does not sync, or has no peers.** Check that the P2P port is open and that `peers.json` has at
 least one working seed, with its node id. Check the clock (`timedatectl`, `chronyc tracking`), the free

@@ -979,7 +979,11 @@ CHECKS=(
     # replace, the binary's directory checked before anything stops, the version floor and store schema checked on --rollback,
     # the supervisors of the restarted roles left out of the other users of the binary, the test build's stand-in for the
     # version floor); it measures 12,221 with them, rounded up to the next 50, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12250"
+    # heartwood-core goes from 12,250 to 12,300 for the fixes of the first test round of the node CLI rebuild (a rollback that keeps and
+    # restores the binary it replaces, the started file found from the node's start time, the settle after a start, the
+    # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
+    # to the next 50, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12300"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -992,7 +996,10 @@ CHECKS=(
     # owner's leave of 10 December 2026 to raise the ceilings of this work as needed. The review fixes of lane 3b (the dry
     # check that the binary's directory can be written, made before anything stops) take it to 1,265 and the ceiling to
     # 1,300, nothing trimmed.
-    "heartwood-update:packages/update/src:1300"
+    # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
+    # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
+    # nothing trimmed.
+    "heartwood-update:packages/update/src:1350"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1049,7 +1056,11 @@ CHECKS=(
     # follows and fails at once for a relay that serves no API, the timeout that never overflows the clock, the usage line of a verb
     # without a role and `help <verb>`, a started unit watched until it is active, the note of a forger unit's Wants=); it measures
     # 17,776 with them, rounded up to the next 50, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17800"
+    # heartwood-cli goes from 17,800 to 17,900 for the fixes of the first test round of the node CLI rebuild (the started file found from the
+    # node's start time and its program, a token given twice, the relay or core that stands, a forger started with the plain
+    # command, the forger unit that wants a stopped relay, the settle after a start); it measures 17,884 with them, rounded up
+    # to the next 50, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17900"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
