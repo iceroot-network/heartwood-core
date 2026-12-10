@@ -40,6 +40,12 @@ pub const NO_SESSION: &str = "systemctl --user needs a login session: set XDG_RU
 /// How long a stop waits, after `systemctl stop` has returned, for the node's lock to be released.
 const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
+/// How long a started unit is watched, in [`SETTLE_CHECKS`] looks, before it is called started.
+const SETTLE: Duration = Duration::from_millis(1000);
+
+/// The looks at the unit's state during [`SETTLE`].
+const SETTLE_CHECKS: u32 = 4;
+
 /// The groups whose members read the system journal.
 const JOURNAL_GROUPS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
 
@@ -130,11 +136,11 @@ pub fn unit_node(
 }
 
 /// Whether the login session's variables `systemctl --user` needs are there: the runtime
-/// directory, and the session bus (its address, or the bus socket in the runtime directory, where
+/// directory (which must exist), and the session bus (its address, or the bus socket in the runtime directory, where
 /// systemctl looks when the address is not set).
 pub fn session(env: &dyn Fn(&str) -> Option<OsString>) -> Result<(), String> {
     let runtime = env("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
-    let Some(runtime) = runtime.map(PathBuf::from) else {
+    let Some(runtime) = runtime.map(PathBuf::from).filter(|dir| dir.is_dir()) else {
         return Err(NO_SESSION.to_owned());
     };
     let bus = env("DBUS_SESSION_BUS_ADDRESS").is_some_and(|a| !a.is_empty());
@@ -232,8 +238,67 @@ impl UnitNode {
             let name = instance.name();
             return Err(ProcessError::AlreadyRunning { name });
         }
+        for wanted in self.wants() {
+            say(format!(
+                "{} wants {wanted}: systemd starts that unit too, if it does not run",
+                self.unit
+            ));
+        }
         self.systemctl(instance, "start", say)?;
+        self.settled(instance)?;
         Ok(self.main_pid())
+    }
+
+    /// The service units this unit's file says it `Wants=` (a forger's relay).
+    fn wants(&self) -> Vec<String> {
+        let text = self
+            .file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok());
+        let lines = text.as_deref().unwrap_or_default().lines();
+        let wants = lines.filter_map(|line| line.strip_prefix("Wants="));
+        let units = wants.flat_map(str::split_whitespace);
+        units
+            .filter(|unit| unit.ends_with(".service"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The unit's state, as `systemctl is-active` says it.
+    fn state(&self) -> String {
+        let words = self.systemctl_words("is-active");
+        let out = Command::new("systemctl")
+            .args(words.iter().skip(1))
+            .output();
+        let out = out.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        out.ok()
+            .filter(|state| !state.is_empty())
+            .unwrap_or_else(|| "unknown".to_owned())
+    }
+
+    /// See the unit still active after [`SETTLE`] (a node that dies at once, which the manager
+    /// then restarts, is not a started node), or refuse with the command that shows why.
+    fn settled(&self, instance: &Instance) -> Result<(), ProcessError> {
+        for _ in 0..SETTLE_CHECKS {
+            std::thread::sleep(SETTLE / SETTLE_CHECKS);
+            let state = self.state();
+            if state != "active" {
+                let user = if self.scope == Scope::User {
+                    " --user"
+                } else {
+                    ""
+                };
+                let reason = format!(
+                    "its unit {} is {state} after the start, not active: see `journalctl{user} -u {} -n 50`",
+                    self.unit, self.unit
+                );
+                return Err(ProcessError::Refused {
+                    name: instance.name(),
+                    reason,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Stop `instance` through this unit, a stopped node too (the manager may be about to start it
@@ -418,6 +483,16 @@ mod tests {
         // Without the address, systemctl finds the bus in the runtime directory.
         std::fs::write(dir.join("bus"), "").unwrap();
         assert_eq!(session(&env(&[("XDG_RUNTIME_DIR", runtime)])), Ok(()));
+        // A runtime directory that does not exist is no session, with or without the address.
+        let gone = dir.join("gone");
+        let gone = gone.to_str().unwrap();
+        assert!(
+            session(&env(&[
+                ("XDG_RUNTIME_DIR", gone),
+                ("DBUS_SESSION_BUS_ADDRESS", bus)
+            ]))
+            .is_err()
+        );
         assert!(NO_SESSION.contains("loginctl enable-linger"));
         std::fs::remove_dir_all(dir).unwrap();
     }

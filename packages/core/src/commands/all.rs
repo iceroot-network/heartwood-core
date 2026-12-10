@@ -182,14 +182,21 @@ impl Lifecycle for Ops {
         let status = loopback().node_status(api_address(instance)?);
         Ok(status.map_err(|e| e.to_string())?.synced)
     }
+
+    fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
+        api_address(instance).err().filter(|why| why == NO_API)
+    }
 }
+
+/// Why a relay's sync cannot be read when it serves no API.
+const NO_API: &str = "it serves no API to read its sync from";
 
 /// The address of the API the relay or core `instance` serves, as this host reaches it.
 pub(crate) fn api_address(instance: &Instance) -> Result<std::net::SocketAddr, String> {
     use heartwood_cli::doctor::seams::NodeView;
     let view = crate::doctor_view::CoreNodeView::from_process();
     let facts = view.relay(instance).map_err(|e| e.to_string())?;
-    let bound = facts.api.ok_or("it serves no API to read its sync from")?;
+    let bound = facts.api.ok_or(NO_API)?;
     Ok(match bound.ip() {
         ip if ip.is_unspecified() && ip.is_ipv4() => {
             (std::net::Ipv4Addr::LOCALHOST, bound.port()).into()
@@ -250,6 +257,11 @@ pub fn run(command: AllCommand) -> ExitCode {
         AllCommand::Start(start) => {
             let flags = &start.flags;
             let steps = known(&flags.tokens, &flags.network).and_then(|known| {
+                if known.is_empty() {
+                    let first = "start it the first time with `heartwood relay start`";
+                    let none = format!("nothing to start: no role is known here; {first}");
+                    return Ok(vec![Step::Note(none)]);
+                }
                 let plan = lifecycle::plan_start(&known, start.forger, !start.no_wait);
                 plan.map_err(|e| e.to_string())
             });

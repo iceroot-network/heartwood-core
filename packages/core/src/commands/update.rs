@@ -50,7 +50,7 @@ pub struct Update {
     #[arg(long)]
     pub check: bool,
     /// Install this release (vX.Y.Z-testnet.N) instead of the newest; an older one also needs --yes.
-    #[arg(long, value_name = "TAG", value_parser = ReleaseTag::parse)]
+    #[arg(long, value_name = "TAG", value_parser = ReleaseTag::parse, conflicts_with = "check")]
     pub to: Option<ReleaseTag>,
     /// Put the previous binary (heartwood.prev) back, and restart as an update does.
     #[arg(long, conflicts_with_all = ["check", "to", "reinstall", "release_dir"])]
@@ -68,7 +68,7 @@ pub struct Update {
     #[arg(long)]
     pub force: bool,
     /// Restart every running role of the tokens on the new binary.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["restart_relay", "restart_forger", "restart_core", "restart_indexer"])]
     pub restart: bool,
     /// Restart the relay (and its running forger: stopped first, started after the relay's sync).
     #[arg(long, alias = "restartRelay")]
@@ -647,6 +647,10 @@ impl Lifecycle for UpdateRun<'_> {
 
     fn synced(&self, instance: &Instance) -> Result<bool, String> {
         self.ops.synced(instance)
+    }
+
+    fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
+        self.ops.sync_unreadable(instance)
     }
 
     fn how(&self, instance: &Instance) -> &'static str {
