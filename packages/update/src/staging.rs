@@ -64,7 +64,15 @@ pub fn read_small(source: &mut dyn Source, name: &str, limit: u64) -> Result<Vec
             path: name.to_owned(),
             message: error.to_string(),
         })?;
-    if bytes.len() as u64 > limit || length.is_some_and(|length| length != bytes.len() as u64) {
+    let got = bytes.len() as u64;
+    if let Some(expected) = length.filter(|&expected| got < expected && got <= limit) {
+        return Err(UpdateError::Truncated {
+            name: name.to_owned(),
+            expected,
+            got,
+        });
+    }
+    if got > limit || length.is_some_and(|length| length != got) {
         return Err(too_large());
     }
     Ok(bytes)
@@ -128,6 +136,13 @@ impl Staging {
                 .open(&part)
                 .at(&part)?;
             let copied = io::copy(&mut reader.take(limit + 1), &mut out).at(&part)?;
+            if let Some(expected) = length.filter(|&expected| copied < expected) {
+                return Err(UpdateError::Truncated {
+                    name: name.to_owned(),
+                    expected,
+                    got: copied,
+                });
+            }
             if copied > limit || length.is_some_and(|length| copied != length) {
                 return Err(too_large());
             }

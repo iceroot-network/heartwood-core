@@ -57,6 +57,16 @@ pub enum UpdateError {
         /// The cap.
         limit: u64,
     },
+    /// A body ended before the length it announced (a download cut short).
+    #[error("{name}: cut short ({got} of {expected} bytes arrived)")]
+    Truncated {
+        /// The file.
+        name: String,
+        /// The announced length.
+        expected: u64,
+        /// The bytes that arrived.
+        got: u64,
+    },
     /// The release archive holds something it must not, or lacks the binary.
     #[error("release archive: {0}")]
     Archive(String),

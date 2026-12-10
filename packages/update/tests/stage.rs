@@ -185,10 +185,15 @@ fn a_part_file_is_renamed_only_after_its_checks() {
         staging.write_checked("c", &b"abcdef"[..], 100, Some(3), None),
         Err(UpdateError::TooLarge { .. })
     ));
-    assert!(matches!(
+    // A body shorter than its announced length is a download cut short, not a large file.
+    assert_eq!(
         staging.write_checked("d", &b"ab"[..], 100, Some(3), None),
-        Err(UpdateError::TooLarge { .. })
-    ));
+        Err(UpdateError::Truncated {
+            name: "d".to_owned(),
+            expected: 3,
+            got: 2
+        })
+    );
     assert_eq!(fs::read_dir(staging.dir()).unwrap().count(), 0);
     let path = staging
         .write_checked("e", &b"abc"[..], 3, Some(3), Some(&hash))
@@ -241,6 +246,27 @@ fn small_files_have_caps() {
         Err(UpdateError::TooLarge { limit: 99, .. })
     ));
     assert_eq!(read_small(&mut source, "big", 100).unwrap().len(), 100);
+}
+
+/// A source whose body is shorter than the length it announces, as a cut download is.
+struct CutShort;
+
+impl heartwood_update::staging::Source for CutShort {
+    fn open(&mut self, _name: &str) -> Result<(Box<dyn Read>, Option<u64>), UpdateError> {
+        Ok((Box::new(&b"ab"[..]), Some(5)))
+    }
+}
+
+#[test]
+fn a_small_file_cut_short_is_reported_as_cut_short() {
+    assert_eq!(
+        read_small(&mut CutShort, "SHA256SUMS", 100),
+        Err(UpdateError::Truncated {
+            name: "SHA256SUMS".to_owned(),
+            expected: 5,
+            got: 2
+        })
+    );
 }
 
 fn unpack(entries: &[Entry<'_>], gnu: bool) -> Result<archive::Unpacked, UpdateError> {

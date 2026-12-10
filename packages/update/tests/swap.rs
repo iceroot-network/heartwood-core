@@ -307,3 +307,15 @@ fn the_target_is_the_resolved_file_never_a_link_or_a_deleted_path() {
         heartwood_primitives::hash::sha256(NEW)
     );
 }
+
+#[test]
+fn a_missing_staged_binary_is_named_by_its_own_path() {
+    let setup = setup();
+    fs::remove_file(&setup.staged).unwrap();
+    match setup.install(KeepOld::LinkOrCopy) {
+        Err(UpdateError::Io { path, .. }) => assert_eq!(path, setup.staged.display().to_string()),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    assert!(setup.leftovers().is_empty());
+}

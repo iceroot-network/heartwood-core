@@ -117,21 +117,24 @@ pub fn check_writable(target: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Write the staged binary to the temporary file `temp` (`O_EXCL`, mode 0755) and sync it.
-fn write_new(staged: &Path, temp: &Path) -> io::Result<()> {
-    let mut source = fs::File::open(staged)?;
+/// Write the staged binary to the temporary file `temp` (`O_EXCL`, mode 0755) and sync it. An
+/// error names the staged file when that is what could not be read, the temporary file otherwise.
+fn write_new(staged: &Path, temp: &Path, dir: &Path) -> Result<(), UpdateError> {
+    let mut source = fs::File::open(staged).at(staged)?;
     let mut out = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o755)
-        .open(temp)?;
+        .open(temp)
+        .map_err(|error| unwritable(dir, temp, &error))?;
     let outcome = io::copy(&mut source, &mut out)
         .and_then(|_| out.set_permissions(fs::Permissions::from_mode(0o755)))
         .and_then(|()| out.sync_all());
-    if outcome.is_err() {
+    if let Err(error) = outcome {
         let _ = fs::remove_file(temp);
+        return Err(unwritable(dir, temp, &error));
     }
-    outcome
+    Ok(())
 }
 
 /// Keep `target` as `prev`: a hard link where `keep` allows and it works, else a copy; then
@@ -178,7 +181,7 @@ pub fn install(
     let target = request.target;
     let dir = parent(target)?;
     let temp = sibling(target, "new");
-    write_new(request.staged, &temp).map_err(|error| unwritable(dir, &temp, &error))?;
+    write_new(request.staged, &temp, dir)?;
     let outcome = swap(request, keep, &temp);
     if outcome.is_err() {
         let _ = fs::remove_file(&temp);
