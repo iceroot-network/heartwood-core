@@ -18,7 +18,8 @@ use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::update_run::{
-    Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, runs_file, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, started_after,
+    users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -628,30 +629,43 @@ fn sleeper(path: &Path) -> Child {
 }
 
 #[test]
-fn a_process_runs_the_file_until_the_file_is_replaced() {
+fn a_process_is_listed_as_a_user_of_the_file_until_the_file_is_replaced() {
     let dir = Scratch::new("runs-file");
     let target = dir.0.join("heartwood");
     let mut child = sleeper(&target);
     let pid = child.id();
     let found = (0..100).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
-        runs_file(pid, &target).is_ok()
+        users_of(&target) == [pid]
     });
-    assert!(found, "{:?}", runs_file(pid, &target));
-    assert_eq!(users_of(&target), [pid]);
-    let other = dir.0.join("other");
-    fs::copy(&target, &other).unwrap();
-    let error = runs_file(pid, &other).unwrap_err();
-    assert!(error.contains(", not "), "{error}");
+    assert!(found, "{:?}", users_of(&target));
     // The file replaced by a rename, as update replaces it: the process runs the old inode.
     let new = dir.0.join(".heartwood.new");
     fs::copy(&target, &new).unwrap();
     fs::rename(&new, &target).unwrap();
-    let error = runs_file(pid, &target).unwrap_err();
-    assert!(error.contains("replaced since it started"), "{error}");
     assert!(users_of(&target).is_empty());
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+#[test]
+fn a_process_started_before_the_mark_is_told_by_its_start_time_not_by_its_exe() {
+    let dir = Scratch::new("started-after");
+    let before = Mark::now();
+    let mut child = sleeper(&dir.0.join("heartwood"));
+    let pid = child.id();
+    // A mark taken before the process started: it started after it.
+    assert_eq!(started_after(pid, before), Ok(()));
+    std::thread::sleep(Duration::from_millis(300));
+    // The mark is now: the process started 300 ms before it.
+    let error = started_after(pid, Mark::now()).unwrap_err();
+    assert!(
+        error.contains("started before the binary was replaced"),
+        "{error}"
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(started_after(pid, before).is_err());
 }
 
 #[test]

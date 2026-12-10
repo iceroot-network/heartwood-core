@@ -757,10 +757,85 @@ fn no_restart_leaves_the_relay_on_the_old_binary_and_a_rollback_restarts_it_on_t
     );
     assert!(!stdout.contains("also uses this binary"), "{stdout}");
     assert_eq!(home.status("relay"), "online");
-    let new = home.pid("relay").unwrap();
-    assert_ne!(Some(new), pid);
-    let exe = fs::read_link(format!("/proc/{new}/exe")).unwrap();
-    assert_eq!(exe, home.bin());
+    assert_ne!(home.pid("relay"), pid);
+}
+
+/// A release's binary that says it is `release` (no features) and otherwise is the built binary:
+/// what it runs is a node of the test build, as a real release's node is.
+fn wrapper(release: &str) -> String {
+    let said = script_of("0.1.0", release, "none", "exit 0");
+    let said = said.replace(
+        "*) echo \"new heartwood $*\" ;;",
+        &format!("*) exec '{BIN}' \"$@\" ;;"),
+    );
+    assert!(said.contains("exec"), "{said}");
+    said
+}
+
+/// Install the release of `TAG` that `binary` is, over the home's binary, restarting nothing.
+fn install(home: &Home, binary: &str) {
+    home.publish(binary, &home.key);
+    ok(&built(home, &["--yes", "--no-restart", "--reinstall"]));
+}
+
+#[test]
+fn an_update_restarts_a_node_that_its_user_cannot_inspect() {
+    let home = Home::new("hardened");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let pid = home.pid("relay").unwrap();
+    // The stub node, like a node that holds keys, is not dumpable: nobody can read its exe link.
+    let exe = fs::read_link(format!("/proc/{pid}/exe"));
+    assert!(exe.is_err(), "the stub node is dumpable: {exe:?}");
+    let out = home.update(&["--yes", "--restart"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("rolling back"), "{stdout}");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay").unwrap(), pid);
+}
+
+#[test]
+fn a_rollback_whose_restart_fails_puts_the_replaced_binary_back_and_the_roles_run_again() {
+    let home = Home::new("rollback-undone");
+    home.channel(TAG, -86_400, 180);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    // heartwood.prev will be a binary that cannot run a node; the binary in place is one that can.
+    install(&home, &script(TAG, "none"));
+    install(&home, &wrapper(TAG));
+    let prev = home.dir.join("bin/heartwood.prev");
+    let before = fs::read(&prev).unwrap();
+    assert_eq!(before, script(TAG, "none").into_bytes());
+    let pid = home.pid("relay").unwrap();
+    let out = rollback_with(&home, &["--restart-relay"]);
+    refused(&out, 1, "rolled back to the previous binary");
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("put the previous binary back"), "{stdout}");
+    // The binary the rollback replaced is in place and its record is what it was; heartwood.prev
+    // is the binary rolled back to again, so that the rollback can be tried again.
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
+    assert_eq!(fs::read(&prev).unwrap(), before);
+    let record = fs::read_to_string(home.update_dir().join("installed.json")).unwrap();
+    assert!(record.contains("prev_sha256"), "{record}");
+    let leftover = fs::read_dir(home.dir.join("bin")).unwrap();
+    let names: Vec<_> = leftover.map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    // The relay that ran before runs again, on the restored binary.
+    for _ in 0..100 {
+        if home.status("relay") == "online" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay").unwrap(), pid);
 }
 
 #[test]

@@ -242,6 +242,43 @@ fn replace_with_record(
     sync_dir(dir).at(dir)
 }
 
+/// The binary a [`rollback_keeping`] replaced, kept beside the target (a hard link, or a copy) so
+/// that [`Kept::put_back`] can undo the rollback; the file is removed when this is dropped.
+#[derive(Debug)]
+pub struct Kept {
+    target: PathBuf,
+    file: PathBuf,
+    sha256: String,
+    before: InstalledRecord,
+    /// The record the rollback wrote.
+    pub after: InstalledRecord,
+}
+
+impl Kept {
+    /// Undo the rollback: the rolled-back binary is `.prev` again, the binary the rollback replaced
+    /// is at the target again and `installed.json` is what it was.
+    pub fn put_back(&self, update_dir: &Path) -> Result<(), UpdateError> {
+        let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+        if hex(&sha256_file(&self.file)?) != self.sha256 {
+            return Err(refuse("the binary the rollback replaced was changed since"));
+        }
+        let prev = prev_path(&self.target);
+        keep_old(&self.target, &prev, KeepOld::LinkOrCopy).at(&prev)?;
+        if hex(&sha256_file(&prev)?) != self.after.sha256 {
+            return Err(refuse(
+                "the binary now in place is not the one rolled back to",
+            ));
+        }
+        replace_with_record(update_dir, &self.before, &self.file, &self.target)
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+    }
+}
+
 /// Put `.prev` back over `target`, if it is the binary `installed.json` recorded, and return the
 /// new record (no `.prev` is left, so a second rollback is refused).
 pub fn rollback(
@@ -249,6 +286,11 @@ pub fn rollback(
     update_dir: &Path,
     now: u64,
 ) -> Result<InstalledRecord, UpdateError> {
+    rollback_keeping(target, update_dir, now).map(|kept| kept.after.clone())
+}
+
+/// [`rollback`], keeping the binary it replaces ([`Kept`]).
+pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Kept, UpdateError> {
     let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
     let record = InstalledRecord::read(update_dir)?
         .ok_or_else(|| refuse("there is no installed.json: update has installed nothing here"))?;
@@ -266,12 +308,22 @@ pub fn rollback(
         ));
     }
     let back = InstalledRecord {
-        tag: record.previous_tag,
+        tag: record.previous_tag.clone(),
         sha256: wanted,
         previous_tag: None,
         prev_sha256: None,
         time: now,
     };
-    replace_with_record(update_dir, &back, &prev, target)?;
-    Ok(back)
+    let file = sibling(target, "undo");
+    let _ = fs::remove_file(&file);
+    keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
+    let kept = Kept {
+        target: target.to_path_buf(),
+        sha256: hex(&sha256_file(&file)?),
+        file,
+        before: record,
+        after: back,
+    };
+    replace_with_record(update_dir, &kept.after, &prev, target)?;
+    Ok(kept)
 }

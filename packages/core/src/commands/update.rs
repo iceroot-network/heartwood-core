@@ -32,7 +32,7 @@ use heartwood_cli::lifecycle::{self, Known, Lifecycle, parse_duration};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::recovery::Confirm;
 use heartwood_cli::seams::{Instance, Role, StatusRow};
-use heartwood_cli::update_run::{self, Restart, UpdateOps};
+use heartwood_cli::update_run::{self, Mark, Restart, UpdateOps};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
 use heartwood_update::decide::{self, Installed, Step};
@@ -352,12 +352,17 @@ impl Run {
             "roll back {} -> {back}",
             record.tag.as_deref().unwrap_or("?")
         ));
+        // The binary the rollback replaces is kept, so that a rollback whose restart fails is undone.
+        let kept = std::cell::RefCell::new(None);
         let swap_in = || {
-            swap::rollback(&self.target, &self.update_dir(), now())
-                .map(drop)
+            let done = swap::rollback_keeping(&self.target, &self.update_dir(), now());
+            done.map(|k| *kept.borrow_mut() = Some(k))
                 .map_err(|e| e.to_string())
         };
-        let swap_back = || Err("the binary replaced by the rollback was not kept".to_owned());
+        let swap_back = || match kept.borrow().as_ref() {
+            Some(kept) => (kept.put_back(&self.update_dir())).map_err(|e| e.to_string()),
+            None => Err("the binary was not replaced".to_owned()),
+        };
         let restarted = self.restart(&prev, &swap_in, &swap_back, say)?;
         say(format!(
             "rolled back to {back} at {}",
@@ -443,6 +448,7 @@ impl Run {
             target: &self.target,
             swap_in,
             swap_back,
+            mark: std::cell::Cell::new(None),
         };
         let plan = update_run::plan(&self.known, &chosen);
         update_run::execute(&plan, &ops, self.update.sync_timeout, say)
@@ -630,6 +636,8 @@ struct UpdateRun<'a> {
     target: &'a Path,
     swap_in: &'a dyn Fn() -> Result<(), String>,
     swap_back: &'a dyn Fn() -> Result<(), String>,
+    /// When the binary was last replaced.
+    mark: std::cell::Cell<Option<Mark>>,
 }
 
 impl Lifecycle for UpdateRun<'_> {
@@ -660,20 +668,28 @@ impl Lifecycle for UpdateRun<'_> {
 
 impl UpdateOps for UpdateRun<'_> {
     fn swap(&self) -> Result<(), String> {
-        (self.swap_in)()
+        (self.swap_in)()?;
+        self.mark.set(Some(Mark::now()));
+        Ok(())
     }
 
     fn swap_back(&self) -> Result<(), String> {
-        (self.swap_back)()
+        (self.swap_back)()?;
+        self.mark.set(Some(Mark::now()));
+        Ok(())
     }
 
-    /// The started process's file, checked for up to ten seconds: its pid may not be written yet,
-    /// and it may still be between its fork and its exec.
+    /// The started role's file, checked for up to ten seconds (its pid may not be written yet):
+    /// from its start time and its program, never from the node's own `/proc/<pid>/exe`
+    /// ([`update_run::runs_new_file`]).
     fn runs_target(&self, instance: &Instance, pid: Option<u32>) -> Result<(), String> {
+        let mark = self.mark.get().ok_or("the binary was not replaced")?;
         let mut last = Err("its process id is not known".to_owned());
         for _ in 0..100 {
             let pid = pid.or_else(|| pid_of(instance));
-            last = pid.map_or(last, |pid| update_run::runs_file(pid, self.target));
+            last = pid.map_or(last, |pid| {
+                update_run::runs_new_file(instance, pid, self.target, mark)
+            });
             if last.is_ok() {
                 break;
             }

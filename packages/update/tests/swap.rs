@@ -11,6 +11,7 @@ use std::time::Duration;
 use heartwood_update::record::InstalledRecord;
 use heartwood_update::swap::{
     InstallRequest, KeepOld, check_writable, install, prev_path, resolve_target, rollback,
+    rollback_keeping,
 };
 use heartwood_update::{UpdateError, hex, sha256_file};
 use support::{TempDir, tag};
@@ -172,6 +173,29 @@ fn rollback_restores_the_old_binary_once() {
             "heartwood.prev is missing".to_owned()
         ))
     );
+}
+
+#[test]
+fn a_rollback_that_kept_the_replaced_binary_is_undone_whole() {
+    let setup = setup();
+    let installed = setup.install(KeepOld::LinkOrCopy).unwrap();
+    let kept = rollback_keeping(&setup.target, &setup.update_dir, 1_797_013_000).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    assert!(!prev_path(&setup.target).exists());
+    kept.put_back(&setup.update_dir).unwrap();
+    // The new binary is in place, the old one is heartwood.prev, and the record is the install's.
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    assert_eq!(
+        InstalledRecord::read(&setup.update_dir).unwrap(),
+        Some(installed)
+    );
+    // Nothing else is left beside the binary, and the rollback can be made again.
+    drop(kept);
+    let names = fs::read_dir(setup.dir.join("bin")).unwrap().count();
+    assert_eq!(names, 2);
+    rollback(&setup.target, &setup.update_dir, 2).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
 }
 
 #[test]

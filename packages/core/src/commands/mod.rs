@@ -551,10 +551,13 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
 /// Test seam (feature `test-program`): with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub
 /// node that takes the role's locks (and those a node of the role also holds), writes its pid file
 /// and waits for a signal, so the binary's tests drive the real supervisor and commands without a
-/// chain. A release build has no such seam.
+/// chain. Like a node that holds keys it turns off core files and attaches first
+/// ([`heartwood_cli::key::harden_process`]), so its `/proc/<pid>/exe` cannot be read by its own
+/// user. A release build has no such seam.
 #[cfg(feature = "test-program")]
 pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
     std::env::var_os("HEARTWOOD_TEST_STUB_NODE")?;
+    heartwood_cli::key::harden_process();
     Some(on_instance(role, flags, |i| -> Result<(), ProcessError> {
         let mut held = Vec::new();
         for role in std::iter::once(role).chain(role.also_locks().iter().copied()) {

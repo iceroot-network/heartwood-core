@@ -11,7 +11,7 @@
 //!   Otherwise the restart would start the old file, and the update is refused.
 //! - **Order** ([`execute`]): stop the forgers, the indexers, then the relays and cores, each
 //!   confirmed by its locks; replace the binary; start the relays and cores, each checked to run the
-//!   new file ([`runs_file`]); wait for their sync when a forger follows; start the indexers and the
+//!   new file ([`runs_new_file`], which never reads a node's `/proc/<pid>/exe`); wait for their sync when a forger follows; start the indexers and the
 //!   forgers, each checked the same way. A stop that fails ends the run before the binary is
 //!   replaced; a sync that does not come leaves the forgers stopped.
 //! - **Read again at the stop.** The plan is made from the running state read before the lock, the
@@ -21,16 +21,17 @@
 //!   starts again.
 //! - **Rollback.** A relay or core that does not start on the new file is stopped again, the
 //!   previous binary is put back, and the same starts run on it; its forger starts only once it is
-//!   synced again.
+//!   synced again. A rollback (`update --rollback`) keeps the binary it replaces, so that this
+//!   undoing puts it back, and the roles that ran before run again on it.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
 use crate::lifecycle::{self, Known, Lifecycle, RunError, Step};
 use crate::process::{self, Stopped};
+use crate::process_table;
 use crate::seams::{Instance, Role};
 
 /// Which running roles `update` restarts.
@@ -353,7 +354,8 @@ pub fn exec_start(unit: &str) -> Option<Vec<String>> {
 }
 
 /// The processes of this user whose program is the file at `target` (each process's
-/// `/proc/<pid>/exe`; another user's cannot be read and is not listed).
+/// `/proc/<pid>/exe`; another user's cannot be read, nor can a node's that holds keys and is not
+/// dumpable, and neither is listed: the roles of a token not restarted are named apart).
 pub fn users_of(target: &Path) -> Vec<u32> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
@@ -366,25 +368,47 @@ pub fn users_of(target: &Path) -> Vec<u32> {
     pids
 }
 
-/// Whether the process `pid` runs the file now at `target`: its `/proc/<pid>/exe` names `target`,
-/// was not deleted or replaced since it started, and is the inode now at `target`.
-pub fn runs_file(pid: u32, target: &Path) -> Result<(), String> {
-    let link = format!("/proc/{pid}/exe");
-    let exe = fs::read_link(&link).map_err(|e| format!("its process {pid}: {e}"))?;
-    let shown = exe.display();
-    if exe.to_string_lossy().ends_with(" (deleted)") {
-        return Err(format!(
-            "its process {pid} runs {shown}: a file replaced since it started"
-        ));
+/// An instant, taken when the binary is replaced.
+#[derive(Debug, Clone, Copy)]
+pub struct Mark(Instant);
+
+impl Mark {
+    /// Now.
+    pub fn now() -> Mark {
+        Mark(Instant::now())
     }
-    if exe != target {
-        let target = target.display();
-        return Err(format!("its process {pid} runs {shown}, not {target}"));
-    }
-    let running = fs::metadata(&link).map_err(|e| format!("{link}: {e}"))?;
-    let now = fs::metadata(target).map_err(|e| format!("{}: {e}", target.display()))?;
-    match (running.dev(), running.ino()) == (now.dev(), now.ino()) {
+}
+
+/// Whether the process `pid` started after `mark`, from its start time in `/proc/<pid>/stat`,
+/// which its own user may always read.
+pub fn started_after(pid: u32, mark: Mark) -> Result<(), String> {
+    let age = process_table::from_proc(pid).map(|sample| sample.age);
+    let age = age.map_err(|e| format!("its process {pid}: {e}"))?;
+    let age = age.ok_or_else(|| format!("its process {pid}: its start time cannot be read"))?;
+    // /proc counts in hundredths of a second, twice (the process's start, the uptime).
+    match age <= mark.0.elapsed() + Duration::from_millis(50) {
         true => Ok(()),
-        false => Err(format!("its process {pid} runs an earlier file at {shown}")),
+        false => Err(format!(
+            "its process {pid} started before the binary was replaced"
+        )),
     }
+}
+
+/// Whether the started `instance`, whose node is the process `pid`, runs the file now at `target`,
+/// decided without the node's own `/proc/<pid>/exe`, which a node that holds keys does not let its
+/// user read: the node (and its supervisor, when it has one) started after `mark` (the
+/// replacement), from the program its restart runs ([`check_program`]: its unit's `ExecStart` or the
+/// command line its supervisor recorded), which is the file at `target`.
+pub fn runs_new_file(
+    instance: &Instance,
+    pid: u32,
+    target: &Path,
+    mark: Mark,
+) -> Result<(), String> {
+    check_program(instance, target).map_err(|e| e.to_string())?;
+    let supervisor = process::supervisor_pid(instance).ok().flatten();
+    for pid in std::iter::once(pid).chain(supervisor) {
+        started_after(pid, mark)?;
+    }
+    Ok(())
 }
