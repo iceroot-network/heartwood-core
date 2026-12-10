@@ -443,6 +443,23 @@ fn a_to_that_is_not_a_release_tag_is_a_usage_error_and_changes_nothing() {
 }
 
 #[test]
+fn check_does_not_take_a_release_to_install_and_restart_is_not_one_of_the_role_flags() {
+    let home = Home::new("flag-conflicts");
+    home.good_release();
+    refused(
+        &home.update(&["--check", "--to", TAG]),
+        2,
+        "cannot be used with",
+    );
+    for role in ["relay", "forger", "core", "indexer"] {
+        let flag = format!("--restart-{role}");
+        let out = home.update(&["--yes", "--restart", &flag]);
+        refused(&out, 2, "cannot be used with");
+    }
+    assert!(!home.update_dir().exists());
+}
+
+#[test]
 fn an_expired_or_missing_channel_file_is_an_error_and_never_up_to_date() {
     let home = Home::new("stale");
     home.publish(&script(TAG, "none"), &home.key);

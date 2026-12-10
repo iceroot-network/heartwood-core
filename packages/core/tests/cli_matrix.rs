@@ -20,7 +20,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 
 /// The fake `systemctl` and `journalctl`: each call is logged; `show` gives the main pid 4242, a
 /// `stop` ends the process named in `stop.pid` (the stub node the test runs as the unit's), the
-/// journal is one line, and a `fail` file makes every call fail.
+/// journal is one line, a unit is `active` unless an `inactive` file says it is `activating` (a
+/// node that died at its start), and a `fail` file makes every call fail.
 const FAKE_SYSTEMD: &str = r#"#!/bin/sh
 dir="$FAKE_SYSTEMD"
 echo "${0##*/} $*" >> "$dir/calls.log"
@@ -28,6 +29,7 @@ echo "${0##*/} $*" >> "$dir/calls.log"
 case "${0##*/} $*" in
   journalctl*) echo "a line of the journal" ;;
   *" show "*) echo 4242 ;;
+  *" is-active "*) if [ -f "$dir/inactive" ]; then echo activating; exit 3; fi; echo active ;;
   *" stop "*) if [ -f "$dir/stop.pid" ]; then kill "$(cat "$dir/stop.pid")"; rm -f "$dir/stop.pid"; fi ;;
 esac
 exit 0
@@ -258,7 +260,9 @@ impl Home {
     fn calls(&self) -> Vec<String> {
         let log = self.dir.join("fake-systemd/calls.log");
         let text = fs::read_to_string(log).unwrap_or_default();
-        text.lines().map(str::to_owned).collect()
+        // The looks at a started unit's state are not calls the tests are about.
+        let lines = text.lines().filter(|line| !line.contains(" is-active "));
+        lines.map(str::to_owned).collect()
     }
 
     /// `service install --role <role>`: a user unit in this home's `XDG_CONFIG_HOME`.
@@ -471,6 +475,28 @@ fn a_verb_without_a_role_and_a_log_of_all_are_usage_errors() {
     );
     refused(&home.run(&["start", "rely"]), 2, "`rely` is not a role");
     refused(&home.run(&["status", "foo"]), 2, "`foo` is not a role");
+    // The error shows the verb's usage, not the tree's.
+    refused(
+        &home.run(&["start", "rely"]),
+        2,
+        "Usage: heartwood start <relay|forger|core|indexer|all> [OPTIONS]",
+    );
+    // A role after a flag is not the role the verb needs, and the error says so.
+    let flag_first = home
+        .base()
+        .args(["start", "--token", "t1", "relay"])
+        .output();
+    refused(&flag_first.unwrap(), 2, "put the role right after it");
+    // `help <verb>` is `<verb> --help`, with or without a role.
+    let out = home.base().args(["help", "start"]).output().unwrap();
+    let usage = "Usage: heartwood start <relay|forger|core|indexer|all> [OPTIONS]";
+    assert!(out.status.success() && text(&out.stdout).contains(usage));
+    let out = home
+        .base()
+        .args(["help", "start", "relay"])
+        .output()
+        .unwrap();
+    assert!(out.status.success() && text(&out.stdout).contains("Usage: heartwood relay start"));
     // Help is help, with or without a role.
     for line in [
         &["start", "--help"][..],
@@ -844,6 +870,11 @@ fn without_a_login_session_a_user_unit_is_refused_and_never_started_by_the_super
     home.install_unit("relay");
     let unit = home.unit("relay");
     let session = "systemctl --user needs a login session: set XDG_RUNTIME_DIR=/run/user/$(id -u); for start at boot run loginctl enable-linger $USER";
+    // A runtime directory that does not exist is no session, though the bus address is set.
+    let gone = fake.join("no-such-runtime");
+    let mut command = home.command(&["stop", "relay"]);
+    let out = command.env("XDG_RUNTIME_DIR", gone).output().unwrap();
+    refused(&out, 1, session);
     for missing in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
         for line in [&["start", "relay"][..], &["stop", "relay"]] {
             let out = home.command(line).env_remove(missing).output().unwrap();
@@ -970,4 +1001,58 @@ fn the_all_group_goes_through_the_units_and_never_starts_a_forger_unit_unasked()
         "nothing to restart: no known role runs",
     );
     assert_eq!(home.calls().len(), before);
+}
+
+#[test]
+fn a_unit_that_is_not_active_after_its_start_is_not_a_started_node() {
+    let mut home = Home::new("systemd-settle", "u8");
+    let fake = home.fake_systemd();
+    home.install_unit("relay");
+    let unit = home.unit("relay");
+    // The unit dies at once and the manager is restarting it: `systemctl start` itself succeeded.
+    fs::write(fake.join("inactive"), "").unwrap();
+    let out = home.run(&["start", "relay"]);
+    refused(&out, 1, "is activating after the start, not active");
+    refused(&out, 1, &format!("journalctl --user -u {unit} -n 50"));
+    assert!(!text(&out.stdout).contains("started"), "{out:?}");
+    // The same through `start all`, which counts nothing as started.
+    let out = home.run(&["start", "all", "--no-wait"]);
+    refused(&out, 1, "not active");
+    assert!(!text(&out.stdout).contains("started"), "{out:?}");
+    fs::remove_file(fake.join("inactive")).unwrap();
+    said(
+        &home.run(&["start", "relay"]),
+        &format!("started {} (pid 4242, systemd)", home.name("relay")),
+    );
+}
+
+#[test]
+fn a_forger_unit_says_that_it_starts_the_relay_unit_too() {
+    let mut home = Home::new("systemd-wants", "u9");
+    home.fake_systemd();
+    home.install_unit("relay");
+    home.install_unit("forger");
+    let (relay, forger) = (home.unit("relay"), home.unit("forger"));
+    let out = home.run(&["start", "forger"]);
+    let wants = format!("{forger} wants {relay}: systemd starts that unit too, if it does not run");
+    said(&out, &wants);
+    // The relay's own unit wants no service.
+    let out = home.run(&["start", "relay"]);
+    assert!(!text(&out.stdout).contains("wants"), "{out:?}");
+}
+
+#[test]
+fn start_all_with_no_known_role_says_so_and_a_running_forger_is_refused_before_its_keys() {
+    let mut home = Home::new("start-nothing", "u10");
+    let out = home.run(&["start", "all"]);
+    let none = "nothing to start: no role is known here; start it the first time with `heartwood relay start`";
+    said(&out, none);
+    let out = home.run(&["start", "all", "--forger"]);
+    said(&out, none);
+    // A forger that runs is `already running`, not a complaint about its missing key file.
+    home.supervise("forger");
+    let out = home.run(&["forger", "start", "--supervisor"]);
+    refused(&out, 1, "already running");
+    let out = home.run(&["start", "forger"]);
+    refused(&out, 1, "already running");
 }
