@@ -328,7 +328,7 @@ pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
 /// How long a started node is watched for a death at its start.
 const SETTLE: Duration = Duration::from_millis(300);
 
-/// Watch the node of `instance`, just started under its supervisor, for [`SETTLE`]: a node that
+/// Watch the node of `instance`, just started under its supervisor, for `SETTLE`: a node that
 /// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and
 /// that is a failed start, which says why from the node's last words in its error capture.
 pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
