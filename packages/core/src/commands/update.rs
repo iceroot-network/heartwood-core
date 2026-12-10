@@ -165,6 +165,9 @@ impl Run {
         let data_root = heartwood_cli::instance_index::process_data_root(&first.token);
         let known = lifecycle::known_of(&instances).map_err(|e| e.to_string())?;
         let exe = super::program()?;
+        // Test seam: the file a test build replaces, when it is not the running one.
+        #[cfg(feature = "test-program")]
+        let exe = std::env::var_os("HEARTWOOD_TEST_UPDATE_TARGET").map_or(exe, PathBuf::from);
         let target = swap::resolve_target(&exe).map_err(|e| e.to_string())?;
         let keys = trusted_keys(&update)?;
         Ok(Run {

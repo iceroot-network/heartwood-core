@@ -23,6 +23,13 @@ name = "cli_matrix"
 path = "tests/cli_matrix.rs"
 required-features = ["test-program"]
 
+# heartwood update through the binary, offline, with a release key made in the test (`--release-key`
+# and the swap target exist only in a `test-program` build).
+[[test]]
+name = "update_cmd"
+path = "tests/update_cmd.rs"
+required-features = ["test-program"]
+
 [features]
 default = []
 # The local devnet's commands and a devnet node's addressing. Off by default: release artefacts are
