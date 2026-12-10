@@ -295,8 +295,8 @@ identically by every node from a hash stream:
 - For `i` from `n - 1` down to 1, entry `i` swaps with entry `draw(i + 1)`, where `n` is the number
   of seated validators and entry 0 is the validator of rank 1.
 
-The stream is plain SHA-256, not a tagged hash: it is the one consensus hash without a domain tag
-(`README.md`), kept so that the forging order of a round is the order the node computes today.
+The stream is plain SHA-256, not a tagged hash: it is one of the two consensus hashes without a domain tag
+(`README.md`; the other is the hash lock of `assets.md`), kept so that the forging order of a round is the order the node computes today.
 
 The producer of a block is the validator at index `slot mod activeValidators` of the forging order
 of the round of the block's height, where `slot = ⌊timestamp / blockTime⌋`. A missed slot stays
