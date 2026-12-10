@@ -300,6 +300,8 @@ pub trait PeerRules: Send + Sync {
     /// [`crate::utils::subnet::same_subnet`].
     fn same_subnet(&self, a: IpAddr, b: IpAddr) -> bool;
 
-    /// [`crate::utils::npm_semver::compare`].
+    /// [`crate::utils::npm_semver::compare`] of the releases the versions name
+    /// ([`heartwood_kernel::utils::release::release_of`]): a peer of `v0.1.0-testnet.1`, which
+    /// reports `4.3.1-heartwood.0.1.0`, ranks as `0.1.0`. Only the boot's log marks use it.
     fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering>;
 }

@@ -116,7 +116,7 @@ impl FakeView {
                 to_ms: NOW_MS,
             },
             build: BuildFacts {
-                version: "4.3.1-heartwood.0.1.0",
+                version: "0.1.0",
                 features: vec!["devnet"],
             },
             host: HostFacts::default(),
@@ -405,7 +405,7 @@ impl Default for FakeNode {
     fn default() -> FakeNode {
         FakeNode {
             build: BuildFacts {
-                version: "4.3.1-heartwood.0.1.0",
+                version: "0.1.0",
                 features: vec!["devnet"],
             },
             relay: Err(NodeViewError::NotBuilt),
@@ -453,11 +453,13 @@ impl NodeView for FakeNode {
     }
 }
 
-/// `/proc` and `/sys`: contents by file, descriptor targets by pid, and the pid list.
+/// `/proc` and `/sys`: contents by file, descriptor targets by pid, the pids whose descriptors
+/// are hidden (a process that is not dumpable), and the pid list.
 #[derive(Default)]
 pub struct FakeProc {
     pub files: BTreeMap<PathBuf, Vec<u8>>,
     pub fd_targets: BTreeMap<u32, Vec<OsString>>,
+    pub fd_denied: Vec<u32>,
     pub pids: Vec<u32>,
 }
 
@@ -467,6 +469,9 @@ impl ProcView for FakeProc {
         bytes.ok_or(FsError::Io(io::ErrorKind::NotFound))
     }
     fn fd_targets(&self, pid: u32) -> Result<Vec<OsString>, FsError> {
+        if self.fd_denied.contains(&pid) {
+            return Err(FsError::Io(io::ErrorKind::PermissionDenied));
+        }
         let targets = self.fd_targets.get(&pid).cloned();
         targets.ok_or(FsError::Io(io::ErrorKind::NotFound))
     }
@@ -503,7 +508,7 @@ impl FakeProcesses {
         StatusRow {
             pid: None,
             name: instance.name(),
-            version: "4.3.1-heartwood.0.1.0".into(),
+            version: "0.1.0".into(),
             status: heartwood_cli::SupervisedStatus::Stopped,
             uptime: None,
             restarts: 0,

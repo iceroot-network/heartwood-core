@@ -43,6 +43,23 @@ allowed.
   missing, with `check-prereqs` in the CI lint part's target list; and the requirement lines in
   `docs/compatibility.md`. No change in behaviour, no
   dependency, lockfile, format, genesis or network data. The work stays in `fix-1208`.
+- **Relay feedback fixes and the plain version for `v0.1.0-testnet.2` (the owner, 9 December 2026;
+  pull request #18, issue #17).** The owner allowed: the node CLI changes from the relay operators'
+  feedback in `packages/cli` and `packages/core/src/commands/service.rs` (doctor checks and wording,
+  the `config publish` testnet hint, status uptime from the process start time, `service install
+  --passphrase-file`); the node version string becoming the plain crate version
+  (`packages/cli/src/supervisor/mod.rs`, `packages/core/src/lib.rs`) with the default version floor
+  that follows from it (`packages/core/src/options.rs`); ordering versions by the release they name,
+  for log marks and the doctor only (`packages/kernel/src/utils/release.rs`,
+  `packages/p2p/src/utils/rules.rs`); the `heartwood-cli` line ceiling in `tools/check-lines.sh`
+  raised from 16,300 to 16,450, inside the owner's ceiling of 16,500 for that crate; `serde_json`
+  updated from 1.0.151 to 1.0.157 in `Cargo.lock`, the fuzz manifest pin, `fuzz/Cargo.lock` and the `tools/mldsa-diff` lockfile and
+  the `tools/sign-fixtures` pin and lockfile only, for RUSTSEC-2026-0649,
+  -0650 and -0659 (the owner, 10 December 2026); and the tests, fixtures and docs for these. It does not cover the
+  version gate that admits or refuses peers (`is_valid_version`), wire formats, consensus, storage,
+  dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
+  devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
+  work stays in `relay-feedback-1209`.
 
 ## The release procedure as it exists
 
@@ -55,11 +72,13 @@ There is no release document, archive format or signing procedure in this reposi
   enables a test seam (`difftest`, `mldsa-deterministic`, `malicious`, `devnet`, `test-child`,
   `migration-drill`, `recorder-switch`), and fails if `target/release` holds `heartwood-attack` or
   `heartwood-txgen`. `heartwood version --verbose` of a release build must print `features: none`.
-- **Version.** The node version string is `4.3.1-heartwood.` followed by the crate version
-  (`packages/core/src/lib.rs`). The workspace version in this checkout is 0.1.0 (`Cargo.toml`). The
-  two local version commits are not in this checkout. The peer version gate counts prerelease versions
-  only when the network is not named `mainnet`; a mainnet release would need its version scheme
-  reviewed. Do not change the version yourself.
+- **Version.** The node version string is the plain crate version
+  (`packages/cli/src/supervisor/mod.rs`, re-used by `packages/core/src/lib.rs`). `v0.1.0-testnet.1`
+  reported `4.3.1-heartwood.` followed by the crate version; from `v0.1.0-testnet.2` on (a
+  maintainer decision, 9 Dec 2026) a node reports the plain version. The workspace version in this
+  checkout is 0.1.0 (`Cargo.toml`). The two local version commits are not in this checkout. The peer
+  version gate counts prerelease versions only when the network is not named `mainnet`; a mainnet
+  release would need its version scheme reviewed. Do not change the version yourself.
 - **Network data.** A release for a public test network carries `network.json` and `milestones.json`
   (both, or the build stops), and optionally `checkpoint.json` and `peers.json`, from
   `packages/kernel/networks/testnet/`. Today that directory holds only a README. Adding the files is the

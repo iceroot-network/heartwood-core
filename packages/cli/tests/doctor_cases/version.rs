@@ -14,7 +14,7 @@ use crate::doctor_support::FakeView;
 
 const RELAY: Subject = Subject::Relay;
 const FORGER: Subject = Subject::Forger;
-const BUILD: &str = "4.3.1-heartwood.0.1.0";
+const BUILD: &str = "0.1.0";
 
 /// The floor's verdict for the build at `height` 500: refused now, or from the heights.
 fn floors(refused_now: bool, refused_from: Vec<u32>) -> Result<FloorFacts, Unknown> {
@@ -96,9 +96,11 @@ fn built(features: &[&'static str]) -> FakeView {
 
 /// Every case of the area.
 pub fn cases() -> Vec<Case> {
-    let newer = Some("4.4.0-heartwood.0.1.0");
+    let newer = Some("0.2.0");
     let same = Some(BUILD);
-    let older = Some("4.2.9-heartwood.0.1.0");
+    let older = Some("0.0.9");
+    // A node of v0.1.0-testnet.1 reports its release 0.1.0 as 4.3.1-heartwood.0.1.0.
+    let testnet_1 = Some("4.3.1-heartwood.0.1.0");
     let mut api_config = floored(floors(false, vec![30_000]));
     api_config.api_configuration = Ok(ApiConfiguration {
         core_version: None,
@@ -240,6 +242,13 @@ pub fn cases() -> Vec<Case> {
             "restart-pending",
         ),
         installed(
+            "installed: the relay still runs the testnet.1 build of this release",
+            running(testnet_1, None),
+            RELAY,
+            Status::Warn,
+            "restart-pending",
+        ),
+        installed(
             "installed: the relay is a newer build",
             running(newer, None),
             RELAY,
@@ -330,6 +339,12 @@ pub fn cases() -> Vec<Case> {
             peered(&[newer, newer, newer, same]),
             Status::Warn,
             "mostly-newer",
+        ),
+        peers(
+            "peers: testnet.1 peers of this release are not newer",
+            peered(&[testnet_1, testnet_1, testnet_1, same]),
+            Status::Pass,
+            "current",
         ),
         peers(
             "peers: the only peer is newer",

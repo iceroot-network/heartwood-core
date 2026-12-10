@@ -3,11 +3,11 @@
 //! the other configuration commands share (0600, four-space indentation and a final newline,
 //! through a synced temporary file and a rename).
 //!
-//! The template holds no crypto files: they come from `network generate --chainOnly` or a copy,
-//! and no key file: the validators' key file is `config forger`'s and the relay's node key is
-//! `config node-key`'s. `--force` writes the template's files over the directory's and leaves
-//! every other file. The `.env` the template writes carries the network's default ports
-//! ([`default_ports`]).
+//! The template holds no crypto files: on a devnet they come from `network generate --chainOnly`
+//! or a copy, on the public test network from the release's join bundle; and no key file: the
+//! validators' key file is `config forger`'s and the relay's node key is `config node-key`'s.
+//! `--force` writes the template's files over the directory's and leaves every other file. The
+//! `.env` the template writes carries the network's default ports ([`default_ports`]).
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -41,20 +41,42 @@ pub struct Published {
     pub dir: PathBuf,
     /// The files written, in the order written.
     pub files: Vec<PathBuf>,
+    /// The network's name, which decides where its crypto files come from.
+    pub network: String,
 }
+
+/// Where the public test network's join bundle is described.
+const JOIN_BUNDLE_DOCS: &str = "https://docs.iceroot.com/network/run-a-testnet-node/#4-join-bundle-genesis-and-network-identity";
 
 impl fmt::Display for Published {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dir = self.dir.display();
         writeln!(f, "Published the configuration to {dir}")?;
-        writeln!(
-            f,
-            "Its crypto files are not part of the template: write them with"
-        )?;
-        writeln!(
-            f,
-            "`network generate --chainOnly`, or copy them, into {dir}/crypto"
-        )
+        if heartwood_kernel::network::is_devnet_network(&self.network) {
+            writeln!(
+                f,
+                "Its crypto files are not part of the template: write them with"
+            )?;
+            writeln!(
+                f,
+                "`network generate --chainOnly`, or copy them, into {dir}/crypto"
+            )
+        } else if self.network == "testnet" {
+            writeln!(
+                f,
+                "Its crypto files are not part of the template: for this network they are in the"
+            )?;
+            writeln!(
+                f,
+                "release's join bundle. Extract join-bundle.tar.gz into {dir}/crypto ({JOIN_BUNDLE_DOCS})"
+            )
+        } else {
+            writeln!(
+                f,
+                "Its crypto files are not part of the template: copy this network's crypto files"
+            )?;
+            writeln!(f, "into {dir}/crypto")
+        }
     }
 }
 
@@ -162,6 +184,7 @@ pub fn publish(instance: &Instance, force: bool) -> Result<Published, ConfigErro
     Ok(Published {
         dir: dir.clone(),
         files: written,
+        network: instance.network.clone(),
     })
 }
 

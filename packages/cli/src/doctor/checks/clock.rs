@@ -21,6 +21,8 @@ pub fn sync(input: &CheckInput<'_>) -> Vec<Finding> {
     run(input, (None, Basis::System), || {
         let (ntp, chrony) = (input.view.ntp(), input.view.chrony());
         let marker = matches!(input.view.file(NodeFile::TimesyncMarker), Ok(Some(_)));
+        // systemd writes its container marker inside a container, whose clock is the host's.
+        let container = matches!(input.view.file(NodeFile::ContainerMarker), Ok(Some(_)));
         let flags = ntp.ok();
         let lost = matches!(chrony, Ok(c) if c.leap == LeapStatus::NotSynchronised);
         let reported = flags.and_then(|n| n.synchronized);
@@ -32,9 +34,11 @@ pub fn sync(input: &CheckInput<'_>) -> Vec<Finding> {
         let millis = |ms: u64| Fact::Millis(i64::try_from(ms).unwrap_or(i64::MAX));
         let values = offset_ms.map_or(Vec::new(), |ms| vec![("offset_ms", millis(ms))]);
         let (status, key) = match (synced, offset_ms, flags.and_then(|n| n.ntp)) {
+            (Some(false), _, _) if container => (Status::Fail, "container-unsynced"),
             (Some(false), _, _) => (Status::Fail, "not-synchronized"),
             (_, Some(ms), _) if ms >= 500 => (Status::Fail, "offset-large"),
             (_, Some(ms), _) if ms >= 100 => (Status::Warn, "offset"),
+            (Some(true), _, Some(false)) if container => (Status::Pass, "container"),
             (Some(true), _, Some(false)) => (Status::Warn, "ntp-off"),
             (_, Some(_), _) => (Status::Pass, "synchronized-offset"),
             (Some(true), None, _) => (Status::Pass, "synchronized"),

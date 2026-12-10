@@ -88,7 +88,7 @@ fn the_table_has_the_references_columns_and_restarts() {
     let running = StatusRow {
         pid: Some(4242),
         name: "node1-devnet-relay".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Online,
         uptime: Some(Duration::from_secs(3_725)),
         restarts: 2,
@@ -98,7 +98,7 @@ fn the_table_has_the_references_columns_and_restarts() {
     let stopped = StatusRow {
         pid: None,
         name: "node1-devnet-forger".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Stopped,
         uptime: None,
         restarts: 0,
@@ -122,7 +122,7 @@ fn the_table_has_the_references_columns_and_restarts() {
         [
             "4242",
             "node1-devnet-relay",
-            "4.3.1-heartwood.0.1.0",
+            "0.1.0",
             "online",
             "1h 2m",
             "2",
@@ -135,7 +135,7 @@ fn the_table_has_the_references_columns_and_restarts() {
         [
             "-",
             "node1-devnet-forger",
-            "4.3.1-heartwood.0.1.0",
+            "0.1.0",
             "stopped",
             "-",
             "0",
@@ -173,10 +173,13 @@ fn the_process_table_reads_proc_on_linux() {
     );
     let from_proc = process_table::from_proc(own).unwrap();
     assert!(from_proc.rss_bytes > 0);
+    // The age comes from the process's start time; `ps` gives none.
+    assert!(from_proc.age.is_some(), "{from_proc:?}");
     // No process can have a pid above the kernel's largest.
     assert!(process_table::sample(4_194_305).is_err());
     if Path::new("/bin/ps").exists() {
         assert!(process_table::from_ps(own).unwrap().rss_bytes > 0);
+        assert_eq!(process_table::from_ps(own).unwrap().age, None);
         assert!(process_table::from_ps(4_194_305).is_err());
     }
 }
@@ -206,7 +209,7 @@ fn status_gives_no_uptime_for_a_start_time_it_cannot_subtract() {
             restarts: 0,
             unstable: 0,
             last_exit: None,
-            version: "4.3.1-heartwood.0.1.0".into(),
+            version: "0.1.0".into(),
         };
         state.write(&relay.state_path()).unwrap();
         let row = heartwood_cli::process::status(&relay).unwrap();
@@ -284,7 +287,7 @@ fn online_state() -> SupervisorState {
         restarts: 0,
         unstable: 0,
         last_exit: None,
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
     }
 }
 
@@ -672,7 +675,8 @@ mod with_child {
                 Some(node.as_raw() as u32)
             )
         );
-        assert!(row.rss_bytes.is_some() && row.uptime.is_none());
+        // With no supervisor's start record, the uptime is the process's age.
+        assert!(row.rss_bytes.is_some() && row.uptime.is_some());
         let refused = process::start(&relay, &argv(&["run"]), &env(&[]), true);
         assert!(matches!(refused, Err(ProcessError::AlreadyRunning { .. })));
         process::stop(&relay).unwrap();

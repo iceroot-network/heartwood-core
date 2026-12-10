@@ -58,8 +58,10 @@ use crate::errors::ProcessError;
 use crate::instance_index;
 use crate::seams::{Instance, Role, SupervisedStatus};
 
-/// The version a Heartwood node reports, as the state file and `status` show it.
-pub const VERSION: &str = concat!("4.3.1-heartwood.", env!("CARGO_PKG_VERSION"));
+/// The version a Heartwood node reports, as the state file and `status` show it: the plain crate
+/// version. The nodes of `v0.1.0-testnet.1` reported `4.3.1-heartwood.<crate version>`
+/// ([`heartwood_kernel::utils::release`]); the node's own `VERSION` is this one.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How often the supervisor looks at its node and its signals.
 const POLL: Duration = Duration::from_millis(50);

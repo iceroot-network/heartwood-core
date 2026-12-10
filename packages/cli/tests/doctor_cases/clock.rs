@@ -127,6 +127,33 @@ fn sync() -> Vec<Case> {
         Status::Pass,
         "synchronized",
     );
+    // In a container the host keeps the clock: the time service is off and cannot be started.
+    let mut view = sync_view(yes, Some(false), None);
+    view.files
+        .insert(NodeFile::ContainerMarker, Ok(Some(file_of(0))));
+    add(
+        "a container, time service off",
+        view,
+        Status::Pass,
+        "container",
+    );
+    let mut view = sync_view(Some(false), Some(false), None);
+    view.files
+        .insert(NodeFile::ContainerMarker, Ok(Some(file_of(0))));
+    add(
+        "a container, not synchronized",
+        view,
+        Status::Fail,
+        "container-unsynced",
+    );
+    let mut view = sync_view(yes, Some(false), None);
+    view.files.insert(NodeFile::ContainerMarker, Ok(None));
+    add(
+        "no container marker, time service off",
+        view,
+        Status::Warn,
+        "ntp-off",
+    );
     let mut view = sync_view(None, None, None);
     view.ntp = Err(Unknown::new(Source::Probes, Reason::ProbeMissing));
     view.files.insert(NodeFile::TimesyncMarker, Ok(None));

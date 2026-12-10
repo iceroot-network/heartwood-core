@@ -237,7 +237,7 @@ fn initialize_with_each_pinned_revision_and_an_unknown_one_opens_the_handshake_r
             json!({"tools": {"listChanged": false}})
         );
         assert_eq!(result["serverInfo"]["name"], "heartwood-doctor");
-        assert_eq!(result["serverInfo"]["version"], "4.3.1-heartwood.0.1.0");
+        assert_eq!(result["serverInfo"]["version"], "0.1.0");
         assert_eq!(result["instructions"], instructions);
         assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 5);
         assert!(answers[1]["result"].get("resultType").is_none(), "{asked}");

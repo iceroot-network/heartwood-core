@@ -38,5 +38,18 @@ fn the_rules_are_the_wire_s_and_the_utilities() {
         rules.compare_versions("4.3.1", "4.3.1-heartwood.0.1.0"),
         Some(std::cmp::Ordering::Greater)
     );
+    // A node of v0.1.0-testnet.1 reports 4.3.1-heartwood.0.1.0 and ranks as its release 0.1.0.
+    for (a, b, order) in [
+        ("4.3.1-heartwood.0.1.0", "0.1.0", std::cmp::Ordering::Equal),
+        ("0.1.0", "4.3.1-heartwood.0.1.0", std::cmp::Ordering::Equal),
+        (
+            "0.2.0",
+            "4.3.1-heartwood.0.1.0",
+            std::cmp::Ordering::Greater,
+        ),
+        ("4.3.1-heartwood.0.1.0", "0.2.0", std::cmp::Ordering::Less),
+    ] {
+        assert_eq!(rules.compare_versions(a, b), Some(order), "{a} against {b}");
+    }
     assert_eq!(rules.check_post_transactions(&[]), Ok(()));
 }

@@ -160,7 +160,7 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
     let relay = StatusRow {
         pid: Some(4242),
         name: "solar-testnet-relay".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -171,7 +171,7 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
         started_at_ms: Some(doctor_support::NOW_MS - 3_600_000),
         restarts: 0,
         unstable: 0,
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
     };
     world
         .processes
@@ -265,7 +265,7 @@ fn a_node_whose_api_the_doctor_does_not_read_gives_that_reason_whatever_the_opti
     let relay = StatusRow {
         pid: Some(4242),
         name: "heartwood-testnet-relay".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -323,7 +323,7 @@ fn api_world(status: Result<heartwood_cli::http::Response, heartwood_cli::HttpEr
     let relay = StatusRow {
         pid: Some(4242),
         name: "heartwood-testnet-relay".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status: SupervisedStatus::Online,
         uptime: None,
         restarts: 0,
@@ -431,6 +431,53 @@ fn sync_state_unknown_when_api_not_owned_by_relay() {
         assert_eq!(finding.status, Status::Unknown);
         assert_eq!(reason_word(&finding), Some(reason.name()));
     }
+}
+
+/// Hides the descriptors of the relay (pid 4242) as Linux does for a process that is not
+/// dumpable, and gives its `/proc/<pid>/status` the user id `uid`.
+fn relay_not_dumpable(world: &mut FakeWorld, uid: u32) {
+    use heartwood_cli::doctor::seams::ProcFile;
+    world.procfs.fd_denied.push(4242);
+    let status = format!("Name:\theartwood\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nVmRSS:\t1024 kB\n");
+    let files = &mut world.procfs.files;
+    files.insert(ProcFile::PidStatus(4242).path(), status.into_bytes());
+}
+
+#[test]
+fn a_relay_whose_descriptors_are_hidden_is_matched_by_the_owner_of_its_listener() {
+    use heartwood_cli::doctor::view::Reason;
+    // The listener of `listening_at` belongs to user 1000, the relay's user: the API is read.
+    let mut world = full_world(
+        API_STATUS,
+        API_OPTIONS,
+        API_CONFIGURATION,
+        plain(API_BLOCK_2),
+    );
+    relay_not_dumpable(&mut world, 1000);
+    let finding = relay_finding(&world, "sync.state");
+    assert_eq!(
+        (finding.status, finding.advice.key),
+        (Status::Pass, "synced"),
+        "{finding:#?}"
+    );
+    for id in ["net.p2p-listen", "net.api-exposure"] {
+        let finding = relay_finding(&world, id);
+        assert_ne!(finding.status, Status::Unknown, "{id}: {finding:#?}");
+    }
+    // A listener of another user is not the relay's, so nothing is read from it.
+    let mut world = api_world(plain(API_STATUS));
+    world.api.answers.clear();
+    relay_not_dumpable(&mut world, 1001);
+    let finding = relay_finding(&world, "sync.state");
+    assert!(world.api.requests.borrow().is_empty());
+    assert_eq!(finding.status, Status::Unknown);
+    assert_eq!(reason_word(&finding), Some(Reason::Missing.name()));
+    // With the status unreadable as well, the hidden descriptors stay the reason.
+    let mut world = api_world(plain(API_STATUS));
+    world.procfs.fd_denied.push(4242);
+    let finding = relay_finding(&world, "sync.state");
+    assert_eq!(finding.status, Status::Unknown);
+    assert_eq!(reason_word(&finding), Some(Reason::Denied.name()));
 }
 
 #[test]
@@ -784,7 +831,7 @@ fn onboarding_without_block_2_read_gives_the_real_reason_and_never_the_unread_ro
 #[test]
 fn the_installed_version_is_judged_on_the_version_the_running_node_reports() {
     use heartwood_cli::doctor::seams::Subject;
-    let build = "4.3.1-heartwood.0.1.0";
+    let build = "0.1.0";
     let judged = |reported: &str| {
         let world = full_world(
             API_STATUS,
@@ -800,7 +847,7 @@ fn the_installed_version_is_judged_on_the_version_the_running_node_reports() {
     };
     let same = judged(build);
     assert_eq!((same.status, same.advice.key), (Status::Pass, "same"));
-    let older = judged("4.2.9-heartwood.0.1.0");
+    let older = judged("0.0.9");
     assert_eq!(
         (older.status, older.advice.key),
         (Status::Warn, "restart-pending")
@@ -866,7 +913,7 @@ fn the_options_stay_in_use_when_the_configuration_cannot_be_read() {
     use heartwood_cli::doctor::seams::{FloorFacts, Subject};
     let mut world = full_world(
         API_STATUS,
-        &options_of("4.2.9-heartwood.0.1.0"),
+        &options_of("0.0.9"),
         API_CONFIGURATION,
         plain(API_BLOCK_2),
     );

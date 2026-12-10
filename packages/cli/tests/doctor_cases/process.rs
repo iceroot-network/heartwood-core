@@ -25,7 +25,7 @@ pub fn facts(status: SupervisedStatus, restarts: u32, uptime_s: u64) -> ProcessF
     let row = StatusRow {
         pid: Some(10),
         name: "node1".into(),
-        version: "4.3.1-heartwood.0.1.0".into(),
+        version: "0.1.0".into(),
         status,
         uptime: Some(Duration::from_secs(uptime_s)),
         restarts,
