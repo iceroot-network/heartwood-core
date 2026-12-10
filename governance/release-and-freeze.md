@@ -58,6 +58,25 @@ allowed.
   dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
   devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
   work stays in `relay-feedback-1209`.
+- **The node command line rebuild and `heartwood update` for `v0.1.0-testnet.3` (the owner, 10
+  December 2026).** The owner asked for a better organised and tested command line, in the style of
+  Solar's (`start relay`, `restart forger`, `update`), and allowed the four lanes of that plan: the
+  command grammar, the `all` verbs, the output lines, the flag spellings and the help texts
+  (`packages/cli`, `packages/core/src/commands`); the same start, stop, restart and log under user
+  systemd units (`packages/cli`, `packages/core/src/commands`); a signed, never automatic `heartwood
+  update` with rollback, made of a new crate `packages/update` (`heartwood-update`, the offline
+  checks: the signed channel file and `SHA256SUMS` under two pinned ML-DSA-65 release keys, a
+  current one and a standby one, the archive reader, the atomic swap with `heartwood.prev`, the
+  record and the lock) and the command, the fetch and the build stamp `HEARTWOOD_RELEASE` in
+  `packages/cli` and `packages/core`; and the docs of all of it. With the new crate come its
+  workspace entries (`Cargo.toml`, `Cargo.lock`, `deny.toml`, `Makefile`, `tools/check-layers.sh`,
+  `tools/check-lines.sh`), and the owner allowed the line ceilings of `heartwood-cli` and
+  `heartwood-core` to be raised to what the work measures. The update relies on ML-DSA-65 only; the
+  maintainer's GPG check of a release stays as it is. It does not cover consensus, wire formats, the
+  version gate that admits or refuses peers (`is_valid_version`), the node version string, storage
+  formats, genesis or network data, and it adds no third-party dependency. Tests run offline, with a
+  test key made in the test. The owner allowed it to ship before the testnet launch only if fully
+  tested. The work stays in `cli-1210` and the branches of its lanes.
 
 ## The release procedure as it exists
 
