@@ -1045,7 +1045,11 @@ CHECKS=(
     # heartwood-cli goes from 17,650 to 17,700 for the review fixes of lane 3b (a relay or core restart takes its running forger,
     # stopped first and started after the sync; a forger restarted alone waits for its running relay's sync; the pids of a
     # role's node and supervisor); it measures 17,658 with them, rounded up to the next 50, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17700"
+    # heartwood-cli goes from 17,700 to 17,800 for the last fixes of the CLI rebuild (the sync wait that names a forger only when one
+    # follows and fails at once for a relay that serves no API, the timeout that never overflows the clock, the usage line of a verb
+    # without a role and `help <verb>`, a started unit watched until it is active, the note of a forger unit's Wants=); it measures
+    # 17,776 with them, rounded up to the next 50, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17800"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
