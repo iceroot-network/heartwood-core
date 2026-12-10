@@ -175,6 +175,7 @@ impl Lifecycle for Ops {
             return Ok(row);
         }
         process::start(instance, &self.argv(instance)?, &Vec::new(), true)?;
+        process::settled(instance)?;
         process::started_row(instance)
     }
 
@@ -185,6 +186,12 @@ impl Lifecycle for Ops {
 
     fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
         api_address(instance).err().filter(|why| why == NO_API)
+    }
+
+    fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
+        let unit = systemctl::unit_of(instance).ok()??;
+        unit.wants_stopped_relay(instance)
+            .filter(|_| instance.role == Role::Forger)
     }
 }
 

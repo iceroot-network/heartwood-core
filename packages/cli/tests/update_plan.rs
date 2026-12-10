@@ -36,6 +36,7 @@ fn known(token: &str, role: Role, running: bool) -> Known {
         instance: instance(token, role),
         running,
         started_at_ms: Some(1),
+        standing: true,
     }
 }
 

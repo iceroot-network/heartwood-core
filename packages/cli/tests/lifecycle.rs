@@ -29,6 +29,7 @@ fn known(token: &str, role: Role, running: bool, started: Option<i64>) -> Known 
         instance: instance(token, role),
         running,
         started_at_ms: started,
+        standing: true,
     }
 }
 
@@ -52,6 +53,8 @@ struct Fake {
     already_one: Option<String>,
     /// Whether the relay serves no API, so that its sync can never be read.
     no_api: bool,
+    /// Whether the forger's unit wants a relay that does not run.
+    wants_relay: bool,
 }
 
 impl Lifecycle for Fake {
@@ -114,6 +117,14 @@ impl Lifecycle for Fake {
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
         self.no_api
             .then(|| "it serves no API to read its sync from".to_owned())
+    }
+
+    fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
+        let forger = instance.role == Role::Forger;
+        (self.wants_relay && forger).then(|| Instance {
+            role: Role::Relay,
+            ..instance.clone()
+        })
     }
 
     fn pause(&self, _: Duration) {}
@@ -649,4 +660,90 @@ fn a_timeout_too_long_for_the_clock_neither_panics_nor_is_accepted() {
     assert!(parse_duration("5000000000000000h").is_err());
     assert!(parse_duration("169h").unwrap_err().contains("168h"));
     assert_eq!(parse_duration("168h"), Ok(Duration::from_secs(168 * 3600)));
+}
+
+#[test]
+fn a_record_whose_node_never_came_up_loses_the_relay_or_core_tie_break() {
+    let mut errored_core = known("heartwood", Role::Core, false, Some(20));
+    errored_core.standing = false;
+    let both = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        errored_core.clone(),
+    ];
+    let starts = |known: &[Known]| -> Vec<Step> {
+        let steps = plan_start(known, true, true).unwrap();
+        steps
+            .into_iter()
+            .filter(|s| matches!(s, Step::Start(_)))
+            .collect()
+    };
+    // The core started later, but never ran: the relay is taken.
+    assert_eq!(
+        starts(&both),
+        [Step::Start(instance("heartwood", Role::Relay))]
+    );
+    // A relay with a unit and no state at all (no start time) beats it too.
+    let mut unit_relay = known("heartwood", Role::Relay, false, None);
+    unit_relay.standing = true;
+    assert_eq!(
+        starts(&[unit_relay.clone(), errored_core.clone()]),
+        [Step::Start(instance("heartwood", Role::Relay))]
+    );
+    // Neither stands: the start times decide as before; both stand: the same.
+    unit_relay.standing = false;
+    assert_eq!(
+        starts(&[unit_relay, errored_core]),
+        [Step::Start(instance("heartwood", Role::Core))]
+    );
+}
+
+#[test]
+fn what_start_all_leaves_stopped_is_said_after_the_relay_starts() {
+    let known = [
+        known("heartwood", Role::Relay, false, Some(1)),
+        known("heartwood", Role::Forger, false, Some(2)),
+    ];
+    let steps = plan_start(&known, false, true).unwrap();
+    assert_eq!(notes_of(&steps).len(), 1);
+    let at = |pred: fn(&Step) -> bool| steps.iter().position(pred).unwrap();
+    assert!(at(|s| matches!(s, Step::Start(_))) < at(|s| matches!(s, Step::Note(_))));
+}
+
+#[test]
+fn a_forger_whose_unit_would_start_a_stopped_relay_is_refused_unless_the_run_starts_the_relay_first()
+ {
+    let relay = instance("heartwood", Role::Relay);
+    let forger = instance("heartwood", Role::Forger);
+    let fake = Fake {
+        wants_relay: true,
+        synced: true,
+        ..Fake::default()
+    };
+    // Only the forger starts: its unit would start the relay with no wait; nothing is touched.
+    let alone = [Step::Stop(forger.clone()), Step::Start(forger.clone())];
+    let (done, lines) = run(&alone, &fake);
+    let error = done.unwrap_err();
+    assert!(
+        error.contains("its unit wants heartwood-devnet-relay"),
+        "{error}"
+    );
+    assert!(error.contains("nothing was stopped or started"), "{error}");
+    assert!(lines.is_empty());
+    assert!(acts(&fake).is_empty());
+    // The relay starts first in the run, and is waited for: the forger starts after its sync.
+    let with = [
+        Step::Start(relay.clone()),
+        Step::WaitSynced(relay),
+        Step::Start(forger),
+    ];
+    let (done, _) = run(&with, &fake);
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        acts(&fake),
+        [
+            "start heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger"
+        ]
+    );
 }

@@ -249,6 +249,18 @@ impl UnitNode {
         Ok(self.main_pid())
     }
 
+    /// The relay of `instance` (a forger) that this unit wants and that does not run: the manager
+    /// starts it with the forger, which does not wait for its sync.
+    pub fn wants_stopped_relay(&self, instance: &Instance) -> Option<Instance> {
+        let relay = Instance {
+            role: crate::seams::Role::Relay,
+            ..instance.clone()
+        };
+        let wanted = self.wants().contains(&unit_name(&relay));
+        let running = is_locked(&relay.lock_path()).unwrap_or(true);
+        (wanted && !running).then_some(relay)
+    }
+
     /// The service units this unit's file says it `Wants=` (a forger's relay).
     fn wants(&self) -> Vec<String> {
         let text = self

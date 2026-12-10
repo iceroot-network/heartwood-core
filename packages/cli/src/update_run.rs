@@ -145,6 +145,8 @@ pub fn execute(
                 .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
         }
     }
+    lifecycle::check_wants(steps, ops)
+        .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
     let split = steps
         .iter()
         .position(|s| matches!(s, Step::Start(_) | Step::WaitSynced(_)))

@@ -673,6 +673,10 @@ impl Lifecycle for UpdateRun<'_> {
     fn how(&self, instance: &Instance) -> &'static str {
         self.ops.how(instance)
     }
+
+    fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
+        self.ops.wants_stopped(instance)
+    }
 }
 
 impl UpdateOps for UpdateRun<'_> {

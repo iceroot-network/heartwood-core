@@ -15,7 +15,8 @@
 //!   role found already stopped there (stopped by another hand since, such as a forger moved to
 //!   another machine) is not started, and no forger starts after a relay or core left so.
 //! - **Relay or core.** They never run together. When both have state and neither runs,
-//!   `start all` takes the one started last; with no start time for either it refuses. A role that
+//!   `start all` takes the one that stands (it has a unit, or its last run did not end `errored`)
+//!   when only one does, else the one started last; with no start time for either it refuses. A role that
 //!   cannot run beside the one taken (or the one running) is said and left: a split forger beside a
 //!   core, an indexer beside a relay or a core.
 //! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]):
@@ -52,6 +53,9 @@ pub struct Known {
     pub running: bool,
     /// When its node last started, in Unix milliseconds, as its state file says.
     pub started_at_ms: Option<i64>,
+    /// Whether it is a role that stands: it runs, has a unit, or its supervisor's last run did not
+    /// end `errored`. The relay or core tie-break prefers one that stands.
+    pub standing: bool,
 }
 
 /// One step of a plan.
@@ -134,6 +138,12 @@ pub trait Lifecycle {
         "supervisor"
     }
 
+    /// The relay that the unit of the forger `instance` wants and that does not run, when that is
+    /// so: the manager starts it with the forger, which then does not wait for its sync.
+    fn wants_stopped(&self, _instance: &Instance) -> Option<Instance> {
+        None
+    }
+
     /// Wait `pause` (a fake does not).
     fn pause(&self, pause: Duration) {
         std::thread::sleep(pause);
@@ -160,9 +170,16 @@ pub fn instances(tokens: &[String], network: Option<&str>) -> Result<Vec<Instanc
     let env = |name: &str| std::env::var(name).ok();
     let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
     let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
-    let tokens: Vec<Option<String>> = match tokens.is_empty() {
+    // A token given twice (from the configuration and the command line) is one token.
+    let mut once: Vec<&String> = Vec::new();
+    for token in tokens {
+        if !once.contains(&token) {
+            once.push(token);
+        }
+    }
+    let tokens: Vec<Option<String>> = match once.is_empty() {
         true => vec![None],
-        false => tokens.iter().cloned().map(Some).collect(),
+        false => once.into_iter().cloned().map(Some).collect(),
     };
     let mut found = Vec::new();
     for token in tokens {
@@ -194,8 +211,10 @@ pub fn status_rows(instances: &[Instance]) -> Result<Vec<StatusRow>, ProcessErro
 /// The node command line that starts `instance` again: the one it last ran, with
 /// `passphrase_file` as its `--passphrase-file` when given. A role that runs gets the refusals of
 /// its own `restart` ([`process::recorded_start`]: no supervisor, a service manager, a supervisor in
-/// the foreground); a stopped one is refused when no command line was recorded (a role a unit
-/// runs, or one never started here) or its program is no longer on disk.
+/// the foreground); a stopped one gets the command line it last ran, or, when none was recorded (one
+/// never started by the supervisor here), the plain `<this program> <role> run --token T --network N`
+/// of `heartwood <role> start`; it is refused when a unit is installed for it, or its recorded
+/// program is no longer on disk.
 pub fn start_argv(
     instance: &Instance,
     passphrase_file: Option<&Path>,
@@ -218,10 +237,27 @@ fn stopped_argv(instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
     };
     let role = instance.role;
     let Some(argv) = process::recorded_argv(instance)? else {
-        return Err(refused(match crate::service::installed_unit(instance) {
-            Some(unit) => format!("it has a systemd unit ({}): use systemctl", unit.display()),
-            None => format!("no command line was recorded: start it with `heartwood {role} start`"),
-        }));
+        if let Some(unit) = crate::service::installed_unit(instance) {
+            let unit = unit.display();
+            return Err(refused(format!(
+                "it has a systemd unit ({unit}): use systemctl"
+            )));
+        }
+        // Never started by the supervisor (a role moved from a unit, or known by an old record):
+        // the command `heartwood <role> start` runs with no flags, here this program.
+        let program = std::env::current_exe().map_err(|e| refused(format!("this program: {e}")))?;
+        let (token, network) = (&instance.token, &instance.network);
+        let run = [
+            role.name(),
+            "run",
+            "--token",
+            token.as_str(),
+            "--network",
+            network.as_str(),
+        ];
+        return Ok(std::iter::once(program.into_os_string())
+            .chain(run.map(OsString::from))
+            .collect());
     };
     if let Some(program) = argv.first().map(Path::new)
         && !program.is_file()
@@ -315,12 +351,15 @@ pub fn known(instance: &Instance) -> Result<Option<Known>, ProcessError> {
     if state.is_none() && !instance.manager_path().exists() && !unit && !running {
         return Ok(None);
     }
+    let errored = |s: &SupervisorState| s.status == crate::seams::SupervisedStatus::Errored;
+    let standing = running || unit || state.as_ref().is_some_and(|s| !errored(s));
     let started_at_ms = state.and_then(|state| state.started_at_ms);
     let instance = instance.clone();
     Ok(Some(Known {
         instance,
         running,
         started_at_ms,
+        standing,
     }))
 }
 
@@ -336,15 +375,18 @@ pub fn plan_stop(known: &[Known]) -> Vec<Step> {
 
 /// `start all`: the stopped relay or core of each token, the wait for its sync when `wait`, then
 /// the stopped indexers, then, only when `forger` is given, the stopped forgers (a core, which
-/// forges, also only with `forger`). A role that runs is said to, and so is one left stopped: a
-/// forger without `forger`, and a role that cannot run beside its token's relay or core (a split
-/// forger beside a core, an indexer beside either). A running relay or core is waited for only
-/// when a forger of its token starts after it.
+/// forges, also only with `forger`). A role that runs is said to first, and so is one left stopped,
+/// after the relay or core starts and before the wait for its sync: a forger without `forger`, and
+/// a role that cannot run beside its token's relay or core (a split forger beside a core, an
+/// indexer beside either). A running relay or core is waited for only when a forger of its token
+/// starts after it.
 pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>, PlanError> {
     if forger && !wait {
         return Err(PlanError::ForgerWithoutWait);
     }
     let (mut notes, mut chains, mut waits) = (vec![], vec![], vec![]);
+    // What is left stopped is said after the relay or core starts, before its sync is waited for.
+    let mut left = vec![];
     let (mut indexers, mut forgers) = (vec![], vec![]);
     for k in known.iter().filter(|k| k.running) {
         notes.push(Step::Note(format!(
@@ -375,7 +417,7 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                     format!(" (it ran after {relay}: `heartwood start relay` starts the relay)")
                 });
                 let why = "a core forges; pass --forger to start it";
-                notes.push(Step::Note(format!("not started: {name}: {why}{relay}")));
+                left.push(Step::Note(format!("not started: {name}: {why}{relay}")));
             }
             Some(chain) => {
                 chains.push(Step::Start(chain.instance.clone()));
@@ -397,13 +439,13 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
             match beside {
                 Some(c) => {
                     let c = c.instance.name();
-                    notes.push(Step::Note(format!(
+                    left.push(Step::Note(format!(
                         "not started: {name}: it cannot run beside {c}"
                     )));
                 }
                 None if role == Role::Forger && !forger => {
                     let why = "pass --forger to start it";
-                    notes.push(Step::Note(format!("forger not started: {name}: {why}")));
+                    left.push(Step::Note(format!("forger not started: {name}: {why}")));
                 }
                 None if role == Role::Forger => {
                     forgers.push(Step::Start(k.instance.clone()));
@@ -417,7 +459,7 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
             waits.push(Step::WaitSynced(chain.instance.clone()));
         }
     }
-    Ok([notes, chains, waits, indexers, forgers].concat())
+    Ok([notes, chains, left, waits, indexers, forgers].concat())
 }
 
 /// `restart all`: the roles that run now, stopped in stop order, then started again in start
@@ -456,8 +498,14 @@ fn tokens(known: &[Known]) -> Vec<String> {
     tokens
 }
 
-/// The one of `relay` and `core` started last; refused when neither has a start time.
+/// The one of `relay` and `core` that stands, when only one does (a record whose node never came up
+/// loses to a role with a unit); else the one started last; refused when neither has a start time.
 fn last_started<'a>(relay: &'a Known, core: &'a Known) -> Result<&'a Known, PlanError> {
+    match (relay.standing, core.standing) {
+        (true, false) => return Ok(relay),
+        (false, true) => return Ok(core),
+        _ => {}
+    }
     match (relay.started_at_ms, core.started_at_ms) {
         (None, None) => Err(PlanError::RelayAndCore {
             relay: relay.instance.name(),
@@ -467,6 +515,27 @@ fn last_started<'a>(relay: &'a Known, core: &'a Known) -> Result<&'a Known, Plan
         (None, Some(_)) => Ok(core),
         _ => Ok(relay),
     }
+}
+
+/// Refuse, before anything is stopped or started, a forger start whose unit wants a relay that does
+/// not run and that no earlier step of `steps` starts: the manager would start that relay with the
+/// forger, with no wait for its sync.
+pub fn check_wants(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), ProcessError> {
+    for (at, step) in steps.iter().enumerate() {
+        let Step::Start(forger) = step else { continue };
+        let Some(relay) = ops.wants_stopped(forger) else {
+            continue;
+        };
+        let starts = |s: &Step| matches!(s, Step::Start(i) if i.name() == relay.name());
+        if !steps.iter().take(at).any(starts) {
+            let (name, relay) = (forger.name(), relay.name());
+            let reason = format!(
+                "its unit wants {relay}, which does not run: systemd would start it with the forger, with no wait for its sync. Start the relay first (`heartwood start relay`), wait until it is synced, then run this again"
+            );
+            return Err(ProcessError::Refused { name, reason });
+        }
+    }
+    Ok(())
 }
 
 /// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
@@ -487,6 +556,8 @@ pub fn execute(
                 .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
         }
     }
+    check_wants(steps, ops)
+        .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {

@@ -1056,3 +1056,89 @@ fn start_all_with_no_known_role_says_so_and_a_running_forger_is_refused_before_i
     let out = home.run(&["start", "forger"]);
     refused(&out, 1, "already running");
 }
+
+#[test]
+fn the_same_token_given_twice_is_one_token() {
+    let home = Home::new("same-token", "m20");
+    ok(&home.run(&["relay", "start", "-q"]));
+    home.online("relay");
+    // `run` adds `--token m20` itself: this is the token twice.
+    let out = home.run(&["status", "all", "--json", "--token", "m20"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    let out = home.run(&["restart", "all", "--token", "m20"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.matches("stopped ").count(), 1, "{stdout}");
+    assert_eq!(stdout.matches("started ").count(), 1, "{stdout}");
+    assert!(!stdout.contains("not started"), "{stdout}");
+    home.online("relay");
+    let out = home.run(&["stop", "all", "--token", "m20"]);
+    assert_eq!(text(&out.stdout).matches("stopped ").count(), 1, "{out:?}");
+}
+
+/// `out` succeeded.
+fn ok(out: &Output) {
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_forger_known_only_by_an_old_record_is_started_by_start_all_with_the_plain_command() {
+    let home = Home::new("old-record", "m21");
+    home.forger_keys();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home.run_dir())
+        .unwrap();
+    // What a switch from a unit to the supervisor leaves: a record, no state, no unit file.
+    home.record("forger", "gone.service", Some("user"));
+    let forger = home.name("forger");
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "2s"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains(&format!("started {forger} (")), "{stdout}");
+    home.online("forger");
+    let argv = home.state("forger").unwrap()["argv"].to_string();
+    assert!(
+        argv.contains("\"forger\",\"run\",\"--token\",\"m21\",\"--network\",\"devnet\""),
+        "{argv}"
+    );
+}
+
+#[test]
+fn a_node_that_dies_at_its_start_is_not_a_started_node_and_the_error_log_says_why() {
+    let mut home = Home::new("dies", "m22");
+    home.env = vec![("HEARTWOOD_TEST_STUB_NODE", "die".into())];
+    let out = home.run(&["relay", "start"]);
+    refused(&out, 1, "it exited at its start");
+    refused(&out, 1, "the stub node has no profile to run");
+    refused(&out, 1, "heartwood relay log --error");
+    assert!(!text(&out.stdout).contains("started"), "{out:?}");
+    assert_eq!(home.status("relay"), "errored");
+    // A restart of a node that dies at its start says the same.
+    home.env = vec![];
+    ok(&home.run(&["relay", "start", "-q"]));
+    home.online("relay");
+}
+
+#[test]
+fn a_forger_unit_that_would_start_a_stopped_relay_is_refused_by_restart_all_before_any_change() {
+    let mut home = Home::new("systemd-wants-stopped", "u11");
+    home.fake_systemd();
+    home.install_unit("relay");
+    home.install_unit("forger");
+    let forger = home.unit("forger");
+    // The forger runs as its unit's; the relay is stopped.
+    home.run_unsupervised("forger");
+    home.record("forger", &forger, Some("user"));
+    let out = home.run(&["restart", "all"]);
+    refused(&out, 1, &format!("its unit wants {}", home.name("relay")));
+    refused(&out, 1, "nothing was stopped or started");
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+}

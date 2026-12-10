@@ -403,6 +403,7 @@ pub(crate) fn start(
     argv.extend(args);
     process::start(instance, &argv, &Vec::new(), daemon)?;
     if daemon {
+        process::settled(instance)?;
         let row = process::started_row(instance)?;
         say(quiet, started(&row.name, row.pid, "supervisor"));
     }
@@ -524,6 +525,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 start_checks(i, &argv)?;
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
+                process::settled(i)?;
                 let row = process::started_row(i)?;
                 say(flags.quiet, restarted(&row.name, row.pid));
                 Ok(())
@@ -551,12 +553,16 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
 /// Test seam (feature `test-program`): with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub
 /// node that takes the role's locks (and those a node of the role also holds), writes its pid file
 /// and waits for a signal, so the binary's tests drive the real supervisor and commands without a
-/// chain. Like a node that holds keys it turns off core files and attaches first
+/// chain; with the value `die` it exits at once, as a node does that cannot start. Like a node that holds keys it turns off core files and attaches first
 /// ([`heartwood_cli::key::harden_process`]), so its `/proc/<pid>/exe` cannot be read by its own
 /// user. A release build has no such seam.
 #[cfg(feature = "test-program")]
 pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
-    std::env::var_os("HEARTWOOD_TEST_STUB_NODE")?;
+    let stub = std::env::var_os("HEARTWOOD_TEST_STUB_NODE")?;
+    if stub == "die" {
+        eprintln!("error: the stub node has no profile to run");
+        return Some(ExitCode::FAILURE);
+    }
     heartwood_cli::key::harden_process();
     Some(on_instance(role, flags, |i| -> Result<(), ProcessError> {
         let mut held = Vec::new();

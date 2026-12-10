@@ -325,6 +325,45 @@ pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
     }
 }
 
+/// How long a started node is watched for a death at its start.
+const SETTLE: Duration = Duration::from_millis(300);
+
+/// Watch the node of `instance`, just started under its supervisor, for [`SETTLE`]: a node that
+/// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and
+/// that is a failed start, which says why from the node's last words in its error capture.
+pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
+    let name = instance.name();
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let state = SupervisorState::read(&instance.state_path()).ok().flatten();
+        let gone = !is_locked(&instance.supervisor_lock_path())?;
+        let ended = |s: &SupervisorState| {
+            matches!(
+                s.status,
+                SupervisedStatus::Errored | SupervisedStatus::Stopped
+            )
+        };
+        if gone || state.as_ref().is_some_and(ended) {
+            let exit = state.and_then(|s| s.last_exit);
+            let exit = exit.map_or_else(String::new, |exit| format!(" ({exit})"));
+            let error = instance.error_log_path();
+            let last = tail(&error, 3).map(|(text, _)| String::from_utf8_lossy(&text).into_owned());
+            let last = last.unwrap_or_default();
+            let why = last.lines().map(str::trim).rfind(|line| !line.is_empty());
+            let why = why.map_or_else(
+                || format!("see `heartwood {} log --error`", instance.role),
+                |line| format!("{line}: see `heartwood {} log --error`", instance.role),
+            );
+            let reason = format!("it exited at its start{exit}: {why}");
+            return Err(ProcessError::Refused { name, reason });
+        }
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
+        thread::sleep(POLL);
+    }
+}
+
 /// The process table row of `instance`.
 pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
     let state = SupervisorState::read(&instance.state_path())?;
