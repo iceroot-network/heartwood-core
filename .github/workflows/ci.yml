@@ -101,7 +101,7 @@ jobs:
           - part: docs
             targets: build doc release-check
           - part: unit
-            targets: test test-memlock test-keystore
+            targets: test test-memlock test-keystore test-update
           - part: integration
             targets: test-integration
     env:

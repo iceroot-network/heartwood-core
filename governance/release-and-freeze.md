@@ -77,7 +77,7 @@ allowed.
   standby), a signed channel file per network with an expiry, a release build stamp
   (`HEARTWOOD_RELEASE`) and the store schema shown by `version --verbose`; (4) the documents of
   these. It also covers the `Cargo.toml`, `Cargo.lock` (the new workspace crate only),
-  `Makefile`, `deny.toml`, `REUSE.toml` and `tools/check-*.sh` entries the new crate and the test
+  `Makefile`, `.github/workflows/ci.yml` (the new `test-update` target in the unit part), `deny.toml`, `REUSE.toml` and `tools/check-*.sh` entries the new crate and the test
   feature need, and the line ceilings in `tools/check-lines.sh`: `heartwood-cli` and
   `heartwood-core` raised to their measured counts plus what this work needs, and a ceiling
   for `heartwood-update` (lane 1: `heartwood-cli` from 16,450 to 17,000, measured 16,961;
