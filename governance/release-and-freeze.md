@@ -52,8 +52,10 @@ allowed.
   that follows from it (`packages/core/src/options.rs`); ordering versions by the release they name,
   for log marks and the doctor only (`packages/kernel/src/utils/release.rs`,
   `packages/p2p/src/utils/rules.rs`); the `heartwood-cli` line ceiling in `tools/check-lines.sh`
-  raised from 16,300 to 16,450, inside the owner's ceiling of 16,500 for that crate; and the tests,
-  fixtures and docs for these. It does not cover the
+  raised from 16,300 to 16,450, inside the owner's ceiling of 16,500 for that crate; `serde_json`
+  updated from 1.0.151 to 1.0.157 in `Cargo.lock`, the fuzz manifest pin, `fuzz/Cargo.lock` and the `tools/mldsa-diff` lockfile and
+  the `tools/sign-fixtures` pin and lockfile only, for RUSTSEC-2026-0649,
+  -0650 and -0659 (the owner, 10 December 2026); and the tests, fixtures and docs for these. It does not cover the
   version gate that admits or refuses peers (`is_valid_version`), wire formats, consensus, storage,
   dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
   devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The

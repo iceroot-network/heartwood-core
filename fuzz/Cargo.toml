@@ -24,7 +24,7 @@ heartwood-p2p-wire = { path = "../packages/p2p-wire" }
 # The reader of a validator's signing record file (signing_record_by_validator_read); the crate is
 # built with no feature, so its test seams and misbehaviour mode are not in the target.
 heartwood-forger = { path = "../packages/forger" }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 libfuzzer-sys = "0.4"
 zeroize = "=1.9.0"
 
