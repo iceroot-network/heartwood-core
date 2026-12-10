@@ -2,7 +2,9 @@
 
 This directory specifies the byte layouts, constants and validity rules of the IceRoot Network as
 implemented by Heartwood Core: the consensus formats and rules, the state digest, the transport
-profile, the node API and the measurement formulas. The field-level schema of the peer-to-peer
+profile, the node API and the measurement formulas. The finality rules (the tally, the validator-set hash,
+evidence, jailing and recovery) are in `docs/finality.md`, which is part of this specification and lies
+outside this directory; this text cites it by section number. The field-level schema of the peer-to-peer
 route payloads is fixed with the wire gate and is not yet part of the text (`wire.md`). The
 whitepaper is the authority for intent; where a number is written in both places,
 the whitepaper wins and this text is corrected.
@@ -17,7 +19,7 @@ statements" below). Every other statement is intended to be exact.
 |---|---|
 | `README.md` | Conventions, the tag registry, network parameters, the list of provisional statements |
 | `primitives.md` | Keys and key roles, addresses and Bech32m text, asset ids, amounts, names, memos, schemes, witnesses |
-| `config.md` | The network and milestone files, strict schema, fingerprints |
+| `config.md` | The network, milestone and checkpoint files, strict schema, fingerprints; the node-local package options of `app.json` |
 | `transactions.md` | The transaction envelope, ids, signing messages, proofs of possession, key carriage, fee floor, size limits |
 | `operations.md` | The operations: bodies, validity rules, effects, refusal codes |
 | `names.md` | Name syntax, reserved names, banned words, name transfer |
@@ -26,15 +28,20 @@ statements" below). Every other statement is intended to be exact.
 | `blocks.md` | Header, block id, roots, body framing, forging order, reward rule |
 | `economics.md` | The economic-results hash, rewards, donations, supply counters |
 | `genesis.md` | The genesis block, profiles, pinning |
-| `state.md` | State records, key index, conservation, the canonical state digest |
+| `state.md` | State records, key index, conservation, the canonical state digest, the undo, tip chain and store records |
 | `wire.md` | Transport profile, node identity, hello, attestation, limits |
 | `api.md` | The node API |
 | `indexer.md` | The indexer API, the received table, events, measurement formulas |
-| `assets.md`, `assets-whitepaper-claims.md`, `asset-metadata.md`, `verified-assets.md` | Draft of the asset release (not active in this release): native assets, locks and the swap, the whitepaper claims they state, the hosted metadata document and verified-asset lists |
+| `../finality.md` | The finality rules: the tally, the validator-set hash, evidence, jailing, recovery (outside this directory; cited by section) |
+| `assets.md`, `assets-whitepaper-claims.md`, `asset-metadata.md`, `verified-assets.md` | The asset release, in force from height 1 on the public test network (`protocolVersion` 2, milestone keys `seedbed.assets`, `seedbed.timeLocks`, `seedbed.htlc` and `seedbed.swaps`; a network that sets none of them has no asset layer): native assets, locks and the swap, the whitepaper claims they state, the hosted metadata document and verified-asset lists (the last two are read outside consensus). Three of the four files (`assets.md`, `asset-metadata.md` and `verified-assets.md`) are still marked draft |
 | `banned-words-v1.txt` | The banned-words list read by `names.md` |
 
-Whitepaper sections behind this file and the next two: "Post-quantum cryptography" and "Accounts,
-transactions and native assets".
+Whitepaper sections behind `primitives.md` and `transactions.md`: "Post-quantum cryptography" and
+"Accounts, transactions and native assets". Each of those two files names the sections it implements, and
+`assets.md` does the same for the asset sections.
+
+`docs/apps/asset-view.md` is guidance for applications that show assets, locks and swaps. It is not part of
+the consensus rules.
 
 ## Notation
 
@@ -49,10 +56,12 @@ transactions and native assets".
 
 ## Conventions
 
-**Integers.** Every integer on the wire and inside every hash is fixed-width and little-endian.
-There are no variable-length integers, so every integer has one encoding. The one exception to
-byte order is the node database, which is not a hashed structure and stores amounts as 16-byte
-big-endian values so that byte order equals numeric order.
+**Integers.** Every integer in a message body and inside every hash is fixed-width and little-endian.
+There are no variable-length integers, so every integer has one encoding. Three places use big-endian:
+the header of a wire frame (the request id, the status and the heartbeat fields; `wire.md`, "Framing
+and routes"); the node database, which stores amounts as 16-byte big-endian values so that byte order
+equals numeric order; and the inputs of two derivations whose results are never sent or signed, the
+child index of the key derivation in `genesis.md` and the attestation rank in `wire.md`.
 
 **Arithmetic.** Every sum of amounts and fees is computed in checked 128-bit unsigned arithmetic.
 An overflow is the typed refusal `amount_overflow`, never a wrap or a panic. A product of an amount
@@ -69,13 +78,14 @@ TH(tag, x) = SHA-256( u8(len(tag)) ‖ tag ‖ x )
 
 A tag is ASCII text of at most 64 bytes. Four hashes are not tagged:
 
-- the hash lock of a hash time-locked transfer and the content hash of an asset's metadata document,
-  which are defined by the features that use them and are outside this specification;
-- the byte stream of the forging-order shuffle, which is plain SHA-256 (see `blocks.md`). Before the
-  asset release it is the only hash that consensus computes without a domain tag, and the one exception to the rule that
-  every hash is tagged; from the asset release the hash lock check of `assets.md` is a second such hash (an `HTLC_CLAIM`
-  computes the plain SHA-256 of the secret). The stream is kept as it is, and tagging it would change the forging order of every
-  round;
+- the hash lock of a hash time-locked transfer, the plain SHA-256 of a 32-byte secret (see `assets.md`),
+  and the content hash of an asset's metadata document, the plain SHA-256 of the exact bytes of the hosted
+  document (see `asset-metadata.md`; consensus stores it and never computes it);
+- the byte stream of the forging-order shuffle, which is plain SHA-256 (see `blocks.md`). The stream and the
+  hash lock are the two hashes that consensus computes without a domain tag, and the two exceptions to the rule
+  that every hash is tagged (an `HTLC_CLAIM` computes the plain SHA-256 of the secret, on a network where the
+  asset release is in force). The stream is kept as it is, because tagging it would change the forging order of
+  every round;
 - the digest of an off-chain message, a plain SHA-256 of the message text (see `transactions.md`);
   it never enters consensus, because the signing message that contains it is tagged.
 
@@ -132,7 +142,7 @@ genesis_hash_standin = bf5f853553b87f45ec9b186fd944d1f6b640d6a93f0fca3c1ae025439
 standin_rule = SHA-256 of the ASCII text spec-example/genesis-hash
 ```
 
-and the tags of the registry have these lengths (all at most 31, and every signing message has
+and the tags listed in the block below have these lengths (all at most 31, and every signing message has
 the length `1 + len(tag) + 72`):
 
 ```example tag_lengths
@@ -174,6 +184,11 @@ heartwood/sign/message/v1 = tag 25 message 98
 heartwood/sign/attestation/v1 = tag 29 message 102
 heartwood/sign/name-transfer/v1 = tag 31 message 104
 ```
+
+The two blocks above do not list the four tags of the asset layer. Their lengths are 28 bytes for
+`heartwood/asset-id/native/v1`, 29 for `heartwood/escrow/time-lock/v1`, 21 for `heartwood/offer-id/v1` and
+23 for `heartwood/sign/offer/v1`, whose signing message is 96 bytes long; all are at most 31. The tags are in
+the registry below, and `assets.md` section 5 defines them.
 
 **Separation from TLS.** The first byte of a signing message is a tag length of at most 64 and the
 second byte is the tag's first letter, `h` (`0x68`) for every tag of the registry. A TLS 1.3
@@ -237,6 +252,9 @@ Hash tags (used with `TH`):
 | `heartwood/evidence/v1` | The id of an evidence object (`docs/finality.md` section 9.1) |
 | `heartwood/recovery/v1` | The hash of a recovery record published with a release (`docs/finality.md` section 14.2) |
 | `heartwood/milestone-entry` | The fingerprint of an applied milestone entry |
+| `heartwood/asset-id/native/v1` | The id of a native asset (`assets.md` section 5) |
+| `heartwood/escrow/time-lock/v1` | The id of a time-locked entry (`assets.md` section 5) |
+| `heartwood/offer-id/v1` | The id of a swap offer (`assets.md` section 5) |
 
 Signing tags (used with `SM`):
 
@@ -248,10 +266,10 @@ Signing tags (used with `SM`):
 | `heartwood/sign/message/v1` | Off-chain messages, such as a sign-in |
 | `heartwood/sign/attestation/v1` | An online attestation |
 | `heartwood/sign/name-transfer/v1` | A holder's off-chain name-transfer authorization |
+| `heartwood/sign/offer/v1` | A swap offer's signing message (`assets.md` section 5) |
 
-Reserved, never used for any other purpose: `heartwood/asset-id/native/v1`,
-`heartwood/escrow/time-lock/v1`, `heartwood/offer-id/v1`, `heartwood/sign/offer/v1`, and the tags
-of features that are not yet specified.
+No tag is reserved at present. A feature that is not yet specified takes a tag only when its specification
+adds the tag to this registry.
 
 A tag is never reused for a second purpose, and a change of layout takes a new version suffix. The
 tags under `heartwood/pool/` and `heartwood/p2p/` are node-internal: no peer ever sees a hash made
@@ -260,15 +278,19 @@ with one, and no format in this specification uses them.
 ## Provisional statements
 
 A statement that depends on an open choice is marked in its file with the text `PROVISIONAL
-(key)` and a one-line note; searching for `PROVISIONAL (` finds them all. This table is the index
-of the keys.
+(key)` and a one-line note. A marker may break across a line, and `genesis.md` writes some as
+`(PROVISIONAL, key)`; searching for `PROVISIONAL` finds them all. This table is the index of the keys of
+`docs/spec` and `docs/apps`; `docs/finality.md` marks its own open choices (`ID format`, `the tail`) in the
+same way, and this table does not index them. A key is a word or a short phrase.
 
 | Key | Files | Statement | Depends on |
 |---|---|---|---|
-| `banned-words` | `names.md`, `operations.md`, `banned-words-v1.txt` | The text of the banned-words list and of the reserved names | Review of the list |
+| `banned-words` | `names.md`, `operations.md`, `banned-words-v1.txt` | The text of the banned-words list and of the reserved names. Version 1 is the list in force on the public test network from height 1 (`names.listVersion` 1); a change to it is a new version file with an activation height (`names.md`) | Review of the list and a check against a standard dictionary, whose result can only change a later version |
 | `complete-first-entry` | `genesis.md` | A genesis is built from milestones whose first entry sets every consensus key it needs; the first one missing is `missing_key` | The node's start rule and the milestone tooling |
 | `name-list-version` | `genesis.md` | A names list version that the release holds no list for is `unknown_version` in every genesis tool | The meaning of the word for list versions that the specification gives only for formats |
 | `api-shape` | `api.md`, `indexer.md` | The layout of requests and responses | Review by the interface's consumers |
+| `proof format` | `api.md` | The bytes of a finality proof and its limits (4,194,304 bytes, 1,100 headers, 32 segments, 256 keys) | The first proofs measured on a network that enforces finality (`docs/finality.md` section 15) |
+| `the number of blocks that wait` | `api.md` | The number of the newest final blocks that wait for a proof and answer `final: false` after an election takes effect; the rules fix no number, and the tests hold the node to the bound `TIP_TAIL` on their chains | A measurement of real networks (`docs/finality.md` section 15) |
 | `declaration-unicode` | `indexer.md` | The Unicode version (15.1) of the category tables of the declaration memo | The wallet and portal implementations |
 | `hello-layout` | `wire.md` | The byte layouts of the hello and the attestation object | The wire gate |
 | `body-fault-blame` | `blocks.md` | A peer is scored for a body that does not match its header only after the node holds a body that matches the same header | A vector class for the node's peer scoring |
@@ -280,7 +302,7 @@ of the keys.
 | `pool-account-registrations` | `genesis.md` | A pool account or a donation account sends no name and no validator registration; the request is `protocol_account_registration` | The approvers' decision on registrations by protocol accounts |
 | `genesis-files` | `genesis.md` | The layouts of the files the `heartwood genesis` commands read and write | The commands' own formats; other readers may choose others |
 | `pool-key-unknown` | `genesis.md` | A key under `pools` of the distribution file that is not one of the seven pool keys is `bad_input`; an account for the participation pool stays `pool_account_unexpected` | The commands' own file formats; the approval of the distribution profile |
-| `team-lock-schedule` | `genesis.md` | The team lock schedule: its inputs, constants, file and refusals | The approval of the distribution profile; the time-locked transfer type |
+| `team-lock-schedule` | `genesis.md` | The team lock schedule: its inputs, constants, file and refusals | The approval of the distribution profile; the drafting of the team lock's transactions |
 | `calendar-months` | `genesis.md` | Tranche k unlocks at the genesis date plus 3k calendar months, counted from the genesis date, the last day of a shorter month | The approval of the schedule (fixed spans of 90 or 91 days were the other readings) |
 | `slot-rounding-up` | `genesis.md` | The unlock slot is the first slot that starts at or after the unlock instant | The approval of the schedule |
 | `reorg-in-steps` | `indexer.md` | A reorganisation shows the indexer a shorter chain after the last reverting commit and never a mixture; the event stream carries the reverted events first | The clients of the event stream |
@@ -295,19 +317,25 @@ of the keys.
 | `reliability-genesis` | `indexer.md` | The genesis block is no validator's block | The reliability figure and the vote library's `production` |
 | `snapshot-by-slot` | `indexer.md` | Under rounds by slot the snapshot rows stay with the opening block, `snapshot_block_identifier` names the opening block's parent, and a round no block opened has no entry | The reward-sharing intervals' snapshot times and the vote library's round history |
 | `validator-as-of` | `indexer.md` | A block before a validator's registration gives `validator_not_found` | The routes that take a `block_identifier` |
-| `release-entry` | `assets.md` | The thirteen registry rows of the pairs 3 / 0 to 3 / 12; the copy of the payloads of `assets` and `escrow` in `state.md`; the field names and layouts of the asset views and their entry into `api.md` and `indexer.md` (the list of views is approved) | The registry of `operations.md`, the section table of `state.md`, `api.md` and `indexer.md`, written with the asset release |
-| `stall-report` | `docs/apps/asset-view.md` | The node API has no member that says "stalled" or "paused"; an application reads the finalized height and its age | A member of `/finality/status`, if one is added |
+| `release-entry` | `assets.md` | The field names and layouts of the asset views and their entry into `api.md` and `indexer.md` (the list of views is approved) | The answer to the layout packet for `api.md` and `indexer.md`, written with the asset release |
 
 ## Test vectors
 
 Vectors are JSON Lines files, one record per line, with the format name `heartwood-vectors/2`: a
-first `meta` record and then records `{class, op, input, output, note}`. Classes `I01` to `I20`, the
+first `meta` record and then records `{class, op, input, output, note}`. In `vectors/id`, classes `I01` to `I20`, the
 operations of each, the gate and milestone that deliver each operation, the test that judges an
 operation whose records the difftest subject table does not run (`judged_in`), and the SHA-256 of
 every file are in `vectors/id/manifest.json`; `vectors/id/README.md` gives the shape of every operation.
 A vector holds exact bytes or exact text; public keys and signatures in a vector come from
 signature fixtures that a conforming ML-DSA-65 implementation verifies. The reference
-implementation that makes them is `tools/idref`; it reads this specification and no other code.
+implementation that makes the identity vectors is `tools/idref`; it reads this specification and no other code.
+
+The asset layer has candidate vectors in `vectors/ac/` and their signed twin in `vectors/ac-signed/`, in the same
+format, each with its own `README.md` and `manifest.json`. `tools/seedbed-model` produces them from `assets.md`
+(`python3 -B -m seedbed vectors`), and they become frozen only when the node implementation agrees with them
+record by record. The classes `I01` to `I20` belong to `vectors/id` only. The stored chains of the finality
+release are in `vectors/fin/`; they are not vectors with a manifest, and the route corpus reads them (see the
+`README.md` of that directory).
 
 ## Worked examples
 
@@ -317,7 +345,10 @@ standard library and computes every value from the rules written in those files.
 check README.md primitives.md transactions.md config.md` compares the blocks with its own output.
 The blocks of `blocks.md`, `economics.md`, `genesis.md`, `state.md` and `wire.md` are checked by the
 tests of the reference (`tools/idref/tests`), and the JSON examples of `api.md` and `indexer.md`
-that carry hashes by `tests/test_docs.py`. A number written in prose or in a table outside a block
+that carry hashes by `tests/test_docs.py`. The blocks of `assets.md` (18), `asset-metadata.md` (1) and
+`verified-assets.md` (1) are not produced by the identity reference: the asset reference model
+`tools/seedbed-model` recomputes them (`python3 -B -m seedbed examples check`), and
+`tools/idref/tests/test_asset_examples.py` compares each with the text. A number written in prose or in a table outside a block
 is not checked by these commands. The example keys are 1,952-byte strings taken from a SHA-256
 stream (see `primitives.md`); they have the shape of ML-DSA-65 public keys but nobody holds a
 secret key for them, so the examples show unsigned bytes, ids, digests, signing messages and

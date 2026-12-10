@@ -129,12 +129,10 @@ transfers: the first lock, made by the party that chose the secret, must expire 
 other party to read the revealed secret on one chain and to have its own claim final on the other (a gap of one block
 is not a margin). Prefer IceRoot as the first lock. Make IceRoot's lock the second one only after the user has chosen,
 and seen, how many rounds of finality stall they accept on top of the margin, and not while finality is stalled
-(`/finality/status`: a finalized height that does not advance; the stall rule of `docs/finality.md` section 13 alerts
-after 4 rounds without new finality and pauses user transactions after 24): expiry is judged against finality, so a
-stall that starts after the lock is made lengthens the claim window without bound. **PROVISIONAL (stall-report)**: the
-node API has no member that says "stalled" or "paused"; until it has, an application reads the finalized height and
-its age. Wait
-for `finalized: true` before treating a claim as done.
+(`/finality/stall`: `level` is `ok`, `stalled` or `paused`, and `rounds_since_progress` counts the rounds without
+new finality; the stall rule of `docs/finality.md` section 13 alerts after 4 rounds and pauses user transactions
+after 24): expiry is judged against finality, so a stall that starts after the lock is made lengthens the claim
+window without bound. Wait for `finalized: true` before treating a claim as done.
 
 ## Finality
 

@@ -57,7 +57,9 @@ not refused by this rule.
 
 The banned list is part of this specification and ships as `banned-words-v1.txt`: one lowercase word
 root per line, 50 to 150 roots; empty lines and lines that begin with `#` are comments. The list
-text of version 1 is a draft awaiting review; this file does not repeat it. The vectors of class
+text of version 1 is in force on the public test network from height 1 (`names.listVersion` 1) and is still
+marked a draft awaiting review; a change to it is a new version (see "Versions" below), never an edit of
+version 1. This file does not repeat it. The vectors of class
 `I07` use it.
 
 - **Matching.** A name is refused if some root of the list is a substring of the name: the root's

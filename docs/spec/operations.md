@@ -1,6 +1,7 @@
 # Operations
 
-Fourteen operations exist. A transaction performs exactly one. This file gives each operation's body
+Fourteen operations exist on every network, and thirteen more (group 3) on a network where their feature
+keys are in force. A transaction performs exactly one. This file gives each operation's body
 layout (after the common fields of `transactions.md`), its validity rules in the order they are
 applied, its effects, its size and its stable refusal codes. The records the rules read and write
 are in `state.md`; name rules are in `names.md`, vote rules in `votes.md`, fee rules in `fees.md`.
@@ -30,7 +31,8 @@ for exactly one role, one account and one transaction.
 ## 2. Registry
 
 Every type below is active from height 1, except `EVIDENCE`, active only from the lift of a network that enforces
-finality, and the seven of group 3, taken only where `seedbed.assets` is in force. The four byte fields identifying an operation in a
+finality, and the thirteen of group 3, each taken only where its feature key is in force (`seedbed.assets`,
+`seedbed.timeLocks`, `seedbed.htlc` or `seedbed.swaps`, as `assets.md` section 2 assigns them). The four byte fields identifying an operation in a
 transaction are `type_group` (`u32`) and `type` (`u16`).
 
 | Group / type | Name | Body size in bytes | Signers | Surcharge (`fees.md`) |
@@ -52,17 +54,22 @@ transaction are `type_group` (`u32`) and `type` (`u16`).
 | 3 / 3 | `AUTHORITY_ACCEPT` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
 | 3 / 4 | `AUTHORITY_CANCEL` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
 | 3 / 5 | `AUTHORITY_RENOUNCE` | `assets.md` section 4.3 | the account's keys | `assets.md` section 8 |
+| 3 / 6 | `TIME_LOCK_TRANSFER` | `assets.md` section 4.4 | the account's keys | `assets.md` section 8 |
+| 3 / 7 | `TIME_LOCK_CLAIM` | `assets.md` section 4.5 | the account's keys | `assets.md` section 8 |
+| 3 / 8 | `HTLC_LOCK` | `assets.md` section 4.6 | the account's keys | `assets.md` section 8 |
+| 3 / 9 | `HTLC_CLAIM` | `assets.md` section 4.7 | the account's keys | `assets.md` section 8 |
+| 3 / 10 | `HTLC_REFUND` | `assets.md` section 4.8 | the account's keys | `assets.md` section 8 |
+| 3 / 11 | `SWAP` | `assets.md` section 4.9 | the taker's keys; the maker's witness is in the body | `assets.md` section 8 |
 | 3 / 12 | `ASSET_EXIT` | `assets.md` section 4.10 | the account's keys | `assets.md` section 8 |
 | 4 / 0 | `NAME_REGISTER` | 1 + len(name) | the account's keys | 125 ROOT |
 | 4 / 1 | `NAME_CLAIM` | 45 + len(name) + len(authorization) | the claimant's key | 125 ROOT |
 | 4 / 2 | `SHARE_DECLARE` | 35 | the account's keys | 25 ROOT |
 
 Reserved and refused: group 0 type 1 (finality evidence, section 7.14) on a network whose milestone
-values do not set `finality.rulesFrom`, and at the genesis block of every network; the thirteen
-types 3 / 6 to 3 / 11 of the asset group (activated by a later release, each when its feature key is
-true) and every group of 5 or above are reserved (`reserved_type`). The seven pairs of the asset group
-that the table lists are taken only at the blocks at which `seedbed.assets` is in force and are
-`reserved_type` at every other block; their names, bodies, rules and fees are those of `assets.md`
+values do not set `finality.rulesFrom`, and at the genesis block of every network; each of the
+thirteen pairs 3 / 0 to 3 / 12 at a block at which its feature key is not in force; and every group of 5
+or above (`reserved_type`). The thirteen pairs are taken only at the blocks at which their
+feature key is in force; their names, bodies, rules and fees are those of `assets.md`
 (sections 2, 4, 8 and 11), which the table points to. Every other pair not in the table
 (for example 0 / 2, 1 / 3, 2 / 1, 3 / 13, 4 / 3) is `unknown_type`: the answer `reserved_type` means
 "not yet", `unknown_type` means "never defined". The rest of the header is read only after the pair
@@ -85,7 +92,7 @@ code is reported, so it is fixed here.
 | 2 Witness | A sender with no authentication record and a nonce other than 1 is refused first (see the bullet below); the signers present are exactly the required members; every signature verifies, member 0 first. The carried key (exactly in the nonce-1 transaction, hashing to the sender) is judged at stage 1 | `bad_nonce`, `witness_members`, `bad_signature` |
 | 3 Operation | On a network that enforces finality, first: when the block is paused (`docs/finality.md` section 13), a type that is not on the pause list is refused (`paused`). The rules of the operation, in the order its section lists them, except the signatures embedded in the body | per operation |
 | 4 Base | If the transaction carries the account key: the key's roles (section 6). Then the fee against the floor (`fees.md`), the nonce, the ROOT balance | `key_is_validator_key`, `key_in_use`, `fee_too_low`, `genesis_fee`, `bad_nonce`, `insufficient_balance` |
-| 5 Embedded signatures | The proofs of possession in the order they appear in the body; for `NAME_CLAIM`, the holder's authorization; for a later release's `SWAP`, the maker's offer witness | `bad_proof`, `bad_authorization`, and in a later release `offer_invalid_signature` |
+| 5 Embedded signatures | The proofs of possession in the order they appear in the body; for `NAME_CLAIM`, the holder's authorization; for `SWAP`, the maker's offer witness | `bad_proof`, `bad_authorization`, and for `SWAP` `offer_invalid_signature` |
 
 - **Nonce.** `nonce` MUST equal the sender's current nonce plus 1. An account that has never been
   credited has nonce 0 and no balance.
@@ -104,7 +111,7 @@ code is reported, so it is fixed here.
   The sender's ROOT balance MUST cover the fee plus every amount the operation moves
   (the sum of a `TRANSFER`'s amounts, a `BURN`'s amount). A sender with no balance fails here, so no
   separate "no such account" refusal exists. At height 1 the rule is read with a fee of 0 and the
-  sender needs no prior credit (section 8). An operation of a later release that moves an asset other
+  sender needs no prior credit (section 8). An operation of group 3 that moves an asset other
   than ROOT judges the sender's holding of that asset as one of its own rules in stage 3; stage 4
   judges the ROOT balance only, which covers the fee and every ROOT amount the operation moves.
 - **Cheap checks first.** A node may run stages 3 and 4 without verifying any signature to refuse a
@@ -172,7 +179,7 @@ rules below apply to every introduction, key by key, using key ids.
 |---|---|---|
 | The account key carried at nonce 1 (stage 4) | K has any server membership | `key_is_validator_key` |
 | | K has an `account`, `second` or `proven` membership, of any holder (a `member` membership does not count) | `key_in_use` |
-| The key a later release's `SWAP` binds to a maker that has no key (carried in the offer). The rows are those of the first-transaction key, so a `member` membership does not count | K has any server membership | `key_is_validator_key` |
+| The key a `SWAP` binds to a maker that has no key (carried in the offer). The rows are those of the first-transaction key, so a `member` membership does not count | K has any server membership | `key_is_validator_key` |
 | | K has an `account`, `second` or `proven` membership, of any holder | `key_in_use` |
 | A second key (`SECOND_KEY_REGISTER`) or the new key of `KEY_ROTATE` | K has any server membership | `key_is_validator_key` |
 | | K has any account-side membership, of any holder, the sender's own retired keys included | `key_in_use` |
@@ -305,7 +312,7 @@ Body: `[32] asset_id ‖ u16 n ‖ n × (u128 amount ‖ [32] recipient)`.
 
 After the whole transaction is read (stage 1, after the body and before the witness), for a `TRANSFER`
 of ROOT the sum of the amounts plus `fee`, in checked `u128`, does not overflow (`amount_overflow`).
-For a transfer of another asset (a later release) the fee is in ROOT and does not join the sum: the
+For a transfer of another asset (on a network where `seedbed.assets` is in force) the fee is in ROOT and does not join the sum: the
 sum of the amounts alone is checked by the operation's rule in stage 3, after the asset is found.
 
 | Rule | State rule | Code |
@@ -365,7 +372,7 @@ Body: `[32] asset_id ‖ u128 amount`, 48 bytes.
 
 The fee floor of a ROOT burn is 0, so `fee` may be 0. The balance rule of stage 4 covers `amount` plus
 `fee`. Effects: the sender is debited `amount`; ROOT's `burned` counter increases by `amount`. A burn of
-another asset (from a later release) pays the ordinary fee and has no minimum. The ordinary fee is the
+another asset (on a network where `seedbed.assets` is in force) pays the ordinary fee and has no minimum. The ordinary fee is the
 size term alone: a `BURN` of another asset has no `addonBytes` key (`config.md`, `fees.md`).
 
 ### 7.7 `VOTE` (2 / 2)
@@ -773,7 +780,7 @@ Stage 3: `paused`, `genesis_only`, `genesis_supply`,
 Stage 4: `key_is_validator_key`, `key_in_use`, `fee_too_low`, `genesis_fee`, `bad_nonce`,
 `insufficient_balance`.
 
-Stage 5: `bad_proof`, `bad_authorization`, `evidence_signature` (section 7.14), and in a later release `offer_invalid_signature` (the maker's offer witness of a `SWAP`).
+Stage 5: `bad_proof`, `bad_authorization`, `evidence_signature` (section 7.14), and for `SWAP` `offer_invalid_signature` (the maker's offer witness, on a network where `seedbed.swaps` is in force).
 
 The asset layer's own codes are those of `assets.md` section 15. Those of its registry, authority and
 exit rules, which the thirteen pairs of group 3 give at stage 3 once their feature is in force, are
