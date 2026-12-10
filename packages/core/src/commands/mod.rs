@@ -37,7 +37,6 @@ pub mod top;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -487,7 +486,7 @@ pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
             message: e.to_string(),
         })?;
         loop {
-            std::thread::sleep(Duration::from_secs(3600));
+            std::thread::sleep(std::time::Duration::from_secs(3600));
         }
     }))
 }
