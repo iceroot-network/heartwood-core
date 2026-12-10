@@ -17,7 +17,9 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+
+use heartwood_kernel::{Clock, SystemClock};
 
 use heartwood_primitives::mldsa::{self, MlDsaSeed};
 
@@ -65,10 +67,7 @@ fn utc(secs: u64) -> String {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    u64::try_from(SystemClock.now_ms() / 1000).unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
