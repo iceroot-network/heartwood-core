@@ -21,7 +21,7 @@
 //! | [`Source::Config`] | `KeysDirUnsafe`, `LoaderRefused`, `NotConfigured` |
 //! | [`Source::Files`], [`Source::KeyFiles`] | `Denied`, `Unreadable` |
 //! | [`Source::Proc`], [`Source::Sys`] | `NotLinux`, `Denied`, `Unreadable`, `Unparsed` |
-//! | [`Source::Sockets`] | as `Proc`, and `NotRunning` or `Missing` for a role's own sockets |
+//! | [`Source::Sockets`] | as `Proc`, and `NotRunning` or `Missing` for a role's own sockets (`Denied` for a forger whose descriptors this user may not read; a relay's listeners are then matched by owner) |
 //! | [`Source::Probes`] | `ProbeMissing`, `TimedOut`, `Unreadable`, `Unparsed` |
 //!
 //! Every source also gives `NotBuilt` while its parser is not built.
@@ -358,6 +358,8 @@ pub enum NodeFile {
     Store,
     /// `/run/systemd/timesync/synchronized`.
     TimesyncMarker,
+    /// `/run/systemd/container`, which systemd writes inside a container: metadata only.
+    ContainerMarker,
 }
 
 impl NodeFile {
@@ -378,7 +380,28 @@ impl NodeFile {
             NodeFile::SigningRecordKeys => paths.data.join("forger").join("signing-record-by-key"),
             NodeFile::Store => paths.data.join("database").join("blockchain.db"),
             NodeFile::TimesyncMarker => "/run/systemd/timesync/synchronized".into(),
+            NodeFile::ContainerMarker => "/run/systemd/container".into(),
         })
+    }
+}
+
+/// How the doctor tells a role's listening sockets in the socket table ([`View::role_listeners`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketOwner<'a> {
+    /// By the inodes of the role's descriptors, from `/proc/<pid>/fd`.
+    Inodes(&'a [u64]),
+    /// By the user id the socket belongs to: the relay's, when its descriptors are hidden.
+    Uid(u32),
+}
+
+impl SocketOwner<'_> {
+    /// Whether `row` is one of the role's listening sockets.
+    pub fn listens(&self, row: &SocketRow) -> bool {
+        row.state == procfs::TcpState::Listen
+            && match self {
+                SocketOwner::Inodes(inodes) => inodes.contains(&row.inode),
+                SocketOwner::Uid(uid) => row.uid == *uid,
+            }
     }
 }
 
@@ -453,6 +476,24 @@ pub trait View {
     fn role_status(&self, role: Role) -> Result<&ProcStatus, Unknown>;
     /// A running role's socket inodes, from `/proc/<pid>/fd`.
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown>;
+    /// How a running role's listening sockets are told in the socket table: by the inodes of its
+    /// descriptors ([`View::role_socket_inodes`]) or, for a relay whose descriptors this user may
+    /// not read, by the user id of its `/proc/<pid>/status`. A relay makes itself not dumpable to
+    /// protect its keys, and Linux then closes its `/proc/<pid>/fd` to every user but root, its own
+    /// included; its `/proc/<pid>/status` stays readable. Only one socket can listen on an address
+    /// and port, so a listener on the relay's configured address and port that belongs to the
+    /// relay's user is the relay's. The forger's sockets are matched by inode only: its connections
+    /// are not listeners, and a relay of the same user holds connections like them.
+    fn role_listeners(&self, role: Role) -> Result<SocketOwner<'_>, Unknown> {
+        match self.role_socket_inodes(role) {
+            Ok(inodes) => Ok(SocketOwner::Inodes(inodes)),
+            Err(hidden) if role == Role::Relay && hidden.reason == Reason::Denied => {
+                let status = self.role_status(role).map_err(|_| hidden)?;
+                Ok(SocketOwner::Uid(status.uid))
+            }
+            Err(unknown) => Err(unknown),
+        }
+    }
 
     /// The relay's configuration, through its own loader (not while the configuration directory
     /// is writable by others).
@@ -1060,11 +1101,9 @@ impl View for Gathered<'_> {
             }
             let relay = self.relay_config()?;
             let address = api::api_address(relay)?;
-            let inodes = self.role_socket_inodes(Role::Relay)?;
+            let owner = self.role_listeners(Role::Relay)?;
             let listener = self.sockets()?.iter().any(|row| {
-                row.state == procfs::TcpState::Listen
-                    && (row.local == address || Some(row.local) == relay.api)
-                    && inodes.contains(&row.inode)
+                (row.local == address || Some(row.local) == relay.api) && owner.listens(row)
             });
             let missing = Unknown::new(Source::Sockets, Reason::Missing);
             listener.then_some(address).ok_or(missing)

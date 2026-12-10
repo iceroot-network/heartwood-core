@@ -508,7 +508,7 @@ mod tests {
         Report {
             created_at_ms: 0,
             tool: BuildFacts {
-                version: "4.3.1-heartwood.0.1.0",
+                version: "0.1.0",
                 features: vec![],
             },
             scope: ReportScope {

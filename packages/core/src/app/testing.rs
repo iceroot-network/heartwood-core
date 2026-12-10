@@ -32,7 +32,7 @@ pub fn devnet() -> (Milestones, Network) {
     .unwrap();
     let milestones = json!({"milestones": [{
         "height": 1, "activeValidators": SEATS, "blockTime": 8,
-        "p2p.minimumVersions": [">=4.3.0"],
+        "p2p.minimumVersions": [">=0.1.0"],
     }]});
     let milestones = Milestones::load(&milestones.to_string(), network.hrp).unwrap();
     (milestones, network)

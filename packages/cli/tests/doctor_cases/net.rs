@@ -627,7 +627,22 @@ fn remote_access() -> Vec<Case> {
         "a link-local address is not public",
         view,
         Status::Pass,
-        "listed",
+        "listed-no-forger",
+    );
+    // A list of plain addresses with no forger to match is a pass that claims no match.
+    let mut view = access_view(vec![address("10.0.0.5")], &here, None);
+    view.roles_present = Ok(presence(true, false));
+    add(
+        "plain addresses, no forger",
+        view,
+        Status::Pass,
+        "listed-no-forger",
+    );
+    add(
+        "plain addresses, the forger names another relay",
+        access_view(vec![address("10.0.0.5")], &["10.0.0.9:4101"], None),
+        Status::Pass,
+        "listed-no-forger",
     );
     let mut view = access_view(vec![address("10.0.0.5")], &here, None);
     view.roles_present = Ok(presence(true, false));

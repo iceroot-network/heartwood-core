@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use heartwood_crypto::Params;
+use heartwood_kernel::utils::release::release_of;
 use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::errors::ReplyRefused;
@@ -154,7 +155,7 @@ impl PeerRules for Rules {
     }
 
     fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering> {
-        npm_semver::compare(a, b)
+        npm_semver::compare(release_of(a), release_of(b))
     }
 }
 

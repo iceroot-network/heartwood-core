@@ -1540,7 +1540,7 @@ mod tests {
             host: "127.0.0.1".parse().unwrap(),
             port: 0,
             version: VERSION.to_owned(),
-            minimum_versions: vec![">=4.3.0".to_owned()],
+            minimum_versions: vec![">=0.1.0".to_owned()],
             // Not the forger's address: a peer on loopback is an ordinary peer here.
             remote_access: vec!["203.0.113.250".to_owned()],
             ..P2pOptions::default()
@@ -1750,7 +1750,10 @@ mod tests {
         // One number is the pool's post limit and the broadcast batch; the version floor is the
         // node's own.
         assert_eq!(prepared.p2p.max_transactions_per_request, 40);
-        assert_eq!(prepared.p2p.minimum_versions, vec![">=4.3.0".to_owned()]);
+        let own: Vec<String> = crate::options::own_version_floor(VERSION)
+            .into_iter()
+            .collect();
+        assert_eq!(prepared.p2p.minimum_versions, own);
         assert_eq!(prepared.p2p.seeds.len(), 1);
         // The second start reads the state back from the store.
         drop(prepared);

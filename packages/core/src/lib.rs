@@ -52,8 +52,10 @@ pub use self::selftest::install_abort_hook;
 
 use std::process::ExitCode;
 
-/// The version a Heartwood node reports: a prerelease of the reference's version.
-pub const VERSION: &str = concat!("4.3.1-heartwood.", env!("CARGO_PKG_VERSION"));
+/// The version a Heartwood node reports: the plain crate version, the one the supervisor records
+/// ([`heartwood_cli::supervisor::VERSION`]). The nodes of `v0.1.0-testnet.1` reported
+/// `4.3.1-heartwood.<crate version>` ([`heartwood_kernel::utils::release`]).
+pub const VERSION: &str = heartwood_cli::supervisor::VERSION;
 
 /// The exit status of a command's `result`: 0, or 1 with the error printed.
 pub fn exit<E: std::fmt::Display>(result: Result<(), E>) -> ExitCode {

@@ -26,7 +26,7 @@
       "words": {
         "measured": "measured from the store's size",
         "planning": "the planning figure of about 35 GB a year, used until the chain has 10,000 blocks",
-        "planning-no-height": "the planning figure of about 35 GB a year: the height could not be read"
+        "planning-no-height": "the planning figure of about 35 GB a year, used because the doctor could not read the chain height to measure the store's growth"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#disk-space"
     },
@@ -91,7 +91,7 @@
       ],
       "rules": {
         "pass": "The store sits on a local, non-rotational device.",
-        "warn": "A rotational disk, tmpfs, or a device whose type the kernel does not report.",
+        "warn": "The kernel reports the disk as rotational (on a virtual server this flag is often wrong), tmpfs, or a device whose type the kernel does not report.",
         "fail": "A network filesystem (nfs, cifs, fuse.sshfs).",
         "unknown": "The mount table or the device could not be read."
       },
@@ -99,7 +99,7 @@
         "local": "The store sits on a local, non-rotational disk.",
         "network": "The store sits on a network filesystem. Its database needs a local disk: locking over a network filesystem can corrupt it. More: https://docs.iceroot.com/validators/doctor/#disk-type",
         "tmpfs": "The store sits on a memory filesystem (tmpfs), which is lost at every reboot. Move the data directory to a disk. More: https://docs.iceroot.com/validators/doctor/#disk-type",
-        "spinning": "The store sits on a spinning disk. Block commits wait for the disk; an SSD is strongly recommended, NVMe preferred. More: https://docs.iceroot.com/validators/doctor/#disk-type",
+        "spinning": "The kernel reports the store's disk as rotational (a spinning disk). On a virtual server (virtio, many VPS plans) this flag is often wrong and the storage is an SSD; if that is your case, you can ignore this. On real hardware block commits wait for the disk, so an SSD is strongly recommended, NVMe preferred. More: https://docs.iceroot.com/validators/doctor/#disk-type",
         "unreported": "The store sits on a virtual disk whose type the kernel does not report, so the doctor cannot tell whether it is an SSD. An SSD is strongly recommended, NVMe preferred. More: https://docs.iceroot.com/validators/doctor/#disk-type"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#disk-type"

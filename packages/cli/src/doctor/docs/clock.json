@@ -13,8 +13,8 @@
         "the node's files"
       ],
       "rules": {
-        "pass": "The clock is synchronized, and chrony's offset (when it gives one) is under 100 ms.",
-        "warn": "The offset is 100 to 499 ms, or the clock is synchronized while the time service is switched off.",
+        "pass": "The clock is synchronized, and chrony's offset (when it gives one) is under 100 ms. In a container (systemd's /run/systemd/container exists) a synchronized clock passes with the time service off: the container host keeps the clock.",
+        "warn": "The offset is 100 to 499 ms, or the clock is synchronized while the time service is switched off (not in a container, where the container host keeps the clock).",
         "fail": "The clock is not synchronized, or the offset is 500 ms or more.",
         "unknown": "Neither timedatectl, chrony nor the time-sync marker could be read."
       },
@@ -24,7 +24,9 @@
         "ntp-off": "The clock is synchronized, but the time service is switched off, so it may drift. Start one (sudo systemctl enable --now chrony). More: https://docs.iceroot.com/validators/doctor/#clock-sync",
         "offset": "The clock is {offset_ms} ms from network time. Validators keep a 2,000 ms margin inside an 8 s slot, so a few hundred milliseconds matter. Check chrony's sources (chronyc sources). More: https://docs.iceroot.com/validators/doctor/#clock-sync",
         "offset-large": "The clock is {offset_ms} ms from network time, which is enough to miss slots. Fix the time service (chronyc sources, then chronyc makestep). More: https://docs.iceroot.com/validators/doctor/#clock-sync",
-        "not-synchronized": "The clock is not synchronized. Install and start chrony (sudo apt install chrony). Validators need a synchronized clock to forge in time. More: https://docs.iceroot.com/validators/doctor/#clock-sync"
+        "not-synchronized": "The clock is not synchronized. Install and start chrony (sudo apt install chrony). Validators need a synchronized clock to forge in time. More: https://docs.iceroot.com/validators/doctor/#clock-sync",
+        "container": "The clock is synchronized. This host is a container: the container host keeps the clock, and no time service can set it from inside.",
+        "container-unsynced": "The clock is not synchronized. This host is a container, so the clock is the container host's: fix time synchronization on the container host, not here (chrony cannot set the clock from inside a container). Validators need a synchronized clock to forge in time. More: https://docs.iceroot.com/validators/doctor/#clock-sync"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#clock-sync"
     },

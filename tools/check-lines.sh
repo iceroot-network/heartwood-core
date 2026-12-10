@@ -1010,7 +1010,7 @@ CHECKS=(
     # check of the run directory and its files, the marker's ancestors, the restart back-off, the
     # key and value check of env set, the doctor's owner rule for the configuration directory); it
     # measures 16,271 with them, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:16300"
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:16450"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

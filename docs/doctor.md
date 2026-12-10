@@ -13,8 +13,15 @@ only its metadata, and a file that proves to be a key file by its device and ino
 another name) is closed unread. It never connects to a peer-to-peer port, and makes no network
 request except HTTP POSTs of read routes (`/network/list`, `/network/status`, `/network/options`,
 `/network/configuration` and `/block`) to its own relay's API on a loopback address: at most 12
-in a run, with no retry. Run the doctor as the node's user so it can confirm that the listening
-API socket belongs to the relay. Under another user it reports the sync state as unknown.
+in a run, with no retry. Before it reads the API it confirms that the listening API socket belongs
+to the relay. Run as root, it matches the socket against the relay's open descriptors
+(`/proc/<pid>/fd`). The relay makes itself not dumpable to protect its keys, and Linux then hides
+those descriptors from every other user, the node's own user included; the doctor then matches the
+relay's listening sockets by address, port and owner (the user id in `/proc/<pid>/status`), since
+only one socket can listen on an address and port. A listener of another user is not the relay's,
+and the sync state stays unknown. The forger is matched by its descriptors only, so as a user other
+than root the checks of the forger's sockets (such as `forger.link` and `net.forger-no-listener`) report unknown
+(not readable by this user).
 A run takes at most 5 seconds.
 
 Its only other programs are three fixed probes, each at its fixed path with `LANG=C` as its whole
@@ -57,7 +64,9 @@ What the doctor reads of this node, and what it says it cannot:
   no address for a peer, so `peers.diversity` answers `unknown` and says so. The node's version
   comes from `/network/options` and the block time in force from `/network/configuration`
   (`version.installed`, `version.floor`); if a route cannot be read those checks fall back on the
-  supervisor's record of the version and on the configured block time. Block 2 for
+  supervisor's record of the version and on the configured block time. `version.peers` counts a
+  peer that reports `4.3.1-heartwood.<release>` (a `v0.1.0-testnet.1` node) as that release, so
+  peers of this release that have not upgraded yet are not newer. Block 2 for
   `onboarding.sync-proof` is read from `/block`; a chain with no block 2 is `fail` (not ready),
   not `unknown`. An API that answers for another chain than the configuration gives `unknown`
   with that reason. A node that cannot be reached or refuses (rate limit, starting, stopping or
@@ -169,7 +178,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "4.3.1-heartwood.0.1.0", "features": ["devnet"]},
+  "tool": {"version": "0.1.0", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},

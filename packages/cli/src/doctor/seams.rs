@@ -184,7 +184,8 @@ pub trait DoctorApi {
 /// This program's build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildFacts {
-    /// The node's version, `4.3.1-heartwood.<crate version>`.
+    /// The node's version: the plain crate version (`4.3.1-heartwood.<crate version>` before
+    /// `v0.1.0-testnet.2`).
     pub version: &'static str,
     /// The enabled features that change what a node does, in a fixed order (`devnet`,
     /// `difftest`).
