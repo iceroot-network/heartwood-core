@@ -1,0 +1,12 @@
+Show the core role's log and follow it
+
+Usage: heartwood core log [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --lines <LINES>      The lines printed before following [default: 15]
+      --error              The supervisor's capture of the node's standard error instead of its standard output
+      --node               The node's own log file (`<name>-current.log`) instead of the supervisor's capture
+      --no-follow          Print the last lines and stop, without following
+  -h, --help               Print help

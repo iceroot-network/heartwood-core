@@ -1,0 +1,8 @@
+Rebuild the genesis from the published inputs and compare it with the published files
+
+Usage: heartwood genesis verify --inputs <INPUTS> --genesis <GENESIS>
+
+Options:
+      --inputs <INPUTS>    The published inputs directory
+      --genesis <GENESIS>  The directory of the published genesis files
+  -h, --help               Print help

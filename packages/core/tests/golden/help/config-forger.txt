@@ -1,0 +1,27 @@
+Write the validators' key file
+
+Usage: heartwood config forger [OPTIONS]
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --address <ADDRESS>
+          A validator's address (once for each validator)
+      --consensus-seed <CONSENSUS_SEED>
+          A validator's consensus seed (64 hexadecimal digits), in the order of the addresses; generated when none is given
+      --consensus-seed-file <FILE>
+          A file that holds a validator's consensus seed (64 hexadecimal digits, or a JSON object with a `seed` member), in the order of the addresses; the file must be private to its user (mode 0600) and not a link
+      --consensus-keystore <CONSENSUS_KEYSTORE>
+          A validator's encrypted key file for its consensus seed (a file of the configuration directory made by `key new` or `key encrypt`), in the order of the addresses
+      --next-consensus-keystore <NEXT_CONSENSUS_KEYSTORE>
+          Add the pending consensus seed of the validator at `--address`, from the encrypted key file given
+      --next-consensus-seed [<NEXT_CONSENSUS_SEED>]
+          Add the pending consensus seed of the validator at `--address`: the seed given, or a generated one
+      --promote-consensus-seed
+          Make the pending consensus seed of the validator at `--address` its enacted seed
+      --force
+          Replace an existing key file
+  -h, --help
+          Print help

@@ -1,0 +1,8 @@
+Write `ceremony.json` for a network, with a fresh nonce
+
+Usage: heartwood genesis ceremony --network <NETWORK> --out <OUT>
+
+Options:
+      --network <NETWORK>  The network's `network.json`
+      --out <OUT>          The new `ceremony.json`
+  -h, --help               Print help

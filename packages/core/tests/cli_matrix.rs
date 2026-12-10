@@ -13,6 +13,9 @@ use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 
+/// A validator address of the development network.
+const ADDRESS: &str = "tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj";
+
 /// A scratch home with its XDG directories, and the token the test's roles run under.
 struct Home {
     dir: PathBuf,
@@ -305,7 +308,7 @@ fn a_verb_without_a_role_and_a_log_of_all_are_usage_errors() {
         2,
         "--no-wait",
     );
-    refused(&home.run(&["start", "rely"]), 2, "rely");
+    refused(&home.run(&["start", "rely"]), 2, "`rely` is not a role");
 }
 
 #[test]
@@ -338,6 +341,9 @@ fn a_bare_status_shows_a_stopped_relay_when_nothing_is_known_and_every_known_rol
 #[test]
 fn start_all_never_starts_a_leftover_forger_and_restart_all_never_starts_a_stopped_one() {
     let home = Home::new("forger-rule", "m5");
+    // A plain development key file, so the forger's start checks pass and only the rule holds it.
+    let keys = home.run(&["config", "forger", "--address", ADDRESS]);
+    assert!(keys.status.success(), "{}", text(&keys.stderr));
     home.leftover("forger", 2);
     home.leftover("relay", 1);
     // The relay starts from its recorded command line; the forger is named and left alone.

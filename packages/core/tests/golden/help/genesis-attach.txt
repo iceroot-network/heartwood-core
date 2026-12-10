@@ -1,0 +1,12 @@
+Add a wallet's account signature to an unsigned validator registration
+
+Usage: heartwood genesis attach --network <NETWORK> --milestones <MILESTONES> --ceremony <CEREMONY> --unsigned <UNSIGNED> --signature <SIGNATURE> --out <OUT>
+
+Options:
+      --network <NETWORK>        The network's `network.json`
+      --milestones <MILESTONES>  The network's `milestones.json`
+      --ceremony <CEREMONY>      The published `ceremony.json`
+      --unsigned <UNSIGNED>      The unsigned registration `genesis request` wrote
+      --signature <SIGNATURE>    The wallet's signature over its message, as hexadecimal digits
+      --out <OUT>                The new request file
+  -h, --help                     Print help

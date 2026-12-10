@@ -1,0 +1,31 @@
+Generate a network's files
+
+Usage: heartwood network generate [OPTIONS] --network <NETWORK> --seed <SEED> --out <OUT>
+
+Options:
+      --network <NETWORK>
+          The network's name
+      --seed <SEED>
+          The key-derivation seed
+      --epoch <EPOCH>
+          The epoch, such as `2026-01-01T00:00:00.000Z`; the current second when absent
+      --profile <PROFILE>
+          A profile file instead of the devnet profile
+      --hrp <HRP>
+          The human-readable part of the network's addresses
+      --ceremony-nonce <CEREMONY_NONCE>
+          The ceremony nonce, 64 hexadecimal digits; drawn from the system when not given
+      --token <TOKEN>
+          The token's name
+      --symbol <SYMBOL>
+          The token's symbol
+      --explorer <EXPLORER>
+          The explorer's URL
+      --out <OUT>
+          The output directory
+      --chain-only
+          Write the chain definition and keys only
+      --force
+          Overwrite a directory that is not empty
+  -h, --help
+          Print help

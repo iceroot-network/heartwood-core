@@ -230,6 +230,17 @@ pub fn command() -> clap::Command {
     for role in Role::ALL {
         cli = cli.mut_subcommand(role.name(), |group| role_texts(group, role));
     }
+    // The `all` group is typed verb first: its usage lines say so.
+    cli = cli.mut_subcommand("all", |all| {
+        let all = all.override_usage("heartwood <start|stop|restart|status> all [OPTIONS]");
+        ["start", "stop", "restart", "status"]
+            .into_iter()
+            .fold(all, |all, verb| {
+                all.mut_subcommand(verb, |sub| {
+                    sub.override_usage(format!("heartwood {verb} all [OPTIONS]"))
+                })
+            })
+    });
     cli.mut_subcommand("forger", |forger| {
         forger.mut_subcommand("start", |start| {
             start
@@ -273,8 +284,10 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
     let args = heartwood_cli::argv::rewrite(args);
     let mut cli = command();
     if let Some(verb) = heartwood_cli::argv::missing_role(&args) {
+        let named = (args.get(2).and_then(|w| w.to_str())).filter(|w| !w.starts_with('-'));
+        let what = named.map_or_else(String::new, |word| format!("`{word}` is not a role: "));
         let message = format!(
-            "`{verb}` needs a role: name a role (relay, forger, core, indexer) or all, as in `heartwood {verb} relay`"
+            "`{verb}` needs a role: {what}name a role (relay, forger, core, indexer) or all, as in `heartwood {verb} relay`"
         );
         return Err(cli.error(ErrorKind::MissingSubcommand, message));
     }

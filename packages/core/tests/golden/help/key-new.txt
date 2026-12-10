@@ -1,0 +1,32 @@
+Make a new key and write it to a new key file
+
+Usage: heartwood key new [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The new key file; an existing file is never replaced
+
+Options:
+      --kind <KIND>
+          The kind of key
+
+          Possible values:
+          - ml-dsa-65: An ML-DSA-65 seed: a consensus key or a node key
+          
+          [default: ml-dsa-65]
+
+      --passphrase-file <PASSPHRASE_FILE>
+          Read the new passphrase from this private file instead of asking for it
+
+      --memory-mib <MEMORY_MIB>
+          Argon2id memory in MiB (at least 19)
+          
+          [default: 256]
+
+      --iterations <ITERATIONS>
+          Argon2id passes (at least 2)
+          
+          [default: 3]
+
+  -h, --help
+          Print help (see a summary with '-h')

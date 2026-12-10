@@ -1,0 +1,13 @@
+The encrypted key file: `key new|encrypt|change-passphrase|inspect`
+
+Usage: heartwood key <COMMAND>
+
+Commands:
+  new                Make a new key and write it to a new key file
+  encrypt            Seal a plain seed file into a new key file
+  change-passphrase  Seal a key file's seed under a new passphrase
+  inspect            Show what a key file says about itself, never its seed
+  help               Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
