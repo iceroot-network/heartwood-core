@@ -1,0 +1,503 @@
+//! The restart of `heartwood update` ([`heartwood_cli::update_run`]) over a recording fake of the
+//! process operations and of the replacement: the order (stop forger, indexer, relay; replace;
+//! start relay, check its file, wait for sync; start indexer, forger), a failed stop before the
+//! replacement, a sync that does not come, the rollback when the relay does not run the new file,
+//! the roles chosen; and, on real processes, the check of the file a process runs and the processes
+//! that use a file.
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use heartwood_cli::errors::ProcessError;
+use heartwood_cli::instance::{InstanceFlags, resolve};
+use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
+use heartwood_cli::process::Stopped;
+use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
+use heartwood_cli::update_run::{
+    Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, runs_file, users_of,
+};
+
+fn instance(token: &str, role: Role) -> Instance {
+    let flags = InstanceFlags {
+        token: Some(token.into()),
+        network: Some("devnet".into()),
+    };
+    let home = Path::new("/srv/test-home");
+    resolve(role, &flags, &|_| None, home, home).unwrap()
+}
+
+fn known(token: &str, role: Role, running: bool) -> Known {
+    Known {
+        instance: instance(token, role),
+        running,
+        started_at_ms: Some(1),
+    }
+}
+
+/// The calls the fake was asked for, in order, and what it answers.
+#[derive(Default)]
+struct Fake {
+    calls: RefCell<Vec<String>>,
+    /// Whether a relay reads as synced.
+    synced: bool,
+    /// The role whose stop fails.
+    stop_fails: Option<&'static str>,
+    /// The role whose start check fails.
+    check_fails: Option<&'static str>,
+    /// The role whose start fails.
+    start_fails: Option<&'static str>,
+    /// The role that does not run the new file (until the old one is back).
+    wrong_file: Option<&'static str>,
+    /// Whether the replacement fails.
+    swap_fails: bool,
+    /// Whether the previous binary is in place again.
+    swapped_back: Cell<bool>,
+}
+
+impl Fake {
+    fn log(&self, call: String) {
+        self.calls.borrow_mut().push(call);
+    }
+
+    fn is(&self, which: Option<&str>, instance: &Instance) -> bool {
+        which.is_some_and(|name| instance.name().ends_with(name))
+    }
+
+    /// The calls, without the start checks.
+    fn acts(&self) -> Vec<String> {
+        let calls = self.calls.borrow();
+        let acts = calls.iter().filter(|c| !c.starts_with("check "));
+        acts.cloned().collect()
+    }
+}
+
+impl Lifecycle for Fake {
+    fn check_start(&self, instance: &Instance) -> Result<(), ProcessError> {
+        self.log(format!("check {}", instance.name()));
+        match self.is(self.check_fails, instance) {
+            true => Err(ProcessError::Refused {
+                name: instance.name(),
+                reason: "sealed keys and no passphrase file".into(),
+            }),
+            false => Ok(()),
+        }
+    }
+
+    fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
+        self.log(format!("stop {}", instance.name()));
+        if self.is(self.stop_fails, instance) {
+            let (name, seconds) = (instance.name(), 35);
+            return Err(ProcessError::Timeout { name, seconds });
+        }
+        Ok(Stopped::Now)
+    }
+
+    fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
+        self.log(format!("start {}", instance.name()));
+        if self.is(self.start_fails, instance) && !self.swapped_back.get() {
+            let reason = "it exited at its start: store schema 5, this binary reads 4".into();
+            return Err(ProcessError::Refused {
+                name: instance.name(),
+                reason,
+            });
+        }
+        Ok(StatusRow {
+            pid: Some(42),
+            name: instance.name(),
+            version: "0.1.0".into(),
+            status: SupervisedStatus::Online,
+            uptime: None,
+            restarts: 0,
+            cpu_percent: None,
+            rss_bytes: None,
+        })
+    }
+
+    fn synced(&self, instance: &Instance) -> Result<bool, String> {
+        self.log(format!("synced? {}", instance.name()));
+        match self.synced {
+            true => Ok(true),
+            false => Err("no API answer".into()),
+        }
+    }
+
+    fn pause(&self, _: Duration) {}
+}
+
+impl UpdateOps for Fake {
+    fn swap(&self) -> Result<(), String> {
+        self.log("swap".into());
+        match self.swap_fails {
+            true => Err("No space left on device".into()),
+            false => Ok(()),
+        }
+    }
+
+    fn swap_back(&self) -> Result<(), String> {
+        self.log("swap back".into());
+        self.swapped_back.set(true);
+        Ok(())
+    }
+
+    fn runs_target(&self, instance: &Instance, _: Option<u32>) -> Result<(), String> {
+        self.log(format!("exe? {}", instance.name()));
+        match self.is(self.wrong_file, instance) && !self.swapped_back.get() {
+            true => Err("its process 42 runs /srv/op/bin/heartwood (deleted)".into()),
+            false => Ok(()),
+        }
+    }
+}
+
+const SYNC: Duration = Duration::from_millis(50);
+
+fn run(steps: &[Step], fake: &Fake) -> (Result<(), String>, Vec<String>) {
+    let mut lines = Vec::new();
+    let done = execute(steps, fake, SYNC, &mut |l| lines.push(l));
+    (done.map_err(|e| e.to_string()), lines)
+}
+
+fn relay_and_forger() -> Vec<Known> {
+    vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, true),
+    ]
+}
+
+fn all() -> Restart {
+    Restart {
+        all: true,
+        roles: vec![],
+    }
+}
+
+#[test]
+fn the_restart_stops_the_forger_first_replaces_then_starts_the_relay_waits_and_starts_the_forger() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &fake);
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+    assert!(lines.contains(&"synced: heartwood-devnet-relay".to_owned()));
+    assert!(lines.contains(&"started heartwood-devnet-forger (pid 42, supervisor)".to_owned()));
+}
+
+#[test]
+fn several_tokens_stop_forgers_then_indexers_then_relays_and_start_in_reverse() {
+    let roles = vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, true),
+        known("indexer", Role::Indexer, true),
+        known("indexer", Role::Relay, false),
+    ];
+    let steps = plan(&chosen(&roles, &all()));
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop indexer-devnet-indexer",
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start indexer-devnet-indexer",
+            "exe? indexer-devnet-indexer",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+}
+
+#[test]
+fn a_core_alone_is_stopped_replaced_and_started_with_no_wait() {
+    let steps = plan(&chosen(&[known("heartwood", Role::Core, true)], &all()));
+    let fake = Fake::default();
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-core",
+            "swap",
+            "start heartwood-devnet-core",
+            "exe? heartwood-devnet-core",
+        ]
+    );
+}
+
+#[test]
+fn a_forger_that_does_not_run_is_never_started_and_unchosen_roles_are_left_alone() {
+    let roles = vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, false),
+    ];
+    let steps = plan(&chosen(&roles, &all()));
+    let fake = Fake::default();
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert!(!fake.acts().iter().any(|c| c.contains("forger")));
+    // Only the relay chosen: the running forger is not touched.
+    let relay_only = Restart {
+        all: false,
+        roles: vec![Role::Relay],
+    };
+    let steps = plan(&chosen(&relay_and_forger(), &relay_only));
+    let fake = Fake::default();
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+        ]
+    );
+    // Nothing chosen: only the replacement.
+    let none = chosen(&relay_and_forger(), &Restart::default());
+    assert!(none.is_empty());
+    let fake = Fake::default();
+    assert_eq!(run(&plan(&none), &fake).0, Ok(()));
+    assert_eq!(fake.acts(), ["swap"]);
+}
+
+#[test]
+fn a_failed_start_check_refuses_before_anything_is_stopped() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        check_fails: Some("forger"),
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("nothing was stopped or replaced"), "{error}");
+    assert!(fake.acts().is_empty(), "{:?}", fake.acts());
+}
+
+#[test]
+fn a_stop_that_times_out_ends_the_run_before_the_replacement() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        stop_fails: Some("relay"),
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("the binary was not replaced"), "{error}");
+    assert!(
+        error.contains("left stopped: heartwood-devnet-forger"),
+        "{error}"
+    );
+    assert!(!fake.acts().contains(&"swap".to_owned()));
+    assert!(!fake.acts().iter().any(|c| c.starts_with("start ")));
+}
+
+#[test]
+fn a_sync_that_does_not_come_leaves_the_forger_stopped_and_fails() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake::default();
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("not synced after"), "{error}");
+    assert!(
+        error.contains("left stopped: heartwood-devnet-forger"),
+        "{error}"
+    );
+    assert!(
+        !fake
+            .acts()
+            .contains(&"start heartwood-devnet-forger".to_owned())
+    );
+    assert!(!fake.acts().contains(&"swap back".to_owned()));
+}
+
+#[test]
+fn a_relay_that_does_not_run_the_new_file_is_rolled_back_and_its_forger_waits_for_its_sync() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        synced: true,
+        wrong_file: Some("relay"),
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(
+        error.contains("rolled back to the previous binary"),
+        "{error}"
+    );
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "stop heartwood-devnet-relay",
+            "swap back",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+    assert!(lines.contains(&"put the previous binary back".to_owned()));
+}
+
+#[test]
+fn a_relay_that_fails_to_start_is_rolled_back_and_no_forger_starts_without_its_sync() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        start_fails: Some("relay"),
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("store schema 5"), "{error}");
+    assert!(error.contains("after the rollback"), "{error}");
+    assert!(error.contains("not synced after"), "{error}");
+    assert!(
+        error.contains("left stopped: heartwood-devnet-forger"),
+        "{error}"
+    );
+    let acts = fake.acts();
+    assert!(acts.contains(&"swap back".to_owned()), "{acts:?}");
+    assert!(!acts.contains(&"start heartwood-devnet-forger".to_owned()));
+}
+
+#[test]
+fn a_failed_replacement_starts_the_stopped_roles_again_on_the_old_binary() {
+    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        synced: true,
+        swap_fails: true,
+        ..Fake::default()
+    };
+    let (done, _) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("the binary was not replaced"), "{error}");
+    assert!(
+        fake.acts()
+            .contains(&"start heartwood-devnet-forger".to_owned())
+    );
+}
+
+#[test]
+fn the_exec_start_line_is_read_back_as_service_install_writes_it() {
+    let unit = "[Service]\nType=exec\nExecStart=/srv/op/bin/heartwood relay run --token=heartwood \"--network=a b\" --passphrase-file \"/k/100%%$$\\\"x\"\nRestart=always\n";
+    let argv = exec_start(unit).unwrap();
+    assert_eq!(
+        argv,
+        [
+            "/srv/op/bin/heartwood",
+            "relay",
+            "run",
+            "--token=heartwood",
+            "--network=a b",
+            "--passphrase-file",
+            "/k/100%$\"x",
+        ]
+    );
+    assert_eq!(exec_start("[Service]\nType=exec\n"), None);
+}
+
+/// A scratch directory in the target directory, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli-update-plan")
+            .join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Scratch(fs::canonicalize(dir).unwrap())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A copy of `sleep` at `path`, run; killed and reaped by the caller.
+fn sleeper(path: &Path) -> Child {
+    let sleep = ["/usr/bin/sleep", "/bin/sleep"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .unwrap();
+    fs::copy(sleep, path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    Command::new(path).arg("30").spawn().unwrap()
+}
+
+#[test]
+fn a_process_runs_the_file_until_the_file_is_replaced() {
+    let dir = Scratch::new("runs-file");
+    let target = dir.0.join("heartwood");
+    let mut child = sleeper(&target);
+    let pid = child.id();
+    let found = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        runs_file(pid, &target).is_ok()
+    });
+    assert!(found, "{:?}", runs_file(pid, &target));
+    assert_eq!(users_of(&target), [pid]);
+    let other = dir.0.join("other");
+    fs::copy(&target, &other).unwrap();
+    let error = runs_file(pid, &other).unwrap_err();
+    assert!(error.contains(", not "), "{error}");
+    // The file replaced by a rename, as update replaces it: the process runs the old inode.
+    let new = dir.0.join(".heartwood.new");
+    fs::copy(&target, &new).unwrap();
+    fs::rename(&new, &target).unwrap();
+    let error = runs_file(pid, &target).unwrap_err();
+    assert!(error.contains("replaced since it started"), "{error}");
+    assert!(users_of(&target).is_empty());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[test]
+fn a_role_whose_recorded_program_is_another_file_is_refused_before_any_change() {
+    let dir = Scratch::new("program");
+    let flags = InstanceFlags {
+        token: Some("heartwood".into()),
+        network: Some("devnet".into()),
+    };
+    let env = |name: &str| match name {
+        "XDG_CONFIG_HOME" => Some(dir.0.join("config").display().to_string()),
+        "XDG_DATA_HOME" => Some(dir.0.join("data").display().to_string()),
+        _ => None,
+    };
+    let relay = resolve(Role::Relay, &flags, &env, &dir.0, &dir.0).unwrap();
+    // A stopped role with no record: refused as its own restart refuses it.
+    let target = dir.0.join("heartwood");
+    fs::write(&target, "").unwrap();
+    let error = check_program(&relay, &target).unwrap_err().to_string();
+    assert!(error.starts_with("heartwood-devnet-relay"), "{error}");
+}

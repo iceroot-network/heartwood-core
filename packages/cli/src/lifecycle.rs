@@ -528,7 +528,11 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 }
 
 /// Wait until `instance` is synced, at most `timeout`.
-fn wait_synced(instance: &Instance, ops: &dyn Lifecycle, timeout: Duration) -> Result<(), String> {
+pub fn wait_synced(
+    instance: &Instance,
+    ops: &dyn Lifecycle,
+    timeout: Duration,
+) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     loop {
         let last = match ops.synced(instance) {

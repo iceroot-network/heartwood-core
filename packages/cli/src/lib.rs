@@ -74,6 +74,7 @@ pub mod service;
 pub mod supervisor;
 pub mod systemctl;
 pub mod top;
+pub mod update_run;
 
 pub use crate::errors::{DevnetError, HttpError, InstanceError, NetworkError, ProcessError};
 pub use crate::seams::{
