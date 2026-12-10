@@ -9,14 +9,19 @@
 //! `heartwood.prev`, `--rollback` and its refusals, the refusals of a release that is not signed by
 //! the key, does not match its signed hash, or whose binary does not say it is the release, an
 //! expired or missing channel file, an unstamped install without `--yes`, a second update while one
-//! runs; and with a stub relay running under the supervisor: a relay whose recorded program is
-//! another file is refused before any change, and a relay that does not come up on the new binary
-//! is rolled back and started again on the old one.
+//! runs, `--force` and `-y`; and with stub roles running under the supervisor: each restart flag
+//! and its camelCase alias choosing its role, a role whose recorded program is another file refused
+//! before any change, `--no-restart`, a staged binary that refuses a role's command line, an
+//! unwritable binary directory and a release the version floor refuses (each refused before
+//! anything stops), a restart that succeeds, a relay restart that stops its forger first and starts
+//! it only after the relay's sync, a forger restart that waits for its relay's sync, the version
+//! floor of a rollback, and a relay that does not come up on the new binary rolled back and
+//! started again on the old one.
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 use heartwood_kernel::{Clock, SystemClock};
@@ -76,15 +81,23 @@ fn text(bytes: &[u8]) -> String {
 
 /// The binary a release's archive holds: a script that says it is `release` with `features`.
 fn script(release: &str, features: &str) -> String {
+    script_of("0.1.0", release, features, "exit 0")
+}
+
+/// A release's binary that says it is `version` and `release` with `features`, and answers
+/// `internal parse-argv` with the shell command `parse`.
+fn script_of(version: &str, release: &str, features: &str, parse: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1 $2\" in\n  \"version --verbose\") printf '0.1.0\\nrelease: {release}\\ntarget: x86_64-linux\\nfeatures: {features}\\nstore_schema: 4\\n' ;;\n  \"internal parse-argv\") exit 0 ;;\n  *) echo \"new heartwood $*\" ;;\nesac\n"
+        "#!/bin/sh\ncase \"$1 $2\" in\n  \"version --verbose\") printf '{version}\\nrelease: {release}\\ntarget: x86_64-linux\\nfeatures: {features}\\nstore_schema: 4\\n' ;;\n  \"internal parse-argv\") {parse} ;;\n  *) echo \"new heartwood $*\" ;;\nesac\n"
     )
 }
 
-/// A scratch home: its directories, the linked binary, the release directory and the key.
+/// A scratch home: its directories, the linked binary, the release directory and the key, and the
+/// supervisors a test runs in the foreground.
 struct Home {
     dir: PathBuf,
     key: Key,
+    children: Vec<Child>,
 }
 
 impl Home {
@@ -105,6 +118,7 @@ impl Home {
         let home = Home {
             dir,
             key: Key::new(),
+            children: Vec::new(),
         };
         fs::write(home.dir.join("key.der"), home.key.spki()).unwrap();
         home
@@ -124,7 +138,16 @@ impl Home {
 
     /// The linked binary with `args`, in this home.
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(self.bin());
+        self.command_of(&self.bin(), args)
+    }
+
+    /// The built binary (whatever the home's binary is now) with `args`, in this home.
+    fn built(&self, args: &[&str]) -> Command {
+        self.command_of(Path::new(BIN), args)
+    }
+
+    fn command_of(&self, program: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(&self.dir)
@@ -248,13 +271,78 @@ impl Home {
         pass
     }
 
+    /// A sealed consensus key for the test network's forger, opened with the passphrase file of
+    /// [`Home::sealed_node_key`].
+    fn sealed_forger_key(&self, pass: &str) {
+        let key = self.dir.join("config/heartwood/testnet/consensus.key");
+        let key = key.to_str().unwrap();
+        let new = ["key", "new", key, "--passphrase-file", pass];
+        ok(&self.run(&[&new[..], &["--memory-mib", "19", "--iterations", "2"]].concat()));
+        ok(&self.run(&[
+            "config",
+            "forger",
+            "--network",
+            "testnet",
+            "--address",
+            "tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj",
+            "--consensus-keystore",
+            "consensus.key",
+        ]));
+    }
+
+    /// Start `role` from the home's binary, as an operator does.
+    fn start(&self, role: &str, pass: &str) {
+        let start = [role, "start", "-q", "--network", "testnet"];
+        ok(&self.run(&[&start[..], &["--passphrase-file", pass]].concat()));
+    }
+
+    /// A supervisor in the foreground over the stub node of `role`, both run from the built
+    /// binary (not the file update replaces), without `start`'s key checks.
+    fn supervise_built(&mut self, role: &str) {
+        let node = [
+            BIN,
+            role,
+            "run",
+            "--token",
+            "heartwood",
+            "--network",
+            "testnet",
+        ];
+        let flags = ["supervise", "--role", role, "--token", "heartwood"];
+        let mut built = self.built(&flags);
+        built.args(["--network", "testnet", "--"]).args(node);
+        built.stdout(Stdio::null()).stderr(Stdio::null());
+        self.children.push(built.spawn().unwrap());
+        self.online(role);
+    }
+
+    /// Wait until `role` is online.
+    fn online(&self, role: &str) {
+        for _ in 0..200 {
+            if self.status(role) == "online" {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{role} did not come online");
+    }
+
+    /// The pid of `role`'s node, as `status --json` gives it.
+    fn pid(&self, role: &str) -> Option<u64> {
+        let status = [role, "status", "--json", "--network", "testnet"];
+        let out = self.built(&status).output().unwrap();
+        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        rows[0]["pid"].as_u64()
+    }
+
     fn inode(&self, path: &Path) -> u64 {
         fs::metadata(path).unwrap().ino()
     }
 
     /// The status of `role` on the test network, as `status --json` gives it.
     fn status(&self, role: &str) -> String {
-        let out = self.run(&[role, "status", "--json", "--network", "testnet"]);
+        let status = [role, "status", "--json", "--network", "testnet"];
+        let out = self.built(&status).output().unwrap();
         let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         rows[0]["status"].as_str().unwrap().to_owned()
     }
@@ -262,7 +350,13 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = self.run(&["stop", "all", "--network", "testnet"]);
+        let _ = self
+            .built(&["stop", "all", "--network", "testnet"])
+            .output();
+        for child in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -373,12 +467,30 @@ fn an_update_installs_the_release_and_keeps_the_old_binary_for_a_rollback() {
 /// `heartwood update --rollback --yes` of the home's binary, run by the built binary (the file in
 /// place is the release's script; a test build is told which file it replaces).
 fn rollback(home: &Home) -> Output {
-    let command = home.command(&["update", "--rollback", "--yes", "--network", "testnet"]);
-    let mut built = Command::new(BIN);
-    built.args(command.get_args());
-    built.envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    rollback_with(home, &[])
+}
+
+/// [`rollback`] with `args`.
+fn rollback_with(home: &Home, args: &[&str]) -> Output {
+    rollback_command(home, args).output().unwrap()
+}
+
+/// The command of [`rollback_with`].
+fn rollback_command(home: &Home, args: &[&str]) -> Command {
+    let rollback = ["update", "--rollback", "--yes", "--network", "testnet"];
+    let mut built = home.built(&[&rollback[..], args].concat());
     built.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
-    built.current_dir(&home.dir).stdin(Stdio::null());
+    built
+}
+
+/// `heartwood update` with `args` and the release directory and key of `home`, run by the built
+/// binary and told to replace the home's binary.
+fn built(home: &Home, args: &[&str]) -> Output {
+    let (dir, key) = (home.release(), home.dir.join("key.der"));
+    let (dir, key) = (dir.to_str().unwrap(), key.to_str().unwrap());
+    let update = ["update", "--network", "testnet", "--release-dir", dir];
+    let mut built = home.built(&[&update[..], &["--release-key", key], args].concat());
+    built.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
     built.output().unwrap()
 }
 
@@ -524,6 +636,8 @@ fn a_relay_that_does_not_come_up_on_the_new_binary_is_rolled_back_and_started_ag
     let out = home.update(&["--yes", "--restart-relay"]);
     refused(&out, 1, "rolled back to the previous binary");
     let stdout = text(&out.stdout);
+    // The relay's node and supervisor are restarted: neither is listed as left on the old file.
+    assert!(!stdout.contains("also uses this binary"), "{stdout}");
     assert!(
         stdout.contains("stopped heartwood-testnet-relay"),
         "{stdout}"
@@ -537,4 +651,265 @@ fn a_relay_that_does_not_come_up_on_the_new_binary_is_rolled_back_and_started_ag
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(home.status("relay"), "online");
+}
+
+/// The position of `line` in `stdout`, which must hold it.
+fn at(stdout: &str, line: &str) -> usize {
+    let found = stdout.find(line);
+    found.unwrap_or_else(|| panic!("no {line:?} in:\n{stdout}"))
+}
+
+#[test]
+fn each_restart_flag_and_its_camel_case_alias_choose_their_role() {
+    let mut home = Home::new("flags");
+    home.good_release();
+    let old = home.inode(&home.bin());
+    let cases = [
+        ("relay", ["--restart-relay", "--restartRelay"]),
+        ("forger", ["--restart-forger", "--restartForger"]),
+        ("core", ["--restart-core", "--restartCore"]),
+        ("indexer", ["--restart-indexer", "--restartIndexer"]),
+    ];
+    for (role, flags) in cases {
+        // The role runs under a supervisor in the foreground, which a restart cannot start again:
+        // the flag that chooses it is refused before any change, naming the role.
+        home.supervise_built(role);
+        let refusal = format!("heartwood-testnet-{role}: its supervisor runs in the foreground");
+        for flag in flags {
+            refused(&home.update(&["--yes", flag]), 1, &refusal);
+        }
+        assert_eq!(home.inode(&home.bin()), old);
+        assert_eq!(home.status(role), "online");
+        ok(&home.run(&[role, "stop", "--network", "testnet"]));
+    }
+}
+
+#[test]
+fn force_and_y_confirm_as_yes_does() {
+    for flag in ["--force", "-y"] {
+        let home = Home::new(&format!("confirm{flag}"));
+        home.good_release();
+        refused(&home.update(&[]), 1, "no release stamp");
+        let stdout = ok(&home.update(&[flag]));
+        assert!(stdout.contains(&format!("installed {TAG}")), "{stdout}");
+        assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    }
+}
+
+#[test]
+fn no_restart_leaves_the_relay_on_the_old_binary_and_a_rollback_restarts_it_on_the_file() {
+    let home = Home::new("no-restart");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let pid = home.pid("relay");
+    let out = home.update(&["--yes", "--no-restart", "--restart"]);
+    refused(&out, 2, "cannot be used with");
+    let stdout = ok(&home.update(&["--yes", "--no-restart"]));
+    assert!(stdout.contains("restart: nothing"), "{stdout}");
+    assert!(stdout.contains("also uses this binary, not restarted: pid"));
+    assert!(stdout.contains("still on the old binary: heartwood-testnet-relay"));
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+    // The rollback restarts the relay, which comes up on the file put back.
+    let stdout = ok(&rollback_with(&home, &["--restart-relay"]));
+    let stopped = at(&stdout, "stopped heartwood-testnet-relay");
+    assert!(stopped < at(&stdout, "started heartwood-testnet-relay"));
+    assert!(
+        stdout.contains("rolled back to an unstamped binary"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("also uses this binary"), "{stdout}");
+    assert_eq!(home.status("relay"), "online");
+    let new = home.pid("relay").unwrap();
+    assert_ne!(Some(new), pid);
+    let exe = fs::read_link(format!("/proc/{new}/exe")).unwrap();
+    assert_eq!(exe, home.bin());
+}
+
+#[test]
+fn a_staged_binary_that_refuses_a_roles_command_line_is_refused_before_anything_stops() {
+    let home = Home::new("parse-argv");
+    home.channel(TAG, -86_400, 180);
+    let parse = "echo \"error: unexpected argument '--passphrase-file' found\" >&2; exit 2";
+    home.publish(&script_of("0.1.0", TAG, "none", parse), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let out = home.update(&["--yes", "--restart-relay"]);
+    refused(
+        &out,
+        1,
+        "heartwood-testnet-relay: the new binary refuses its command line",
+    );
+    refused(&out, 1, "unexpected argument '--passphrase-file'");
+    assert!(!text(&out.stdout).contains("stopped"));
+    assert_eq!(home.inode(&home.bin()), old);
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn an_unwritable_binary_directory_is_refused_before_anything_stops() {
+    let home = Home::new("unwritable");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let bin = home.dir.join("bin");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();
+    // A user who writes anyway (root) cannot see the refusal.
+    let writes = fs::write(bin.join("probe"), b"").is_ok();
+    let out = home.update(&["--yes", "--restart-relay"]);
+    let rolled = rollback(&home);
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    if writes {
+        return;
+    }
+    refused(&out, 1, "cannot write in the binary's directory");
+    assert!(
+        !text(&out.stdout).contains("stopped"),
+        "{}",
+        text(&out.stdout)
+    );
+    refused(&rolled, 1, "cannot write in the binary's directory");
+    assert_eq!(home.inode(&home.bin()), old);
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+    let left: Vec<_> = fs::read_dir(&bin)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["heartwood"]);
+}
+
+#[test]
+fn a_release_the_version_floor_refuses_is_refused_before_anything_stops() {
+    let home = Home::new("floor");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&script_of("0.0.9", TAG, "none", "exit 0"), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    // The floor in force refuses 0.0.9 (a test build's stand-in for the network's files).
+    let mut update = home.command(&["update", "--network", "testnet", "--yes", "--restart-relay"]);
+    let (dir, key) = (home.release(), home.dir.join("key.der"));
+    update
+        .arg("--release-dir")
+        .arg(dir)
+        .arg("--release-key")
+        .arg(key);
+    let out = update
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9")
+        .output()
+        .unwrap();
+    refused(
+        &out,
+        1,
+        "the version floor in force on testnet refuses version 0.0.9",
+    );
+    assert!(!text(&out.stdout).contains("stopped"));
+    assert_eq!(home.inode(&home.bin()), old);
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_relays_sync() {
+    let home = Home::new("forger-order");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.update(&["--yes", "--no-restart"]));
+    // Only the relay is named: its running forger stops before it, and starts only after the
+    // relay's sync, which the stub relay never reaches.
+    let restart = [
+        "--restart-relay",
+        "--sync-timeout",
+        "2s",
+        "--passphrase-file",
+        &pass,
+    ];
+    let out = rollback_with(&home, &restart);
+    refused(&out, 1, "not synced after 2s");
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("restart: heartwood-testnet-relay, heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    let forger = at(&stdout, "stopped heartwood-testnet-forger");
+    let relay = at(&stdout, "stopped heartwood-testnet-relay");
+    assert!(forger < relay && relay < at(&stdout, "started heartwood-testnet-relay"));
+    assert!(
+        !stdout.contains("started heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("still on the old binary"), "{stdout}");
+    assert_eq!(home.status("forger"), "stopped");
+    assert_eq!(home.status("relay"), "online");
+    // The forger alone: the relay is left running, and the forger waits for its sync.
+    home.start("forger", &pass);
+    ok(&home.update(&["--yes", "--no-restart"]));
+    let relay_pid = home.pid("relay");
+    let restart = [
+        "--restart-forger",
+        "--sync-timeout",
+        "2s",
+        "--passphrase-file",
+        &pass,
+    ];
+    let out = rollback_with(&home, &restart);
+    refused(&out, 1, "heartwood-testnet-relay not synced after 2s");
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("stopped heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("started heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("forger"), "stopped");
+    assert_eq!(home.pid("relay"), relay_pid);
+}
+
+#[test]
+fn a_rollback_to_a_binary_the_version_floor_refuses_is_refused_and_nothing_changes() {
+    let home = Home::new("rollback-floor");
+    home.good_release();
+    home.sealed_node_key();
+    // The binary in place is older than the version floor of the network allows.
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    let mut rollback = rollback_command(&home, &[]);
+    let out = rollback
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9")
+        .output()
+        .unwrap();
+    refused(
+        &out,
+        1,
+        "the version floor in force on testnet refuses version 0.0.9",
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    assert!(home.dir.join("bin/heartwood.prev").exists());
 }

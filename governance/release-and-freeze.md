@@ -69,7 +69,8 @@ allowed.
   kept as hidden aliases, `--yes`, the help texts, and the small fixes that go with them), with a
   test-only feature of `heartwood-core` (`test-program`, a release seam) that lets the binary's
   tests stand a stub in for the node, and lets the tests of `update` trust a release key made in
-  the test (`--release-key`) and name the file it replaces; (2) the same `start`, `stop`, `restart` and `log` under a
+  the test (`--release-key`), name the file it replaces and stand in for the version floor of a
+  network whose files a test cannot have; (2) the same `start`, `stop`, `restart` and `log` under a
   user systemd unit; (3) a `heartwood update` command, never automatic, in a new crate
   `packages/update` (`heartwood-update`) and in `packages/core`, that checks a release with
   ML-DSA-65 signatures against two node release keys pinned in the binary (a primary and a
@@ -83,7 +84,9 @@ allowed.
   `heartwood-core` from 11,000 to 11,450, measured 11,414; lane 2: `heartwood-cli` from 17,050 to
   17,400, measured 17,359; `heartwood-core` from 11,450 to 11,500, measured 11,498; lane 3a: `heartwood-update` 1,250,
   measured 1,247; lane 3b: `heartwood-cli` from 17,400 to 17,650, measured 17,623;
-  `heartwood-core` from 11,500 to 12,200, measured 12,199). It does not cover the node version string (`VERSION`) and the peer hello,
+  `heartwood-core` from 11,500 to 12,200, measured 12,199; the review fixes of lane 3b:
+  `heartwood-cli` to 17,700, measured 17,658; `heartwood-core` to 12,250, measured 12,221;
+  `heartwood-update` to 1,300, measured 1,265). It does not cover the node version string (`VERSION`) and the peer hello,
   the version gate that admits or refuses peers, wire formats, consensus, storage formats, genesis
   or network data, vendored crates or any new third-party dependency, which stay unchanged.
   Release packaging and signing stay outside this repository, and the GPG check stays the

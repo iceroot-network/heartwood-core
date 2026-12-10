@@ -176,7 +176,7 @@ fn all() -> Restart {
 
 #[test]
 fn the_restart_stops_the_forger_first_replaces_then_starts_the_relay_waits_and_starts_the_forger() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         synced: true,
         ..Fake::default()
@@ -208,7 +208,7 @@ fn several_tokens_stop_forgers_then_indexers_then_relays_and_start_in_reverse() 
         known("indexer", Role::Indexer, true),
         known("indexer", Role::Relay, false),
     ];
-    let steps = plan(&chosen(&roles, &all()));
+    let steps = plan(&roles, &chosen(&roles, &all()));
     let fake = Fake {
         synced: true,
         ..Fake::default()
@@ -234,7 +234,8 @@ fn several_tokens_stop_forgers_then_indexers_then_relays_and_start_in_reverse() 
 
 #[test]
 fn a_core_alone_is_stopped_replaced_and_started_with_no_wait() {
-    let steps = plan(&chosen(&[known("heartwood", Role::Core, true)], &all()));
+    let core = [known("heartwood", Role::Core, true)];
+    let steps = plan(&core, &chosen(&core, &all()));
     let fake = Fake::default();
     assert_eq!(run(&steps, &fake).0, Ok(()));
     assert_eq!(
@@ -254,38 +255,139 @@ fn a_forger_that_does_not_run_is_never_started_and_unchosen_roles_are_left_alone
         known("heartwood", Role::Relay, true),
         known("heartwood", Role::Forger, false),
     ];
-    let steps = plan(&chosen(&roles, &all()));
+    let steps = plan(&roles, &chosen(&roles, &all()));
     let fake = Fake::default();
     assert_eq!(run(&steps, &fake).0, Ok(()));
     assert!(!fake.acts().iter().any(|c| c.contains("forger")));
-    // Only the relay chosen: the running forger is not touched.
-    let relay_only = Restart {
+    // Only the indexer chosen: the running relay and forger are not touched.
+    let mut roles = relay_and_forger();
+    roles.push(known("heartwood", Role::Indexer, true));
+    let indexer_only = Restart {
         all: false,
-        roles: vec![Role::Relay],
+        roles: vec![Role::Indexer],
     };
-    let steps = plan(&chosen(&relay_and_forger(), &relay_only));
+    let steps = plan(&roles, &chosen(&roles, &indexer_only));
     let fake = Fake::default();
     assert_eq!(run(&steps, &fake).0, Ok(()));
     assert_eq!(
         fake.acts(),
         [
-            "stop heartwood-devnet-relay",
+            "stop heartwood-devnet-indexer",
             "swap",
-            "start heartwood-devnet-relay",
-            "exe? heartwood-devnet-relay",
+            "start heartwood-devnet-indexer",
+            "exe? heartwood-devnet-indexer",
         ]
     );
     // Nothing chosen: only the replacement.
     let none = chosen(&relay_and_forger(), &Restart::default());
     assert!(none.is_empty());
     let fake = Fake::default();
-    assert_eq!(run(&plan(&none), &fake).0, Ok(()));
+    assert_eq!(run(&plan(&relay_and_forger(), &none), &fake).0, Ok(()));
     assert_eq!(fake.acts(), ["swap"]);
+}
+
+fn only(role: Role) -> Restart {
+    Restart {
+        all: false,
+        roles: vec![role],
+    }
+}
+
+#[test]
+fn a_relay_or_core_restart_takes_its_running_forger_stopped_first_and_started_after_its_sync() {
+    for chain in [Role::Relay, Role::Core] {
+        let roles = vec![
+            known("heartwood", chain, true),
+            known("heartwood", Role::Forger, true),
+            // Another node's forger stays: it does not use this relay.
+            known("other", Role::Forger, true),
+        ];
+        let picked = chosen(&roles, &only(chain));
+        let names: Vec<String> = picked.iter().map(|k| k.instance.name()).collect();
+        let (c, f) = (
+            format!("heartwood-devnet-{chain}"),
+            "heartwood-devnet-forger",
+        );
+        assert_eq!(names, [c.as_str(), f]);
+        let fake = Fake {
+            synced: true,
+            ..Fake::default()
+        };
+        assert_eq!(run(&plan(&roles, &picked), &fake).0, Ok(()));
+        let (stop, start) = (format!("stop {c}"), format!("start {c}"));
+        let (exe, synced) = (format!("exe? {c}"), format!("synced? {c}"));
+        assert_eq!(
+            fake.acts(),
+            [
+                "stop heartwood-devnet-forger",
+                stop.as_str(),
+                "swap",
+                start.as_str(),
+                exe.as_str(),
+                synced.as_str(),
+                "start heartwood-devnet-forger",
+                "exe? heartwood-devnet-forger",
+            ]
+        );
+    }
+    // A forger that does not run is not taken along, and never started.
+    let roles = vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, false),
+    ];
+    let picked = chosen(&roles, &only(Role::Relay));
+    assert_eq!(picked.len(), 1);
+    let fake = Fake::default();
+    assert_eq!(run(&plan(&roles, &picked), &fake).0, Ok(()));
+    assert!(!fake.acts().iter().any(|c| c.contains("forger")));
+}
+
+#[test]
+fn a_forger_restarted_alone_starts_only_after_its_running_relay_is_synced() {
+    let picked = chosen(&relay_and_forger(), &only(Role::Forger));
+    assert_eq!(picked.len(), 1);
+    let steps = plan(&relay_and_forger(), &picked);
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "swap",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+    // The relay does not sync: the forger is left stopped and the relay is never touched.
+    let fake = Fake::default();
+    let (done, _) = run(&steps, &fake);
+    let reason = done.unwrap_err();
+    assert!(reason.contains("not synced"), "{reason}");
+    assert!(!fake.acts().iter().any(|c| c.starts_with("start ")));
+    assert!(
+        !fake
+            .acts()
+            .iter()
+            .any(|c| c.contains("stop heartwood-devnet-relay"))
+    );
+    // A forger whose relay does not run here (a forger-only machine) waits for no sync.
+    let roles = vec![
+        known("heartwood", Role::Relay, false),
+        known("heartwood", Role::Forger, true),
+    ];
+    let fake = Fake::default();
+    let steps = plan(&roles, &chosen(&roles, &only(Role::Forger)));
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert!(!fake.acts().iter().any(|c| c.starts_with("synced?")));
 }
 
 #[test]
 fn a_failed_start_check_refuses_before_anything_is_stopped() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         check_fails: Some("forger"),
         ..Fake::default()
@@ -298,7 +400,7 @@ fn a_failed_start_check_refuses_before_anything_is_stopped() {
 
 #[test]
 fn a_stop_that_times_out_ends_the_run_before_the_replacement() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         stop_fails: Some("relay"),
         ..Fake::default()
@@ -316,7 +418,7 @@ fn a_stop_that_times_out_ends_the_run_before_the_replacement() {
 
 #[test]
 fn a_sync_that_does_not_come_leaves_the_forger_stopped_and_fails() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake::default();
     let (done, _) = run(&steps, &fake);
     let error = done.unwrap_err();
@@ -335,7 +437,7 @@ fn a_sync_that_does_not_come_leaves_the_forger_stopped_and_fails() {
 
 #[test]
 fn a_relay_that_does_not_run_the_new_file_is_rolled_back_and_its_forger_waits_for_its_sync() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         synced: true,
         wrong_file: Some("relay"),
@@ -369,7 +471,7 @@ fn a_relay_that_does_not_run_the_new_file_is_rolled_back_and_its_forger_waits_fo
 
 #[test]
 fn a_relay_that_fails_to_start_is_rolled_back_and_no_forger_starts_without_its_sync() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         start_fails: Some("relay"),
         ..Fake::default()
@@ -390,7 +492,7 @@ fn a_relay_that_fails_to_start_is_rolled_back_and_no_forger_starts_without_its_s
 
 #[test]
 fn a_failed_replacement_starts_the_stopped_roles_again_on_the_old_binary() {
-    let steps = plan(&chosen(&relay_and_forger(), &all()));
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
     let fake = Fake {
         synced: true,
         swap_fails: true,

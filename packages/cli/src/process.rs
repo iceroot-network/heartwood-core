@@ -552,7 +552,7 @@ fn read_state(instance: &Instance) -> Result<SupervisorState, ProcessError> {
 
 /// The pid of the supervisor that holds `instance`'s supervisor lock, as the lock file records
 /// it; the state file's, for a supervisor that recorded none (one started by an earlier build).
-fn supervisor_pid(instance: &Instance) -> Result<Option<u32>, ProcessError> {
+pub fn supervisor_pid(instance: &Instance) -> Result<Option<u32>, ProcessError> {
     let lock = instance.supervisor_lock_path();
     if let Some(pid) = held_pid(&lock)? {
         return Ok(Some(pid));

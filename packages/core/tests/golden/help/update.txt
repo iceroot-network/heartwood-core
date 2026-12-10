@@ -11,9 +11,9 @@ Options:
   -y, --yes                           Confirm without asking
       --force                         The same as --yes; it does not choose what is restarted
       --restart                       Restart every running role of the tokens on the new binary
-      --restart-relay                 Restart the relay
-      --restart-forger                Restart the forger (only one that runs; it starts after its relay is synced)
-      --restart-core                  Restart the core role
+      --restart-relay                 Restart the relay (and its running forger: stopped first, started after the relay's sync)
+      --restart-forger                Restart the forger (only one that runs; it starts after its running relay is synced)
+      --restart-core                  Restart the core role (and a running forger of its token, as for the relay)
       --restart-indexer               Restart the indexer
       --no-restart                    Restart nothing, and ask nothing about it
       --sync-timeout <DURATION>       How long to wait for a relay's sync before its forger starts again: a number with s, m or h [default: 10m]

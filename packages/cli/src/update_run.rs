@@ -3,6 +3,9 @@
 //!
 //! - **Which roles.** Only roles that run now, and only those the operator chose (`--restart`, a
 //!   `--restart-<role>`, or a yes to each question): a forger that does not run is never started.
+//!   A chosen relay or core takes with it the running forger of its node (its token on its
+//!   network), which stops before it and starts after its sync; a forger chosen without its relay or
+//!   core starts again only once that running relay or core is synced ([`plan`]).
 //! - **Before anything stops.** Each chosen role's restart must run the file being replaced: the
 //!   program its supervisor recorded, or its unit's `ExecStart` program ([`check_program`]).
 //!   Otherwise the restart would start the old file, and the update is refused.
@@ -41,17 +44,59 @@ impl Restart {
     }
 }
 
-/// The running roles among `known` that `restart` chooses.
-pub fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
-    let picked = |k: &&Known| k.running && restart.takes(k.instance.role);
-    known.iter().filter(picked).cloned().collect()
+/// Whether `a` and `b` are roles of one node: the same token on the same network.
+fn same_node(a: &Instance, b: &Instance) -> bool {
+    a.token == b.token && a.network == b.network
 }
 
-/// The steps of the restart of `chosen` (roles that run): [`lifecycle::plan_restart`], whose stops
-/// come first and whose starts follow, a forger last and after its relay's sync.
-pub fn plan(chosen: &[Known]) -> Vec<Step> {
+fn serves_chain(role: Role) -> bool {
+    matches!(role, Role::Relay | Role::Core)
+}
+
+/// The running roles among `known` that `restart` chooses, and the running forger of each chosen
+/// relay or core: a relay never stops under its running forger.
+pub fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
+    let picked = |k: &&Known| k.running && restart.takes(k.instance.role);
+    let picked: Vec<Known> = known.iter().filter(picked).cloned().collect();
+    let chain_of = |k: &Known| {
+        let chain =
+            |p: &Known| serves_chain(p.instance.role) && same_node(&p.instance, &k.instance);
+        picked.iter().any(chain)
+    };
+    let pulled = known.iter().filter(|k| {
+        k.running && k.instance.role == Role::Forger && !picked.contains(k) && chain_of(k)
+    });
+    let pulled: Vec<Known> = pulled.cloned().collect();
+    picked.into_iter().chain(pulled).collect()
+}
+
+/// The steps of the restart of `chosen` (roles that run) among `known`: [`lifecycle::plan_restart`],
+/// whose stops come first and whose starts follow, a forger last and after its relay's sync. A
+/// forger restarted without its relay or core waits for that one's sync too, when it runs.
+pub fn plan(known: &[Known], chosen: &[Known]) -> Vec<Step> {
     let running: Vec<Known> = chosen.iter().filter(|k| k.running).cloned().collect();
-    lifecycle::plan_restart(&running)
+    let mut steps = lifecycle::plan_restart(&running);
+    let forgers: Vec<&Known> = (running.iter())
+        .filter(|k| k.instance.role == Role::Forger)
+        .collect();
+    let waits = known.iter().filter(|k| {
+        let of_forger = forgers.iter().any(|f| same_node(&f.instance, &k.instance));
+        k.running && serves_chain(k.instance.role) && !running.contains(k) && of_forger
+    });
+    let waits: Vec<Step> = waits
+        .map(|k| Step::WaitSynced(k.instance.clone()))
+        .collect();
+    let first_forger = |s: &Step| matches!(s, Step::Start(i) if i.role == Role::Forger);
+    let at = steps.iter().position(first_forger).unwrap_or(steps.len());
+    steps.splice(at..at, waits);
+    steps
+}
+
+/// The processes of the role `instance` that run: its node's, and its supervisor's.
+pub fn pids(instance: &Instance) -> Vec<u32> {
+    let node = process::status(instance).ok().and_then(|row| row.pid);
+    let supervisor = process::supervisor_pid(instance).ok().flatten();
+    node.into_iter().chain(supervisor).collect()
 }
 
 /// The operations a restart around the replacement runs on: the role operations of

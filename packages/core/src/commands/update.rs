@@ -70,13 +70,13 @@ pub struct Update {
     /// Restart every running role of the tokens on the new binary.
     #[arg(long)]
     pub restart: bool,
-    /// Restart the relay.
+    /// Restart the relay (and its running forger: stopped first, started after the relay's sync).
     #[arg(long, alias = "restartRelay")]
     pub restart_relay: bool,
-    /// Restart the forger (only one that runs; it starts after its relay is synced).
+    /// Restart the forger (only one that runs; it starts after its running relay is synced).
     #[arg(long, alias = "restartForger")]
     pub restart_forger: bool,
-    /// Restart the core role.
+    /// Restart the core role (and a running forger of its token, as for the relay).
     #[arg(long, alias = "restartCore")]
     pub restart_core: bool,
     /// Restart the indexer.
@@ -169,9 +169,12 @@ impl Run {
         #[cfg(feature = "test-program")]
         let exe = std::env::var_os("HEARTWOOD_TEST_UPDATE_TARGET").map_or(exe, PathBuf::from);
         // `--check` replaces nothing: a binary the system's package manager installed may ask.
+        // Otherwise a file this user cannot replace is refused before anything stops.
         let target = match update.check {
             true => exe,
-            false => swap::resolve_target(&exe).map_err(|e| e.to_string())?,
+            false => swap::resolve_target(&exe)
+                .and_then(|target| swap::check_writable(&target).map(|()| target))
+                .map_err(|e| e.to_string())?,
         };
         let keys = trusted_keys(&update)?;
         Ok(Run {
@@ -338,6 +341,12 @@ impl Run {
                 prev.display()
             )));
         }
+        // The same checks as an install: the version floor in force, the store schema.
+        let text = output(&prev, &["version", "--verbose"])?;
+        self.floor(text.lines().next().unwrap_or_default())?;
+        let facts = facts::parse(&text).unwrap_or_default();
+        let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
+        schema.map_or(Ok(()), |schema| self.schema(schema))?;
         let back = record
             .previous_tag
             .as_deref()
@@ -396,7 +405,10 @@ impl Run {
             .filter(|k| k.running && !names.contains(&k.instance.name()))
             .map(|k| k.instance.name())
             .collect();
-        let pids: Vec<u32> = chosen.iter().filter_map(|k| pid_of(&k.instance)).collect();
+        let pids: Vec<u32> = chosen
+            .iter()
+            .flat_map(|k| update_run::pids(&k.instance))
+            .collect();
         let others: Vec<String> = (update_run::users_of(&self.target).into_iter())
             .filter(|pid| !pids.contains(pid) && *pid != std::process::id())
             .map(|pid| pid.to_string())
@@ -427,7 +439,7 @@ impl Run {
             swap_in,
             swap_back,
         };
-        let plan = update_run::plan(&chosen);
+        let plan = update_run::plan(&self.known, &chosen);
         update_run::execute(&plan, &ops, self.update.sync_timeout, say)
             .map_err(|e| e.to_string())?;
         if !kept.is_empty() {
@@ -485,7 +497,17 @@ impl Run {
             .and_then(|api| super::all::loopback().last_block(api).ok())
             .map_or(u32::MAX, |block| block.height);
         let view = crate::doctor_view::CoreNodeView::from_process();
-        match view.floor(&relay, version, height) {
+        let floor = view.floor(&relay, version, height);
+        // Test seam: the floor of a network whose files a test cannot have refuses this version.
+        #[cfg(feature = "test-program")]
+        let floor = match std::env::var("HEARTWOOD_TEST_FLOOR_REFUSES") {
+            Ok(refused) => Ok(heartwood_cli::doctor::seams::FloorFacts {
+                refused_now: refused == version,
+                refused_from: Vec::new(),
+            }),
+            Err(_) => floor,
+        };
+        match floor {
             Ok(floor) if floor.refused_now => Err(format!(
                 "the version floor in force on {} refuses version {version}: not installed",
                 self.network
