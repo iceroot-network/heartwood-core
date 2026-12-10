@@ -658,6 +658,8 @@ SEAMS         += heartwood-forger:difftest heartwood-cli:test-child \
 # The binary's own seams (heartwood-core is a release package above), and the devnet features of the
 # crates it builds on.
 SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:devnet heartwood-p2p:devnet
+# The binary's stub node for its command tests (tests/cli_matrix.rs).
+SEAMS         += heartwood-core:test-program
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
 
@@ -681,6 +683,14 @@ test-memlock: ## heartwood-memlock alone: clippy (warnings are errors) and cargo
 test-keystore: ## heartwood-keystore alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-keystore --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-keystore
+
+# The offline half of `heartwood update` (packages/update): its tests build fake releases in temporary
+# directories, signed with a key made in the test, and touch no network.
+.PHONY: test-update
+check: test-update
+test-update: ## heartwood-update alone: clippy (warnings are errors) and cargo test
+	$(TOOLCHAIN) && cargo clippy -p heartwood-update --all-targets --locked -- -D warnings
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-update
 
 test-forger: ## heartwood-forger alone, and heartwood-p2p without node: clippy (warnings are errors) and cargo test, without and with features
 	$(TOOLCHAIN) && cargo clippy -p heartwood-forger --all-targets --locked -- -D warnings

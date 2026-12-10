@@ -60,6 +60,45 @@ allowed.
   dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
   devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
   work stays in `relay-feedback-1209`.
+- **The node CLI rebuild for `v0.1.0-testnet.3` (the owner, 10 December 2026).** The owner asked for
+  a better organised and tested command set in the style of the earlier node's (`start relay`,
+  `restart forger`, `update`) and allowed, in four lanes: (1) the command grammar in `packages/cli`
+  and `packages/core/src/commands` (the verb-first spellings as aliases of the existing commands,
+  the `all` group that never starts a forger unless asked, bare `status`, an idempotent `stop`, the
+  output lines, `--json` on `status` and `top`, kebab-case flags first with the camelCase spellings
+  kept as hidden aliases, `--yes`, the help texts, and the small fixes that go with them), with a
+  test-only feature of `heartwood-core` (`test-program`, a release seam) that lets the binary's
+  tests stand a stub in for the node, and lets the tests of `update` trust a release key made in
+  the test (`--release-key`), name the file it replaces and stand in for the version floor of a
+  network whose files a test cannot have; (2) the same `start`, `stop`, `restart` and `log` under a
+  user systemd unit; (3) a `heartwood update` command, never automatic, in a new crate
+  `packages/update` (`heartwood-update`) and in `packages/core`, that checks a release with
+  ML-DSA-65 signatures against two node release keys pinned in the binary (a primary and a
+  standby), a signed channel file per network with an expiry, a release build stamp
+  (`HEARTWOOD_RELEASE`) and the store schema shown by `version --verbose`; (4) the documents of
+  these. It also covers the `Cargo.toml`, `Cargo.lock` (the new workspace crate only),
+  `Makefile`, `.github/workflows/ci.yml` (the new `test-update` target in the unit part), `deny.toml`, `REUSE.toml` and `tools/check-*.sh` entries the new crate and the test
+  feature need, and the line ceilings in `tools/check-lines.sh`: `heartwood-cli` and
+  `heartwood-core` raised to their measured counts plus what this work needs, and a ceiling
+  for `heartwood-update` (lane 1: `heartwood-cli` from 16,450 to 17,000, measured 16,961;
+  `heartwood-core` from 11,000 to 11,450, measured 11,414; the review fixes of lane 1:
+  `heartwood-cli` to 17,050, measured 17,001; `heartwood-core` stays at 11,450, measured 11,437; lane 2: `heartwood-cli` from 17,050 to
+  17,400, measured 17,359; `heartwood-core` from 11,450 to 11,500, measured 11,498; lane 3a: `heartwood-update` 1,250,
+  measured 1,247; lane 3b: `heartwood-cli` from 17,400 to 17,650, measured 17,623;
+  `heartwood-core` from 11,500 to 12,200, measured 12,199; the review fixes of lane 3b:
+  `heartwood-cli` to 17,700, measured 17,658; `heartwood-core` to 12,250, measured 12,221;
+  `heartwood-update` to 1,300, measured 1,265; the last fixes: `heartwood-cli` to 17,800, measured
+  17,776; `heartwood-core` stays at 12,250, measured 12,247; `heartwood-update` stays at 1,300,
+  measured 1,288; the fixes of the first test round (the restart check that no longer reads a node's
+  `/proc/<pid>/exe`, a rollback that keeps the binary it replaces, a token given twice, the relay or
+  core tie-break, a forger started with the plain command, the forger unit that wants a stopped relay,
+  the settle after a start, the messages of `update --check`): `heartwood-cli` to 17,900, measured
+  17,884; `heartwood-core` to 12,300, measured 12,282; `heartwood-update` to 1,350, measured 1,340). It does not cover the node version string (`VERSION`) and the peer hello,
+  the version gate that admits or refuses peers, wire formats, consensus, storage formats, genesis
+  or network data, vendored crates or any new third-party dependency, which stay unchanged.
+  Release packaging and signing stay outside this repository, and the GPG check stays the
+  maintainer's. The owner allowed it to ship before the testnet launch (11 December 2026, 18:00
+  UTC) only when fully tested. The work stays in `cli-1210`.
 
 ## The release procedure as it exists
 
@@ -85,9 +124,13 @@ There is no release document, archive format or signing procedure in this reposi
   launch data change. The documented check before tagging is `cargo test --locked -p heartwood-kernel`
   ([docs/operating.md](../docs/operating.md), section 4). Mainnet has no such
   directory and is always refused.
-- **Checksums and signing.** The operator guide says checksums will be published in two places, that
-  where is `TO FILL AT THE GATE`, and that releases are not signed with a key ("None, by design").
-  Do not describe, invent or perform signing, checksum publication or a download location.
+- **Checksums and signing.** The operator guide ([docs/operating.md](../docs/operating.md),
+  sections 3 and 19) says that a release carries `SHA256SUMS` with the maintainer's GPG signature
+  (`SHA256SUMS.asc`, `signing-key.asc`) and, from `v0.1.0-testnet.3` on, `SHA256SUMS.mldsa65.sig`,
+  the ML-DSA-65 signature that `heartwood update` checks against the two node release keys pinned in
+  `packages/update/keys/`, with a signed channel file per network on the fixed `channel` release.
+  Release packaging and signing are the maintainer's and stay outside this repository. Do not
+  perform signing, checksum publication or an upload.
 
 ## Rules
 

@@ -1,0 +1,12 @@
+Restart the roles that run now, forgers last and only after their relays are synced
+
+Usage: heartwood restart all [OPTIONS]
+
+Options:
+      --token <TOKEN>                 The token (repeat it for several; `heartwood`, or config.json's, when none is given)
+      --network <NETWORK>             The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -q, --quiet                         Print nothing but errors
+      --sync-timeout <DURATION>       How long to wait for a relay's sync before its forger starts again: a number with s, m or h [default: 10m]
+      --passphrase-file <PATH>        The passphrase file of a forger's (or a core's) encrypted key files
+      --relay-passphrase-file <PATH>  The passphrase file of a relay's (or an indexer's) encrypted node key
+  -h, --help                          Print help

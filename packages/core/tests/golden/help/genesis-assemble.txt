@@ -1,0 +1,8 @@
+Judge the inputs and build the genesis block and its manifest
+
+Usage: heartwood genesis assemble --inputs <INPUTS> --out <OUT>
+
+Options:
+      --inputs <INPUTS>  The inputs directory
+      --out <OUT>        The new directory the genesis files are written to
+  -h, --help             Print help

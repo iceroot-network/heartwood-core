@@ -5,20 +5,24 @@
 //!   `HEARTWOOD_PATH_*`, and `/dev/null` as its input. As a daemon the supervisor leaves the caller's
 //!   session and `start` returns once it holds its lock and has written its state file (a
 //!   supervisor that cannot write it gives a timeout after 10 s); otherwise `start` waits for it.
-//! - `stop` refuses a role that does not run; it sends SIGTERM to the supervisor and returns when
-//!   the supervisor, and so the node, has exited. A node without a supervisor gets SIGINT, then
-//!   SIGKILL after 30 s.
-//! - `restart` refuses a role that does not run, and a node that runs without a supervisor (no
-//!   supervisor recorded its command line: `stop` it and `start` the command line meant); it stops
-//!   it, then starts the command line its supervisor recorded with the caller's environment, as
-//!   pm2's `--update-env` does.
+//! - `stop` refuses a role that does not run ([`stop_if_running`] says so instead); it sends
+//!   SIGTERM to the supervisor and returns when the supervisor, and so the node, has exited. A node
+//!   without a supervisor gets SIGINT, then SIGKILL after 30 s.
+//! - `restart` refuses a role that does not run, a node that runs without a supervisor (no
+//!   supervisor recorded its command line: `stop` it and `start` the command line meant), a
+//!   supervisor in the foreground of another terminal (`start --no-daemon`: started again here it
+//!   would hold the terminal of `restart`, and as a daemon it would leave the one it was meant
+//!   for), and a recorded program that is no longer on disk, all before anything is stopped
+//!   ([`recorded_start`]); it stops the node, then starts the command line its supervisor recorded
+//!   with the caller's environment, as pm2's `--update-env` does, as a daemon.
 //! - `status` gives the process table row: ID, Name, Version, Status, Uptime, Restarts, CPU, RAM.
 //!   The state file is trusted only while the supervisor's lock is held; a node whose lock is held
 //!   without one is `online (unsupervised)`, or `online (systemd)` when its start recorded a
 //!   service manager ([`crate::supervisor::manager`]); `stop`, `restart` and `kill` refuse such a
 //!   node and name the manager's command.
-//! - `log` prints the last lines of the output capture (15 by default), or of the error capture,
-//!   and follows it when asked; for a node a service manager runs, whose output is in the
+//! - `log` prints the last lines of the output capture (15 by default), of the error capture or
+//!   of the node's own log file, and follows it when asked; a file that does not exist is said to
+//!   be missing, never "not running"; for a node a service manager runs, whose output is in the
 //!   manager's journal, it names the journal's command instead.
 //!
 //! Every pid is signalled only while its lock is held, but for one process group: `kill` ends the
@@ -161,6 +165,24 @@ pub fn stop(instance: &Instance) -> Result<(), ProcessError> {
     Ok(())
 }
 
+/// What [`stop_if_running`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The role ran and has stopped.
+    Now,
+    /// The role was not running: nothing was done.
+    Already,
+}
+
+/// Stop `instance` as [`stop`] does; a role that is not running is no error, as nothing is left
+/// to do.
+pub fn stop_if_running(instance: &Instance) -> Result<Stopped, ProcessError> {
+    match stop(instance) {
+        Err(ProcessError::NotRunning { .. }) => Ok(Stopped::Already),
+        done => done.map(|()| Stopped::Now),
+    }
+}
+
 /// Kill `instance`'s supervisor and node with SIGKILL, as a crash does, wait until they have
 /// exited, and record the stop in the state file. The supervisor is killed first, so the node is
 /// never restarted. A daemon supervisor leads its session, whose process group holds its node, so
@@ -240,24 +262,106 @@ fn kill_node_group(state: Option<&SupervisorState>, supervisor: u32) -> Result<(
     Ok(())
 }
 
-/// Stop `instance`, then start it again with the argv its supervisor ran and `env`.
-pub fn restart(instance: &Instance, env: &Env) -> Result<(), ProcessError> {
+/// The command line a restart of the running `instance` starts again, the program first, as its
+/// supervisor recorded it; refused, before anything is stopped, for a role that does not run, one
+/// a service manager or no supervisor runs, one whose supervisor runs in the foreground (it leads
+/// no session of its own), and a recorded program that is no longer on disk.
+pub fn recorded_start(instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
     refuse_managed(instance, "restart")?;
     let status = status(instance)?.status;
+    let name = instance.name();
     if !status.is_running() {
-        let name = instance.name();
         return Err(ProcessError::NotRunning { name });
     }
     // The state file is the supervisor's, trusted while its lock is held: a node that runs
     // without one has no command line recorded, and an old state file's is not the node's.
     if status == SupervisedStatus::OnlineUnsupervised {
-        let name = instance.name();
         return Err(ProcessError::Unsupervised { name });
     }
-    let argv = read_state(instance)?.argv;
-    let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
+    if !supervisor_pid(instance)?.is_none_or(leads_session) {
+        let reason = "its supervisor runs in the foreground (`start --no-daemon`): stop it, then start it again where it should run".to_owned();
+        return Err(ProcessError::Refused { name, reason });
+    }
+    let argv: Vec<OsString> = read_state(instance)?
+        .argv
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    if let Some(program) = argv.first().map(Path::new).filter(|p| !p.is_file()) {
+        let reason = format!(
+            "its recorded program {} is no longer there: stop it, then start it with the program you mean",
+            program.display()
+        );
+        return Err(ProcessError::Refused { name, reason });
+    }
+    Ok(argv)
+}
+
+/// The command line the supervisor of `instance` last recorded, the program first, whether the
+/// role runs or not; `None` when it has no state file.
+pub fn recorded_argv(instance: &Instance) -> Result<Option<Vec<OsString>>, ProcessError> {
+    let state = SupervisorState::read(&instance.state_path())?;
+    Ok(state.map(|state| state.argv.into_iter().map(Into::into).collect()))
+}
+
+/// Stop `instance`, then start it again as a daemon with the argv its supervisor ran and `env`
+/// ([`recorded_start`]).
+pub fn restart(instance: &Instance, env: &Env) -> Result<(), ProcessError> {
+    let argv = recorded_start(instance)?;
     stop(instance)?;
     start(instance, &argv, env, true)
+}
+
+/// The process table row of `instance` just after its start, once its node's pid is known (at
+/// most a second; a row without it after that).
+pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let row = status(instance)?;
+        if row.pid.is_some() || Instant::now() >= deadline {
+            return Ok(row);
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// How long a started node is watched for a death at its start.
+const SETTLE: Duration = Duration::from_millis(300);
+
+/// Watch the node of `instance`, just started under its supervisor, for `SETTLE`: a node that
+/// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and
+/// that is a failed start, which says why from the node's last words in its error capture.
+pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
+    let name = instance.name();
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let state = SupervisorState::read(&instance.state_path()).ok().flatten();
+        let gone = !is_locked(&instance.supervisor_lock_path())?;
+        let ended = |s: &SupervisorState| {
+            matches!(
+                s.status,
+                SupervisedStatus::Errored | SupervisedStatus::Stopped
+            )
+        };
+        if gone || state.as_ref().is_some_and(ended) {
+            let exit = state.and_then(|s| s.last_exit);
+            let exit = exit.map_or_else(String::new, |exit| format!(" ({exit})"));
+            let error = instance.error_log_path();
+            let last = tail(&error, 3).map(|(text, _)| String::from_utf8_lossy(&text).into_owned());
+            let last = last.unwrap_or_default();
+            let why = last.lines().map(str::trim).rfind(|line| !line.is_empty());
+            let why = why.map_or_else(
+                || format!("see `heartwood {} log --error`", instance.role),
+                |line| format!("{line}: see `heartwood {} log --error`", instance.role),
+            );
+            let reason = format!("it exited at its start{exit}: {why}");
+            return Err(ProcessError::Refused { name, reason });
+        }
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
+        thread::sleep(POLL);
+    }
 }
 
 /// The process table row of `instance`.
@@ -356,29 +460,40 @@ pub fn log(
         true => instance.error_log_path(),
         false => instance.out_log_path(),
     };
+    log_file(instance, &path, lines, follow)
+}
+
+/// Print the last `lines` lines of the file at `path`, a log of `instance`, and follow it when
+/// asked; a missing file is [`ProcessError::NoLog`].
+pub fn log_file(
+    instance: &Instance,
+    path: &Path,
+    lines: usize,
+    follow: bool,
+) -> Result<(), ProcessError> {
     if !path.exists() {
-        let name = instance.name();
-        return Err(ProcessError::NotRunning { name });
+        let (name, path) = (instance.name(), path.to_path_buf());
+        return Err(ProcessError::NoLog { name, path });
     }
-    let (text, mut offset) = tail(&path, lines)?;
+    let (text, mut offset) = tail(path, lines)?;
     let mut out = std::io::stdout().lock();
     let header = format!(
         "Tailing last {lines} lines for [{}] process (change the value with --lines option)",
         instance.name()
     );
     let text = String::from_utf8_lossy(&text);
-    at(&path, writeln!(out, "{header}\n{}", text.trim()))?;
+    at(path, writeln!(out, "{header}\n{}", text.trim()))?;
     if !follow {
         return Ok(());
     }
     loop {
         thread::sleep(FOLLOW);
-        let len = at(&path, fs::metadata(&path))?.len();
+        let len = at(path, fs::metadata(path))?.len();
         // A rotated capture starts again from its beginning.
         offset = if len < offset { 0 } else { offset };
-        let mut file = at(&path, File::open(&path))?;
-        let new = read_range(&mut file, &path, offset, len - offset)?;
-        at(&path, out.write_all(&new))?;
+        let mut file = at(path, File::open(path))?;
+        let new = read_range(&mut file, path, offset, len - offset)?;
+        at(path, out.write_all(&new))?;
         offset = len;
     }
 }
@@ -476,7 +591,7 @@ fn read_state(instance: &Instance) -> Result<SupervisorState, ProcessError> {
 
 /// The pid of the supervisor that holds `instance`'s supervisor lock, as the lock file records
 /// it; the state file's, for a supervisor that recorded none (one started by an earlier build).
-fn supervisor_pid(instance: &Instance) -> Result<Option<u32>, ProcessError> {
+pub fn supervisor_pid(instance: &Instance) -> Result<Option<u32>, ProcessError> {
     let lock = instance.supervisor_lock_path();
     if let Some(pid) = held_pid(&lock)? {
         return Ok(Some(pid));

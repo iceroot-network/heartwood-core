@@ -12,9 +12,9 @@ use super::{Manage, on_instance};
 /// A forger's command.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum ForgerCommand {
-    /// Run a forger in the foreground.
+    /// Run the forger in the foreground.
     Run(ForgerRun),
-    /// Start a forger under its supervisor.
+    /// Start the forger under its supervisor.
     Start(ForgerStart),
     /// Confirm a validator's signing record after it was lost or is older than the chain.
     ConfirmRecord(ForgerConfirmRecord),
@@ -26,19 +26,19 @@ pub enum ForgerCommand {
 /// The flags of `forger run`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct ForgerRun {
-    /// The token of the node's directories (`heartwood` by default).
-    #[arg(long)]
+    /// The token.
+    #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
-    /// The network's name.
-    #[arg(long)]
+    /// The network.
+    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
     pub env: Option<String>,
     /// Accepted for compatibility with the removed prompt.
     #[arg(
-        long = "skipPrompts", alias = "skip-prompts", default_value_t = false,
-        action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true"
+        long = "skip-prompts", alias = "skipPrompts", default_value_t = false,
+        action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true", hide = true
     )]
     pub skip_prompts: bool,
     /// A file that holds the passphrase of the forger's encrypted key files, for a forger that
@@ -72,9 +72,8 @@ pub struct ForgerStart {
     /// The forger's flags.
     #[command(flatten)]
     pub run: ForgerRun,
-    /// Run the supervisor as a daemon, as the reference's command does by default;
-    /// `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the
-    /// node stops.
+    /// Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or
+    /// `--no-daemon` keeps it in the foreground until the node stops.
     #[arg(
         long,
         default_value_t = true,
@@ -83,25 +82,31 @@ pub struct ForgerStart {
         default_missing_value = "true"
     )]
     pub daemon: bool,
+    /// Print nothing when it is done.
+    #[arg(long, short)]
+    pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// The arguments of `heartwood forger confirm-record` (`FIN-PLAN` section 3.9 and 5.8, "Restart"):
 /// the command that rewrites a validator's signing record from the chain after the record was lost
 /// or is below what the chain shows.
 ///
-/// PROVISIONAL: the plan fixes what the command does (it writes `maxHeightPreviouslyForged` as
-/// the higher of the validator's latest block and the tip, and `maxHeightPrevoted` as the current
-/// expected value, or the operator's higher values, and prints the values and the risk), not its
-/// flags. The flags are the other forger commands' instance flags, the validator, the two values
-/// the operator may raise, and `--yes`, without which the command only prints. It has no
-/// `Default`: the validator is a required argument.
+/// It writes `maxHeightPreviouslyForged` as the higher of the validator's latest block and the tip,
+/// and `maxHeightPrevoted` as the current expected value, or the operator's higher values, and
+/// prints the values and the risk. The flags are the other forger commands' instance flags, the
+/// validator, the two values the operator may raise, and `--yes`, without which the command only
+/// prints. It has no `Default`: the validator is a required argument.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct ForgerConfirmRecord {
-    /// The token of the node's directories (`heartwood` by default).
-    #[arg(long)]
+    /// The token.
+    #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
-    /// The network's name.
-    #[arg(long)]
+    /// The network.
+    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -158,9 +163,22 @@ pub fn confirmation_text(
     )
 }
 
+/// The instance `run` names.
+#[cfg(feature = "test-program")]
+fn run_instance(run: &ForgerRun) -> InstanceFlags {
+    let (token, network) = (run.token.clone(), run.network.clone());
+    InstanceFlags { token, network }
+}
+
 /// Run `command`.
 pub fn run(command: ForgerCommand) -> ExitCode {
     match command {
+        #[cfg(feature = "test-program")]
+        ForgerCommand::Run(run)
+            if let Some(stub) = super::stub_node(Role::Forger, &run_instance(&run)) =>
+        {
+            stub
+        }
         ForgerCommand::Run(run) => crate::exit_with_status(crate::app::forger::run_forger(&run)),
         ForgerCommand::ConfirmRecord(confirm) => {
             crate::exit_with_status(crate::app::confirm_record::run(&confirm))
@@ -187,9 +205,12 @@ pub fn run(command: ForgerCommand) -> ExitCode {
             }
             let flags = InstanceFlags { token, network };
             on_instance(Role::Forger, &flags, |i| -> Result<(), super::RoleError> {
-                super::core::refuse_running(i, &[Role::Core])?;
+                super::core::refuse_running(i, &[Role::Core, Role::Forger])?;
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 crate::app::forger::check_keys(i, passphrase_file.as_deref())?;
-                Ok(super::start(i, args, start.daemon)?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             })
         }
         ForgerCommand::Manage(command) => super::manage(Role::Forger, command),

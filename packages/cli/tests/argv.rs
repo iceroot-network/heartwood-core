@@ -9,7 +9,7 @@ fn words(line: &str) -> Vec<OsString> {
 }
 
 /// Every colon spelling of the tree, and the words of each.
-const COMMANDS: [&str; 59] = [
+const COMMANDS: [&str; 58] = [
     "relay:run",
     "relay:start",
     "relay:stop",
@@ -60,7 +60,6 @@ const COMMANDS: [&str; 59] = [
     "devnet:wait",
     "devnet:env",
     "devnet:run",
-    "devnet:resume",
     "genesis:ceremony",
     "genesis:request",
     "genesis:attach",
@@ -127,5 +126,123 @@ fn no_daemon_is_daemon_false_up_to_the_end_of_the_flags() {
     assert_eq!(
         rewrite(words(&format!("heartwood {child}"))),
         words(&format!("heartwood {child}"))
+    );
+}
+
+#[test]
+fn a_verb_before_a_role_or_all_is_turned_round() {
+    for (typed, canonical) in [
+        (
+            "heartwood start relay --network devnet",
+            "heartwood relay start --network devnet",
+        ),
+        ("heartwood restart forger -q", "heartwood forger restart -q"),
+        (
+            "heartwood logs relay --no-follow",
+            "heartwood relay log --no-follow",
+        ),
+        ("heartwood log core", "heartwood core log"),
+        ("heartwood run indexer", "heartwood indexer run"),
+        (
+            "heartwood stop all --token a --token b",
+            "heartwood all stop --token a --token b",
+        ),
+        (
+            "heartwood start all --forger",
+            "heartwood all start --forger",
+        ),
+        ("heartwood logs all", "heartwood all log"),
+        ("heartwood status", "heartwood all status"),
+        ("heartwood status --json", "heartwood all status --json"),
+        ("heartwood status all", "heartwood all status"),
+        ("heartwood -V", "heartwood version"),
+        ("heartwood --version", "heartwood version"),
+    ] {
+        assert_eq!(rewrite(words(typed)), words(canonical), "{typed}");
+    }
+}
+
+#[test]
+fn words_that_only_look_like_the_aliases_are_left_alone() {
+    for line in [
+        "heartwood status relay",
+        "heartwood stop",
+        "heartwood start rely",
+        "heartwood run all",
+        "heartwood relay status",
+        "heartwood -V relay",
+        "heartwood devnet status",
+        "heartwood devnet logs --follow",
+    ] {
+        let typed = words(line);
+        let expected = match line {
+            "heartwood status relay" => words("heartwood relay status"),
+            _ => typed.clone(),
+        };
+        assert_eq!(rewrite(typed), expected, "{line}");
+    }
+}
+
+#[test]
+fn a_verb_with_no_role_is_found_and_a_bare_status_is_not_one() {
+    use heartwood_cli::argv::missing_role;
+    for verb in ["start", "stop", "restart", "run", "log", "logs"] {
+        assert_eq!(
+            missing_role(&rewrite(words(&format!("heartwood {verb}")))),
+            Some(verb)
+        );
+        assert_eq!(
+            missing_role(&rewrite(words(&format!("heartwood {verb} relay")))),
+            None
+        );
+    }
+    assert_eq!(missing_role(&rewrite(words("heartwood status"))), None);
+    assert_eq!(
+        missing_role(&rewrite(words("heartwood status --json"))),
+        None
+    );
+    assert_eq!(missing_role(&words("heartwood")), None);
+    // A word that is no role after any verb, `status` too, names nothing.
+    for verb in ["status", "start", "logs"] {
+        let line = rewrite(words(&format!("heartwood {verb} foo")));
+        assert_eq!(missing_role(&line), Some(verb), "{verb}");
+    }
+}
+
+#[test]
+fn help_is_asked_for_by_either_flag_before_the_end_of_the_flags() {
+    use heartwood_cli::argv::asks_help;
+    for line in [
+        "heartwood start --help",
+        "heartwood start -h",
+        "heartwood logs --lines 3 -h",
+    ] {
+        assert!(asks_help(&words(line)), "{line}");
+    }
+    for line in [
+        "heartwood start",
+        "heartwood start -- --help",
+        "heartwood start --helpful",
+    ] {
+        assert!(!asks_help(&words(line)), "{line}");
+    }
+}
+
+#[test]
+fn no_daemon_is_kept_as_typed_where_the_command_has_no_daemon_flag() {
+    for line in [
+        "heartwood relay restart --no-daemon",
+        "heartwood relay status --no-daemon",
+        "heartwood top --no-daemon",
+    ] {
+        assert_eq!(rewrite(words(line)), words(line), "{line}");
+    }
+    assert_eq!(
+        rewrite(words("heartwood start relay --no-daemon")),
+        words("heartwood relay start --daemon=false")
+    );
+    assert_eq!(
+        rewrite(words("heartwood stop forger --no-daemon")),
+        words("heartwood forger stop --daemon=false")
     );
 }

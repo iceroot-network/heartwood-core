@@ -1,0 +1,52 @@
+Make a signed request for the ceremony: a validator, a conversion or a name
+
+Usage: heartwood genesis request [OPTIONS] --network <NETWORK> --milestones <MILESTONES> --ceremony <CEREMONY> --kind <KIND> --out <OUT>
+
+Options:
+      --network <NETWORK>
+          The network's `network.json`
+
+      --milestones <MILESTONES>
+          The network's `milestones.json`
+
+      --ceremony <CEREMONY>
+          The published `ceremony.json`
+
+      --kind <KIND>
+          The kind of request
+
+          Possible values:
+          - validator:  A validator registration
+          - conversion: The conversion of a pool or donation account to a multisig account
+          - name:       A name
+
+      --account-seed <ACCOUNT_SEED>
+          The account's seed file on this machine: 64 hexadecimal digits, mode 0600
+
+      --account-public-key <ACCOUNT_PUBLIC_KEY>
+          The account's public key (hexadecimal) when the wallet signs the registration
+
+      --tx-nonce <TX_NONCE>
+          The transaction's nonce: 1, or 2 for a validator whose account registered a name first
+          
+          [default: 1]
+
+      --name <NAME>
+          The validator's new name, or the name to register
+
+      --member <MEMBERS>
+          A member's public key file of a conversion (repeat for each member)
+
+      --threshold <THRESHOLD>
+          The conversion's threshold
+          
+          [default: 2]
+
+      --seeds-dir <SEEDS_DIR>
+          The directory the validator's two seed files are written to
+
+      --out <OUT>
+          The new request file (the unsigned file when the wallet signs)
+
+  -h, --help
+          Print help (see a summary with '-h')

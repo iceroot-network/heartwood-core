@@ -1,0 +1,10 @@
+Recovery: clear the relay's state at its next start
+
+Usage: heartwood state <COMMAND>
+
+Commands:
+  clear  Clear the relay's state at its next start: it is replayed from the genesis block
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

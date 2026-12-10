@@ -1,9 +1,16 @@
 //! `service install|uninstall`: a systemd unit for one role of an instance (a user unit by
 //! default, a system unit with `--system`), written only: no service manager is called, and the
 //! commands to enable the unit are printed. The unit sets the service-manager variables the start
-//! records ([`crate::supervisor::manager`]): the manager, and the unit's own name (`%n`, so a unit
-//! saved under another name is recorded as that one), so `status` names the manager and `stop`
-//! refuses.
+//! records ([`crate::supervisor::manager`]): the manager, the unit's own name (`%n`, so a unit
+//! saved under another name is recorded as that one) and its scope (`user` or `system`), so
+//! `status` names the manager and `start`, `stop`, `restart` and `log` go through it
+//! ([`crate::systemctl`]).
+//!
+//! A forger's unit is ordered after its token's relay unit (`After=` and `Wants=`) when that unit
+//! is installed beside it, so that after a reboot the relay starts first. The order does not wait
+//! for the relay's sync, and needs not: a forger signs only when its relay's network state allows
+//! it (a quorum of the active validators on peers at the relay's height), which a relay behind
+//! its peers does not give.
 //!
 //! A unit runs `<binary> <role> run`, the node itself with no supervisor of Heartwood's: the
 //! manager restarts it, stops it with SIGINT and gives it 30 s. It names the five directories of
@@ -33,7 +40,7 @@ use thiserror::Error;
 use crate::config::{ConfigError, io, write_atomic};
 use crate::errors::ProcessError;
 use crate::seams::{Instance, Role};
-use crate::supervisor::manager::{ManagerRecord, UNIT_VARIABLE};
+use crate::supervisor::manager::{ManagerRecord, SCOPE_VARIABLE, UNIT_VARIABLE};
 use crate::supervisor::signals::is_locked;
 
 /// Where the units of a system manager live.
@@ -109,6 +116,50 @@ pub enum ServiceError {
 /// The unit's name for `role` of `instance`: `<token>-<network>-<role>.service`.
 fn unit_name(instance: &Instance, role: Role) -> String {
     format!("{}-{}-{role}.service", instance.token, instance.network)
+}
+
+/// The unit file of `instance`'s role, when one is installed in the user manager's unit directory
+/// or the system manager's: what makes a stopped role a known one for the `all` group.
+pub fn installed_unit(instance: &Instance) -> Option<PathBuf> {
+    let name = unit_name(instance, instance.role);
+    [Manager::SystemdUser, Manager::SystemdSystem]
+        .into_iter()
+        .filter_map(|manager| unit_dir(manager, None).ok())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+}
+
+/// The unit file named `unit` in the user manager's unit directory, else in the system manager's,
+/// with the manager whose directory holds it.
+pub fn unit_file(unit: &str) -> Option<(PathBuf, Manager)> {
+    [Manager::SystemdUser, Manager::SystemdSystem]
+        .into_iter()
+        .filter_map(|manager| Some((unit_dir(manager, None).ok()?.join(unit), manager)))
+        .find(|(path, _)| path.is_file())
+}
+
+/// Whether `unit` of `manager` is enabled: its link in the target's `.wants` directory of the
+/// manager's unit directory, of its runtime directory or of `dir`; the link when it is.
+pub fn enabled_link(manager: Manager, unit: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    let wants = format!("{}.wants", target(manager));
+    let dirs = [unit_dir(manager, None).ok(), runtime_dir(manager)];
+    let dirs = dirs.into_iter().flatten().chain(dir.map(Path::to_path_buf));
+    dirs.map(|base| base.join(&wants).join(unit))
+        .find(|link| fs::symlink_metadata(link).is_ok())
+}
+
+/// The relay unit a forger's unit of `instance` is ordered after: its token's relay unit, when it
+/// is in `dir`.
+fn relay_after(instance: &Instance, role: Role, dir: &Path) -> Option<String> {
+    let relay = (role == Role::Forger).then(|| unit_name(instance, Role::Relay));
+    relay.filter(|relay| dir.join(relay).is_file())
+}
+
+/// `unit`'s text with `After=` and `Wants=` on the unit `relay` in its `[Unit]` section: a
+/// forger's unit beside its relay's.
+pub fn ordered_after(unit: &str, relay: &str) -> String {
+    let order = format!("\nAfter={relay}\nWants={relay}\n\n[Service]\n");
+    unit.replacen("\n\n[Service]\n", &order, 1)
 }
 
 /// The systemd version of this host, read from the name of its shared library, which runs
@@ -259,13 +310,14 @@ pub fn render_for(
          StartLimitIntervalSec=10\nStartLimitBurst=5\n{}\n[Service]\nType=exec\n\
          ExecStart={}\nRestart=always\nKillSignal=SIGINT\nTimeoutStopSec=30\nUMask=0077\n\
          NoNewPrivileges=yes\nEnvironment=HEARTWOOD_SERVICE_MANAGER=systemd\n\
-         Environment={UNIT_VARIABLE}=%n\n",
+         Environment={UNIT_VARIABLE}=%n\nEnvironment={SCOPE_VARIABLE}={}\n",
         if user {
             ""
         } else {
             "After=network-online.target\nWants=network-online.target\n"
         },
-        exec
+        exec,
+        if user { "user" } else { "system" }
     );
     let paths = &instance.paths;
     for (kind, dir) in [
@@ -328,6 +380,10 @@ pub fn install(
 ) -> Result<Installed, ServiceError> {
     let text = render(instance, role, manager, binary, passphrase_file)?;
     let dir = unit_dir(manager, dir)?;
+    let text = match relay_after(instance, role, &dir) {
+        Some(relay) => ordered_after(&text, &relay),
+        None => text,
+    };
     let unit = unit_name(instance, role);
     fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
     let path = dir.join(&unit);
@@ -358,14 +414,9 @@ fn in_use(
     dir: Option<&Path>,
 ) -> Result<Option<String>, ServiceError> {
     let unit = unit_name(instance, role);
-    let wants = format!("{}.wants", target(manager));
-    let dirs = [Some(unit_dir(manager, None)?), runtime_dir(manager)];
-    let dirs = dirs.into_iter().flatten().chain(dir.map(Path::to_path_buf));
-    for base in dirs {
-        let link = base.join(&wants).join(&unit);
-        if fs::symlink_metadata(&link).is_ok() {
-            return Ok(Some(format!("enabled ({})", link.display())));
-        }
+    unit_dir(manager, None)?;
+    if let Some(link) = enabled_link(manager, &unit, dir) {
+        return Ok(Some(format!("enabled ({})", link.display())));
     }
     let mut node = instance.clone();
     node.role = role;
@@ -409,6 +460,10 @@ pub fn install_text(
     let steps = format!("{ctl} daemon-reload\n{ctl} enable --now {unit}");
     if !user && dir.is_none() {
         let text = render(instance, role, manager, binary, passphrase_file)?;
+        let text = match relay_after(instance, role, Path::new(SYSTEM_DIR)) {
+            Some(relay) => ordered_after(&text, &relay),
+            None => text,
+        };
         let steps = steps.replace('\n', "\n# ");
         return Ok(format!(
             "{text}\n# Save this as {SYSTEM_DIR}/{unit}, then run:\n# {steps}\n"

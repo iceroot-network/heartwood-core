@@ -1,0 +1,19 @@
+Generate the relay's node key, or print its node id with --show-node-id
+
+Usage: heartwood config node-key [OPTIONS]
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --force
+          Replace an existing node key file
+      --keystore <FILE>
+          Write no new key: name the encrypted key file FILE of the configuration directory (made by `key new` or `key encrypt`) as the node key
+      --show-node-id
+          Write nothing: print the node id of the node key the file names, the id other nodes pin this node by. A node key in an encrypted key file is opened with its passphrase, typed at the terminal or read from `--passphrase-file`
+      --passphrase-file <PASSPHRASE_FILE>
+          With `--show-node-id`: read the passphrase from this private file instead of asking for it
+  -h, --help
+          Print help

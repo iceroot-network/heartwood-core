@@ -66,6 +66,10 @@ pub enum RoleSelection {
     Relay,
     /// The forger only.
     Forger,
+    /// The core role: its relay's and its forger's findings, and its own.
+    Core,
+    /// The indexer only.
+    Indexer,
     /// Every role present on this host (the default).
     #[default]
     All,
@@ -78,6 +82,8 @@ impl RoleSelection {
             RoleSelection::All => true,
             RoleSelection::Relay => subject != Subject::Forger,
             RoleSelection::Forger => subject != Subject::Relay,
+            RoleSelection::Core => subject != Subject::Indexer,
+            RoleSelection::Indexer => matches!(subject, Subject::Host | Subject::Indexer),
         }
     }
 }

@@ -1,0 +1,70 @@
+Read-only diagnostics of this host's node
+
+Usage: heartwood doctor [OPTIONS]
+       heartwood doctor <COMMAND>
+
+Commands:
+  checks   List every check with its area and sources
+  explain  Print one check's documentation
+  mcp      Serve the read-only MCP interface over standard input and output
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+
+      --role <ROLE>
+          The roles examined
+
+          Possible values:
+          - relay:   The relay
+          - forger:  The forger
+          - core:    The core role (a relay and its forger in one process)
+          - indexer: The indexer
+          - all:     Every role present on this host
+          
+          [default: all]
+
+      --check <CHECKS>
+          Run only this check (repeatable)
+
+      --profile <PROFILE>
+          The profile
+
+          Possible values:
+          - default:    Every check of a running node
+          - onboarding: The default checks and the sync check of an application
+          
+          [default: default]
+
+      --window <WINDOW>
+          How far back the log and store checks look, from 5m to 24h
+          
+          [default: 60m]
+
+      --validator <VALIDATOR>
+          A validator of ours (repeatable)
+
+      --json
+          Print the JSON report
+
+      --show-addresses
+          Show IP addresses in the text (host and user names stay redacted; the JSON report always redacts addresses)
+
+      --hide-identity
+          Replace validator names and public keys by labels
+
+      --fail-on <FAIL_ON>
+          Which statuses make the exit code non-zero
+
+          Possible values:
+          - warn: A warn exits 1, a fail 2
+          - fail: Only a fail exits non-zero (2)
+          
+          [default: warn]
+
+  -h, --help
+          Print help (see a summary with '-h')

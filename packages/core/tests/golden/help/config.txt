@@ -1,0 +1,12 @@
+An instance's configuration files, node key and forger keys
+
+Usage: heartwood config <COMMAND>
+
+Commands:
+  publish   Write the configuration files from the built-in template
+  forger    Write the validators' key file
+  node-key  Generate the relay's node key, or print its node id with --show-node-id
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

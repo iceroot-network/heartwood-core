@@ -1,0 +1,15 @@
+Run the indexer in the foreground
+
+Usage: heartwood indexer run [OPTIONS]
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --env <ENV>
+          The environment's name
+      --passphrase-file <PASSPHRASE_FILE>
+          A file that holds the passphrase of the node's encrypted key file, for a node that has no terminal. Otherwise the passphrase is typed at the terminal
+  -h, --help
+          Print help

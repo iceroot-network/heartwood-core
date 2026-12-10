@@ -1,0 +1,14 @@
+Show what a key file says about itself, never its seed
+
+Usage: heartwood key inspect [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  The key file
+
+Options:
+      --unlock
+          Open the file too: proves the passphrase and the file, and shows the public key
+      --passphrase-file <PASSPHRASE_FILE>
+          Read the passphrase from this private file instead of asking for it (with `--unlock`)
+  -h, --help
+          Print help

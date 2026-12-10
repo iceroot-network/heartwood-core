@@ -1,0 +1,9 @@
+Stop every known role: forgers first, then indexers, then relays and cores
+
+Usage: heartwood stop all [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token (repeat it for several; `heartwood`, or config.json's, when none is given)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -q, --quiet              Print nothing but errors
+  -h, --help               Print help

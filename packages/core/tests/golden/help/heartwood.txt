@@ -1,0 +1,36 @@
+Heartwood Core: the IceRoot node and its commands
+
+Usage: heartwood <COMMAND>
+
+Commands:
+  relay       Run, start, stop, restart, show or tail a relay
+  forger      Run, start, stop, restart, show or tail a forger; confirm a signing record
+  core        Run, start, stop, restart, show or tail the core role (a relay and its forger in one process)
+  indexer     Run, start, stop, restart, show or tail an indexer
+  top         The token's running instances across its networks (exit 1 when none runs)
+  update      Replace this binary with a signed release, and restart the roles that run it
+  config      An instance's configuration files, node key and forger keys
+  env         An instance's environment file and directories
+  key         The encrypted key file: `key new|encrypt|change-passphrase|inspect`
+  service     A systemd unit for one role of an instance
+  pool        Recovery: clear the relay's pool at its next start
+  state       Recovery: clear the relay's state at its next start
+  snapshot    Recovery: roll the relay's stored chain back
+  checkpoint  Recovery: show or verify the release checkpoint
+  doctor      Read-only diagnostics of this host's node
+  network     A network's files
+  genesis     The commands of a distribution genesis ceremony and the team lock schedule (DRAFT profile)
+  version     Print the version
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Every role command can also be typed verb first or with a colon: `heartwood start relay`, `heartwood restart forger`, `heartwood logs relay` and `heartwood relay:start` are `heartwood relay start`, `forger restart` and `relay log`.
+
+Several roles at once: `heartwood start all`, `stop all`, `restart all` and `status` (or `status all`) act on the known roles of one token (repeat --token for more). They stop forgers first and start them last, after their relay is synced. `start all` never starts a forger, or a core (which forges), unless --forger is given; `restart all` starts again only what was running. A bare `start`, `stop` or `restart` is refused: name a role or all.
+
+A role with a systemd user unit (`service install`) is started, stopped, restarted and logged through `systemctl --user` and `journalctl --user`, each command printed as `ran: ...`; a system unit is called only by root, and anyone else is given its command. `start --supervisor` uses the built-in supervisor instead, refused while the unit is enabled.
+
+Exit codes: 0 done, or nothing to do; 1 refused or failed (any step of `all`, a sync timeout included); 2 usage error. `doctor` exits 0 to 3, `checkpoint verify` 2 when it cannot check, and a node 70 on a conservation violation.

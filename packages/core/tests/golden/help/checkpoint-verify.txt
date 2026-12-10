@@ -1,0 +1,8 @@
+Check the relay's stored chain against the release checkpoint
+
+Usage: heartwood checkpoint verify [OPTIONS]
+
+Options:
+      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>  The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+  -h, --help               Print help

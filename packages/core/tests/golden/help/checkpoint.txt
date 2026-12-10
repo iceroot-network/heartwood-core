@@ -1,0 +1,11 @@
+Recovery: show or verify the release checkpoint
+
+Usage: heartwood checkpoint <COMMAND>
+
+Commands:
+  show    Print the release checkpoint of the instance's network
+  verify  Check the relay's stored chain against the release checkpoint
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

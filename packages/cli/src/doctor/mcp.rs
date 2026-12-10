@@ -369,6 +369,8 @@ fn options(args: &Map<String, Value>) -> DoctorOptions {
         roles: match text("roles") {
             Some("relay") => RoleSelection::Relay,
             Some("forger") => RoleSelection::Forger,
+            Some("core") => RoleSelection::Core,
+            Some("indexer") => RoleSelection::Indexer,
             _ => RoleSelection::All,
         },
         checks: ids.filter_map(CheckId::parse).collect(),

@@ -44,14 +44,20 @@ macro_rules! pick {
 }
 pub(crate) use pick;
 
+/// The help text of `--token`, the same on every command.
+pub const TOKEN_HELP: &str = "The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)";
+
+/// The help text of `--network`, the same on every command.
+pub const NETWORK_HELP: &str = "The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)";
+
 /// The flags that name an instance, which every role command takes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
 pub struct InstanceFlags {
-    /// The token's name, the first part of the instance's directories and name.
-    #[arg(long)]
+    /// The token.
+    #[arg(long, help = TOKEN_HELP)]
     pub token: Option<String>,
-    /// The network's name.
-    #[arg(long)]
+    /// The network.
+    #[arg(long, help = NETWORK_HELP)]
     pub network: Option<String>,
 }
 

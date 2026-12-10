@@ -1,0 +1,25 @@
+Run the relay in the foreground
+
+Usage: heartwood relay run [OPTIONS]
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --env <ENV>
+          The environment's name
+      --network-start
+          Start a new network
+      --disable-discovery
+          Accept no peer
+      --skip-discovery
+          Skip the discovery at boot
+      --ignore-minimum-network-reach
+          Ignore the minimum network reach
+      --launch-mode <LAUNCH_MODE>
+          The launch mode (`seed`)
+      --passphrase-file <PASSPHRASE_FILE>
+          A file that holds the passphrase of the node's encrypted key files (a sealed node key), for a node that has no terminal. Otherwise the passphrase is typed at the terminal. There is no flag or variable that carries the passphrase itself
+  -h, --help
+          Print help

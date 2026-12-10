@@ -1,0 +1,19 @@
+Run the forger in the foreground
+
+Usage: heartwood forger run [OPTIONS]
+
+Options:
+      --token <TOKEN>
+          The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --network <NETWORK>
+          The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --env <ENV>
+          The environment's name
+      --passphrase-file <PASSPHRASE_FILE>
+          A file that holds the passphrase of the forger's encrypted key files, for a forger that has no terminal: a service manager's credential (systemd puts one at `$CREDENTIALS_DIRECTORY/<name>`). The file must be private to its user. Without it the passphrase is typed at the terminal. There is no flag or variable that carries the passphrase itself
+      --first-start-without-record
+          Let a validator that has blocks on the chain and has lost its signing record forge: the record is rebuilt from the validator's latest block on the relay's chain and written before the first signature. The risk is that a block the validator signed and the chain never received is not in the rebuilt record, and a later header can contradict it. A validator the relay shows no block for is refused, whatever the relay says: a validator that has never signed starts with `--never-signed`. Only for `forger run`, on a chain by slot. It does nothing for a validator that has a record
+      --never-signed [<ADDRESS>...]
+          Say that validators have never signed on this chain: those named, or every validator this forger holds when no address is given. One of them with no signing record and no block on the relay's chain starts without a record, and its first signature writes one. One the relay shows a block for is refused: the statement is contradicted. Only for `forger run`, on a chain by slot, for a start at genesis or for a validator that has just been seated
+  -h, --help
+          Print help

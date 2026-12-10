@@ -1,0 +1,26 @@
+Replace this binary with a signed release, and restart the roles that run it
+
+Usage: heartwood update [OPTIONS]
+
+Options:
+      --check                         Only say whether a newer release is published; change nothing
+      --to <TAG>                      Install this release (vX.Y.Z-testnet.N) instead of the newest; an older one also needs --yes
+      --rollback                      Put the previous binary (heartwood.prev) back, and restart as an update does
+      --reinstall                     Download, check and install the installed release again
+      --release-dir <DIR>             Read the release's files (and the channel file) from this directory instead of downloading
+  -y, --yes                           Confirm without asking
+      --force                         The same as --yes; it does not choose what is restarted
+      --restart                       Restart every running role of the tokens on the new binary
+      --restart-relay                 Restart the relay (and its running forger: stopped first, started after the relay's sync)
+      --restart-forger                Restart the forger (only one that runs; it starts after its running relay is synced)
+      --restart-core                  Restart the core role (and a running forger of its token, as for the relay)
+      --restart-indexer               Restart the indexer
+      --no-restart                    Restart nothing, and ask nothing about it
+      --sync-timeout <DURATION>       How long to wait for a relay's sync before its forger starts again: a number with s, m or h [default: 10m]
+      --passphrase-file <PATH>        The passphrase file of a forger's (or a core's) encrypted key files
+      --relay-passphrase-file <PATH>  The passphrase file of a relay's (or an indexer's) encrypted node key
+      --token <TOKEN>                 The tokens whose roles may be restarted (repeat it; `heartwood`, or config.json's, when none is given)
+      --network <NETWORK>             The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)
+      --json                          The result as JSON
+  -q, --quiet                         Print nothing but errors and questions
+  -h, --help                          Print help
