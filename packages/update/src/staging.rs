@@ -40,7 +40,13 @@ pub struct DirSource(pub PathBuf);
 impl Source for DirSource {
     fn open(&mut self, name: &str) -> Result<(Box<dyn Read>, Option<u64>), UpdateError> {
         let path = self.0.join(name);
-        let file = fs::File::open(&path).at(&path)?;
+        let file = fs::File::open(&path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => UpdateError::Io {
+                path: path.display().to_string(),
+                message: "the file is not there".to_owned(),
+            },
+            _ => UpdateError::io(&path, &error),
+        })?;
         let length = file.metadata().at(&path)?.len();
         Ok((Box::new(file), Some(length)))
     }

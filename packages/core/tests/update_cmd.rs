@@ -465,6 +465,20 @@ fn an_expired_or_missing_channel_file_is_an_error_and_never_up_to_date() {
     home.publish(&script(TAG, "none"), &home.key);
     let out = home.update(&["--check"]);
     refused(&out, 1, "could not check for updates");
+    // A channel file without its signature says so, and not what the system said.
+    home.channel(TAG, -86_400, 180);
+    fs::remove_file(home.release().join("channel-testnet.json.mldsa65.sig")).unwrap();
+    let out = home.update(&["--check"]);
+    refused(
+        &out,
+        1,
+        "its signature channel-testnet.json.mldsa65.sig cannot be read",
+    );
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("the file is not there") && !stderr.contains("os error"),
+        "{stderr}"
+    );
     home.channel(TAG, -200 * 86_400, 180);
     for args in [&["--check"][..], &["--yes"][..]] {
         let out = home.update(args);

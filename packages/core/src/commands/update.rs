@@ -256,19 +256,13 @@ impl Run {
         let channel = self.channel()?;
         let channel = channel.current().map_err(|e| e.to_string())?;
         let installed = crate::RELEASE.unwrap_or("none");
-        let newer = match ReleaseTag::parse(installed) {
-            Ok(tag) => channel.newest > tag,
-            Err(_) => true,
-        };
+        let (newer, line) = check_line(installed, &channel.newest);
         let (newest, lowest) = (&channel.newest, &channel.lowest_supported);
         self.print_json(&format!(
             r#"{{"network":"{}","installed":"{installed}","newest":"{newest}","lowest_supported":"{lowest}","update_available":{newer}}}"#,
             self.network
         ));
-        say(match newer {
-            true => format!("update available: {installed} -> {newest}"),
-            false => format!("up to date: {installed}"),
-        });
+        say(line);
         Ok(())
     }
 
@@ -562,6 +556,21 @@ impl Run {
     }
 }
 
+/// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a
+/// channel whose newest release is older than the installed one says it is behind.
+fn check_line(installed: &str, newest: &ReleaseTag) -> (bool, String) {
+    let tag = ReleaseTag::parse(installed).ok();
+    let newer = tag.as_ref().is_none_or(|tag| newest > tag);
+    let line = match tag {
+        Some(tag) if *newest < tag => format!(
+            "the channel is behind this binary: it names {newest} as the newest and {installed} is installed (nothing to update)"
+        ),
+        _ if newer => format!("update available: {installed} -> {newest}"),
+        _ => format!("up to date: {installed}"),
+    };
+    (newer, line)
+}
+
 /// What is installed: this binary's release stamp, if it has one.
 fn installed() -> Installed {
     match crate::RELEASE.map(ReleaseTag::parse) {
@@ -702,6 +711,27 @@ impl UpdateOps for UpdateRun<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_says_when_the_channel_is_behind_the_installed_release() {
+        let tag = |t: &str| ReleaseTag::parse(t).unwrap();
+        let newest = tag("v0.1.0-testnet.2");
+        let says = |installed| check_line(installed, &newest);
+        assert!(says("none").0);
+        assert_eq!(
+            says("v0.1.0-testnet.1").1,
+            "update available: v0.1.0-testnet.1 -> v0.1.0-testnet.2"
+        );
+        assert_eq!(
+            says("v0.1.0-testnet.2"),
+            (false, "up to date: v0.1.0-testnet.2".to_owned())
+        );
+        let (newer, line) = says("v0.1.0-testnet.3");
+        assert!(
+            !newer && line.starts_with("the channel is behind this binary"),
+            "{line}"
+        );
+    }
 
     #[test]
     fn the_store_schema_is_the_sqlite_header_user_version() {

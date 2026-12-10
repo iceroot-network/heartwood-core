@@ -131,7 +131,11 @@ impl Channel {
     ) -> Result<Channel, UpdateError> {
         let name = channel_name(network);
         let bytes = read_small(source, &name, CHANNEL_MAX)?;
-        let signature = read_small(source, &signature_name(&name), SIGNATURE_MAX)?;
+        let sig = signature_name(&name);
+        let signature = read_small(source, &sig, SIGNATURE_MAX).map_err(|error| {
+            let why = format!("its signature {sig} cannot be read, so it is not trusted ({error})");
+            UpdateError::Channel(why)
+        })?;
         Channel::open(&bytes, &signature, keys, network, now)
     }
 
