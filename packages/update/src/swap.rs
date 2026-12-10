@@ -1,0 +1,249 @@
+//! The atomic replacement of the node binary, and the rollback.
+//!
+//! The path replaced is the running binary's own (`current_exe()`), resolved through any link, so a
+//! link is never replaced by a file. Install:
+//!
+//! 1. write `<dir>/.<name>.new.<pid>` with `O_EXCL`, mode 0755, and sync it;
+//! 2. keep the old binary as `<dir>/<name>.prev`: a hard link to the old file (its inode, so a
+//!    process running from it is untouched), or a copy where a link cannot be made;
+//! 3. record the SHA-256 of both in `installed.json`;
+//! 4. rename the new file over the path and sync the directory.
+//!
+//! A process running from the old file keeps running: its inode lives on as `.prev`. A rollback
+//! renames `.prev` back over the path, after checking its SHA-256 against the record.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use crate::error::At;
+use crate::record::{InstalledRecord, sync_dir};
+use crate::{ReleaseTag, UpdateError, hex, sha256_file};
+
+/// The directories of the system's package manager: a binary there is updated by it.
+const SYSTEM_DIRS: [&str; 6] = [
+    "/usr/bin",
+    "/usr/sbin",
+    "/bin",
+    "/sbin",
+    "/usr/lib",
+    "/usr/libexec",
+];
+
+/// How the old binary is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepOld {
+    /// A hard link, or a copy when the link fails (another file system, a refused link).
+    LinkOrCopy,
+    /// Always a copy.
+    Copy,
+}
+
+/// The file to replace for the running binary at `exe`, resolved through links. Refused: a binary
+/// that was deleted or replaced since it started (` (deleted)`), a path that is not a regular file,
+/// and a binary in a directory of the system's package manager.
+pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
+    if exe.to_string_lossy().ends_with(" (deleted)") {
+        return Err(UpdateError::unsafe_path(
+            exe,
+            "the running binary was deleted or replaced since it started; run the installed one",
+        ));
+    }
+    let path = fs::canonicalize(exe).at(exe)?;
+    let meta = fs::metadata(&path).at(&path)?;
+    if !meta.is_file() {
+        return Err(UpdateError::unsafe_path(&path, "not a regular file"));
+    }
+    if SYSTEM_DIRS
+        .iter()
+        .any(|dir| path.parent() == Some(Path::new(dir)))
+    {
+        return Err(UpdateError::unsafe_path(
+            &path,
+            "installed by the system's package manager: update it with that, not heartwood update",
+        ));
+    }
+    Ok(path)
+}
+
+/// Where the old binary of `target` is kept: `<name>.prev` beside it.
+pub fn prev_path(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".prev");
+    target.with_file_name(name)
+}
+
+/// A sibling of `target` named `.<name>.<what>.<pid>`.
+fn sibling(target: &Path, what: &str) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    target.with_file_name(format!(".{name}.{what}.{}", std::process::id()))
+}
+
+fn parent(target: &Path) -> Result<&Path, UpdateError> {
+    target
+        .parent()
+        .ok_or_else(|| UpdateError::unsafe_path(target, "has no directory"))
+}
+
+/// Write the staged binary to the temporary file `temp` (`O_EXCL`, mode 0755) and sync it.
+fn write_new(staged: &Path, temp: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(staged)?;
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o755)
+        .open(temp)?;
+    let outcome = io::copy(&mut source, &mut out)
+        .and_then(|_| out.set_permissions(fs::Permissions::from_mode(0o755)))
+        .and_then(|()| out.sync_all());
+    if outcome.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    outcome
+}
+
+/// Keep `target` as `prev`: a hard link where `keep` allows and it works, else a copy; then
+/// renamed into place, so an old `.prev` is replaced whole.
+fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
+    let temp = sibling(target, "prev");
+    let _ = fs::remove_file(&temp);
+    let linked = keep == KeepOld::LinkOrCopy && fs::hard_link(target, &temp).is_ok();
+    let outcome = if linked {
+        Ok(())
+    } else {
+        fs::copy(target, &temp).and_then(|_| fs::File::open(&temp)?.sync_all())
+    }
+    .and_then(|()| fs::rename(&temp, prev));
+    if outcome.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    outcome
+}
+
+/// What is to be recorded about an install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallRequest<'a> {
+    /// The binary to replace (from [`resolve_target`]).
+    pub target: &'a Path,
+    /// The checked, unpacked new binary.
+    pub staged: &'a Path,
+    /// The update directory that holds `installed.json`.
+    pub update_dir: &'a Path,
+    /// The release being installed.
+    pub tag: &'a ReleaseTag,
+    /// The release installed now, if the binary says.
+    pub previous_tag: Option<&'a ReleaseTag>,
+    /// The time to record, in seconds since 1970.
+    pub now: u64,
+}
+
+/// Install the staged binary over the target, keeping the old one as `.prev`, and return the new
+/// record. On a failure before the rename, the target is unchanged and the record is the old one.
+pub fn install(
+    request: &InstallRequest<'_>,
+    keep: KeepOld,
+) -> Result<InstalledRecord, UpdateError> {
+    let target = request.target;
+    let dir = parent(target)?;
+    let temp = sibling(target, "new");
+    write_new(request.staged, &temp).map_err(|error| match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => UpdateError::unsafe_path(
+            dir,
+            "this user cannot write in the binary's directory; update it the way it was installed",
+        ),
+        _ => UpdateError::io(&temp, &error),
+    })?;
+    let outcome = swap(request, keep, &temp);
+    if outcome.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    outcome
+}
+
+fn swap(
+    request: &InstallRequest<'_>,
+    keep: KeepOld,
+    temp: &Path,
+) -> Result<InstalledRecord, UpdateError> {
+    let target = request.target;
+    let owner = |path: &Path| fs::metadata(path).map(|meta| meta.uid()).at(path);
+    if owner(temp)? != owner(target)? {
+        return Err(UpdateError::unsafe_path(target, "owned by another user"));
+    }
+    let old_sha = sha256_file(target)?;
+    let prev = prev_path(target);
+    keep_old(target, &prev, keep).at(&prev)?;
+    if sha256_file(&prev)? != old_sha {
+        return Err(UpdateError::unsafe_path(
+            &prev,
+            "the kept copy differs from the binary",
+        ));
+    }
+    let record = InstalledRecord {
+        tag: Some(request.tag.to_string()),
+        sha256: hex(&sha256_file(temp)?),
+        previous_tag: request.previous_tag.map(ToString::to_string),
+        prev_sha256: Some(hex(&old_sha)),
+        time: request.now,
+    };
+    replace_with_record(request.update_dir, &record, temp, target)?;
+    Ok(record)
+}
+
+/// Write `record`, then rename `from` over `target` and sync `dir`; if the rename fails, the old
+/// record is put back.
+fn replace_with_record(
+    update_dir: &Path,
+    record: &InstalledRecord,
+    from: &Path,
+    target: &Path,
+) -> Result<(), UpdateError> {
+    let dir = parent(target)?;
+    let old = InstalledRecord::read(update_dir)?;
+    record.write(update_dir)?;
+    if let Err(error) = fs::rename(from, target) {
+        match old {
+            Some(old) => old.write(update_dir)?,
+            None => {
+                let _ = fs::remove_file(crate::record::record_path(update_dir));
+            }
+        }
+        return Err(UpdateError::io(target, &error));
+    }
+    sync_dir(dir).at(dir)
+}
+
+/// Put `.prev` back over `target`, if it is the binary `installed.json` recorded, and return the
+/// new record (no `.prev` is left, so a second rollback is refused).
+pub fn rollback(
+    target: &Path,
+    update_dir: &Path,
+    now: u64,
+) -> Result<InstalledRecord, UpdateError> {
+    let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+    let record = InstalledRecord::read(update_dir)?
+        .ok_or_else(|| refuse("there is no installed.json: update has installed nothing here"))?;
+    let prev = prev_path(target);
+    if !prev.is_file() {
+        return Err(refuse("heartwood.prev is missing"));
+    }
+    let wanted = record
+        .prev_sha256
+        .clone()
+        .ok_or_else(|| refuse("installed.json names no previous binary"))?;
+    if hex(&sha256_file(&prev)?) != wanted {
+        return Err(refuse(
+            "heartwood.prev does not match the SHA-256 in installed.json",
+        ));
+    }
+    let back = InstalledRecord {
+        tag: record.previous_tag,
+        sha256: wanted,
+        previous_tag: None,
+        prev_sha256: None,
+        time: now,
+    };
+    replace_with_record(update_dir, &back, &prev, target)?;
+    Ok(back)
+}

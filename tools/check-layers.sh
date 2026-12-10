@@ -44,6 +44,9 @@ declare -A ALLOWED=(
     [heartwood-difftest]="heartwood-primitives heartwood-crypto heartwood-kernel heartwood-logger heartwood-p2p heartwood-p2p-wire heartwood-state heartwood-transactions heartwood-database heartwood-pool heartwood-blockchain heartwood-api heartwood-core heartwood-forger heartwood-cli heartwood-finality"
     # The attack tool builds against the product's codecs; no product crate depends on it.
     [heartwood-attack]="heartwood-crypto heartwood-kernel heartwood-p2p heartwood-p2p-wire"
+    # The offline half of `heartwood update` (the signed channel file and checksums, the archive reader,
+    # the swap and the rollback): the ML-DSA-65 verifier of the primitives crate, nothing else.
+    [heartwood-update]="heartwood-primitives"
     # The transaction generator builds with the client's crate alone.
     [heartwood-txgen]="heartwood-crypto heartwood-primitives"
 )

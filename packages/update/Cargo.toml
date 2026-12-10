@@ -1,0 +1,22 @@
+[package]
+name = "heartwood-update"
+description = "The offline checks of `heartwood update`: the signed channel file and SHA256SUMS under the pinned ML-DSA-65 release keys, release tags in order, the archive reader, the atomic swap with rollback, the record and the lock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Pure, offline code: it reads files, checks signatures and swaps one file. The download and the
+# restarts live in heartwood-core and heartwood-cli. The ML-DSA-65 verifier is the workspace's own
+# (heartwood-primitives); flate2 reads the gzip layer; the tar reader is written here.
+[dependencies]
+flate2.workspace = true
+heartwood-primitives.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

@@ -977,6 +977,12 @@ CHECKS=(
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
     "heartwood-keystore:packages/keystore/src:900"
+    # heartwood-update is new (the owner's decision of 10 December 2026 for the command line rebuild): the offline half of
+    # `heartwood update` (the pinned release keys and the signature check, the tag order, the channel file, SHA256SUMS, the
+    # archive reader, the staging, the swap and rollback, the record and the lock). The plan gave it 1,200 (an estimate
+    # of 1,100); built, it measures 1,247 and gets 1,250, the measured count rounded up to the next 50, under the
+    # owner's leave of 10 December 2026 to raise the ceilings of this work as needed.
+    "heartwood-update:packages/update/src:1250"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
