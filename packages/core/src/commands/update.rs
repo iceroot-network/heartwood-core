@@ -168,7 +168,11 @@ impl Run {
         // Test seam: the file a test build replaces, when it is not the running one.
         #[cfg(feature = "test-program")]
         let exe = std::env::var_os("HEARTWOOD_TEST_UPDATE_TARGET").map_or(exe, PathBuf::from);
-        let target = swap::resolve_target(&exe).map_err(|e| e.to_string())?;
+        // `--check` replaces nothing: a binary the system's package manager installed may ask.
+        let target = match update.check {
+            true => exe,
+            false => swap::resolve_target(&exe).map_err(|e| e.to_string())?,
+        };
         let keys = trusted_keys(&update)?;
         Ok(Run {
             update,
