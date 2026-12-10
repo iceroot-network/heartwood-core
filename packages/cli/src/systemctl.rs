@@ -25,6 +25,7 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
 use crate::process::Stopped;
@@ -35,6 +36,9 @@ use crate::supervisor::signals::is_locked;
 
 /// What a user unit's commands say when the login session's variables are missing.
 pub const NO_SESSION: &str = "systemctl --user needs a login session: set XDG_RUNTIME_DIR=/run/user/$(id -u); for start at boot run loginctl enable-linger $USER";
+
+/// How long a stop waits, after `systemctl stop` has returned, for the node's lock to be released.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// The groups whose members read the system journal.
 const JOURNAL_GROUPS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
@@ -208,7 +212,8 @@ impl UnitNode {
     /// The unit's main process, as the manager reports it; `None` when it names none.
     pub fn main_pid(&self) -> Option<u32> {
         let mut words = self.systemctl_words("show");
-        words.extend(["--property=MainPID".into(), "--value".into()]);
+        let unit = words.pop().unwrap_or_default();
+        words.extend(["--property=MainPID".into(), "--value".into(), unit]);
         let out = Command::new("systemctl")
             .args(words.iter().skip(1))
             .output()
@@ -238,9 +243,15 @@ impl UnitNode {
         instance: &Instance,
         say: &mut dyn FnMut(String),
     ) -> Result<Stopped, ProcessError> {
-        let was = is_locked(&instance.lock_path())?;
+        let lock = instance.lock_path();
+        let was = is_locked(&lock)?;
         self.systemctl(instance, "stop", say)?;
-        if is_locked(&instance.lock_path())? {
+        // systemctl returns once the unit's processes have exited; the lock is given a moment.
+        let deadline = Instant::now() + RELEASE_WAIT;
+        while is_locked(&lock)? && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if is_locked(&lock)? {
             let reason = format!("still holds its lock after `systemctl stop {}`", self.unit);
             let name = instance.name();
             return Err(ProcessError::Refused { name, reason });
@@ -368,4 +379,46 @@ pub fn log_through_unit(
         return Err(ProcessError::Refused { name, reason });
     }
     Err(unit.journal(instance, lines, follow, say))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let pairs: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).into()))
+            .collect();
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        }
+    }
+
+    #[test]
+    fn a_user_unit_needs_the_runtime_directory_and_the_session_bus() {
+        let dir = std::env::temp_dir().join(format!("hw-cli-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = dir.to_str().unwrap();
+        let bus = "unix:path=/run/user/1/bus";
+        assert_eq!(session(&env(&[])), Err(NO_SESSION.to_owned()));
+        let no_runtime = env(&[("DBUS_SESSION_BUS_ADDRESS", bus)]);
+        assert_eq!(session(&no_runtime), Err(NO_SESSION.to_owned()));
+        let empty = env(&[("XDG_RUNTIME_DIR", ""), ("DBUS_SESSION_BUS_ADDRESS", bus)]);
+        assert!(session(&empty).is_err());
+        assert!(session(&env(&[("XDG_RUNTIME_DIR", runtime)])).is_err());
+        let both = env(&[
+            ("XDG_RUNTIME_DIR", runtime),
+            ("DBUS_SESSION_BUS_ADDRESS", bus),
+        ]);
+        assert_eq!(session(&both), Ok(()));
+        // Without the address, systemctl finds the bus in the runtime directory.
+        std::fs::write(dir.join("bus"), "").unwrap();
+        assert_eq!(session(&env(&[("XDG_RUNTIME_DIR", runtime)])), Ok(()));
+        assert!(NO_SESSION.contains("loginctl enable-linger"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

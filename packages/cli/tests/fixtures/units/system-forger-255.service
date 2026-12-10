@@ -15,6 +15,7 @@ UMask=0077
 NoNewPrivileges=yes
 Environment=HEARTWOOD_SERVICE_MANAGER=systemd
 Environment=HEARTWOOD_SERVICE_UNIT=%n
+Environment=HEARTWOOD_SERVICE_SCOPE=system
 Environment=HEARTWOOD_PATH_CONFIG=/srv/node/.config/node1/devnet
 Environment=HEARTWOOD_PATH_DATA=/srv/node/.local/share/node1/devnet
 Environment=HEARTWOOD_PATH_CACHE=/srv/node/.cache/node1/devnet

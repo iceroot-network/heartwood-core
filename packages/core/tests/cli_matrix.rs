@@ -4,14 +4,34 @@
 //! for a relay, a forger or a core (`HEARTWOOD_TEST_STUB_NODE`). Each case checks the exit code, the
 //! line printed and the state the run directory is left in. No network is used; a relay's sync is
 //! never reached (the stub serves no API), which is what the sync-timeout cases need.
+//!
+//! The systemd column puts a fake `systemctl` and `journalctl` on `PATH` that log their arguments
+//! (and, for a stop, end the stub node the test names), with a unit installed in the scratch
+//! home's `XDG_CONFIG_HOME` or a service manager's record beside the node's lock.
 
+use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
+
+/// The fake `systemctl` and `journalctl`: each call is logged; `show` gives the main pid 4242, a
+/// `stop` ends the process named in `stop.pid` (the stub node the test runs as the unit's), the
+/// journal is one line, and a `fail` file makes every call fail.
+const FAKE_SYSTEMD: &str = r#"#!/bin/sh
+dir="$FAKE_SYSTEMD"
+echo "${0##*/} $*" >> "$dir/calls.log"
+[ -f "$dir/fail" ] && exit 1
+case "${0##*/} $*" in
+  journalctl*) echo "a line of the journal" ;;
+  *" show "*) echo 4242 ;;
+  *" stop "*) if [ -f "$dir/stop.pid" ]; then kill "$(cat "$dir/stop.pid")"; rm -f "$dir/stop.pid"; fi ;;
+esac
+exit 0
+"#;
 
 /// A validator address of the development network.
 const ADDRESS: &str = "tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj";
@@ -21,6 +41,8 @@ struct Home {
     dir: PathBuf,
     token: &'static str,
     children: Vec<Child>,
+    /// Variables every command of this home gets (the fake systemd's).
+    env: Vec<(&'static str, OsString)>,
 }
 
 impl Home {
@@ -34,6 +56,7 @@ impl Home {
             dir,
             token,
             children: Vec::new(),
+            env: Vec::new(),
         };
         let made = home.run(&["config", "node-key"]);
         assert!(made.status.success(), "{}", text(&made.stderr));
@@ -68,6 +91,7 @@ impl Home {
         for kind in ["CONFIG", "DATA", "CACHE", "LOG", "TEMP"] {
             command.env_remove(format!("HEARTWOOD_PATH_{kind}"));
         }
+        command.envs(self.env.iter().map(|(k, v)| (k, v)));
         command
     }
 
@@ -174,6 +198,11 @@ impl Home {
 
     /// `heartwood <role> run` without a supervisor, as an operator runs it in a terminal.
     fn run_unsupervised(&mut self, role: &str) {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(self.run_dir())
+            .unwrap();
         let mut command = self.command(&[role, "run"]);
         command.stdout(Stdio::null()).stderr(Stdio::null());
         self.children.push(command.spawn().unwrap());
@@ -195,6 +224,63 @@ impl Home {
 
     fn name(&self, role: &str) -> String {
         format!("{}-devnet-{role}", self.token)
+    }
+
+    /// A fake `systemctl` and `journalctl` first on `PATH` and a login session's variables for
+    /// every command of this home; the fake's directory.
+    fn fake_systemd(&mut self) -> PathBuf {
+        let fake = self.dir.join("fake-systemd");
+        let bin = fake.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(fake.join("runtime")).unwrap();
+        for tool in ["systemctl", "journalctl"] {
+            let path = bin.join(tool);
+            fs::write(&path, FAKE_SYSTEMD).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut on_path = bin.into_os_string();
+        on_path.push(":");
+        on_path.push(path);
+        self.env = vec![
+            ("PATH", on_path),
+            ("FAKE_SYSTEMD", fake.clone().into()),
+            ("XDG_RUNTIME_DIR", fake.join("runtime").into()),
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/nonexistent/bus".into(),
+            ),
+        ];
+        fake
+    }
+
+    /// The calls the fake systemd tools logged, one line each.
+    fn calls(&self) -> Vec<String> {
+        let log = self.dir.join("fake-systemd/calls.log");
+        let text = fs::read_to_string(log).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// `service install --role <role>`: a user unit in this home's `XDG_CONFIG_HOME`.
+    fn install_unit(&self, role: &str) {
+        let out = self.run(&["service", "install", "--role", role]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+
+    /// The unit's name of `role`.
+    fn unit(&self, role: &str) -> String {
+        format!("{}.service", self.name(role))
+    }
+
+    /// A service manager's record of `role` naming `unit` and `scope`, as a node under a unit
+    /// writes it.
+    fn record(&self, role: &str, unit: &str, scope: Option<&str>) {
+        let mut record = serde_json::json!({ "manager": "systemd", "unit": unit });
+        if let Some(scope) = scope {
+            record["scope"] = scope.into();
+        }
+        let path = self.run_dir().join(format!("{role}.manager.json"));
+        fs::write(path, record.to_string()).unwrap();
     }
 }
 
@@ -629,4 +715,259 @@ fn a_core_started_last_is_named_by_start_all_and_never_started_beside_a_split_fo
     assert!(!text(&out.stderr).contains("already running"));
     home.online("core");
     said(&home.run(&["stop", "all"]), &format!("stopped {core}"));
+}
+
+#[test]
+fn a_user_unit_is_started_stopped_restarted_and_logged_through_systemctl_and_journalctl() {
+    let mut home = Home::new("systemd-user", "u1");
+    home.fake_systemd();
+    home.install_unit("relay");
+    let (name, unit) = (home.name("relay"), home.unit("relay"));
+    // Start: the unit, never the supervisor.
+    let out = home.run(&["start", "relay"]);
+    said(&out, &format!("ran: systemctl --user start {unit}"));
+    said(&out, &format!("started {name} (pid 4242, systemd)"));
+    assert!(home.state("relay").is_none(), "the supervisor started it");
+    let show = format!("systemctl --user show --property=MainPID --value {unit}");
+    assert_eq!(
+        home.calls(),
+        [format!("systemctl --user start {unit}"), show.clone()]
+    );
+    // Node flags, and a start in the foreground, are the unit's own command line's.
+    for flags in [&["--no-daemon"][..], &["--network-start"]] {
+        let line = [&["relay", "start"][..], flags].concat();
+        refused(&home.run(&line), 1, "start it without node flags");
+    }
+    // A stop runs systemctl for a stopped node too, which stays stopped.
+    let out = home.run(&["stop", "relay"]);
+    said(&out, &format!("ran: systemctl --user stop {unit}"));
+    said(&out, &format!("already stopped: {name}"));
+    assert!(home.state("relay").is_none());
+    // A restart of a node that does not run is refused before systemctl.
+    let before = home.calls().len();
+    refused(
+        &home.run(&["restart", "relay"]),
+        1,
+        "not running: use start",
+    );
+    assert_eq!(home.calls().len(), before);
+    // The log is the unit's journal: the last lines, followed unless --no-follow.
+    let out = home.run(&["log", "relay", "--no-follow", "--lines", "5"]);
+    said(
+        &out,
+        &format!("ran: journalctl --user -u {unit} -n 5 --no-pager"),
+    );
+    said(&out, "a line of the journal");
+    let out = home.run(&["logs", "relay"]);
+    said(
+        &out,
+        &format!("ran: journalctl --user -u {unit} -n 15 --no-pager -f"),
+    );
+    refused(
+        &home.run(&["relay", "log", "--error"]),
+        1,
+        "leave out --error",
+    );
+    // --quiet leaves out the lines, not the call.
+    let quiet = home.run(&["relay", "stop", "--quiet"]);
+    assert!(
+        quiet.status.success() && quiet.stdout.is_empty(),
+        "{quiet:?}"
+    );
+    assert_eq!(
+        home.calls().last().unwrap(),
+        &format!("systemctl --user stop {unit}")
+    );
+    // A failed systemctl is a failure of the command.
+    fs::write(home.dir.join("fake-systemd/fail"), "").unwrap();
+    refused(&home.run(&["start", "relay"]), 1, "failed");
+    assert_eq!(home.status("relay"), "stopped");
+    fs::remove_file(home.dir.join("fake-systemd/fail")).unwrap();
+}
+
+#[test]
+fn a_node_its_unit_runs_is_stopped_and_restarted_only_through_systemctl() {
+    let mut home = Home::new("systemd-running", "u2");
+    let fake = home.fake_systemd();
+    let (name, unit) = (home.name("relay"), home.unit("relay"));
+    // The node runs as the unit's: its lock held, its start's record naming the unit.
+    home.run_unsupervised("relay");
+    home.record("relay", &unit, Some("user"));
+    assert_eq!(home.status("relay"), "online (systemd)");
+    let pid = home.pid("relay");
+    let out = home.run(&["restart", "relay"]);
+    said(&out, &format!("ran: systemctl --user restart {unit}"));
+    said(&out, &format!("restarted {name} (pid 4242)"));
+    assert_eq!(home.pid("relay"), pid, "the supervisor touched the node");
+    refused(&home.run(&["relay", "start"]), 1, "already running");
+    // The stop is the manager's (the fake ends the node as systemd would), never a signal of
+    // the supervisor's stop.
+    fs::write(fake.join("stop.pid"), pid.to_string()).unwrap();
+    let out = home.run(&["stop", "relay"]);
+    said(&out, &format!("ran: systemctl --user stop {unit}"));
+    said(&out, &format!("stopped {name}"));
+    assert_eq!(home.status("relay"), "stopped");
+    assert!(home.state("relay").is_none());
+    assert_eq!(
+        home.calls(),
+        [
+            format!("systemctl --user restart {unit}"),
+            format!("systemctl --user show --property=MainPID --value {unit}"),
+            format!("systemctl --user stop {unit}"),
+        ]
+    );
+}
+
+#[test]
+fn a_stopped_unit_node_with_a_stale_record_is_found_from_its_unit_file() {
+    let mut home = Home::new("systemd-stale", "u3");
+    home.fake_systemd();
+    home.install_unit("relay");
+    let unit = home.unit("relay");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home.run_dir())
+        .unwrap();
+    home.record("relay", "another.service", Some("system"));
+    let out = home.run(&["stop", "relay"]);
+    said(&out, &format!("ran: systemctl --user stop {unit}"));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("ignoring the stale record"), "{stderr}");
+    assert!(stderr.contains("another.service"), "{stderr}");
+}
+
+#[test]
+fn without_a_login_session_a_user_unit_is_refused_and_never_started_by_the_supervisor() {
+    let mut home = Home::new("systemd-session", "u4");
+    let fake = home.fake_systemd();
+    home.install_unit("relay");
+    let unit = home.unit("relay");
+    let session = "systemctl --user needs a login session: set XDG_RUNTIME_DIR=/run/user/$(id -u); for start at boot run loginctl enable-linger $USER";
+    for missing in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+        for line in [&["start", "relay"][..], &["stop", "relay"]] {
+            let out = home.command(line).env_remove(missing).output().unwrap();
+            refused(&out, 1, session);
+        }
+    }
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    assert!(home.state("relay").is_none(), "the supervisor started it");
+    // The bus in the runtime directory is where systemctl finds it without the address.
+    fs::write(fake.join("runtime/bus"), "").unwrap();
+    let mut command = home.command(&["start", "relay"]);
+    let out = command
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .output()
+        .unwrap();
+    said(&out, &format!("ran: systemctl --user start {unit}"));
+}
+
+#[test]
+fn the_supervisor_flag_starts_a_disabled_unit_node_under_the_supervisor_and_is_refused_while_enabled()
+ {
+    let mut home = Home::new("systemd-supervisor", "u5");
+    home.fake_systemd();
+    home.install_unit("relay");
+    let (name, unit) = (home.name("relay"), home.unit("relay"));
+    let out = home.run(&["relay", "start", "--supervisor"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).trim_end().ends_with(", supervisor)"),
+        "{out:?}"
+    );
+    home.online("relay");
+    // The supervisor that runs it stops it, whatever unit is installed.
+    said(&home.run(&["stop", "relay"]), &format!("stopped {name}"));
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    // An enabled unit would start a second node at the next boot.
+    let wants = home.dir.join("config/systemd/user/default.target.wants");
+    fs::create_dir_all(&wants).unwrap();
+    let target = home.dir.join("config/systemd/user").join(&unit);
+    std::os::unix::fs::symlink(target, wants.join(&unit)).unwrap();
+    refused(
+        &home.run(&["relay", "start", "--supervisor"]),
+        1,
+        "is enabled",
+    );
+    assert_eq!(home.status("relay"), "stopped");
+}
+
+#[test]
+fn a_system_unit_is_never_called_without_root_and_its_command_is_named() {
+    if nix_root() {
+        eprintln!("run as root: the refusal of a system unit is not reached");
+        return;
+    }
+    let mut home = Home::new("systemd-system", "u6");
+    home.fake_systemd();
+    let unit = home.unit("relay");
+    home.run_unsupervised("relay");
+    home.record("relay", &unit, Some("system"));
+    for verb in ["stop", "restart"] {
+        let out = home.run(&[verb, "relay"]);
+        refused(&out, 1, &format!("run `sudo systemctl {verb} {unit}`"));
+        refused(&out, 1, "heartwood never calls sudo");
+    }
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    assert_eq!(home.status("relay"), "online (systemd)");
+    // The system journal is read when this account may read it, else its command is named.
+    let out = home.run(&["log", "relay", "--no-follow"]);
+    if out.status.success() {
+        said(&out, &format!("ran: journalctl -u {unit} -n 15 --no-pager"));
+    } else {
+        refused(&out, 1, &format!("sudo journalctl -u {unit}"));
+    }
+}
+
+/// Whether the tests run as root.
+fn nix_root() -> bool {
+    let out = Command::new("id").arg("-u").output().unwrap();
+    text(&out.stdout).trim() == "0"
+}
+
+#[test]
+fn the_all_group_goes_through_the_units_and_never_starts_a_forger_unit_unasked() {
+    let mut home = Home::new("systemd-all", "u7");
+    home.fake_systemd();
+    home.install_unit("relay");
+    home.install_unit("forger");
+    let (relay, forger) = (home.unit("relay"), home.unit("forger"));
+    let out = home.run(&["start", "all", "--no-wait"]);
+    said(&out, &format!("ran: systemctl --user start {relay}"));
+    said(
+        &out,
+        &format!("started {} (pid 4242, systemd)", home.name("relay")),
+    );
+    let starts = |home: &Home, unit: &str| {
+        let call = format!("systemctl --user start {unit}");
+        home.calls().iter().filter(|c| **c == call).count()
+    };
+    assert_eq!(starts(&home, &forger), 0, "{:?}", home.calls());
+    // With --forger, the forger waits for its relay's sync, which the fake never gives.
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "1s"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        text(&out.stderr).contains("no forger was started"),
+        "{out:?}"
+    );
+    assert_eq!(starts(&home, &forger), 0, "{:?}", home.calls());
+    // Stop all stops the forger's unit first, then the relay's.
+    let out = home.run(&["stop", "all"]);
+    let stdout = text(&out.stdout);
+    let at = |line: &str| {
+        stdout
+            .find(line)
+            .unwrap_or_else(|| panic!("{line}: {stdout}"))
+    };
+    assert!(
+        at(&format!("ran: systemctl --user stop {forger}"))
+            < at(&format!("ran: systemctl --user stop {relay}"))
+    );
+    // Nothing runs, so restart all has nothing to do and calls nothing.
+    let before = home.calls().len();
+    said(
+        &home.run(&["restart", "all"]),
+        "nothing to restart: no known role runs",
+    );
+    assert_eq!(home.calls().len(), before);
 }
