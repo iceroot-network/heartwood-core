@@ -85,6 +85,10 @@ pub struct ForgerStart {
     /// Print nothing when it is done.
     #[arg(long, short)]
     pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// The arguments of `heartwood forger confirm-record` (`FIN-PLAN` section 3.9 and 5.8, "Restart"):
@@ -202,6 +206,9 @@ pub fn run(command: ForgerCommand) -> ExitCode {
             let flags = InstanceFlags { token, network };
             on_instance(Role::Forger, &flags, |i| -> Result<(), super::RoleError> {
                 super::core::refuse_running(i, &[Role::Core])?;
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 crate::app::forger::check_keys(i, passphrase_file.as_deref())?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             })

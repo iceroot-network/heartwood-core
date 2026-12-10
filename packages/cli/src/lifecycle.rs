@@ -118,6 +118,11 @@ pub trait Lifecycle {
     /// Whether the relay or core `instance` is synced; `Err` when it cannot be read (yet).
     fn synced(&self, instance: &Instance) -> Result<bool, String>;
 
+    /// How `instance` is started: `supervisor`, or `systemd` for a node its unit runs.
+    fn how(&self, _instance: &Instance) -> &'static str {
+        "supervisor"
+    }
+
     /// Wait `pause` (a fake does not).
     fn pause(&self, pause: Duration) {
         std::thread::sleep(pause);
@@ -488,7 +493,7 @@ pub fn execute(
                     .start(instance)
                     .map_err(|e| fail(e.to_string(), &left))?;
                 left.retain(|name| *name != instance.name());
-                say(started(&row.name, row.pid, "supervisor"));
+                say(started(&row.name, row.pid, ops.how(instance)));
             }
             Step::WaitSynced(instance) => {
                 wait_synced(instance, ops, sync_timeout).map_err(|why| {

@@ -1,0 +1,371 @@
+//! The role commands of a node a systemd unit runs: `start`, `stop`, `restart` and `log` call
+//! `systemctl` and `journalctl` (found on `PATH`) for the unit, and print each command they run
+//! (`ran: systemctl --user stop <unit>`) before its result. The built-in supervisor never starts,
+//! stops or signals such a node.
+//!
+//! - **Which unit.** A node runs under its unit when its lock is held without a supervisor and its
+//!   start recorded the unit ([`crate::supervisor::manager`]); a node that does not run is a unit's
+//!   when the unit file `<token>-<network>-<role>.service` (or the one its last record names) is
+//!   in the user manager's unit directory or the system's. The unit file is the source of truth:
+//!   a record left by an earlier start that names another unit or scope is ignored, with a warning.
+//! - **Scope.** A user unit is called with `systemctl --user`, which needs the login session's
+//!   runtime directory and bus ([`session`]); without them the command is refused and never falls
+//!   back to the supervisor. A system unit is called only by root: anyone else gets the command to
+//!   run, as Heartwood never calls sudo. A system unit's journal is read when this account may read
+//!   it (root, or a member of `systemd-journal`, `adm` or `wheel`).
+//! - **Start.** `start` goes through the unit unless `--supervisor` is given, which is refused
+//!   while the unit is enabled, so that one node never runs twice. Node flags on a `start` through
+//!   a unit are refused: the unit's own command line runs.
+//! - **Stop and restart.** `stop` runs `systemctl stop` (a stopped node too, so that the manager
+//!   does not start it again) and sees the node's lock released; `restart` of a node that does not
+//!   run is refused, as without a unit.
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::errors::ProcessError;
+use crate::process::Stopped;
+use crate::seams::Instance;
+use crate::service::{Manager, enabled_link, unit_file};
+use crate::supervisor::manager::{ManagerRecord, Scope, unit_name};
+use crate::supervisor::signals::is_locked;
+
+/// What a user unit's commands say when the login session's variables are missing.
+pub const NO_SESSION: &str = "systemctl --user needs a login session: set XDG_RUNTIME_DIR=/run/user/$(id -u); for start at boot run loginctl enable-linger $USER";
+
+/// The groups whose members read the system journal.
+const JOURNAL_GROUPS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
+
+/// The unit that runs, or would run, a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitNode {
+    /// The unit's name.
+    pub unit: String,
+    /// Its scope.
+    pub scope: Scope,
+    /// Its file, when one was found.
+    pub file: Option<PathBuf>,
+    /// Its enable link, when it is enabled.
+    pub enabled: Option<PathBuf>,
+}
+
+/// The manager whose unit directory a unit of `scope` is in.
+fn manager(scope: Scope) -> Manager {
+    match scope {
+        Scope::User => Manager::SystemdUser,
+        Scope::System => Manager::SystemdSystem,
+    }
+}
+
+/// The unit of `instance`, when a unit runs it or would ([`UnitNode`]); `None` for a node under
+/// the supervisor, one run in a terminal and one with no unit. A stale record is said through
+/// `warn`.
+pub fn unit_node(
+    instance: &Instance,
+    warn: &mut dyn FnMut(String),
+) -> Result<Option<UnitNode>, ProcessError> {
+    if is_locked(&instance.supervisor_lock_path())? {
+        return Ok(None);
+    }
+    let record = ManagerRecord::read(&instance.manager_path()).unwrap_or(None);
+    let running = is_locked(&instance.lock_path())?;
+    let own = unit_name(instance);
+    let found = |unit: &str| {
+        let (file, manager) = unit_file(unit)?;
+        let scope = match manager {
+            Manager::SystemdUser => Scope::User,
+            Manager::SystemdSystem => Scope::System,
+        };
+        Some((unit.to_owned(), scope, file))
+    };
+    let node = |unit: String, scope: Scope, file: Option<PathBuf>| {
+        let enabled = enabled_link(manager(scope), &unit, None);
+        UnitNode {
+            unit,
+            scope,
+            file,
+            enabled,
+        }
+    };
+    if running {
+        // The running node's own record names the unit that runs it; without one it runs in a
+        // terminal.
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        let file = found(&record.unit);
+        // A unit written before its scope was recorded is a user unit only when its file is in
+        // the user manager's directory.
+        let scope = record
+            .scope
+            .or(file.as_ref().map(|(_, scope, _)| *scope))
+            .unwrap_or(Scope::System);
+        return Ok(Some(node(record.unit, scope, file.map(|(_, _, f)| f))));
+    }
+    let names = std::iter::once(own).chain(record.as_ref().map(|r| r.unit.clone()));
+    let file = names.into_iter().find_map(|unit| found(&unit));
+    if let Some(record) = &record {
+        let agrees = file.as_ref().is_some_and(|(unit, scope, _)| {
+            *unit == record.unit && record.scope.is_none_or(|s| s == *scope)
+        });
+        if !agrees {
+            let path = instance.manager_path();
+            let scope = record.scope.map_or("no scope", Scope::name);
+            warn(format!(
+                "{}: ignoring the stale record {} ({}, {scope}): it does not match the installed unit files",
+                instance.name(),
+                path.display(),
+                record.unit
+            ));
+        }
+    }
+    Ok(file.map(|(unit, scope, file)| node(unit, scope, Some(file))))
+}
+
+/// Whether the login session's variables `systemctl --user` needs are there: the runtime
+/// directory, and the session bus (its address, or the bus socket in the runtime directory, where
+/// systemctl looks when the address is not set).
+pub fn session(env: &dyn Fn(&str) -> Option<OsString>) -> Result<(), String> {
+    let runtime = env("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
+    let Some(runtime) = runtime.map(PathBuf::from) else {
+        return Err(NO_SESSION.to_owned());
+    };
+    let bus = env("DBUS_SESSION_BUS_ADDRESS").is_some_and(|a| !a.is_empty());
+    match bus || runtime.join("bus").exists() {
+        true => Ok(()),
+        false => Err(NO_SESSION.to_owned()),
+    }
+}
+
+/// Whether this account may read the system journal: root, or a member of one of
+/// [`JOURNAL_GROUPS`].
+fn reads_system_journal() -> bool {
+    if nix::unistd::geteuid().is_root() {
+        return true;
+    }
+    let groups = nix::unistd::getgroups().unwrap_or_default();
+    JOURNAL_GROUPS.iter().any(|name| {
+        let group = nix::unistd::Group::from_name(name).ok().flatten();
+        group.is_some_and(|g| groups.contains(&g.gid) || nix::unistd::getegid() == g.gid)
+    })
+}
+
+impl UnitNode {
+    /// The words of a `systemctl` call of `verb` on this unit.
+    fn systemctl_words(&self, verb: &str) -> Vec<String> {
+        let mut words = vec!["systemctl".to_owned()];
+        if self.scope == Scope::User {
+            words.push("--user".into());
+        }
+        words.extend([verb.to_owned(), self.unit.clone()]);
+        words
+    }
+
+    /// Whether `verb` can be run on this unit here: a user unit needs the login session, and a
+    /// system unit root; refused with the command to run otherwise.
+    pub fn check(&self, instance: &Instance, verb: &str) -> Result<(), ProcessError> {
+        let refused = |reason: String| ProcessError::Refused {
+            name: instance.name(),
+            reason,
+        };
+        match self.scope {
+            Scope::User => session(&|name| std::env::var_os(name)).map_err(refused),
+            Scope::System if nix::unistd::geteuid().is_root() => Ok(()),
+            Scope::System => Err(refused(format!(
+                "it runs under the system unit {}: run `sudo {}` (heartwood never calls sudo)",
+                self.unit,
+                self.systemctl_words(verb).join(" ")
+            ))),
+        }
+    }
+
+    /// Run `systemctl <verb>` on this unit, said through `say` first; refused as [`Self::check`].
+    fn systemctl(
+        &self,
+        instance: &Instance,
+        verb: &str,
+        say: &mut dyn FnMut(String),
+    ) -> Result<(), ProcessError> {
+        self.check(instance, verb)?;
+        let words = self.systemctl_words(verb);
+        say(format!("ran: {}", words.join(" ")));
+        let failed = |message: String| ProcessError::Refused {
+            name: instance.name(),
+            reason: format!("`{}` failed: {message}", words.join(" ")),
+        };
+        let mut command = Command::new("systemctl");
+        command.args(words.iter().skip(1));
+        let status = command.status().map_err(|e| failed(e.to_string()))?;
+        match status.success() {
+            true => Ok(()),
+            false => Err(failed(status.to_string())),
+        }
+    }
+
+    /// The unit's main process, as the manager reports it; `None` when it names none.
+    pub fn main_pid(&self) -> Option<u32> {
+        let mut words = self.systemctl_words("show");
+        words.extend(["--property=MainPID".into(), "--value".into()]);
+        let out = Command::new("systemctl")
+            .args(words.iter().skip(1))
+            .output()
+            .ok()?;
+        let pid = String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+        pid.filter(|pid| out.status.success() && *pid != 0)
+    }
+
+    /// Start `instance` through this unit; refused for a node that runs.
+    pub fn start(
+        &self,
+        instance: &Instance,
+        say: &mut dyn FnMut(String),
+    ) -> Result<Option<u32>, ProcessError> {
+        if is_locked(&instance.lock_path())? {
+            let name = instance.name();
+            return Err(ProcessError::AlreadyRunning { name });
+        }
+        self.systemctl(instance, "start", say)?;
+        Ok(self.main_pid())
+    }
+
+    /// Stop `instance` through this unit, a stopped node too (the manager may be about to start it
+    /// again), and see its lock released.
+    pub fn stop(
+        &self,
+        instance: &Instance,
+        say: &mut dyn FnMut(String),
+    ) -> Result<Stopped, ProcessError> {
+        let was = is_locked(&instance.lock_path())?;
+        self.systemctl(instance, "stop", say)?;
+        if is_locked(&instance.lock_path())? {
+            let reason = format!("still holds its lock after `systemctl stop {}`", self.unit);
+            let name = instance.name();
+            return Err(ProcessError::Refused { name, reason });
+        }
+        Ok(if was { Stopped::Now } else { Stopped::Already })
+    }
+
+    /// Restart `instance` through this unit; refused for a node that does not run, which `start`
+    /// starts.
+    pub fn restart(
+        &self,
+        instance: &Instance,
+        say: &mut dyn FnMut(String),
+    ) -> Result<Option<u32>, ProcessError> {
+        if !is_locked(&instance.lock_path())? {
+            let reason = "not running: use start".to_owned();
+            let name = instance.name();
+            return Err(ProcessError::Refused { name, reason });
+        }
+        self.systemctl(instance, "restart", say)?;
+        Ok(self.main_pid())
+    }
+
+    /// Show the last `lines` lines of the unit's journal, and follow it when asked: `journalctl`
+    /// replaces this process. A system unit's journal that this account may not read is refused,
+    /// with the command to run.
+    pub fn journal(
+        &self,
+        instance: &Instance,
+        lines: usize,
+        follow: bool,
+        say: &mut dyn FnMut(String),
+    ) -> ProcessError {
+        let mut words = vec!["journalctl".to_owned()];
+        if self.scope == Scope::User {
+            words.push("--user".into());
+        }
+        words.extend(["-u".into(), self.unit.clone()]);
+        let refused = |reason: String| ProcessError::Refused {
+            name: instance.name(),
+            reason,
+        };
+        if self.scope == Scope::System && !reads_system_journal() {
+            return refused(format!(
+                "this account cannot read the system journal: run `sudo {}`",
+                words.join(" ")
+            ));
+        }
+        words.extend(["-n".into(), lines.to_string(), "--no-pager".into()]);
+        if follow {
+            words.push("-f".into());
+        }
+        say(format!("ran: {}", words.join(" ")));
+        let _ = std::io::stdout().flush();
+        let error = Command::new("journalctl").args(words.iter().skip(1)).exec();
+        refused(format!("`{}` failed: {error}", words.join(" ")))
+    }
+}
+
+/// Start `instance` through its unit, when it has one and `supervisor` is not asked, the
+/// `started` line said through `say`: `true` when it did. `node_flags` (flags for the node beyond
+/// its instance) are refused there, as the unit's own command line runs; `--supervisor` is refused
+/// while the unit is enabled.
+pub fn start_through_unit(
+    instance: &Instance,
+    supervisor: bool,
+    node_flags: bool,
+    say: &mut dyn FnMut(String),
+) -> Result<bool, ProcessError> {
+    let Some(unit) = unit_node(instance, &mut |w| eprintln!("warning: {w}"))? else {
+        return Ok(false);
+    };
+    let refused = |reason: String| ProcessError::Refused {
+        name: instance.name(),
+        reason,
+    };
+    if supervisor {
+        return match &unit.enabled {
+            Some(link) => Err(refused(format!(
+                "its unit {} is enabled ({}): disable it before starting it under the supervisor, \
+                 or start it without --supervisor",
+                unit.unit,
+                link.display()
+            ))),
+            None => Ok(false),
+        };
+    }
+    if node_flags {
+        return Err(refused(format!(
+            "it starts through its unit {}, whose command line runs: start it without node flags, \
+             or with --supervisor",
+            unit.unit
+        )));
+    }
+    let pid = unit.start(instance, say)?;
+    say(crate::lifecycle::started(&instance.name(), pid, "systemd"));
+    Ok(true)
+}
+
+/// The unit of `instance` for `stop`, `restart` and `log`, a stale record warned about on
+/// standard error.
+pub fn unit_of(instance: &Instance) -> Result<Option<UnitNode>, ProcessError> {
+    unit_node(instance, &mut |w| eprintln!("warning: {w}"))
+}
+
+/// `log` of `instance` through its unit's journal, when it has a unit: `Ok` when it has none;
+/// otherwise `journalctl` replaces this process, and what returns is its failure. The journal
+/// holds the node's output and errors together, so `error` is refused there.
+pub fn log_through_unit(
+    instance: &Instance,
+    lines: usize,
+    error: bool,
+    follow: bool,
+    say: &mut dyn FnMut(String),
+) -> Result<(), ProcessError> {
+    let Some(unit) = unit_of(instance)? else {
+        return Ok(());
+    };
+    if error {
+        let reason = format!(
+            "the journal of its unit {} holds its output and its errors together: leave out --error",
+            unit.unit
+        );
+        let name = instance.name();
+        return Err(ProcessError::Refused { name, reason });
+    }
+    Err(unit.journal(instance, lines, follow, say))
+}

@@ -81,6 +81,10 @@ pub struct IndexerStart {
     /// Print nothing when it is done.
     #[arg(long, short)]
     pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// Run `command`.
@@ -98,15 +102,14 @@ pub fn run(command: IndexerCommand) -> ExitCode {
             &start.run.instance(),
             |i| -> Result<(), super::RoleError> {
                 super::core::refuse_running(i, &[Role::Core, Role::Relay])?;
+                let args = start.run.relay().args();
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 // A started indexer has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
                 crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
-                Ok(super::start(
-                    i,
-                    start.run.relay().args(),
-                    start.daemon,
-                    start.quiet,
-                )?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         IndexerCommand::Manage(command) => super::manage(Role::Indexer, command),

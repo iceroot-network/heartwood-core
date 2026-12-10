@@ -43,7 +43,7 @@ use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use heartwood_cli::instance::InstanceFlags;
 use heartwood_cli::lifecycle::{already_stopped, restarted, started, stopped};
 use heartwood_cli::process::Stopped;
-use heartwood_cli::{Instance, ProcessError, Role, process, process_table};
+use heartwood_cli::{Instance, ProcessError, Role, process, process_table, systemctl};
 
 /// What `heartwood --help` says after the command list.
 const AFTER_HELP: &str = "\
@@ -380,6 +380,21 @@ pub(crate) fn start(
     Ok(())
 }
 
+/// Start `instance` through its systemd unit, when it has one and `supervisor` is not asked
+/// ([`heartwood_cli::systemctl::start_through_unit`]): `true` when it did. The node flags `args`,
+/// and a start in the foreground, are refused there: the unit's own command line runs.
+pub(crate) fn unit_start(
+    instance: &Instance,
+    supervisor: bool,
+    args: &[OsString],
+    daemon: bool,
+    quiet: bool,
+) -> Result<bool, ProcessError> {
+    let node_flags = !args.is_empty() || !daemon;
+    let mut out = |line| say(quiet, line);
+    heartwood_cli::systemctl::start_through_unit(instance, supervisor, node_flags, &mut out)
+}
+
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
 /// makes them: the forger's key file, the relay's node key, both for the core role, each opened
 /// with the passphrase file the command line names.
@@ -448,7 +463,11 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 &flags.process.instance,
                 |i| -> Result<(), RoleError> {
                     refuse_inside_core(role, i, "stop")?;
-                    let line = match process::stop_if_running(i)? {
+                    let stopped_how = match systemctl::unit_of(i)? {
+                        Some(unit) => unit.stop(i, &mut |line| say(quiet, line))?,
+                        None => process::stop_if_running(i)?,
+                    };
+                    let line = match stopped_how {
                         Stopped::Now => stopped(&i.name()),
                         Stopped::Already => already_stopped(&i.name()),
                     };
@@ -460,6 +479,11 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         Manage::Restart(flags) => {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_inside_core(role, i, "restart")?;
+                if let Some(unit) = systemctl::unit_of(i)? {
+                    let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
+                    say(flags.quiet, restarted(&i.name(), pid));
+                    return Ok(());
+                }
                 let argv = process::recorded_start(i).map_err(|e| match e {
                     ProcessError::NotRunning { name } => {
                         let reason = "not running: use start".to_owned();
@@ -483,6 +507,10 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         Manage::Log(log) => on_instance(role, &log.instance, |i| -> Result<(), RoleError> {
             refuse_inside_core(role, i, "log")?;
             let follow = !log.no_follow;
+            if !log.node {
+                let mut out = |line| println!("{line}");
+                systemctl::log_through_unit(i, log.lines, log.error, follow, &mut out)?;
+            }
             Ok(match log.node {
                 true => process::log_file(i, &i.log_path(), log.lines, follow),
                 false => process::log(i, log.lines, log.error, follow),

@@ -14,7 +14,9 @@
 //!   `service install|uninstall` (systemd units, written only).
 //! - [`process`] and [`process_table`]: the role commands `start`, `stop`, `restart`, `status` and
 //!   `log`, and the process table that `status` prints; [`lifecycle`]: the plan and the order of
-//!   several roles at once (`start all`, `stop all`, `restart all`) and the lines they print.
+//!   several roles at once (`start all`, `stop all`, `restart all`) and the lines they print;
+//!   [`systemctl`]: the same commands for a node a systemd unit runs, through `systemctl` and
+//!   `journalctl`.
 //! - [`key`]: `key new|encrypt|change-passphrase|inspect`, the encrypted key file's commands, over
 //!   `heartwood-keystore` and a passphrase typed at the terminal or read from a private file.
 //! - [`genesis`]: `genesis ceremony|request|attach|assemble|verify|team-lock`, the commands of a
@@ -70,6 +72,7 @@ pub mod recovery;
 pub mod seams;
 pub mod service;
 pub mod supervisor;
+pub mod systemctl;
 pub mod top;
 
 pub use crate::errors::{DevnetError, HttpError, InstanceError, NetworkError, ProcessError};

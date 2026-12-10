@@ -55,6 +55,10 @@ pub struct CoreStart {
     /// Print nothing when it is done.
     #[arg(long, short)]
     pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// Refuse a start while a process of `roles` of the instance runs, under its supervisor or not,
@@ -89,6 +93,10 @@ pub fn run(command: CoreCommand) -> ExitCode {
             &start.run.relay.instance(),
             |i| -> Result<(), super::RoleError> {
                 refuse_running(i, &[Role::Core, Role::Forger, Role::Relay])?;
+                let args = start.run.relay.args();
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 // The started core role has no terminal: its forger's key file is checked here,
                 // by the rules of the forger's own start, and the file is named by its path.
                 // The relay's node key is checked by the relay's rules, one passphrase for both.
@@ -96,12 +104,7 @@ pub fn run(command: CoreCommand) -> ExitCode {
                     .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()));
                 crate::app::forger::check_keys(i, file.as_deref())?;
                 crate::app::relay::check_started_node_key(i, file.as_deref())?;
-                Ok(super::start(
-                    i,
-                    start.run.relay.args(),
-                    start.daemon,
-                    start.quiet,
-                )?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         CoreCommand::Manage(command) => super::manage(Role::Core, command),

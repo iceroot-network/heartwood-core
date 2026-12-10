@@ -139,6 +139,10 @@ pub struct RelayStart {
     /// Print nothing when it is done.
     #[arg(long, short)]
     pub quiet: bool,
+    /// Start it under the built-in supervisor even though a systemd unit is installed for it
+    /// (refused while that unit is enabled).
+    #[arg(long)]
+    pub supervisor: bool,
 }
 
 /// Run `command`.
@@ -156,15 +160,14 @@ pub fn run(command: RelayCommand) -> ExitCode {
             &start.run.instance(),
             |i| -> Result<(), super::RoleError> {
                 super::core::refuse_running(i, &[Role::Core])?;
+                let args = start.run.args();
+                if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
+                    return Ok(());
+                }
                 // A started relay has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
                 crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
-                Ok(super::start(
-                    i,
-                    start.run.args(),
-                    start.daemon,
-                    start.quiet,
-                )?)
+                Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         RelayCommand::Manage(command) => super::manage(Role::Relay, command),

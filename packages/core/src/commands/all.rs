@@ -16,7 +16,7 @@ use heartwood_cli::lifecycle::{
 };
 use heartwood_cli::process::{self, Stopped};
 use heartwood_cli::seams::{NodeApi, StatusRow};
-use heartwood_cli::{Instance, Role, process_table};
+use heartwood_cli::{Instance, Role, process_table, systemctl};
 
 use super::say;
 
@@ -116,9 +116,11 @@ pub struct AllStatus {
     pub json: bool,
 }
 
-/// The process operations of this binary.
+/// The process operations of this binary: through a role's systemd unit when one runs it or is
+/// installed for it ([`heartwood_cli::systemctl`]), else through the supervisor.
 struct Ops {
     passphrases: PassphraseFlags,
+    quiet: bool,
 }
 
 impl Ops {
@@ -134,6 +136,10 @@ impl Ops {
 
 impl Lifecycle for Ops {
     fn check_start(&self, instance: &Instance) -> Result<(), ProcessError> {
+        // The unit's own command line runs, with the passphrase file it names.
+        if let Some(unit) = systemctl::unit_of(instance)? {
+            return unit.check(instance, "start");
+        }
         let argv = self.argv(instance)?;
         super::start_checks(instance, &argv).map_err(|e| ProcessError::Refused {
             name: instance.name(),
@@ -142,7 +148,17 @@ impl Lifecycle for Ops {
     }
 
     fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
-        lifecycle::stop_confirmed(instance)
+        match systemctl::unit_of(instance)? {
+            Some(unit) => unit.stop(instance, &mut |line| say(self.quiet, line)),
+            None => lifecycle::stop_confirmed(instance),
+        }
+    }
+
+    fn how(&self, instance: &Instance) -> &'static str {
+        match systemctl::unit_of(instance) {
+            Ok(Some(_)) => "systemd",
+            _ => "supervisor",
+        }
     }
 
     fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError> {
@@ -152,6 +168,12 @@ impl Lifecycle for Ops {
             Role::Indexer => &[Role::Core, Role::Relay],
         };
         super::core::refuse_running(instance, others)?;
+        if let Some(unit) = systemctl::unit_of(instance)? {
+            let pid = unit.start(instance, &mut |line| say(self.quiet, line))?;
+            let mut row = process::status(instance)?;
+            row.pid = pid.or(row.pid);
+            return Ok(row);
+        }
         process::start(instance, &self.argv(instance)?, &Vec::new(), true)?;
         process::started_row(instance)
     }
@@ -189,7 +211,7 @@ fn execute(
     timeout: Duration,
     quiet: bool,
 ) -> ExitCode {
-    let ops = Ops { passphrases };
+    let ops = Ops { passphrases, quiet };
     let done = steps.and_then(|steps| {
         let mut out = |line: String| say(quiet, line);
         lifecycle::execute(&steps, &ops, timeout, &mut out).map_err(|e| e.to_string())
