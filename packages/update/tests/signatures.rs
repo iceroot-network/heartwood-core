@@ -4,7 +4,7 @@ mod support;
 
 use heartwood_primitives::hash::sha256;
 use heartwood_update::channel::{Channel, parse_utc};
-use heartwood_update::keys::{self, PRIMARY_SPKI, STANDBY_SPKI, public_key_of_spki, spki_of};
+use heartwood_update::keys::{self, PRIMARY_SPKI, STANDBY_SPKI, public_key_of_spki};
 use heartwood_update::staging::DirSource;
 use heartwood_update::sums::{archive_name, signed_archive_hash};
 use heartwood_update::{TrustedKeys, UpdateError, hex};
@@ -28,7 +28,7 @@ fn the_pinned_keys_are_the_owners_primary_and_standby_keys() {
     assert_eq!(pinned.slot_names(), ["primary", "standby"]);
     for spki in [PRIMARY_SPKI, STANDBY_SPKI] {
         let key = public_key_of_spki("pinned", spki).unwrap();
-        assert_eq!(spki_of(&key), spki);
+        assert_eq!(key.as_bytes(), &spki[22..]);
     }
 }
 

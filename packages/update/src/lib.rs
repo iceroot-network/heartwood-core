@@ -46,6 +46,7 @@ pub mod sums;
 pub mod swap;
 pub mod tag;
 
+use crate::error::At;
 pub use crate::error::UpdateError;
 pub use crate::keys::TrustedKeys;
 pub use crate::tag::{ReleaseTag, Track};
@@ -74,8 +75,8 @@ pub fn sha256_reader(mut reader: impl Read) -> std::io::Result<[u8; 32]> {
 
 /// The SHA-256 of the file at `path`.
 pub fn sha256_file(path: &Path) -> Result<[u8; 32], UpdateError> {
-    let file = std::fs::File::open(path).map_err(|error| UpdateError::io(path, &error))?;
-    sha256_reader(file).map_err(|error| UpdateError::io(path, &error))
+    let file = std::fs::File::open(path).at(path)?;
+    sha256_reader(file).at(path)
 }
 
 /// `bytes` as lowercase hexadecimal.

@@ -118,3 +118,14 @@ impl UpdateError {
         }
     }
 }
+
+/// `.at(path)`: an I/O result's error as [`UpdateError::Io`] on `path`.
+pub(crate) trait At<T> {
+    fn at(self, path: &Path) -> Result<T, UpdateError>;
+}
+
+impl<T> At<T> for std::io::Result<T> {
+    fn at(self, path: &Path) -> Result<T, UpdateError> {
+        self.map_err(|error| UpdateError::io(path, &error))
+    }
+}

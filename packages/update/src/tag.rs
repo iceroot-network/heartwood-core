@@ -37,28 +37,12 @@ impl Track {
     }
 }
 
-/// One field of a pre-release.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// One field of a pre-release. The derived order is semantic-version precedence: a number below a
+/// word (the variants' order), numbers by value, words by their bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Field {
     Number(u64),
     Word(String),
-}
-
-impl Ord for Field {
-    fn cmp(&self, other: &Field) -> Ordering {
-        match (self, other) {
-            (Field::Number(a), Field::Number(b)) => a.cmp(b),
-            (Field::Number(_), Field::Word(_)) => Ordering::Less,
-            (Field::Word(_), Field::Number(_)) => Ordering::Greater,
-            (Field::Word(a), Field::Word(b)) => a.cmp(b),
-        }
-    }
-}
-
-impl PartialOrd for Field {
-    fn partial_cmp(&self, other: &Field) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 /// A release tag, as written and as parsed.
@@ -150,15 +134,13 @@ impl ReleaseTag {
 }
 
 impl Ord for ReleaseTag {
+    /// The core numbers, then a release above its pre-releases, then the pre-release fields in turn
+    /// (a shorter list below a longer one it starts).
     fn cmp(&self, other: &ReleaseTag) -> Ordering {
-        self.core
-            .cmp(&other.core)
-            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => self.pre.cmp(&other.pre),
-            })
+        let key = |tag: &ReleaseTag| (tag.core, tag.pre.is_empty());
+        key(self)
+            .cmp(&key(other))
+            .then_with(|| self.pre.cmp(&other.pre))
     }
 }
 

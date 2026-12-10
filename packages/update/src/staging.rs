@@ -15,8 +15,9 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::archive::{self, ARCHIVE_MAX, Unpacked};
+use crate::error::At;
 use crate::sums::{self, SUMS_MAX, SUMS_NAME, SUMS_SIGNATURE_NAME};
-use crate::{ReleaseTag, TrustedKeys, UpdateError, sha256_reader};
+use crate::{ReleaseTag, TrustedKeys, UpdateError, sha256_file};
 
 /// The largest signature file read: an ML-DSA-65 signature is 3,309 bytes.
 pub const SIGNATURE_MAX: u64 = heartwood_primitives::mldsa::SIGNATURE_LEN as u64;
@@ -39,11 +40,8 @@ pub struct DirSource(pub PathBuf);
 impl Source for DirSource {
     fn open(&mut self, name: &str) -> Result<(Box<dyn Read>, Option<u64>), UpdateError> {
         let path = self.0.join(name);
-        let file = fs::File::open(&path).map_err(|error| UpdateError::io(&path, &error))?;
-        let length = file
-            .metadata()
-            .map_err(|error| UpdateError::io(&path, &error))?
-            .len();
+        let file = fs::File::open(&path).at(&path)?;
+        let length = file.metadata().at(&path)?.len();
         Ok((Box::new(file), Some(length)))
     }
 }
@@ -86,14 +84,14 @@ impl Staging {
             .recursive(true)
             .mode(0o700)
             .create(&parent)
-            .map_err(|error| UpdateError::io(&parent, &error))?;
+            .at(&parent)?;
         let dir = parent.join(tag.as_str());
         let staging = Staging { dir };
         staging.remove()?;
         DirBuilder::new()
             .mode(0o700)
             .create(&staging.dir)
-            .map_err(|error| UpdateError::io(&staging.dir, &error))?;
+            .at(&staging.dir)?;
         Ok(staging)
     }
 
@@ -114,54 +112,37 @@ impl Staging {
         hash: Option<&[u8; 32]>,
     ) -> Result<PathBuf, UpdateError> {
         let part = self.dir.join(format!("{name}.part"));
-        let outcome = self.write_part(&part, name, reader, limit, length, hash);
-        if outcome.is_err() {
-            let _ = fs::remove_file(&part);
-        }
-        outcome
-    }
-
-    fn write_part(
-        &self,
-        part: &Path,
-        name: &str,
-        reader: impl Read,
-        limit: u64,
-        length: Option<u64>,
-        hash: Option<&[u8; 32]>,
-    ) -> Result<PathBuf, UpdateError> {
         let too_large = || UpdateError::TooLarge {
             name: name.to_owned(),
             limit: length.unwrap_or(limit).min(limit),
         };
-        if length.is_some_and(|length| length > limit) {
-            return Err(too_large());
-        }
-        let _ = fs::remove_file(part);
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(part)
-            .map_err(|error| UpdateError::io(part, &error))?;
-        let copied = io::copy(&mut reader.take(limit + 1), &mut out)
-            .map_err(|error| UpdateError::io(part, &error))?;
-        if copied > limit || length.is_some_and(|length| copied != length) {
-            return Err(too_large());
-        }
-        out.flush()
-            .and_then(|()| out.sync_all())
-            .map_err(|error| UpdateError::io(part, &error))?;
-        drop(out);
-        if let Some(hash) = hash {
-            let file = fs::File::open(part).map_err(|error| UpdateError::io(part, &error))?;
-            if sha256_reader(file).map_err(|error| UpdateError::io(part, &error))? != *hash {
+        let written = (|| {
+            if length.is_some_and(|length| length > limit) {
+                return Err(too_large());
+            }
+            let _ = fs::remove_file(&part);
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&part)
+                .at(&part)?;
+            let copied = io::copy(&mut reader.take(limit + 1), &mut out).at(&part)?;
+            if copied > limit || length.is_some_and(|length| copied != length) {
+                return Err(too_large());
+            }
+            out.flush().and_then(|()| out.sync_all()).at(&part)?;
+            if hash.is_some_and(|hash| sha256_file(&part).ok().as_ref() != Some(hash)) {
                 return Err(UpdateError::HashMismatch(name.to_owned()));
             }
+            let path = self.dir.join(name);
+            fs::rename(&part, &path).at(&path)?;
+            Ok(path)
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&part);
         }
-        let path = self.dir.join(name);
-        fs::rename(part, &path).map_err(|error| UpdateError::io(&path, &error))?;
-        Ok(path)
+        written
     }
 
     /// Remove the directory and everything in it (it is made writable first).
@@ -175,7 +156,7 @@ impl Staging {
             }
             Ok(_) => fs::remove_file(&self.dir),
         }
-        .map_err(|error| UpdateError::io(&self.dir, &error))
+        .at(&self.dir)
     }
 }
 
@@ -243,7 +224,7 @@ fn stage_into(
     DirBuilder::new()
         .mode(0o700)
         .create(&release)
-        .map_err(|error| UpdateError::io(&release, &error))?;
+        .at(&release)?;
     let files = archive::unpack(&archive, &release)?;
     Ok((files, hash, signed_by))
 }

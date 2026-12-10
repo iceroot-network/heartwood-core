@@ -17,6 +17,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::error::At;
 use crate::record::{InstalledRecord, sync_dir};
 use crate::{ReleaseTag, UpdateError, hex, sha256_file};
 
@@ -49,8 +50,8 @@ pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
             "the running binary was deleted or replaced since it started; run the installed one",
         ));
     }
-    let path = fs::canonicalize(exe).map_err(|error| UpdateError::io(exe, &error))?;
-    let meta = fs::metadata(&path).map_err(|error| UpdateError::io(&path, &error))?;
+    let path = fs::canonicalize(exe).at(exe)?;
+    let meta = fs::metadata(&path).at(&path)?;
     if !meta.is_file() {
         return Err(UpdateError::unsafe_path(&path, "not a regular file"));
     }
@@ -153,7 +154,7 @@ pub fn install(
         ),
         _ => UpdateError::io(&temp, &error),
     })?;
-    let outcome = swap(request, keep, &temp, dir);
+    let outcome = swap(request, keep, &temp);
     if outcome.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -164,20 +165,15 @@ fn swap(
     request: &InstallRequest<'_>,
     keep: KeepOld,
     temp: &Path,
-    dir: &Path,
 ) -> Result<InstalledRecord, UpdateError> {
     let target = request.target;
-    let owner = |path: &Path| {
-        fs::metadata(path)
-            .map(|meta| meta.uid())
-            .map_err(|error| UpdateError::io(path, &error))
-    };
+    let owner = |path: &Path| fs::metadata(path).map(|meta| meta.uid()).at(path);
     if owner(temp)? != owner(target)? {
         return Err(UpdateError::unsafe_path(target, "owned by another user"));
     }
     let old_sha = sha256_file(target)?;
     let prev = prev_path(target);
-    keep_old(target, &prev, keep).map_err(|error| UpdateError::io(&prev, &error))?;
+    keep_old(target, &prev, keep).at(&prev)?;
     if sha256_file(&prev)? != old_sha {
         return Err(UpdateError::unsafe_path(
             &prev,
@@ -191,7 +187,7 @@ fn swap(
         prev_sha256: Some(hex(&old_sha)),
         time: request.now,
     };
-    replace_with_record(request.update_dir, &record, temp, target, dir)?;
+    replace_with_record(request.update_dir, &record, temp, target)?;
     Ok(record)
 }
 
@@ -202,8 +198,8 @@ fn replace_with_record(
     record: &InstalledRecord,
     from: &Path,
     target: &Path,
-    dir: &Path,
 ) -> Result<(), UpdateError> {
+    let dir = parent(target)?;
     let old = InstalledRecord::read(update_dir)?;
     record.write(update_dir)?;
     if let Err(error) = fs::rename(from, target) {
@@ -215,7 +211,7 @@ fn replace_with_record(
         }
         return Err(UpdateError::io(target, &error));
     }
-    sync_dir(dir).map_err(|error| UpdateError::io(dir, &error))
+    sync_dir(dir).at(dir)
 }
 
 /// Put `.prev` back over `target`, if it is the binary `installed.json` recorded, and return the
@@ -248,6 +244,6 @@ pub fn rollback(
         prev_sha256: None,
         time: now,
     };
-    replace_with_record(update_dir, &back, &prev, target, parent(target)?)?;
+    replace_with_record(update_dir, &back, &prev, target)?;
     Ok(back)
 }

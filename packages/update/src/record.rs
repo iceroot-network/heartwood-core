@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::UpdateError;
+use crate::error::At;
 
 /// The file name of the record.
 pub const RECORD_NAME: &str = "installed.json";
@@ -53,7 +54,7 @@ impl InstalledRecord {
         let mut bytes = Vec::new();
         file.take(RECORD_MAX + 1)
             .read_to_end(&mut bytes)
-            .map_err(|error| UpdateError::io(&path, &error))?;
+            .at(&path)?;
         if bytes.len() as u64 > RECORD_MAX {
             return Err(UpdateError::Record("too large".to_owned()));
         }

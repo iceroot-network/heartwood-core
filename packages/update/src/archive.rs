@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 
 use crate::UpdateError;
+use crate::error::At;
 
 /// The largest archive accepted.
 pub const ARCHIVE_MAX: u64 = 64 * 1024 * 1024;
@@ -81,21 +82,18 @@ fn header(block: &[u8; BLOCK]) -> Result<(String, u8, u64), UpdateError> {
     Ok((name, field(156, 1).first().copied().unwrap_or(0), size))
 }
 
-/// Read a whole block, or `None` at a clean end of the stream.
-fn block(reader: &mut impl Read) -> Result<Option<[u8; BLOCK]>, UpdateError> {
+/// Read a whole block; the stream must not end before the end marker.
+fn block(reader: &mut impl Read) -> Result<[u8; BLOCK], UpdateError> {
     let mut buffer = [0_u8; BLOCK];
-    let mut filled = 0;
-    while filled < BLOCK {
-        let rest = buffer.get_mut(filled..).unwrap_or_default();
-        match reader.read(rest) {
-            Ok(0) if filled == 0 => return Ok(None),
-            Ok(0) => return Err(UpdateError::Archive("it ends inside a block".to_owned())),
-            Ok(read) => filled += read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(UpdateError::Archive(error.to_string())),
-        }
-    }
-    Ok(Some(buffer))
+    reader
+        .read_exact(&mut buffer)
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof => {
+                UpdateError::Archive("it ends before its end marker".to_owned())
+            }
+            _ => UpdateError::Archive(error.to_string()),
+        })?;
+    Ok(buffer)
 }
 
 /// Unpack the archive at `archive` into the directory `into`, which must exist and be empty of the
@@ -116,11 +114,8 @@ fn unpack_into(
     into: &Path,
     written: &mut Vec<PathBuf>,
 ) -> Result<Unpacked, UpdateError> {
-    let file = File::open(archive).map_err(|error| UpdateError::io(archive, &error))?;
-    let length = file
-        .metadata()
-        .map_err(|error| UpdateError::io(archive, &error))?
-        .len();
+    let file = File::open(archive).at(archive)?;
+    let length = file.metadata().at(archive)?.len();
     if length > ARCHIVE_MAX {
         return Err(UpdateError::TooLarge {
             name: archive.display().to_string(),
@@ -131,8 +126,7 @@ fn unpack_into(
     let mut total: u64 = 0;
     let mut seen: Vec<&str> = Vec::new();
     loop {
-        let header_block = block(&mut reader)?
-            .ok_or_else(|| UpdateError::Archive("it has no end marker".to_owned()))?;
+        let header_block = block(&mut reader)?;
         if header_block.iter().all(|&b| b == 0) {
             break;
         }
@@ -165,16 +159,14 @@ fn unpack_into(
             .create_new(true)
             .mode(mode)
             .open(&path)
-            .map_err(|error| UpdateError::io(&path, &error))?;
+            .at(&path)?;
         written.push(path.clone());
         let copied = io::copy(&mut (&mut reader).take(size), &mut out)
             .map_err(|error| UpdateError::Archive(error.to_string()))?;
         if copied != size {
             return Err(UpdateError::Archive(format!("{member} is cut short")));
         }
-        out.flush()
-            .and_then(|()| out.sync_all())
-            .map_err(|error| UpdateError::io(&path, &error))?;
+        out.flush().and_then(|()| out.sync_all()).at(&path)?;
         let padding = (BLOCK as u64 - size % BLOCK as u64) % BLOCK as u64;
         io::copy(&mut (&mut reader).take(padding), &mut io::sink())
             .map_err(|error| UpdateError::Archive(error.to_string()))?;

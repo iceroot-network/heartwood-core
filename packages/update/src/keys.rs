@@ -41,11 +41,6 @@ pub fn public_key_of_spki(name: &str, spki: &[u8]) -> Result<AnyPublicKey, Updat
         .map_err(|_| UpdateError::BadKey(name.to_owned()))
 }
 
-/// The DER `SubjectPublicKeyInfo` of `key`.
-pub fn spki_of(key: &AnyPublicKey) -> Vec<u8> {
-    [SPKI_PREFIX.as_slice(), key.as_bytes()].concat()
-}
-
 /// The keys whose signatures a release may carry, each with the name of its slot.
 #[derive(Debug, Clone)]
 pub struct TrustedKeys {
