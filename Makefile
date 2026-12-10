@@ -682,6 +682,14 @@ test-keystore: ## heartwood-keystore alone: clippy (warnings are errors) and car
 	$(TOOLCHAIN) && cargo clippy -p heartwood-keystore --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-keystore
 
+# The offline half of `heartwood update` (packages/update): its tests build fake releases in temporary
+# directories, signed with a key made in the test, and touch no network.
+.PHONY: test-update
+check: test-update
+test-update: ## heartwood-update alone: clippy (warnings are errors) and cargo test
+	$(TOOLCHAIN) && cargo clippy -p heartwood-update --all-targets --locked -- -D warnings
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-update
+
 test-forger: ## heartwood-forger alone, and heartwood-p2p without node: clippy (warnings are errors) and cargo test, without and with features
 	$(TOOLCHAIN) && cargo clippy -p heartwood-forger --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo clippy -p heartwood-forger --all-targets --all-features --locked -- -D warnings
