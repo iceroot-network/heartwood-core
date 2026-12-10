@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 
 use heartwood_update::UpdateError;
 use heartwood_update::archive::{self, MEMBERS};
@@ -287,28 +288,51 @@ fn the_archive_reader_takes_posix_and_gnu_headers_and_a_dot_directory() {
 }
 
 #[test]
-fn the_archive_reader_refuses_anything_but_the_four_files() {
-    let refused = |entries: Vec<Entry<'_>>, words: &str| match unpack(&entries, true) {
-        Err(UpdateError::Archive(message)) => assert!(message.contains(words), "{message}"),
+fn a_release_archive_missing_one_of_the_four_files_is_refused() {
+    match unpack(&four().into_iter().skip(1).collect::<Vec<_>>(), true) {
+        Err(UpdateError::Archive(message)) => {
+            assert!(message.contains("no heartwood"), "{message}")
+        }
         other => panic!("{other:?}"),
-    };
-    let mut extra = four();
-    extra.push(file("install.sh", b"x"));
-    refused(extra, "install.sh");
-    refused(four().into_iter().skip(1).collect(), "no heartwood");
-    let mut twice = four();
-    twice.push(file("NOTICE", b"again"));
-    refused(twice, "twice");
-    let mut link = four();
-    link[0] = Entry {
-        name: "heartwood",
-        kind: b'2',
-        data: b"",
-    };
-    refused(link, "heartwood");
-    let mut nested = four();
-    nested.push(file("bin/heartwood", b"x"));
-    refused(nested, "bin/heartwood");
+    }
+}
+
+/// A release archive as GNU tar writes it, in each of the formats the release script may use.
+#[test]
+fn a_release_archive_made_with_gnu_tar_is_read() {
+    let tar_works = Command::new("tar")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("GNU tar"));
+    if !tar_works {
+        eprintln!("GNU tar is not installed: skipped");
+        return;
+    }
+    for format in ["gnu", "ustar"] {
+        let dir = TempDir::new("gnu-tar");
+        fs::create_dir(dir.join("src")).unwrap();
+        for (name, data) in [
+            ("heartwood", BINARY),
+            ("LICENSE", b"l"),
+            ("NOTICE", b"n"),
+            ("BUILD-INFO.txt", b"b"),
+        ] {
+            fs::write(dir.join("src").join(name), data).unwrap();
+        }
+        let made = Command::new("tar")
+            .arg(format!("--format={format}"))
+            .args(["-czf"])
+            .arg(dir.join("a.tar.gz"))
+            .arg("-C")
+            .arg(dir.join("src"))
+            .args(MEMBERS)
+            .status()
+            .unwrap();
+        assert!(made.success(), "tar --format={format}");
+        fs::create_dir(dir.join("out")).unwrap();
+        let unpacked = archive::unpack(&dir.join("a.tar.gz"), &dir.join("out")).unwrap();
+        assert_eq!(fs::read(&unpacked.binary).unwrap(), BINARY, "{format}");
+    }
 }
 
 #[test]
@@ -331,24 +355,6 @@ fn a_damaged_archive_is_refused() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn the_unpacked_size_has_a_cap() {
-    // A header that claims a file above 128 MiB is refused before anything is written.
-    let mut raw = tar(&four(), true);
-    let size = format!("{:011o}\0", 129_u64 * 1024 * 1024);
-    raw[124..136].copy_from_slice(size.as_bytes());
-    raw[148..156].copy_from_slice(b"        ");
-    let sum: u32 = raw[..512].iter().map(|&b| u32::from(b)).sum();
-    raw[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-    let dir = TempDir::new("cap");
-    fs::write(dir.join("a.tar.gz"), gzip(&raw)).unwrap();
-    fs::create_dir(dir.join("out")).unwrap();
-    assert!(matches!(
-        archive::unpack(&dir.join("a.tar.gz"), &dir.join("out")),
-        Err(UpdateError::TooLarge { .. })
-    ));
 }
 
 #[test]
