@@ -6,7 +6,7 @@
 
 **Post-quantum Rust node for the IceRoot Layer 1 blockchain: ML-DSA-65 (FIPS 204) signatures, hybrid X25519 + ML-KEM-768 peer transport, QDPoS + BFT finality, and native Seedbed digital assets.**
 
-[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Explorer](https://scan.iceroot.com) · [Releases](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.1) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Telegram](https://t.me/monolabs_org)
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Explorer](https://scan.iceroot.com) · [Releases](https://github.com/iceroot-network/heartwood-core/releases/latest) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Telegram](https://t.me/monolabs_org)
 
 [Operator Guide](docs/operating.md) · [Hardening](docs/hardening.md) · [Specification](docs/spec/README.md) · [Compatibility & Testing](docs/compatibility.md) · [Doctor](docs/doctor.md)
 
@@ -14,7 +14,7 @@
 
 ---
 
-> **Network status:** Heartwood Core runs the live public IceRoot development network (`scan.iceroot.com/?net=devnet`). The GPG-signed [`v0.1.0-testnet.1`](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.1) release and bootstrap nodes are live at height 1 ahead of public testnet block production on **Friday, 11 December 2026 at 18:00 UTC** (`chain_id: 17668`, see [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/)); mainnet follows after independent security audits.
+> **Network status:** The current node release is the GPG-signed [`v0.1.0-testnet.3`](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.3). The public testnet (`chain_id: 17668`) has its bootstrap nodes live at height 1 ahead of block production on **Friday, 11 December 2026 at 18:00 UTC** (see [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/)). Heartwood Core also runs the public IceRoot development network, which you can open in the explorer at [`scan.iceroot.com/network?net=devnet`](https://scan.iceroot.com/network?net=devnet). Mainnet follows after independent security audits.
 
 ## Highlights
 
@@ -92,7 +92,7 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 | Website & Downloads | [iceroot.com](https://iceroot.com) · [iceroot.com/downloads](https://iceroot.com/downloads) |
 | Documentation & Whitepaper | [docs.iceroot.com](https://docs.iceroot.com) · [Draft Whitepaper](https://docs.iceroot.com/reference/whitepaper/) |
 | Network Explorer & Validators | [scan.iceroot.com](https://scan.iceroot.com) · [validators.iceroot.com](https://validators.iceroot.com) |
-| Testnet Release & Announcements | [v0.1.0-testnet.1](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.1) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Telegram](https://t.me/monolabs_org) |
+| Testnet Release & Announcements | [v0.1.0-testnet.3](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.3) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Telegram](https://t.me/monolabs_org) |
 | Public Repositories | [desktop-wallet](https://github.com/iceroot-network/desktop-wallet) · [sdk-rust](https://github.com/iceroot-network/sdk-rust) · [sdk-typescript](https://github.com/iceroot-network/sdk-typescript) · [sdk-go](https://github.com/iceroot-network/sdk-go) · [programs](https://github.com/iceroot-network/programs) |
 
 ## License
