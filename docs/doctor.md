@@ -75,7 +75,7 @@ What the doctor reads of this node, and what it says it cannot:
 ## Running it
 
 ```text
-heartwood doctor [--token T] [--network N] [--role relay|forger|all]
+heartwood doctor [--token T] [--network N] [--role relay|forger|core|indexer|all]
                  [--check ID]... [--profile default|onboarding] [--window 60m]
                  [--validator NAME]... [--json] [--show-addresses] [--hide-identity]
                  [--fail-on warn|fail]
@@ -91,7 +91,8 @@ heartwood doctor mcp [--token T] [--network N]
   run files (its lock, pid or supervisor state) are there. A key file alone is not a forger: on a
   host where no forger runs or ran, `keys.stray` reports it and the forger's checks are skipped.
   `--role relay` or `--role forger` limits the run to one; the other role's checks are listed as
-  skipped.
+  skipped. `--role core` examines the core role (a relay and its forger in one process): the
+  relay's, the forger's and the host's checks; `--role indexer` the indexer's and the host's.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default

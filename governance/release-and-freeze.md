@@ -117,9 +117,13 @@ There is no release document, archive format or signing procedure in this reposi
   launch data change. The documented check before tagging is `cargo test --locked -p heartwood-kernel`
   ([docs/operating.md](../docs/operating.md), section 4). Mainnet has no such
   directory and is always refused.
-- **Checksums and signing.** The operator guide says checksums will be published in two places, that
-  where is `TO FILL AT THE GATE`, and that releases are not signed with a key ("None, by design").
-  Do not describe, invent or perform signing, checksum publication or a download location.
+- **Checksums and signing.** The operator guide ([docs/operating.md](../docs/operating.md),
+  sections 3 and 19) says that a release carries `SHA256SUMS` with the maintainer's GPG signature
+  (`SHA256SUMS.asc`, `signing-key.asc`) and, from `v0.1.0-testnet.3` on, `SHA256SUMS.mldsa65.sig`,
+  the ML-DSA-65 signature that `heartwood update` checks against the two node release keys pinned in
+  `packages/update/keys/`, with a signed channel file per network on the fixed `channel` release.
+  Release packaging and signing are the maintainer's and stay outside this repository. Do not
+  perform signing, checksum publication or an upload.
 
 ## Rules
 
