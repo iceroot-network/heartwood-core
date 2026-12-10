@@ -76,7 +76,8 @@ allowed.
   `Makefile`, `deny.toml`, `REUSE.toml` and `tools/check-*.sh` entries the new crate and the test
   feature need, and the line ceilings in `tools/check-lines.sh`: `heartwood-cli` and
   `heartwood-core` raised to their measured counts plus what this work needs, and 1,200 for
-  `heartwood-update`. It does not cover the node version string (`VERSION`) and the peer hello,
+  `heartwood-update` (lane 1: `heartwood-cli` from 16,450 to 17,000, measured 16,961;
+  `heartwood-core` from 11,000 to 11,450, measured 11,414). It does not cover the node version string (`VERSION`) and the peer hello,
   the version gate that admits or refuses peers, wire formats, consensus, storage formats, genesis
   or network data, vendored crates or any new third-party dependency, which stay unchanged.
   Release packaging and signing stay outside this repository, and the GPG check stays the
