@@ -81,8 +81,8 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// A command, in the order `heartwood --help` lists them: the roles, several roles at once,
-/// configuration, services, recovery, diagnostics, networks, the version.
+/// A command, in the order `heartwood --help` lists them: the roles, several roles at once, the
+/// update, configuration, services, recovery, diagnostics, networks, the version.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Run, start, stop, restart, show or tail a relay.
@@ -102,6 +102,8 @@ pub enum Command {
     All(all::AllCommand),
     /// The token's running instances across its networks (exit 1 when none runs).
     Top(top::Top),
+    /// Replace this binary with a signed release, and restart the roles that run it.
+    Update(Box<update::Update>),
     /// An instance's configuration files, node key and forger keys.
     #[command(subcommand)]
     Config(config::ConfigCommand),
@@ -146,8 +148,6 @@ pub enum Command {
     /// Supervise a started role (written by `start`).
     #[command(hide = true)]
     Supervise(supervise::Supervise),
-    /// Replace this binary with a signed release, and restart the roles that run it.
-    Update(Box<update::Update>),
     /// Commands for `update` of an earlier binary (`internal parse-argv`).
     #[command(subcommand, hide = true)]
     Internal(update::Internal),

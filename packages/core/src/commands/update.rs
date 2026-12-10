@@ -647,3 +647,24 @@ impl UpdateOps for UpdateRun<'_> {
         last
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_store_schema_is_the_sqlite_header_user_version() {
+        let dir = std::env::temp_dir().join(format!("hw-update-schema-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut header = b"SQLite format 3\0".to_vec();
+        header.resize(60, 0);
+        header.extend(4_u32.to_be_bytes());
+        header.resize(100, 0);
+        std::fs::write(dir.join("store.db"), &header).unwrap();
+        assert_eq!(store_schema(&dir.join("store.db")), Some(4));
+        std::fs::write(dir.join("other"), [0_u8; 100]).unwrap();
+        assert_eq!(store_schema(&dir.join("other")), None);
+        assert_eq!(store_schema(&dir.join("missing")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

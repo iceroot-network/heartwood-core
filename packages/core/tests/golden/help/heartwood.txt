@@ -8,6 +8,7 @@ Commands:
   core        Run, start, stop, restart, show or tail the core role (a relay and its forger in one process)
   indexer     Run, start, stop, restart, show or tail an indexer
   top         The token's running instances across its networks (exit 1 when none runs)
+  update      Replace this binary with a signed release, and restart the roles that run it
   config      An instance's configuration files, node key and forger keys
   env         An instance's environment file and directories
   key         The encrypted key file: `key new|encrypt|change-passphrase|inspect`
