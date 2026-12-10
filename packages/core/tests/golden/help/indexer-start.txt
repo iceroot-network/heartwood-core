@@ -1,4 +1,4 @@
-Start the indexer under its supervisor, as a daemon by default
+Start the indexer: through its systemd unit when one is installed, else under the supervisor, as a daemon by default
 
 Usage: heartwood indexer start [OPTIONS]
 
@@ -15,5 +15,7 @@ Options:
           Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the node stops [default: true] [possible values: true, false]
   -q, --quiet
           Print nothing when it is done
+      --supervisor
+          Start it under the built-in supervisor even though a systemd unit is installed for it (refused while that unit is enabled)
   -h, --help
           Print help

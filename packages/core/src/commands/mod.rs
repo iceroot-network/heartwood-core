@@ -57,6 +57,11 @@ forgers first and start them last, after their relay is synced. `start all` neve
 forger, or a core (which forges), unless --forger is given; `restart all` starts again only \
 what was running. A bare `start`, `stop` or `restart` is refused: name a role or all.
 
+A role with a systemd user unit (`service install`) is started, stopped, restarted and logged \
+through `systemctl --user` and `journalctl --user`, each command printed as `ran: ...`; a system \
+unit is called only by root, and anyone else is given its command. `start --supervisor` uses the built-in supervisor \
+instead, refused while the unit is enabled.
+
 Exit codes: 0 done, or nothing to do; 1 refused or failed (any step of `all`, a sync timeout \
 included); 2 usage error. `doctor` exits 0 to 3, `checkpoint verify` 2 when it cannot check, and \
 a node 70 on a conservation violation.";
@@ -259,7 +264,9 @@ fn role_texts(group: clap::Command, role: Role) -> clap::Command {
         ("run", format!("Run {the} in the foreground")),
         (
             "start",
-            format!("Start {the} under its supervisor, as a daemon by default"),
+            format!(
+                "Start {the}: through its systemd unit when one is installed, else under the supervisor, as a daemon by default"
+            ),
         ),
         (
             "stop",
@@ -270,7 +277,10 @@ fn role_texts(group: clap::Command, role: Role) -> clap::Command {
             format!("Restart {the} with the command line it was started with"),
         ),
         ("status", format!("Show {the}'s process status")),
-        ("log", format!("Show {the}'s log and follow it")),
+        (
+            "log",
+            format!("Show {the}'s log and follow it (its unit's journal under systemd)"),
+        ),
     ];
     texts.into_iter().fold(group, |group, (verb, text)| {
         group.mut_subcommand(verb, |sub| sub.about(text))

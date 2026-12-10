@@ -4,11 +4,11 @@ Usage: heartwood core <COMMAND>
 
 Commands:
   run      Run the core role in the foreground
-  start    Start the core role under its supervisor, as a daemon by default
+  start    Start the core role: through its systemd unit when one is installed, else under the supervisor, as a daemon by default
   stop     Stop the core role; one that is not running is left as it is
   restart  Restart the core role with the command line it was started with
   status   Show the core role's process status
-  log      Show the core role's log and follow it
+  log      Show the core role's log and follow it (its unit's journal under systemd)
   help     Print this message or the help of the given subcommand(s)
 
 Options:

@@ -1,4 +1,4 @@
-Show the core role's log and follow it
+Show the core role's log and follow it (its unit's journal under systemd)
 
 Usage: heartwood core log [OPTIONS]
 

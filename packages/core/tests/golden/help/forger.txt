@@ -4,12 +4,12 @@ Usage: heartwood forger <COMMAND>
 
 Commands:
   run             Run the forger in the foreground
-  start           Start the forger under its supervisor, as a daemon by default
+  start           Start the forger: through its systemd unit when one is installed, else under the supervisor, as a daemon by default
   confirm-record  Confirm a validator's signing record after it was lost or is older than the chain
   stop            Stop the forger; one that is not running is left as it is
   restart         Restart the forger with the command line it was started with
   status          Show the forger's process status
-  log             Show the forger's log and follow it
+  log             Show the forger's log and follow it (its unit's journal under systemd)
   help            Print this message or the help of the given subcommand(s)
 
 Options:

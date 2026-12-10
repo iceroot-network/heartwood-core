@@ -1,4 +1,4 @@
-Show the indexer's log and follow it
+Show the indexer's log and follow it (its unit's journal under systemd)
 
 Usage: heartwood indexer log [OPTIONS]
 

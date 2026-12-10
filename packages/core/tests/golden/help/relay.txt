@@ -4,11 +4,11 @@ Usage: heartwood relay <COMMAND>
 
 Commands:
   run      Run the relay in the foreground
-  start    Start the relay under its supervisor, as a daemon by default
+  start    Start the relay: through its systemd unit when one is installed, else under the supervisor, as a daemon by default
   stop     Stop the relay; one that is not running is left as it is
   restart  Restart the relay with the command line it was started with
   status   Show the relay's process status
-  log      Show the relay's log and follow it
+  log      Show the relay's log and follow it (its unit's journal under systemd)
   help     Print this message or the help of the given subcommand(s)
 
 Options:

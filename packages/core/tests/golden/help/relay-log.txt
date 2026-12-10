@@ -1,4 +1,4 @@
-Show the relay's log and follow it
+Show the relay's log and follow it (its unit's journal under systemd)
 
 Usage: heartwood relay log [OPTIONS]
 
