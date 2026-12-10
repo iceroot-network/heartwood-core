@@ -58,6 +58,30 @@ allowed.
   dependencies, lockfiles, genesis or network data, which stay unchanged. It was tested on local
   devnets, on a temporary relay on the public testnet and on the public devnet before the tag. The
   work stays in `relay-feedback-1209`.
+- **The node CLI rebuild for `v0.1.0-testnet.3` (the owner, 10 December 2026).** The owner asked for
+  a better organised and tested command set in the style of the earlier node's (`start relay`,
+  `restart forger`, `update`) and allowed, in four lanes: (1) the command grammar in `packages/cli`
+  and `packages/core/src/commands` (the verb-first spellings as aliases of the existing commands,
+  the `all` group that never starts a forger unless asked, bare `status`, an idempotent `stop`, the
+  output lines, `--json` on `status` and `top`, kebab-case flags first with the camelCase spellings
+  kept as hidden aliases, `--yes`, the help texts, and the small fixes that go with them), with a
+  test-only feature of `heartwood-core` (`test-program`, a release seam) that lets the binary's
+  tests stand a stub in for the node; (2) the same `start`, `stop`, `restart` and `log` under a
+  user systemd unit; (3) a `heartwood update` command, never automatic, in a new crate
+  `packages/update` (`heartwood-update`) and in `packages/core`, that checks a release with
+  ML-DSA-65 signatures against two node release keys pinned in the binary (a primary and a
+  standby), a signed channel file per network with an expiry, a release build stamp
+  (`HEARTWOOD_RELEASE`) and the store schema shown by `version --verbose`; (4) the documents of
+  these. It also covers the `Cargo.toml`, `Cargo.lock` (the new workspace crate only),
+  `Makefile`, `deny.toml`, `REUSE.toml` and `tools/check-*.sh` entries the new crate and the test
+  feature need, and the line ceilings in `tools/check-lines.sh`: `heartwood-cli` and
+  `heartwood-core` raised to their measured counts plus what this work needs, and 1,200 for
+  `heartwood-update`. It does not cover the node version string (`VERSION`) and the peer hello,
+  the version gate that admits or refuses peers, wire formats, consensus, storage formats, genesis
+  or network data, vendored crates or any new third-party dependency, which stay unchanged.
+  Release packaging and signing stay outside this repository, and the GPG check stays the
+  maintainer's. The owner allowed it to ship before the testnet launch (11 December 2026, 18:00
+  UTC) only when fully tested. The work stays in `cli-1210`.
 
 ## The release procedure as it exists
 
