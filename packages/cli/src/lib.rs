@@ -3,7 +3,8 @@
 //! The one `heartwood` binary (`heartwood-core`) parses its command tree with clap and calls this
 //! crate for everything that is not a node process:
 //!
-//! - [`argv`]: the colon aliases of the reference's commands (`relay:start` is `relay start`).
+//! - [`argv`]: the aliases of the command tree: the verb first (`start relay`, `stop all`, a bare
+//!   `status`) and the colon spellings (`relay:start`), all rewritten to `relay start`.
 //! - [`instance`]: an instance (token, network and role), its five directories, and its name
 //!   `<token>-<network>-<role>`; explicit flags always win over `config.json`.
 //! - [`supervisor`]: `heartwood supervise`, the built-in supervisor with pm2's restart rules, its
@@ -12,7 +13,8 @@
 //! - [`mod@env`], [`config`] and [`service`]: `env get|list|set|paths`, `config publish|forger` and
 //!   `service install|uninstall` (systemd units, written only).
 //! - [`process`] and [`process_table`]: the role commands `start`, `stop`, `restart`, `status` and
-//!   `log`, and the process table that `status` prints.
+//!   `log`, and the process table that `status` prints; [`lifecycle`]: the plan and the order of
+//!   several roles at once (`start all`, `stop all`, `restart all`) and the lines they print.
 //! - [`key`]: `key new|encrypt|change-passphrase|inspect`, the encrypted key file's commands, over
 //!   `heartwood-keystore` and a passphrase typed at the terminal or read from a private file.
 //! - [`genesis`]: `genesis ceremony|request|attach|assemble|verify|team-lock`, the commands of a
@@ -59,6 +61,7 @@ pub mod instance;
 pub mod instance_index;
 pub mod key;
 mod key_prompt;
+pub mod lifecycle;
 pub mod network;
 pub mod node_key;
 pub mod process;

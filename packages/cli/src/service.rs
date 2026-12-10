@@ -111,6 +111,17 @@ fn unit_name(instance: &Instance, role: Role) -> String {
     format!("{}-{}-{role}.service", instance.token, instance.network)
 }
 
+/// The unit file of `instance`'s role, when one is installed in the user manager's unit directory
+/// or the system manager's: what makes a stopped role a known one for the `all` group.
+pub fn installed_unit(instance: &Instance) -> Option<PathBuf> {
+    let name = unit_name(instance, instance.role);
+    [Manager::SystemdUser, Manager::SystemdSystem]
+        .into_iter()
+        .filter_map(|manager| unit_dir(manager, None).ok())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+}
+
 /// The systemd version of this host, read from the name of its shared library, which runs
 /// nothing; `None` when it is not found.
 fn host_version() -> Option<u32> {

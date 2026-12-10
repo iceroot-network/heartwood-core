@@ -1,0 +1,424 @@
+//! Several roles at once: the plan and the order of the `all` group (`start all`, `stop all`,
+//! `restart all`) and of the restart that `update` makes, and the lines they print.
+//!
+//! - A role is **known** for one token and network when it has a supervisor's state file, a
+//!   service manager's record or an installed unit ([`known`]).
+//! - **Stop order**: forgers, then indexers, then relays and cores. **Start order**: relays and
+//!   cores, then the wait for their sync, then indexers, then forgers.
+//! - **The forger rule.** A leftover state file is enough to make a forger known, and the usual
+//!   leftover is a validator moved to another machine: `start all` starts no forger, and no core
+//!   (which forges), unless asked ([`plan_start`] with `forger`). `restart all` starts again only
+//!   the roles it stopped itself, and a forger only after its relays are synced
+//!   ([`plan_restart`]).
+//! - **Relay or core.** They never run together. When both have state and neither runs,
+//!   `start all` takes the one started last; with no start time for either it refuses.
+//! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]),
+//!   and a failed step ends the run, naming the roles it left stopped.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use crate::errors::ProcessError;
+use crate::process::Stopped;
+use crate::seams::{Instance, Role, StatusRow};
+use crate::supervisor::state::SupervisorState;
+
+/// How long `start all` and `restart all` wait for a relay's sync by default.
+pub const SYNC_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How often a sync wait reads the relay.
+pub const SYNC_POLL: Duration = Duration::from_secs(2);
+
+/// One known role: its instance, whether it runs, and when its supervisor last started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The instance.
+    pub instance: Instance,
+    /// Whether a node of it runs.
+    pub running: bool,
+    /// When its node last started, in Unix milliseconds, as its state file says.
+    pub started_at_ms: Option<i64>,
+}
+
+/// One step of a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Stop the role and see both of its locks released; a role that is not running is left so.
+    Stop(Instance),
+    /// Start the role with the command line it last ran.
+    Start(Instance),
+    /// Wait until the relay or core is synced.
+    WaitSynced(Instance),
+    /// A line for the operator: a role left alone, and why.
+    Note(String),
+}
+
+/// A plan that cannot be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlanError {
+    /// A relay and a core of one token both have state, neither runs, and neither has a start
+    /// time.
+    #[error("both {relay} and {core} have state and neither has a start time: name one")]
+    RelayAndCore {
+        /// The relay's name.
+        relay: String,
+        /// The core's name.
+        core: String,
+    },
+    /// `--forger` without the sync wait.
+    #[error("--no-wait cannot go with --forger: a forger starts only after its relay is synced")]
+    ForgerWithoutWait,
+    /// `log all`.
+    #[error("log takes one role: name it, as in `heartwood log relay`")]
+    OneRoleOnly,
+}
+
+/// A run of a plan that stopped at a failed step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunError {
+    /// What failed.
+    pub reason: String,
+    /// The roles this run stopped and did not start again.
+    pub left_stopped: Vec<String>,
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)?;
+        if !self.left_stopped.is_empty() {
+            write!(f, "\nleft stopped: {}", self.left_stopped.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for RunError {}
+
+/// The process operations a plan runs on, implemented by the binary (a recording fake in tests).
+pub trait Lifecycle {
+    /// The checks a start of `instance` makes (its keys, its passphrase file, its recorded command
+    /// line), made before any role is stopped or started; `Err` refuses the whole run.
+    fn check_start(&self, instance: &Instance) -> Result<(), ProcessError>;
+
+    /// Stop `instance` and see both of its locks released.
+    fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError>;
+
+    /// Start `instance` as a daemon with the command line it last ran; its row once started.
+    fn start(&self, instance: &Instance) -> Result<StatusRow, ProcessError>;
+
+    /// Whether the relay or core `instance` is synced; `Err` when it cannot be read (yet).
+    fn synced(&self, instance: &Instance) -> Result<bool, String>;
+
+    /// Wait `pause` (a fake does not).
+    fn pause(&self, pause: Duration) {
+        std::thread::sleep(pause);
+    }
+}
+
+/// The stop rank of `role`: forgers first, relays and cores last.
+fn stop_rank(role: Role) -> u8 {
+    match role {
+        Role::Forger => 0,
+        Role::Indexer => 1,
+        Role::Relay | Role::Core => 2,
+    }
+}
+
+/// Whether `role` serves a chain that a forger needs synced.
+fn serves_chain(role: Role) -> bool {
+    matches!(role, Role::Relay | Role::Core)
+}
+
+/// The known roles of `token` and `network` among `instances` (the four roles of one instance),
+/// read from their run directories: [`known`] of each.
+pub fn known_of(instances: &[Instance]) -> Result<Vec<Known>, ProcessError> {
+    let mut found = Vec::new();
+    for instance in instances {
+        found.extend(known(instance)?);
+    }
+    Ok(found)
+}
+
+/// `instance` as a known role, when it has a state file, a service manager's record or an
+/// installed unit.
+pub fn known(instance: &Instance) -> Result<Option<Known>, ProcessError> {
+    let state = SupervisorState::read(&instance.state_path())?;
+    let unit = crate::service::installed_unit(instance).is_some();
+    if state.is_none() && !instance.manager_path().exists() && !unit {
+        return Ok(None);
+    }
+    let running = crate::process::status(instance)?.status.is_running();
+    let started_at_ms = state.and_then(|state| state.started_at_ms);
+    let instance = instance.clone();
+    Ok(Some(Known {
+        instance,
+        running,
+        started_at_ms,
+    }))
+}
+
+/// `stop all`: every known role, in stop order (stable within a rank).
+pub fn plan_stop(known: &[Known]) -> Vec<Step> {
+    let mut roles: Vec<&Known> = known.iter().collect();
+    roles.sort_by_key(|k| stop_rank(k.instance.role));
+    roles
+        .into_iter()
+        .map(|k| Step::Stop(k.instance.clone()))
+        .collect()
+}
+
+/// `start all`: the stopped relay or core of each token, the wait for its sync when `wait`, then
+/// the stopped indexers, then, only when `forger` is given, the stopped forgers (a core, which
+/// forges, also only with `forger`). A role that runs is said to.
+pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>, PlanError> {
+    if forger && !wait {
+        return Err(PlanError::ForgerWithoutWait);
+    }
+    let (mut notes, mut chains, mut waits, mut later) = (vec![], vec![], vec![], vec![]);
+    for k in known.iter().filter(|k| k.running) {
+        notes.push(Step::Note(format!(
+            "already running: {}",
+            k.instance.name()
+        )));
+    }
+    for token in tokens(known) {
+        let of = |role: Role| {
+            known
+                .iter()
+                .find(|k| k.instance.token == token && k.instance.role == role)
+        };
+        let (relay, core) = (of(Role::Relay), of(Role::Core));
+        let running = [relay, core].into_iter().flatten().find(|k| k.running);
+        let chain = match (relay, core) {
+            _ if running.is_some() => None,
+            (Some(relay), Some(core)) => Some(last_started(relay, core)?),
+            (relay, core) => relay.or(core),
+        };
+        if let Some(chain) = chain {
+            if chain.instance.role == Role::Core && !forger {
+                let name = chain.instance.name();
+                let why = "a core forges; pass --forger to start it";
+                notes.push(Step::Note(format!("not started: {name}: {why}")));
+            } else {
+                chains.push(Step::Start(chain.instance.clone()));
+            }
+        }
+        let synced = chain
+            .filter(|_| wait)
+            .or(running.filter(|_| forger && wait));
+        if let Some(chain) = synced.filter(|k| k.instance.role != Role::Core || forger) {
+            waits.push(Step::WaitSynced(chain.instance.clone()));
+        }
+    }
+    for role in [Role::Indexer, Role::Forger] {
+        for k in known
+            .iter()
+            .filter(|k| k.instance.role == role && !k.running)
+        {
+            match (role, forger) {
+                (Role::Forger, false) => {
+                    let name = k.instance.name();
+                    let why = "pass --forger to start it";
+                    notes.push(Step::Note(format!("forger not started: {name}: {why}")));
+                }
+                _ => later.push(Step::Start(k.instance.clone())),
+            }
+        }
+    }
+    Ok([notes, chains, waits, later].concat())
+}
+
+/// `restart all`: the roles that run now, stopped in stop order, then started again in start
+/// order, a forger only after the relays and cores it was stopped with are synced. A known role
+/// that does not run is left stopped.
+pub fn plan_restart(known: &[Known]) -> Vec<Step> {
+    let running: Vec<&Known> = known.iter().filter(|k| k.running).collect();
+    let mut steps: Vec<Step> = known
+        .iter()
+        .filter(|k| !k.running)
+        .map(|k| Step::Note(format!("not running, left stopped: {}", k.instance.name())))
+        .collect();
+    let mut stops: Vec<&Known> = running.clone();
+    stops.sort_by_key(|k| stop_rank(k.instance.role));
+    steps.extend(stops.iter().map(|k| Step::Stop(k.instance.clone())));
+    let chains = running.iter().filter(|k| serves_chain(k.instance.role));
+    steps.extend(chains.clone().map(|k| Step::Start(k.instance.clone())));
+    let forgers = running.iter().filter(|k| k.instance.role == Role::Forger);
+    if forgers.clone().next().is_some() {
+        steps.extend(chains.map(|k| Step::WaitSynced(k.instance.clone())));
+    }
+    let indexers = running.iter().filter(|k| k.instance.role == Role::Indexer);
+    steps.extend(indexers.map(|k| Step::Start(k.instance.clone())));
+    steps.extend(forgers.map(|k| Step::Start(k.instance.clone())));
+    steps
+}
+
+/// The tokens of `known`, in the order they first appear.
+fn tokens(known: &[Known]) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for k in known {
+        if !tokens.contains(&k.instance.token) {
+            tokens.push(k.instance.token.clone());
+        }
+    }
+    tokens
+}
+
+/// The one of `relay` and `core` started last; refused when neither has a start time.
+fn last_started<'a>(relay: &'a Known, core: &'a Known) -> Result<&'a Known, PlanError> {
+    match (relay.started_at_ms, core.started_at_ms) {
+        (None, None) => Err(PlanError::RelayAndCore {
+            relay: relay.instance.name(),
+            core: core.instance.name(),
+        }),
+        (Some(r), Some(c)) if c > r => Ok(core),
+        (None, Some(_)) => Ok(core),
+        _ => Ok(relay),
+    }
+}
+
+/// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
+/// Every start is checked first ([`Lifecycle::check_start`]); a failed check or step ends the run.
+pub fn execute(
+    steps: &[Step],
+    ops: &dyn Lifecycle,
+    sync_timeout: Duration,
+    say: &mut dyn FnMut(String),
+) -> Result<(), RunError> {
+    let fail = |reason: String, left: &[String]| RunError {
+        reason,
+        left_stopped: left.to_vec(),
+    };
+    for step in steps {
+        if let Step::Start(instance) = step {
+            ops.check_start(instance)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
+        }
+    }
+    let mut left: Vec<String> = Vec::new();
+    for step in steps {
+        match step {
+            Step::Note(line) => say(line.clone()),
+            Step::Stop(instance) => match ops.stop(instance) {
+                Ok(Stopped::Now) => {
+                    say(stopped(&instance.name()));
+                    left.push(instance.name());
+                }
+                Ok(Stopped::Already) => say(already_stopped(&instance.name())),
+                Err(e) => return Err(fail(e.to_string(), &left)),
+            },
+            Step::Start(instance) => {
+                let row = ops
+                    .start(instance)
+                    .map_err(|e| fail(e.to_string(), &left))?;
+                left.retain(|name| *name != instance.name());
+                say(started(&row.name, row.pid, "supervisor"));
+            }
+            Step::WaitSynced(instance) => {
+                wait_synced(instance, ops, sync_timeout).map_err(|why| {
+                    let rest = steps_after(steps, step);
+                    let mut left = left.clone();
+                    left.extend(
+                        rest.into_iter()
+                            .filter(|name| !left.contains(name))
+                            .collect::<Vec<_>>(),
+                    );
+                    fail(why, &left)
+                })?;
+                say(format!("synced: {}", instance.name()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The names of the roles `steps` starts after `step`: what a failed wait leaves stopped.
+fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
+    let at = steps
+        .iter()
+        .position(|s| std::ptr::eq(s, step))
+        .unwrap_or(steps.len());
+    let rest = steps.iter().skip(at + 1);
+    let starts = rest.filter_map(|s| match s {
+        Step::Start(instance) if instance.role == Role::Forger => Some(instance.name()),
+        _ => None,
+    });
+    starts.collect()
+}
+
+/// Wait until `instance` is synced, at most `timeout`.
+fn wait_synced(instance: &Instance, ops: &dyn Lifecycle, timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let last = match ops.synced(instance) {
+            Ok(true) => return Ok(()),
+            Ok(false) => "behind its peers".to_owned(),
+            Err(why) => why,
+        };
+        if Instant::now() >= deadline {
+            let after = pretty_duration(timeout);
+            return Err(format!(
+                "{} not synced after {after} ({last}): no forger was started",
+                instance.name()
+            ));
+        }
+        ops.pause(SYNC_POLL.min(timeout));
+    }
+}
+
+/// `started <name> (pid N, <how>)`; the pid is left out while it is not known.
+pub fn started(name: &str, pid: Option<u32>, how: &str) -> String {
+    match pid {
+        Some(pid) => format!("started {name} (pid {pid}, {how})"),
+        None => format!("started {name} ({how})"),
+    }
+}
+
+/// `stopped <name>`.
+pub fn stopped(name: &str) -> String {
+    format!("stopped {name}")
+}
+
+/// `already stopped: <name>`.
+pub fn already_stopped(name: &str) -> String {
+    format!("already stopped: {name}")
+}
+
+/// `restarted <name> (pid N)`; the pid is left out while it is not known.
+pub fn restarted(name: &str, pid: Option<u32>) -> String {
+    match pid {
+        Some(pid) => format!("restarted {name} (pid {pid})"),
+        None => format!("restarted {name}"),
+    }
+}
+
+/// A duration as `90s`, `10m` or `2h` (`--sync-timeout`): a number with `s`, `m` or `h`, or
+/// seconds when no unit is given; zero is refused.
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
+    let (number, unit) = match text.char_indices().last() {
+        Some((at, c)) if c.is_ascii_alphabetic() => (text.get(..at).unwrap_or(""), c),
+        _ => (text, 's'),
+    };
+    let seconds = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        _ => return Err(format!("{text:?}: a number with s, m or h, as 10m")),
+    };
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("{text:?}: a number with s, m or h, as 10m"))?;
+    match number.checked_mul(seconds) {
+        Some(0) | None => Err(format!("{text:?}: more than 0, as 10m")),
+        Some(total) => Ok(Duration::from_secs(total)),
+    }
+}
+
+/// A duration as [`parse_duration`] reads it, in its largest whole unit.
+pub fn pretty_duration(duration: Duration) -> String {
+    match duration.as_secs() {
+        s if s >= 3600 && s % 3600 == 0 => format!("{}h", s / 3600),
+        s if s >= 60 && s % 60 == 0 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}

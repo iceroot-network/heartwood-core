@@ -119,6 +119,25 @@ pub fn render(rows: &[StatusRow]) -> String {
     table.iter().map(line).collect()
 }
 
+/// The rows as a JSON array, one object per row with the table's facts in numbers: `pid`, `name`,
+/// `version`, `status`, `uptimeSeconds`, `restarts`, `cpuPercent` and `rssBytes` (`null` where the
+/// table shows `-`), and a line end.
+pub fn render_json(rows: &[StatusRow]) -> String {
+    let rows = rows.iter().map(|row| {
+        serde_json::json!({
+            "pid": row.pid,
+            "name": row.name,
+            "version": row.version,
+            "status": row.status.name(),
+            "uptimeSeconds": row.uptime.map(|uptime| uptime.as_secs()),
+            "restarts": row.restarts,
+            "cpuPercent": row.cpu_percent,
+            "rssBytes": row.rss_bytes,
+        })
+    });
+    format!("{}\n", serde_json::Value::Array(rows.collect()))
+}
+
 /// `1d 2h`, `2h 3m`, `3m 4s` or `5s`.
 fn pretty_time(duration: Duration) -> String {
     let s = duration.as_secs();

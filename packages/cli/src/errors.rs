@@ -125,6 +125,22 @@ pub enum ProcessError {
         /// Why.
         reason: String,
     },
+    /// `log` of a role whose log file does not exist (yet).
+    #[error("{name} has no log at {}: it has not run here, or wrote nothing yet", path.display())]
+    NoLog {
+        /// The instance's name.
+        name: String,
+        /// The log file looked for.
+        path: PathBuf,
+    },
+    /// A command on a role was refused before anything was changed.
+    #[error("{name}: {reason}")]
+    Refused {
+        /// The instance's name.
+        name: String,
+        /// Why, and what to do.
+        reason: String,
+    },
 }
 
 /// `network generate` failed.
