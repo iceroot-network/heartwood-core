@@ -640,24 +640,33 @@ mod with_child {
     }
 
     #[test]
-    fn a_restart_keeps_the_daemon_mode_and_refuses_a_recorded_program_that_is_gone() {
+    fn a_restart_refuses_a_supervisor_in_the_foreground_and_a_recorded_program_that_is_gone() {
         let root = scratch("restart-mode");
         let relay = instance(&root, Role::Relay);
         let _cleanup = Cleanup(&relay);
         // A daemon supervisor leads its own session: a restart starts a daemon again.
         process::start(&relay, &argv(&["run"]), &env(&[]), true).unwrap();
         online(&relay);
-        let recorded = process::recorded_start(&relay).unwrap();
-        assert!(recorded.daemon);
-        assert_eq!(recorded.argv, argv(&["run"]));
+        assert_eq!(process::recorded_start(&relay).unwrap(), argv(&["run"]));
         process::stop(&relay).unwrap();
-        // A supervisor in the foreground (`--no-daemon`): a restart keeps it there.
+        // A supervisor in the foreground (`--no-daemon`) of another terminal: started again from
+        // here it would hold this caller, so the restart is refused and the node left running.
         let foreground = {
             let relay = relay.clone();
             thread::spawn(move || process::start(&relay, &argv(&["run"]), &env(&[]), false))
         };
         online(&relay);
-        assert!(!process::recorded_start(&relay).unwrap().daemon);
+        let pid = process::status(&relay).unwrap().pid;
+        for refused in [
+            process::recorded_start(&relay).map(|_| ()),
+            process::restart(&relay, &env(&[])),
+        ] {
+            assert!(
+                matches!(&refused, Err(ProcessError::Refused { reason, .. }) if reason.contains("runs in the foreground")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(process::status(&relay).unwrap().pid, pid);
         process::stop(&relay).unwrap();
         foreground.join().unwrap().unwrap();
         // A program that was removed since the start: refused before anything is stopped.

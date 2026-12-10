@@ -9,11 +9,12 @@
 //!   SIGTERM to the supervisor and returns when the supervisor, and so the node, has exited. A node
 //!   without a supervisor gets SIGINT, then SIGKILL after 30 s.
 //! - `restart` refuses a role that does not run, a node that runs without a supervisor (no
-//!   supervisor recorded its command line: `stop` it and `start` the command line meant), and a
-//!   recorded program that is no longer on disk, all before anything is stopped
+//!   supervisor recorded its command line: `stop` it and `start` the command line meant), a
+//!   supervisor in the foreground of another terminal (`start --no-daemon`: started again here it
+//!   would hold the terminal of `restart`, and as a daemon it would leave the one it was meant
+//!   for), and a recorded program that is no longer on disk, all before anything is stopped
 //!   ([`recorded_start`]); it stops the node, then starts the command line its supervisor recorded
-//!   with the caller's environment, as pm2's `--update-env` does, as a daemon or in the foreground
-//!   as the supervisor ran (a daemon supervisor leads its own session).
+//!   with the caller's environment, as pm2's `--update-env` does, as a daemon.
 //! - `status` gives the process table row: ID, Name, Version, Status, Uptime, Restarts, CPU, RAM.
 //!   The state file is trusted only while the supervisor's lock is held; a node whose lock is held
 //!   without one is `online (unsupervised)`, or `online (systemd)` when its start recorded a
@@ -261,20 +262,11 @@ fn kill_node_group(state: Option<&SupervisorState>, supervisor: u32) -> Result<(
     Ok(())
 }
 
-/// What a restart starts again: the command line the supervisor recorded, the program first, and
-/// whether the supervisor ran as a daemon.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordedStart {
-    /// The node's command line, as the supervisor recorded it.
-    pub argv: Vec<OsString>,
-    /// Whether the supervisor runs as a daemon (it leads a session of its own).
-    pub daemon: bool,
-}
-
-/// The command line and the daemon mode a restart of the running `instance` starts again; refused,
-/// before anything is stopped, for a role that does not run, one a service manager or no
-/// supervisor runs, and a recorded program that is no longer on disk.
-pub fn recorded_start(instance: &Instance) -> Result<RecordedStart, ProcessError> {
+/// The command line a restart of the running `instance` starts again, the program first, as its
+/// supervisor recorded it; refused, before anything is stopped, for a role that does not run, one
+/// a service manager or no supervisor runs, one whose supervisor runs in the foreground (it leads
+/// no session of its own), and a recorded program that is no longer on disk.
+pub fn recorded_start(instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
     refuse_managed(instance, "restart")?;
     let status = status(instance)?.status;
     let name = instance.name();
@@ -285,6 +277,10 @@ pub fn recorded_start(instance: &Instance) -> Result<RecordedStart, ProcessError
     // without one has no command line recorded, and an old state file's is not the node's.
     if status == SupervisedStatus::OnlineUnsupervised {
         return Err(ProcessError::Unsupervised { name });
+    }
+    if !supervisor_pid(instance)?.is_none_or(leads_session) {
+        let reason = "its supervisor runs in the foreground (`start --no-daemon`): stop it, then start it again where it should run".to_owned();
+        return Err(ProcessError::Refused { name, reason });
     }
     let argv: Vec<OsString> = read_state(instance)?
         .argv
@@ -298,8 +294,7 @@ pub fn recorded_start(instance: &Instance) -> Result<RecordedStart, ProcessError
         );
         return Err(ProcessError::Refused { name, reason });
     }
-    let daemon = supervisor_pid(instance)?.is_none_or(leads_session);
-    Ok(RecordedStart { argv, daemon })
+    Ok(argv)
 }
 
 /// The command line the supervisor of `instance` last recorded, the program first, whether the
@@ -309,12 +304,12 @@ pub fn recorded_argv(instance: &Instance) -> Result<Option<Vec<OsString>>, Proce
     Ok(state.map(|state| state.argv.into_iter().map(Into::into).collect()))
 }
 
-/// Stop `instance`, then start it again with the argv its supervisor ran and `env`, in the daemon
-/// mode its supervisor ran in ([`recorded_start`]).
+/// Stop `instance`, then start it again as a daemon with the argv its supervisor ran and `env`
+/// ([`recorded_start`]).
 pub fn restart(instance: &Instance, env: &Env) -> Result<(), ProcessError> {
-    let recorded = recorded_start(instance)?;
+    let argv = recorded_start(instance)?;
     stop(instance)?;
-    start(instance, &recorded.argv, env, recorded.daemon)
+    start(instance, &argv, env, true)
 }
 
 /// The process table row of `instance` just after its start, once its node's pid is known (at

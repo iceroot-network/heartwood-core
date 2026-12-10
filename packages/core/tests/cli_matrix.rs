@@ -172,6 +172,27 @@ impl Home {
         fs::write(path, state.to_string()).unwrap();
     }
 
+    /// `heartwood <role> run` without a supervisor, as an operator runs it in a terminal.
+    fn run_unsupervised(&mut self, role: &str) {
+        let mut command = self.command(&[role, "run"]);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        self.children.push(command.spawn().unwrap());
+        for _ in 0..200 {
+            if self.status(role) == "online (unsupervised)" {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{role} did not come online without a supervisor");
+    }
+
+    /// `config forger` with a plain development key file, so that a forger's or a core's start
+    /// checks pass.
+    fn forger_keys(&self) {
+        let keys = self.run(&["config", "forger", "--address", ADDRESS]);
+        assert!(keys.status.success(), "{}", text(&keys.stderr));
+    }
+
     fn name(&self, role: &str) -> String {
         format!("{}-devnet-{role}", self.token)
     }
@@ -293,6 +314,60 @@ fn no_daemon_keeps_the_supervisor_in_the_foreground_and_is_refused_where_it_mean
 }
 
 #[test]
+fn a_supervisor_in_the_foreground_is_never_restarted_into_the_restart_command() {
+    let home = Home::new("foreground-restart", "m8");
+    let mut foreground = home.command(&["relay", "start", "--no-daemon"]);
+    let mut child = foreground.stdout(Stdio::null()).spawn().unwrap();
+    home.online("relay");
+    let pid = home.pid("relay");
+    // `restart relay` and `restart all` refuse it alike, before anything is stopped.
+    for line in [
+        &["restart", "relay"][..],
+        &["relay:restart"],
+        &["restart", "all"],
+    ] {
+        refused(&home.run(line), 1, "runs in the foreground");
+        assert_eq!(home.pid("relay"), pid, "{line:?}");
+    }
+    refused(
+        &home.run(&["restart", "all"]),
+        1,
+        "nothing was stopped or started",
+    );
+    said(
+        &home.run(&["stop", "relay"]),
+        &format!("stopped {}", home.name("relay")),
+    );
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn restart_all_refuses_a_node_run_without_a_supervisor_as_restart_does() {
+    let mut home = Home::new("unsupervised", "m9");
+    // An earlier supervised run leaves its state file and command line.
+    assert!(home.run(&["start", "relay", "-q"]).status.success());
+    home.online("relay");
+    assert!(home.run(&["stop", "relay", "-q"]).status.success());
+    home.run_unsupervised("relay");
+    let pid = home.pid("relay");
+    for line in [&["restart", "relay"][..], &["restart", "all"]] {
+        refused(&home.run(line), 1, "runs without a supervisor");
+    }
+    refused(
+        &home.run(&["restart", "all"]),
+        1,
+        "nothing was stopped or started",
+    );
+    assert_eq!(home.pid("relay"), pid);
+    assert_eq!(home.status("relay"), "online (unsupervised)");
+    // Stopping it is allowed, as `stop relay` allows it.
+    said(
+        &home.run(&["stop", "all"]),
+        &format!("stopped {}", home.name("relay")),
+    );
+}
+
+#[test]
 fn a_verb_without_a_role_and_a_log_of_all_are_usage_errors() {
     let home = Home::new("usage", "m3");
     for verb in ["start", "stop", "restart", "run", "log"] {
@@ -309,6 +384,26 @@ fn a_verb_without_a_role_and_a_log_of_all_are_usage_errors() {
         "--no-wait",
     );
     refused(&home.run(&["start", "rely"]), 2, "`rely` is not a role");
+    refused(&home.run(&["status", "foo"]), 2, "`foo` is not a role");
+    // Help is help, with or without a role.
+    for line in [
+        &["start", "--help"][..],
+        &["start", "-h"],
+        &["stop", "--help"],
+    ] {
+        let out = home.base().args(line).output().unwrap();
+        let verb = line[0];
+        let usage = format!("Usage: heartwood {verb} <relay|forger|core|indexer|all> [OPTIONS]");
+        assert!(
+            out.status.success() && text(&out.stdout).contains(&usage),
+            "{line:?}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    let out = home.base().args(["logs", "--help"]).output().unwrap();
+    let usage = "Usage: heartwood logs <relay|forger|core|indexer> [OPTIONS]";
+    assert!(out.status.success() && text(&out.stdout).contains(usage));
 }
 
 #[test]
@@ -386,7 +481,8 @@ fn stop_all_stops_the_forger_first_and_restart_all_refuses_before_any_change() {
     assert!(home.run(&["relay", "start", "-q"]).status.success());
     home.supervise("forger");
     let relay = home.pid("relay");
-    // The forger's start check fails here (no validator keys): nothing is stopped.
+    // The forger's supervisor runs in the foreground of another process (and it has no validator
+    // keys): a restart is refused before anything is stopped.
     let out = home.run(&["restart", "all"]);
     refused(&out, 1, "nothing was stopped or started");
     assert_eq!(home.pid("relay"), relay);
@@ -429,4 +525,110 @@ fn a_running_core_answers_for_the_relay_and_the_forger_but_not_for_an_indexer() 
         &home.run(&["core", "stop"]),
         &format!("stopped {}", home.name("core")),
     );
+}
+
+#[test]
+fn a_running_core_hides_the_leftover_relay_and_forger_from_the_all_group() {
+    let home = Home::new("core-leftovers", "m10");
+    home.forger_keys();
+    // A relay and a forger ran here, then the core: their state and pid files stay behind.
+    for role in ["relay", "forger"] {
+        assert!(home.run(&["start", role, "-q"]).status.success());
+        home.online(role);
+    }
+    for role in ["forger", "relay"] {
+        assert!(home.run(&["stop", role, "-q"]).status.success());
+    }
+    assert!(home.run(&["start", "core", "-q"]).status.success());
+    home.online("core");
+    // One row, the core's: the split roles are inside it.
+    let out = home.run(&["status", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [home.name("core")], "{rows}");
+    // `start all --forger` has nothing to start and waits for nothing.
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "30s"]);
+    let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(lines, [format!("already running: {}", home.name("core"))]);
+    // `restart all` restarts the core alone, at once.
+    let before = home.pid("core");
+    let out = home.run(&["restart", "all"]);
+    said(&out, &format!("stopped {}", home.name("core")));
+    assert!(text(&out.stdout).contains(&format!("started {} (", home.name("core"))));
+    home.online("core");
+    assert_ne!(home.pid("core"), before);
+    // `stop all` stops the core alone and leaves it stopped, with nothing signalled for the
+    // split roles' old pids.
+    let started = std::time::Instant::now();
+    let out = home.run(&["stop", "all"]);
+    let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(lines, [format!("stopped {}", home.name("core"))]);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(home.status("core"), "stopped");
+}
+
+#[test]
+fn start_all_with_everything_running_has_nothing_to_do_and_waits_for_no_sync() {
+    let home = Home::new("nothing-to-start", "m11");
+    home.forger_keys();
+    for role in ["relay", "forger"] {
+        assert!(home.run(&["start", role, "-q"]).status.success());
+        home.online(role);
+    }
+    // The stub relay never syncs: a wait would fail after the timeout.
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "2s"]);
+    let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        lines,
+        [
+            format!("already running: {}", home.name("relay")),
+            format!("already running: {}", home.name("forger")),
+        ]
+    );
+}
+
+#[test]
+fn a_core_started_last_is_named_by_start_all_and_never_started_beside_a_split_forger() {
+    let home = Home::new("core-last", "m12");
+    home.forger_keys();
+    home.leftover("relay", 1);
+    home.leftover("forger", 2);
+    home.leftover("core", 3);
+    let (relay, forger, core) = (home.name("relay"), home.name("forger"), home.name("core"));
+    // Without --forger nothing starts, and the lines say why and how the relay starts.
+    let out = home.run(&["start", "all", "--no-wait"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        stdout.contains(&format!(
+            "not started: {core}: a core forges; pass --forger to start it"
+        )) && stdout.contains(&format!("it ran after {relay}: `heartwood start relay`")),
+        "{stdout}"
+    );
+    said(
+        &out,
+        &format!("not started: {forger}: it cannot run beside {core}"),
+    );
+    for role in ["relay", "forger", "core"] {
+        assert_eq!(home.status(role), "stopped", "{role}");
+    }
+    // With --forger the core starts, the split forger is left, and the stub core never syncs.
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "2s"]);
+    refused(&out, 1, &format!("{core} not synced after 2s"));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains(&format!("started {core} (")), "{stdout}");
+    assert!(stdout.contains(&format!(
+        "not started: {forger}: it cannot run beside {core}"
+    )));
+    assert!(!text(&out.stderr).contains("already running"));
+    home.online("core");
+    said(&home.run(&["stop", "all"]), &format!("stopped {core}"));
 }

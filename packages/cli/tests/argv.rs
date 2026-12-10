@@ -184,7 +184,7 @@ fn words_that_only_look_like_the_aliases_are_left_alone() {
 }
 
 #[test]
-fn a_verb_with_no_role_is_found_and_status_is_not_one() {
+fn a_verb_with_no_role_is_found_and_a_bare_status_is_not_one() {
     use heartwood_cli::argv::missing_role;
     for verb in ["start", "stop", "restart", "run", "log", "logs"] {
         assert_eq!(
@@ -197,7 +197,35 @@ fn a_verb_with_no_role_is_found_and_status_is_not_one() {
         );
     }
     assert_eq!(missing_role(&rewrite(words("heartwood status"))), None);
+    assert_eq!(
+        missing_role(&rewrite(words("heartwood status --json"))),
+        None
+    );
     assert_eq!(missing_role(&words("heartwood")), None);
+    // A word that is no role after any verb, `status` too, names nothing.
+    for verb in ["status", "start", "logs"] {
+        let line = rewrite(words(&format!("heartwood {verb} foo")));
+        assert_eq!(missing_role(&line), Some(verb), "{verb}");
+    }
+}
+
+#[test]
+fn help_is_asked_for_by_either_flag_before_the_end_of_the_flags() {
+    use heartwood_cli::argv::asks_help;
+    for line in [
+        "heartwood start --help",
+        "heartwood start -h",
+        "heartwood logs --lines 3 -h",
+    ] {
+        assert!(asks_help(&words(line)), "{line}");
+    }
+    for line in [
+        "heartwood start",
+        "heartwood start -- --help",
+        "heartwood start --helpful",
+    ] {
+        assert!(!asks_help(&words(line)), "{line}");
+    }
 }
 
 #[test]

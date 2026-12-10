@@ -11,8 +11,9 @@
 //! - a first argument of the form `<group>:<command>` is split for every command Heartwood builds;
 //! - a lone `-V` or `--version` is `version`, so both print the same line.
 //!
-//! A bare `start`, `stop`, `restart`, `run` or `log` names nothing it may change: [`missing_role`]
-//! finds it, and the caller refuses it as a usage error. The shim also reads `--no-daemon` (the
+//! A bare `start`, `stop`, `restart`, `run` or `log` names nothing it may change, and a verb
+//! followed by a word that is no role (`status foo`) names nothing at all: [`missing_role`] finds
+//! both, and the caller refuses them as a usage error (or gives the verb's help when it is asked). The shim also reads `--no-daemon` (the
 //! earlier node's parser negated any boolean flag that way) as `--daemon=false` on the commands that
 //! take `--daemon` (a role's `start` and `stop`), up to a `--` that ends the flags; elsewhere it is
 //! left as typed, so the error names it. It leaves every other argument as it is.
@@ -148,11 +149,18 @@ pub fn rewrite(args: Vec<OsString>) -> Vec<OsString> {
 }
 
 /// The verb of a line (as [`rewrite`] gives it, the program first) that names no role: a bare
-/// `start`, `stop`, `restart`, `run` or `log`. Such a line changes nothing until it names what it
-/// changes, so the caller refuses it as a usage error.
+/// `start`, `stop`, `restart`, `run` or `log`, or any verb before a word that is no role
+/// (`status foo`; a bare `status` is already `all status`). Such a line changes nothing until it
+/// names what it changes, so the caller refuses it as a usage error.
 pub fn missing_role(args: &[OsString]) -> Option<&str> {
     let first = args.get(1)?.to_str()?;
-    (VERBS.contains(&first) && first != "status").then_some(first)
+    VERBS.contains(&first).then_some(first)
+}
+
+/// Whether `args` (the program first) ask for help (`-h` or `--help`) before a `--`.
+pub fn asks_help(args: &[OsString]) -> bool {
+    let flags = args.iter().skip(1).take_while(|a| *a != "--");
+    flags.into_iter().any(|a| a == "-h" || a == "--help")
 }
 
 /// The words of `word` when it is the colon spelling of a command of the tree.

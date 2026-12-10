@@ -282,6 +282,11 @@ fn role_texts(group: clap::Command, role: Role) -> clap::Command {
 pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
     let args = heartwood_cli::argv::rewrite(args);
     let mut cli = command();
+    if let Some(verb) = heartwood_cli::argv::missing_role(&args)
+        && heartwood_cli::argv::asks_help(&args)
+    {
+        return Err(verb_help(verb));
+    }
     if let Some(verb) = heartwood_cli::argv::missing_role(&args) {
         let named = (args.get(2).and_then(|w| w.to_str())).filter(|w| !w.starts_with('-'));
         let what = named.map_or_else(String::new, |word| format!("`{word}` is not a role: "));
@@ -292,6 +297,30 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
     }
     let matches = cli.try_get_matches_from_mut(args)?;
     Cli::from_arg_matches(&matches).map(|cli| cli.command)
+}
+
+/// The help of a verb typed without a role (`heartwood start --help`): the words it takes and
+/// where each one's help is.
+fn verb_help(verb: &str) -> clap::Error {
+    let all = ["start", "stop", "restart", "status"].contains(&verb);
+    let (what, more) = match all {
+        true => (
+            "<relay|forger|core|indexer|all>",
+            format!(", and `heartwood {verb} all --help` for several roles at once"),
+        ),
+        false => ("<relay|forger|core|indexer>", String::new()),
+    };
+    let mut help = clap::Command::new("heartwood")
+        .bin_name(format!("heartwood {verb}"))
+        .about(format!(
+            "`heartwood {verb} <role>` is `heartwood <role> {verb}`"
+        ))
+        .override_usage(format!("heartwood {verb} {what} [OPTIONS]"))
+        .after_help(format!(
+            "See `heartwood <role> {verb} --help` for a role's options{more}."
+        ));
+    let shown = help.try_get_matches_from_mut(["heartwood", "--help"]).err();
+    shown.unwrap_or_else(|| help.error(ErrorKind::DisplayHelp, verb))
 }
 
 /// Say `line` on standard output unless `quiet`.
@@ -431,7 +460,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         Manage::Restart(flags) => {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_inside_core(role, i, "restart")?;
-                let recorded = process::recorded_start(i).map_err(|e| match e {
+                let argv = process::recorded_start(i).map_err(|e| match e {
                     ProcessError::NotRunning { name } => {
                         let reason = "not running: use start".to_owned();
                         ProcessError::Refused { name, reason }
@@ -439,13 +468,11 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                     e => e,
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
-                start_checks(i, &recorded.argv)?;
+                start_checks(i, &argv)?;
                 process::stop(i)?;
-                process::start(i, &recorded.argv, &Vec::new(), recorded.daemon)?;
-                if recorded.daemon {
-                    let row = process::started_row(i)?;
-                    say(flags.quiet, restarted(&row.name, row.pid));
-                }
+                process::start(i, &argv, &Vec::new(), true)?;
+                let row = process::started_row(i)?;
+                say(flags.quiet, restarted(&row.name, row.pid));
                 Ok(())
             })
         }
