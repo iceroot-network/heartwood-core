@@ -288,7 +288,8 @@ fn a_channel_file_that_cannot_be_trusted_is_refused() {
             "testnet",
             NOW
         ),
-        Err(UpdateError::Io { .. })
+        Err(UpdateError::Channel(m)) if m.contains("channel-testnet.json.mldsa65.sig cannot be read")
+            && m.contains("the file is not there")
     ));
     // The file of another network.
     assert!(
