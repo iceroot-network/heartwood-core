@@ -1,16 +1,20 @@
-//! The command tree of the `heartwood` binary, one module per family: [`relay`] and [`forger`]
-//! (`run`, `start`, `stop`, `restart`, `status`, `log`), [`network`] (`generate`), `devnet`
-//! (feature `devnet`: `init`, `start`, `stop`, `status`, `logs`, `stop-node`, `start-node`,
-//! `restart-node`, `reset`, `wait`, `env`), [`snapshot`] (`rollback`), [`checkpoint`] (`show`,
-//! `verify`), [`clear`] (`pool clear` and
-//! `state clear`), [`doctor`] (read-only diagnostics, `checks`, `explain`, `mcp`), [`top`] (the
-//! token's running instances), [`mod@env`] (`get`, `list`, `set`, `paths`), [`config`] (`publish`,
-//! `forger`), [`key`] (`new`, `encrypt`, `change-passphrase`, `inspect`), [`service`] (`install`, `uninstall`), [`mod@core`] (the combined role's `run`,
-//! `start`, `stop`, `restart`, `status`, `log`) and [`supervise`] (the hidden supervisor), with
-//! `version` (`--verbose`) and clap's `help`. The reference's colon spellings (`relay:start`) are rewritten first
-//! ([`heartwood_cli::argv::rewrite`]); flags keep the reference's camelCase with kebab-case
-//! aliases.
+//! The command tree of the `heartwood` binary, one module per family: the roles [`relay`],
+//! [`forger`], [`mod@core`] (a relay and its forger in one process) and [`indexer`] (`run`,
+//! `start`, `stop`, `restart`, `status`, `log`), the hidden [`all`] group of several roles at once
+//! (`start all`, `stop all`, `restart all`, a bare `status`), [`top`] (the token's running
+//! instances), [`config`] (`publish`, `forger`), [`mod@env`] (`get`, `list`, `set`, `paths`),
+//! [`key`] (`new`, `encrypt`, `change-passphrase`, `inspect`), [`service`] (`install`,
+//! `uninstall`), the recovery commands [`clear`] (`pool clear`, `state clear`), [`snapshot`]
+//! (`rollback`) and [`checkpoint`] (`show`, `verify`), [`doctor`] (read-only diagnostics,
+//! `checks`, `explain`, `mcp`), [`network`] (`generate`), [`genesis`], `devnet` (feature
+//! `devnet`), `version` (`--verbose`) and [`supervise`] (the hidden supervisor).
+//!
+//! The line is rewritten first ([`heartwood_cli::argv::rewrite`]): the verb-first spellings
+//! (`start relay`, `stop all`), the colon spellings (`relay:start`) and `-V` become the canonical
+//! commands, so every spelling runs one implementation. Flags are kebab-case; the earlier
+//! camelCase spellings stay as hidden aliases.
 
+pub mod all;
 pub mod checkpoint;
 pub mod clear;
 pub mod config;
@@ -31,34 +35,95 @@ pub mod supervise;
 pub mod top;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use heartwood_cli::instance::InstanceFlags;
+use heartwood_cli::lifecycle::{already_stopped, restarted, started, stopped};
+use heartwood_cli::process::Stopped;
+use heartwood_cli::seams::StatusRow;
 use heartwood_cli::{Instance, ProcessError, Role, process, process_table};
+
+/// What `heartwood --help` says after the command list.
+const AFTER_HELP: &str = "\
+Every role command can also be typed verb first or with a colon: `heartwood start relay`, \
+`heartwood restart forger`, `heartwood logs relay` and `heartwood relay:start` are \
+`heartwood relay start`, `forger restart` and `relay log`.
+
+Several roles at once: `heartwood start all`, `stop all`, `restart all` and `status` \
+(or `status all`) act on the known roles of one token (repeat --token for more). They stop \
+forgers first and start them last, after their relay is synced. `start all` never starts a \
+forger, or a core (which forges), unless --forger is given; `restart all` starts again only \
+what was running. A bare `start`, `stop` or `restart` is refused: name a role or all.
+
+Exit codes: 0 done, or nothing to do; 1 refused or failed (any step of `all`, a sync timeout \
+included); 2 usage error. `doctor` exits 0 to 3, `checkpoint verify` 2 when it cannot check, and \
+a node 70 on a conservation violation.";
 
 /// The parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
-#[command(name = "heartwood", version = crate::VERSION, about = "Heartwood Core")]
+#[command(
+    name = "heartwood",
+    version = crate::VERSION,
+    about = "Heartwood Core: the IceRoot node and its commands",
+    after_help = AFTER_HELP
+)]
 pub struct Cli {
     /// The command.
     #[command(subcommand)]
     pub command: Command,
 }
 
-/// A command.
+/// A command, in the order `heartwood --help` lists them: the roles, several roles at once,
+/// configuration, services, recovery, diagnostics, networks, the version.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
-    /// A relay's commands.
+    /// Run, start, stop, restart, show or tail a relay.
     #[command(subcommand)]
     Relay(relay::RelayCommand),
-    /// A forger's commands.
+    /// Run, start, stop, restart, show or tail a forger; confirm a signing record.
     #[command(subcommand)]
     Forger(forger::ForgerCommand),
-    /// An indexer's commands.
+    /// Run, start, stop, restart, show or tail the core role (a relay and its forger in one process).
+    #[command(subcommand)]
+    Core(core::CoreCommand),
+    /// Run, start, stop, restart, show or tail an indexer.
     #[command(subcommand)]
     Indexer(indexer::IndexerCommand),
+    /// Several roles at once (`start all`, `stop all`, `restart all`, `status`).
+    #[command(subcommand, hide = true)]
+    All(all::AllCommand),
+    /// The token's running instances across its networks.
+    Top(top::Top),
+    /// An instance's configuration files, node key and forger keys.
+    #[command(subcommand)]
+    Config(config::ConfigCommand),
+    /// An instance's environment file and directories.
+    #[command(subcommand)]
+    Env(env::EnvCommand),
+    /// The encrypted key file: `key new|encrypt|change-passphrase|inspect`.
+    #[command(subcommand)]
+    Key(key::KeyCommand),
+    /// A systemd unit for one role of an instance.
+    #[command(subcommand)]
+    Service(service::ServiceCommand),
+    /// Recovery: clear the relay's pool at its next start.
+    #[command(subcommand)]
+    Pool(clear::PoolCommand),
+    /// Recovery: clear the relay's state at its next start.
+    #[command(subcommand)]
+    State(clear::StateCommand),
+    /// Recovery: roll the relay's stored chain back.
+    #[command(subcommand)]
+    Snapshot(snapshot::SnapshotCommand),
+    /// Recovery: show or verify the release checkpoint.
+    #[command(subcommand)]
+    Checkpoint(checkpoint::CheckpointCommand),
+    /// Read-only diagnostics of this host's node.
+    Doctor(doctor::DoctorLine),
     /// A network's files.
     #[command(subcommand)]
     Network(network::NetworkCommand),
@@ -68,46 +133,15 @@ pub enum Command {
     /// A local devnet on this host.
     #[cfg(feature = "devnet")]
     Devnet(devnet::Devnet),
-    /// The relay's stored chain: `snapshot rollback`.
-    #[command(subcommand)]
-    Snapshot(snapshot::SnapshotCommand),
-    /// The release checkpoint: `checkpoint show|verify`.
-    #[command(subcommand)]
-    Checkpoint(checkpoint::CheckpointCommand),
-    /// The relay's pool: `pool clear`.
-    #[command(subcommand)]
-    Pool(clear::PoolCommand),
-    /// The relay's state: `state clear`.
-    #[command(subcommand)]
-    State(clear::StateCommand),
-    /// Read-only diagnostics of this host's node.
-    Doctor(doctor::DoctorLine),
-    /// The token's running instances.
-    Top(top::Top),
-    /// An instance's environment file and directories.
-    #[command(subcommand)]
-    Env(env::EnvCommand),
-    /// An instance's configuration files and the forger's key.
-    #[command(subcommand)]
-    Config(config::ConfigCommand),
-    /// The encrypted key file: `key new|encrypt|change-passphrase|inspect`.
-    #[command(subcommand)]
-    Key(key::KeyCommand),
-    /// A systemd unit for one role of an instance.
-    #[command(subcommand)]
-    Service(service::ServiceCommand),
-    /// The combined role's commands.
-    #[command(subcommand)]
-    Core(core::CoreCommand),
-    /// Supervise a started role (written by `start`).
-    #[command(hide = true)]
-    Supervise(supervise::Supervise),
     /// Print the version.
     Version {
         /// Also the target and the enabled features.
         #[arg(long)]
         verbose: bool,
     },
+    /// Supervise a started role (written by `start`).
+    #[command(hide = true)]
+    Supervise(supervise::Supervise),
 }
 
 /// A role command was refused before its process operation.
@@ -134,7 +168,7 @@ pub(crate) enum RoleError {
     },
 }
 
-/// The flags of `stop`: the instance and an accepted compatibility flag.
+/// The flags of `stop`: the instance, `--quiet`, and an accepted compatibility flag.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct StopFlags {
     /// The instance.
@@ -143,17 +177,31 @@ pub struct StopFlags {
     /// Accepted for compatibility; stopping always ends the supervisor.
     #[arg(
         long, default_value_t = false, action = ArgAction::Set,
-        num_args = 0..=1, default_missing_value = "true"
+        num_args = 0..=1, default_missing_value = "true", hide = true
     )]
     pub daemon: bool,
 }
 
-/// The flags of `restart` and `status`: the instance.
+/// The flags of `restart` (and `stop`): the instance and `--quiet`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct ProcessFlags {
     /// The instance.
     #[command(flatten)]
     pub instance: InstanceFlags,
+    /// Print nothing when it is done.
+    #[arg(long, short)]
+    pub quiet: bool,
+}
+
+/// The flags of `status`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct StatusFlags {
+    /// The instance.
+    #[command(flatten)]
+    pub instance: InstanceFlags,
+    /// The row as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// The flags of `log`.
@@ -165,14 +213,81 @@ pub struct LogFlags {
     /// The lines printed before following.
     #[arg(long, default_value_t = heartwood_cli::process::LOG_LINES)]
     pub lines: usize,
-    /// The error capture instead of the output.
-    #[arg(long)]
+    /// The supervisor's capture of the node's standard error instead of its standard output.
+    #[arg(long, conflicts_with = "node")]
     pub error: bool,
+    /// The node's own log file (`<name>-current.log`) instead of the supervisor's capture.
+    #[arg(long)]
+    pub node: bool,
+    /// Print the last lines and stop, without following.
+    #[arg(long)]
+    pub no_follow: bool,
 }
 
-/// Parse `args` (the program first), the colon spellings rewritten.
+/// The command tree as it is parsed and its help printed: the derived tree with the per-role
+/// texts of the shared verbs, and the forger's run-only flags hidden on its `start`.
+pub fn command() -> clap::Command {
+    let mut cli = Cli::command();
+    for role in Role::ALL {
+        cli = cli.mut_subcommand(role.name(), |group| role_texts(group, role));
+    }
+    cli.mut_subcommand("forger", |forger| {
+        forger.mut_subcommand("start", |start| {
+            start
+                .mut_arg("first_start_without_record", |arg| arg.hide(true))
+                .mut_arg("never_signed", |arg| arg.hide(true))
+        })
+    })
+}
+
+/// The help texts of `role`'s verbs, each naming the role.
+fn role_texts(group: clap::Command, role: Role) -> clap::Command {
+    let the = match role {
+        Role::Core => "the core role".to_owned(),
+        role => format!("the {role}"),
+    };
+    let texts = [
+        ("run", format!("Run {the} in the foreground")),
+        (
+            "start",
+            format!("Start {the} under its supervisor, as a daemon by default"),
+        ),
+        (
+            "stop",
+            format!("Stop {the}; one that is not running is left as it is"),
+        ),
+        (
+            "restart",
+            format!("Restart {the} with the command line it was started with"),
+        ),
+        ("status", format!("Show {the}'s process status")),
+        ("log", format!("Show {the}'s log and follow it")),
+    ];
+    texts.into_iter().fold(group, |group, (verb, text)| {
+        group.mut_subcommand(verb, |sub| sub.about(text))
+    })
+}
+
+/// Parse `args` (the program first), the aliases rewritten; a verb that names no role is a usage
+/// error.
 pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
-    Cli::try_parse_from(heartwood_cli::argv::rewrite(args)).map(|cli| cli.command)
+    let args = heartwood_cli::argv::rewrite(args);
+    let mut cli = command();
+    if let Some(verb) = heartwood_cli::argv::missing_role(&args) {
+        let message = format!(
+            "`{verb}` needs a role: name a role (relay, forger, core, indexer) or all, as in `heartwood {verb} relay`"
+        );
+        return Err(cli.error(ErrorKind::MissingSubcommand, message));
+    }
+    let matches = cli.try_get_matches_from_mut(args)?;
+    Cli::from_arg_matches(&matches).map(|cli| cli.command)
+}
+
+/// Say `line` on standard output unless `quiet`.
+pub(crate) fn say(quiet: bool, line: String) {
+    if !quiet {
+        println!("{line}");
+    }
 }
 
 /// This program, which a supervisor runs as the node.
@@ -199,11 +314,12 @@ pub(crate) fn on_instance<E: std::fmt::Display>(
 }
 
 /// Start `instance` under its supervisor, the node run as `<program> <role> run --token <token>
-/// --network <network>` and `args`, as a daemon or not.
+/// --network <network>` and `args`, as a daemon or not; a daemon's start is said unless `quiet`.
 pub(crate) fn start(
     instance: &Instance,
     args: Vec<OsString>,
     daemon: bool,
+    quiet: bool,
 ) -> Result<(), ProcessError> {
     let spawn = |message| ProcessError::Spawn {
         program: "heartwood".into(),
@@ -216,16 +332,91 @@ pub(crate) fn start(
     ];
     argv.extend(["run", "--token", token, "--network", network].map(OsString::from));
     argv.extend(args);
-    process::start(instance, &argv, &Vec::new(), daemon)
-}
-
-/// Print the process table's row of `instance`.
-pub(crate) fn status(instance: &Instance) -> Result<(), ProcessError> {
-    print!("{}", process_table::render(&[process::status(instance)?]));
+    process::start(instance, &argv, &Vec::new(), daemon)?;
+    if daemon {
+        let row = started_row(instance)?;
+        say(quiet, started(&row.name, row.pid, "supervisor"));
+    }
     Ok(())
 }
 
-/// The commands of a started role, as `relay` and `forger` share them.
+/// The status row of `instance` just after its start, once its node's pid is known (at most a
+/// second; a row without it after that).
+pub(crate) fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
+    for _ in 0..20 {
+        let row = process::status(instance)?;
+        if row.pid.is_some() {
+            return Ok(row);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    process::status(instance)
+}
+
+/// The value of `flag` in `argv`, as `--flag value` or `--flag=value`.
+fn flag_value(argv: &[OsString], flag: &str) -> Option<PathBuf> {
+    let joined = format!("{flag}=");
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        let text = word.to_str();
+        if text == Some(flag) {
+            return words.next().map(PathBuf::from);
+        }
+        if let Some(value) = text.and_then(|t| t.strip_prefix(&joined)) {
+            return Some(PathBuf::from(value));
+        }
+    }
+    None
+}
+
+/// `argv` with its `--passphrase-file` set to `file` (absolute), any it had replaced.
+pub(crate) fn with_passphrase_file(argv: &[OsString], file: &Path) -> Vec<OsString> {
+    let flag = "--passphrase-file";
+    let mut out = Vec::new();
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        match word.to_str() {
+            Some(text) if text == flag => {
+                words.next();
+            }
+            Some(text) if text.starts_with("--passphrase-file=") => {}
+            _ => out.push(word.clone()),
+        }
+    }
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    out.extend([flag.into(), file.into_os_string()]);
+    out
+}
+
+/// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
+/// makes them: the forger's key file, the relay's node key, both for the core role, each opened
+/// with the passphrase file the command line names.
+pub(crate) fn start_checks(instance: &Instance, argv: &[OsString]) -> Result<(), RoleError> {
+    let file = flag_value(argv, "--passphrase-file");
+    let file = file.as_deref();
+    match instance.role {
+        Role::Forger => crate::app::forger::check_keys(instance, file)?,
+        Role::Relay | Role::Indexer => crate::app::relay::check_started_node_key(instance, file)?,
+        Role::Core => {
+            crate::app::forger::check_keys(instance, file)?;
+            crate::app::relay::check_started_node_key(instance, file)?;
+        }
+    }
+    Ok(())
+}
+
+/// Print the process table's row of `instance`, as JSON when asked.
+pub(crate) fn status(instance: &Instance, json: bool) -> Result<(), ProcessError> {
+    let rows = [process::status(instance)?];
+    match json {
+        true => print!("{}", process_table::render_json(&rows)),
+        false => print!("{}", process_table::render(&rows)),
+    }
+    Ok(())
+}
+
+/// The commands of a started role, as every role shares them. Their help texts are the role's
+/// own ([`command`]).
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Manage {
     /// Stop the role.
@@ -233,43 +424,108 @@ pub enum Manage {
     /// Restart the role.
     Restart(ProcessFlags),
     /// The role's process status.
-    Status(ProcessFlags),
+    Status(StatusFlags),
     /// The role's log.
+    #[command(alias = "logs")]
     Log(LogFlags),
+}
+
+/// Refuse `verb` on a split role (relay or forger) while the core role of its instance runs, which
+/// holds the split roles' locks; an indexer never runs inside a core.
+fn refuse_inside_core(role: Role, i: &Instance, verb: &'static str) -> Result<(), RoleError> {
+    if !matches!(role, Role::Relay | Role::Forger) {
+        return Ok(());
+    }
+    match core::refuse_running(i, &[Role::Core]) {
+        Err(ProcessError::AlreadyRunning { name }) => Err(RoleError::InsideCore {
+            name: i.name(),
+            core: name,
+            verb,
+        }),
+        other => Ok(other?),
+    }
 }
 
 /// Stop, restart, show or tail `role`'s instance as `command` asks.
 pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
-    let (flags, verb) = match command {
-        Manage::Stop(flags) => (flags.process, "stop"),
-        Manage::Restart(flags) => (flags, "restart"),
-        Manage::Status(flags) => (flags, "status"),
-        Manage::Log(log) => {
-            return on_instance(role, &log.instance, |i| {
-                process::log(i, log.lines, log.error, true)
-            });
+    match command {
+        Manage::Stop(flags) => {
+            let quiet = flags.process.quiet;
+            on_instance(
+                role,
+                &flags.process.instance,
+                |i| -> Result<(), RoleError> {
+                    refuse_inside_core(role, i, "stop")?;
+                    let line = match process::stop_if_running(i)? {
+                        Stopped::Now => stopped(&i.name()),
+                        Stopped::Already => already_stopped(&i.name()),
+                    };
+                    say(quiet, line);
+                    Ok(())
+                },
+            )
         }
-    };
-    on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
-        if role != Role::Core {
-            match core::refuse_running(i, &[Role::Core]) {
-                Err(ProcessError::AlreadyRunning { name }) => {
-                    return Err(RoleError::InsideCore {
-                        name: i.name(),
-                        core: name,
-                        verb,
-                    });
+        Manage::Restart(flags) => {
+            on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
+                refuse_inside_core(role, i, "restart")?;
+                let recorded = process::recorded_start(i).map_err(|e| match e {
+                    ProcessError::NotRunning { name } => {
+                        let reason = "not running: use start".to_owned();
+                        ProcessError::Refused { name, reason }
+                    }
+                    e => e,
+                })?;
+                // Checked before anything is stopped, as the role's own start checks.
+                start_checks(i, &recorded.argv)?;
+                process::stop(i)?;
+                process::start(i, &recorded.argv, &Vec::new(), recorded.daemon)?;
+                if recorded.daemon {
+                    let row = started_row(i)?;
+                    say(flags.quiet, restarted(&row.name, row.pid));
                 }
-                other => other?,
-            }
+                Ok(())
+            })
         }
-        match verb {
-            "stop" => process::stop(i),
-            "restart" => process::restart(i, &Vec::new()),
-            _ => status(i),
+        Manage::Status(flags) => on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
+            refuse_inside_core(role, i, "status")?;
+            Ok(status(i, flags.json)?)
+        }),
+        Manage::Log(log) => on_instance(role, &log.instance, |i| -> Result<(), RoleError> {
+            refuse_inside_core(role, i, "log")?;
+            let follow = !log.no_follow;
+            Ok(match log.node {
+                true => process::log_file(i, &i.log_path(), log.lines, follow),
+                false => process::log(i, log.lines, log.error, follow),
+            }?)
+        }),
+    }
+}
+
+/// Test seam (feature `test-program`): with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub
+/// node that takes the role's locks (and those a node of the role also holds), writes its pid file
+/// and waits for a signal, so the binary's tests drive the real supervisor and commands without a
+/// chain. A release build has no such seam.
+#[cfg(feature = "test-program")]
+pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
+    std::env::var_os("HEARTWOOD_TEST_STUB_NODE")?;
+    Some(on_instance(role, flags, |i| -> Result<(), ProcessError> {
+        let mut held = Vec::new();
+        for role in std::iter::once(role).chain(role.also_locks().iter().copied()) {
+            let other = Instance { role, ..i.clone() };
+            let lock = heartwood_cli::supervisor::signals::take_lock(&other.lock_path())?;
+            let name = other.name();
+            held.push(lock.ok_or(ProcessError::AlreadyRunning { name })?);
         }
-        .map_err(RoleError::from)
-    })
+        let pid = std::process::id().to_string();
+        let written = std::fs::write(i.pid_path(), pid);
+        written.map_err(|e| ProcessError::Io {
+            path: i.pid_path(),
+            message: e.to_string(),
+        })?;
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }))
 }
 
 /// The version, with the platform this build runs on and the features it was built with (a test
@@ -279,6 +535,7 @@ pub(crate) fn verbose_version() -> String {
         ("devnet", cfg!(feature = "devnet")),
         ("difftest", cfg!(feature = "difftest")),
         ("malicious", cfg!(feature = "malicious")),
+        ("test-program", cfg!(feature = "test-program")),
     ];
     let mut on = features.iter().filter(|(_, on)| *on).map(|(name, _)| *name);
     let listed = on.next().map_or_else(
@@ -296,6 +553,7 @@ pub(crate) fn verbose_version() -> String {
 pub fn run(command: Command) -> ExitCode {
     match command {
         Command::Relay(command) => relay::run(command),
+        Command::All(command) => all::run(command),
         Command::Forger(command) => forger::run(command),
         Command::Indexer(command) => indexer::run(command),
         Command::Network(command) => network::run(command),

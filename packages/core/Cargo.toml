@@ -34,6 +34,11 @@ difftest = [
 # Test-only misbehaviour mode, forwarded to the forger. Only the harness enables it; a release build
 # never does (`make release-check`, `heartwood version --verbose`).
 malicious = ["heartwood-forger/malicious"]
+# Test seam: with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub node that holds the role's
+# locks and waits for a signal, so the binary's command tests (`tests/cli_matrix.rs`) drive the real
+# supervisor without a chain. Only those tests enable it; a release build never does
+# (`make release-check`, `heartwood version --verbose`).
+test-program = []
 
 # The composition roots depend on every crate of the node, the forger and the commands.
 [dependencies]

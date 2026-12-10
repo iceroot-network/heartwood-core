@@ -81,6 +81,10 @@ pub enum RoleArg {
     Relay,
     /// The forger.
     Forger,
+    /// The core role (a relay and its forger in one process).
+    Core,
+    /// The indexer.
+    Indexer,
     /// Every role present on this host.
     #[default]
     All,
@@ -272,6 +276,8 @@ fn run_checks(flags: &RunFlags) -> ExitCode {
         roles: match flags.role {
             RoleArg::Relay => RoleSelection::Relay,
             RoleArg::Forger => RoleSelection::Forger,
+            RoleArg::Core => RoleSelection::Core,
+            RoleArg::Indexer => RoleSelection::Indexer,
             RoleArg::All => RoleSelection::All,
         },
         checks: flags.checks.clone(),

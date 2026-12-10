@@ -14,44 +14,44 @@ use super::{Manage, on_instance};
 /// A relay's command.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum RelayCommand {
-    /// Run a relay in the foreground.
+    /// Run the relay in the foreground.
     Run(RelayRun),
-    /// Start a relay under its supervisor.
+    /// Start the relay under its supervisor.
     Start(RelayStart),
-    /// Stop, restart, show or tail a started relay.
+    /// Stop, restart, show or tail the started relay.
     #[command(flatten)]
     Manage(Manage),
 }
 
-/// The flags of `relay run`, the reference's in camelCase with kebab-case aliases.
+/// The flags of `relay run`: kebab-case, with the earlier camelCase spellings as hidden aliases.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct RelayRun {
-    /// The token of the node's directories (`heartwood` by default).
-    #[arg(long)]
+    /// The token.
+    #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
-    /// The network's name.
-    #[arg(long)]
+    /// The network.
+    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
     pub env: Option<String>,
     /// Start a new network.
-    #[arg(long = "networkStart", alias = "network-start")]
+    #[arg(long = "network-start", alias = "networkStart")]
     pub network_start: bool,
     /// Accept no peer.
-    #[arg(long = "disableDiscovery", alias = "disable-discovery")]
+    #[arg(long = "disable-discovery", alias = "disableDiscovery")]
     pub disable_discovery: bool,
     /// Skip the discovery at boot.
-    #[arg(long = "skipDiscovery", alias = "skip-discovery")]
+    #[arg(long = "skip-discovery", alias = "skipDiscovery")]
     pub skip_discovery: bool,
     /// Ignore the minimum network reach.
     #[arg(
-        long = "ignoreMinimumNetworkReach",
-        alias = "ignore-minimum-network-reach"
+        long = "ignore-minimum-network-reach",
+        alias = "ignoreMinimumNetworkReach"
     )]
     pub ignore_minimum_network_reach: bool,
     /// The launch mode (`seed`).
-    #[arg(long = "launchMode", alias = "launch-mode")]
+    #[arg(long = "launch-mode", alias = "launchMode")]
     pub launch_mode: Option<String>,
     /// A file that holds the passphrase of the node's encrypted key files (a sealed node key), for
     /// a node that has no terminal. Otherwise the passphrase is typed at the terminal. There is no
@@ -91,7 +91,7 @@ impl RelayRun {
             }
         };
         value("--env", &self.env);
-        value("--launchMode", &self.launch_mode);
+        value("--launch-mode", &self.launch_mode);
         #[cfg(feature = "difftest")]
         {
             let path = |path: &Option<PathBuf>| path.as_ref().map(|p| p.display().to_string());
@@ -100,11 +100,11 @@ impl RelayRun {
             value("--difftest-seed", &self.difftest_seed);
         }
         let switches = [
-            ("--networkStart", self.network_start),
-            ("--disableDiscovery", self.disable_discovery),
-            ("--skipDiscovery", self.skip_discovery),
+            ("--network-start", self.network_start),
+            ("--disable-discovery", self.disable_discovery),
+            ("--skip-discovery", self.skip_discovery),
             (
-                "--ignoreMinimumNetworkReach",
+                "--ignore-minimum-network-reach",
                 self.ignore_minimum_network_reach,
             ),
         ];
@@ -126,9 +126,8 @@ pub struct RelayStart {
     /// The relay's flags.
     #[command(flatten)]
     pub run: RelayRun,
-    /// Run the supervisor as a daemon, as the reference's command does by default;
-    /// `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the
-    /// node stops.
+    /// Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or
+    /// `--no-daemon` keeps it in the foreground until the node stops.
     #[arg(
         long,
         default_value_t = true,
@@ -137,11 +136,20 @@ pub struct RelayStart {
         default_missing_value = "true"
     )]
     pub daemon: bool,
+    /// Print nothing when it is done.
+    #[arg(long, short)]
+    pub quiet: bool,
 }
 
 /// Run `command`.
 pub fn run(command: RelayCommand) -> ExitCode {
     match command {
+        #[cfg(feature = "test-program")]
+        RelayCommand::Run(run)
+            if let Some(stub) = super::stub_node(Role::Relay, &run.instance()) =>
+        {
+            stub
+        }
         RelayCommand::Run(run) => crate::exit_with_status(crate::app::run_relay(&run)),
         RelayCommand::Start(start) => on_instance(
             Role::Relay,
@@ -151,7 +159,12 @@ pub fn run(command: RelayCommand) -> ExitCode {
                 // A started relay has no terminal: a sealed node key is opened here, where the
                 // operator is, by the rules of the relay's own start.
                 crate::app::relay::check_started_node_key(i, start.run.passphrase_file.as_deref())?;
-                Ok(super::start(i, start.run.args(), start.daemon)?)
+                Ok(super::start(
+                    i,
+                    start.run.args(),
+                    start.daemon,
+                    start.quiet,
+                )?)
             },
         ),
         RelayCommand::Manage(command) => super::manage(Role::Relay, command),
