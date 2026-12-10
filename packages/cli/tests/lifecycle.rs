@@ -50,6 +50,8 @@ struct Fake {
     already: bool,
     /// The role that reads as stopped already (stopped by another hand since the plan).
     already_one: Option<String>,
+    /// Whether the relay serves no API, so that its sync can never be read.
+    no_api: bool,
 }
 
 impl Lifecycle for Fake {
@@ -107,6 +109,11 @@ impl Lifecycle for Fake {
             true => Ok(true),
             false => Err("no API answer".into()),
         }
+    }
+
+    fn sync_unreadable(&self, _: &Instance) -> Option<String> {
+        self.no_api
+            .then(|| "it serves no API to read its sync from".to_owned())
     }
 
     fn pause(&self, _: Duration) {}
@@ -584,4 +591,62 @@ fn durations_read_and_print_in_seconds_minutes_and_hours() {
     for (seconds, text) in [(90, "90s"), (600, "10m"), (7200, "2h"), (3660, "61m")] {
         assert_eq!(pretty_duration(Duration::from_secs(seconds)), text);
     }
+}
+
+#[test]
+fn a_failed_sync_wait_names_the_forger_only_when_one_follows() {
+    let relay = [known("heartwood", Role::Relay, false, Some(10))];
+    let with_forger = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        known("heartwood", Role::Forger, false, Some(11)),
+    ];
+    let fake = Fake::default();
+    let alone = plan_start(&relay, false, true).unwrap();
+    let error = run(&alone, &fake).0.unwrap_err();
+    assert!(error.contains("not synced after 3s"), "{error}");
+    assert!(!error.contains("no forger was started"), "{error}");
+    let followed = plan_start(&with_forger, true, true).unwrap();
+    let error = run(&followed, &fake).0.unwrap_err();
+    assert!(error.contains("not synced after 3s"), "{error}");
+    assert!(error.contains("no forger was started"), "{error}");
+}
+
+#[test]
+fn a_relay_that_serves_no_api_fails_the_wait_at_once_and_without_reading_it() {
+    let relay = [known("heartwood", Role::Relay, false, Some(10))];
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
+    let error = run(&plan_start(&relay, false, true).unwrap(), &fake)
+        .0
+        .unwrap_err();
+    assert!(error.contains("serves no API"), "{error}");
+    assert!(error.contains("--no-wait"), "{error}");
+    assert!(!acts(&fake).iter().any(|c| c.starts_with("synced?")));
+    let with_forger = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        known("heartwood", Role::Forger, false, Some(11)),
+    ];
+    let error = run(&plan_start(&with_forger, true, true).unwrap(), &fake)
+        .0
+        .unwrap_err();
+    assert!(error.contains("no forger was started"), "{error}");
+    assert!(!error.contains("--no-wait"), "{error}");
+}
+
+#[test]
+fn a_timeout_too_long_for_the_clock_neither_panics_nor_is_accepted() {
+    let relay = [known("heartwood", Role::Relay, false, Some(10))];
+    let steps = plan_start(&relay, false, true).unwrap();
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
+    let mut lines = Vec::new();
+    let forever = Duration::from_secs(u64::MAX);
+    assert!(execute(&steps, &fake, forever, &mut |l| lines.push(l)).is_ok());
+    assert!(parse_duration("5000000000000000h").is_err());
+    assert!(parse_duration("169h").unwrap_err().contains("168h"));
+    assert_eq!(parse_duration("168h"), Ok(Duration::from_secs(168 * 3600)));
 }

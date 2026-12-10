@@ -249,9 +249,13 @@ fn start_phase(
                 }
             }
             Step::WaitSynced(instance) => {
+                let forger = tail.iter().skip(at + 1).any(|s| match s {
+                    Step::Start(i) => i.role == Role::Forger && !not_ours.contains(&i.name()),
+                    _ => false,
+                });
                 let waited = match not_ours.contains(&instance.name()) {
-                    true => Err(lifecycle::not_started_no_forger(&instance.name())),
-                    false => lifecycle::wait_synced(instance, ops, sync_timeout),
+                    true => Err(lifecycle::not_started_no_forger(&instance.name(), forger)),
+                    false => lifecycle::wait_synced(instance, ops, sync_timeout, forger),
                 };
                 if let Err(reason) = waited {
                     let rest = tail.iter().skip(at + 1).filter_map(|s| match s {

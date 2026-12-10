@@ -37,6 +37,9 @@ use crate::supervisor::state::SupervisorState;
 /// How long `start all` and `restart all` wait for a relay's sync by default.
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The longest `--sync-timeout`: a week.
+pub const MAX_SYNC_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 3600);
+
 /// How often a sync wait reads the relay.
 pub const SYNC_POLL: Duration = Duration::from_secs(2);
 
@@ -119,6 +122,12 @@ pub trait Lifecycle {
 
     /// Whether the relay or core `instance` is synced; `Err` when it cannot be read (yet).
     fn synced(&self, instance: &Instance) -> Result<bool, String>;
+
+    /// Why the sync of `instance` can never be read (it serves no API), when that is so: a wait
+    /// for it then fails at once instead of at its timeout.
+    fn sync_unreadable(&self, _instance: &Instance) -> Option<String> {
+        None
+    }
 
     /// How `instance` is started: `supervisor`, or `systemd` for a node its unit runs.
     fn how(&self, _instance: &Instance) -> &'static str {
@@ -505,9 +514,12 @@ pub fn execute(
                 say(started(&row.name, row.pid, ops.how(instance)));
             }
             Step::WaitSynced(instance) => {
+                let forger = steps_after(steps, step)
+                    .iter()
+                    .any(|name| !not_ours.contains(name));
                 let waited = match not_ours.contains(&instance.name()) {
-                    true => Err(not_started_no_forger(&instance.name())),
-                    false => wait_synced(instance, ops, sync_timeout),
+                    true => Err(not_started_no_forger(&instance.name(), forger)),
+                    false => wait_synced(instance, ops, sync_timeout, forger),
                 };
                 waited.map_err(|why| {
                     let rest = steps_after(steps, step);
@@ -540,25 +552,38 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
     starts.collect()
 }
 
-/// Wait until `instance` is synced, at most `timeout`.
+/// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
+/// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
+/// wait at once.
 pub fn wait_synced(
     instance: &Instance,
     ops: &dyn Lifecycle,
     timeout: Duration,
+    forger: bool,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + timeout;
+    let name = instance.name();
+    let after = match forger {
+        true => ": no forger was started",
+        false => "",
+    };
+    if let Some(why) = ops.sync_unreadable(instance) {
+        let skip = match forger {
+            true => "",
+            false => ": pass --no-wait to start without waiting for it",
+        };
+        return Err(format!("{name} cannot be waited for ({why}){after}{skip}"));
+    }
+    // A timeout too long to add to the clock is waited for as long as the clock can count.
+    let deadline = Instant::now().checked_add(timeout);
     loop {
         let last = match ops.synced(instance) {
             Ok(true) => return Ok(()),
             Ok(false) => "behind its peers".to_owned(),
             Err(why) => why,
         };
-        if Instant::now() >= deadline {
-            let after = pretty_duration(timeout);
-            return Err(format!(
-                "{} not synced after {after} ({last}): no forger was started",
-                instance.name()
-            ));
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            let waited = pretty_duration(timeout);
+            return Err(format!("{name} not synced after {waited} ({last}){after}"));
         }
         ops.pause(SYNC_POLL.min(timeout));
     }
@@ -589,11 +614,15 @@ pub fn stopped_by_another(name: &str) -> String {
     format!("not started: {name} was stopped before this run stopped it")
 }
 
-/// The failed sync wait of the relay or core `name` that a run found already stopped.
-pub fn not_started_no_forger(name: &str) -> String {
-    format!(
-        "{name} was stopped before this run stopped it and is not started: no forger was started"
-    )
+/// The failed sync wait of the relay or core `name` that a run found already stopped; `forger`
+/// when a forger starts after it.
+pub fn not_started_no_forger(name: &str, forger: bool) -> String {
+    let after = if forger {
+        ": no forger was started"
+    } else {
+        ""
+    };
+    format!("{name} was stopped before this run stopped it and is not started{after}")
 }
 
 /// `restarted <name> (pid N)`; the pid is left out while it is not known.
@@ -622,6 +651,7 @@ pub fn parse_duration(text: &str) -> Result<Duration, String> {
         .map_err(|_| format!("{text:?}: a number with s, m or h, as 10m"))?;
     match number.checked_mul(seconds) {
         Some(0) | None => Err(format!("{text:?}: more than 0, as 10m")),
+        Some(total) if total > MAX_SYNC_TIMEOUT.as_secs() => Err(format!("{text:?}: at most 168h")),
         Some(total) => Ok(Duration::from_secs(total)),
     }
 }
