@@ -401,7 +401,12 @@ pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
         version: state.as_ref().map_or(VERSION, |s| &s.version).to_owned(),
         status,
         uptime,
-        restarts: state.as_ref().map_or(0, |s| s.restarts),
+        // The restarts are the supervisor's own count: a state file an earlier supervisor left
+        // says nothing about a node a service manager or a terminal runs.
+        restarts: state
+            .as_ref()
+            .filter(|_| supervised)
+            .map_or(0, |s| s.restarts),
         cpu_percent: sample.map(|s| s.cpu_percent),
         rss_bytes: sample.map(|s| s.rss_bytes),
     })
@@ -409,13 +414,18 @@ pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
 
 /// The record of the service manager that runs `instance`: only while its node holds its lock
 /// without a supervisor, the record being the node's own ([`ManagerRecord`]), and a stale one
-/// naming nothing.
+/// naming nothing. A node whose start recorded nothing but that a systemd unit runs, found by the
+/// unit's main process ([`crate::systemctl::detect_unit`]), has the record such a unit would have
+/// written.
 pub(crate) fn managed_by(instance: &Instance) -> Result<Option<ManagerRecord>, ProcessError> {
     let node = !is_locked(&instance.supervisor_lock_path())? && is_locked(&instance.lock_path())?;
-    match node {
-        true => ManagerRecord::read(&instance.manager_path()),
-        false => Ok(None),
+    if !node {
+        return Ok(None);
     }
+    Ok(match ManagerRecord::read(&instance.manager_path())? {
+        Some(record) => Some(record),
+        None => crate::systemctl::detect_unit(instance),
+    })
 }
 
 /// Refuse the command of a node that a service manager runs, naming the manager's `verb`
@@ -603,7 +613,7 @@ pub fn supervisor_pid(instance: &Instance) -> Result<Option<u32>, ProcessError> 
 }
 
 /// The pid in the pid file at `path`, if it holds one.
-fn read_pid(path: &Path) -> Option<u32> {
+pub(crate) fn read_pid(path: &Path) -> Option<u32> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 

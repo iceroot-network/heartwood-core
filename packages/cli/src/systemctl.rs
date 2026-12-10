@@ -8,6 +8,11 @@
 //!   when the unit file `<token>-<network>-<role>.service` (or the one its last record names) is
 //!   in the user manager's unit directory or the system's. The unit file is the source of truth:
 //!   a record left by an earlier start that names another unit or scope is ignored, with a warning.
+//!   A node that a unit written by hand runs, or one started with `systemctl` (no record, as the
+//!   unit does not name its manager), is found by its process: its control group names a service
+//!   unit, and that unit's main process, as `systemctl show` reports it, is the node's pid
+//!   ([`detect_unit`]). A node that is only a child of a service's main process (a terminal's, or a
+//!   shell script's) is not under that unit.
 //! - **Scope.** A user unit is called with `systemctl --user`, which needs the login session's
 //!   runtime directory and bus ([`session`]); without them the command is refused and never falls
 //!   back to the supervisor. A system unit is called only by root: anyone else gets the command to
@@ -23,15 +28,15 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::errors::ProcessError;
-use crate::process::Stopped;
+use crate::process::{Stopped, read_pid};
 use crate::seams::Instance;
 use crate::service::{Manager, enabled_link, unit_file};
-use crate::supervisor::manager::{ManagerRecord, Scope, unit_name};
+use crate::supervisor::manager::{ManagerRecord, Scope, ServiceManager, unit_name};
 use crate::supervisor::signals::is_locked;
 
 /// What a user unit's commands say when the login session's variables are missing.
@@ -103,7 +108,9 @@ pub fn unit_node(
     if running {
         // The running node's own record names the unit that runs it; without one it runs in a
         // terminal.
-        let Some(record) = record else {
+        // A node whose start recorded nothing runs in a terminal, or under a unit written by
+        // hand: the unit that holds it as its main process is its unit ([`detect_unit`]).
+        let Some(record) = record.or_else(|| detect_unit(instance)) else {
             return Ok(None);
         };
         let file = found(&record.unit);
@@ -133,6 +140,59 @@ pub fn unit_node(
         }
     }
     Ok(file.map(|(unit, scope, file)| node(unit, scope, Some(file))))
+}
+
+/// The service unit and scope a control group file (`/proc/<pid>/cgroup`) names: the innermost
+/// `.service` directory of the process's path, outside the user manager's own `user@<uid>.service`,
+/// which makes the scope a user one. Both the unified (`0::<path>`) and the `name=systemd` lines are read.
+pub fn cgroup_unit(text: &str) -> Option<(String, Scope)> {
+    let path = text.lines().find_map(|line| {
+        let mut fields = line.splitn(3, ':');
+        let (id, controllers, path) = (fields.next()?, fields.next()?, fields.next()?);
+        (id == "0" || controllers == "name=systemd").then_some(path)
+    })?;
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let manager = |part: &&str| part.starts_with("user@") && part.ends_with(".service");
+    let unit = parts
+        .iter()
+        .rev()
+        .find(|part| part.ends_with(".service") && !manager(part))?;
+    let scope = match parts.iter().any(manager) {
+        true => Scope::User,
+        false => Scope::System,
+    };
+    Some(((*unit).to_owned(), scope))
+}
+
+/// The record of the systemd unit that runs the node of `instance`, which its start recorded
+/// none of: the unit its process's control group names, when that unit's main process is the node
+/// ([`UnitNode::main_pid`]); `None` for a node in a terminal, in a service of another purpose, or
+/// when the manager cannot be asked (a user unit needs the login session).
+pub fn detect_unit(instance: &Instance) -> Option<ManagerRecord> {
+    let pid = read_pid(&instance.pid_path())?;
+    detect_unit_of(pid, Path::new("/proc"), &UnitNode::main_pid)
+}
+
+/// [`detect_unit`] for the node `pid`, whose control group is read below `proc`, and whose unit's
+/// main process `main_pid` gives.
+fn detect_unit_of(
+    pid: u32,
+    proc: &Path,
+    main_pid: &dyn Fn(&UnitNode) -> Option<u32>,
+) -> Option<ManagerRecord> {
+    let text = std::fs::read_to_string(proc.join(pid.to_string()).join("cgroup")).ok()?;
+    let (unit, scope) = cgroup_unit(&text)?;
+    let node = UnitNode {
+        unit,
+        scope,
+        file: None,
+        enabled: None,
+    };
+    (main_pid(&node) == Some(pid)).then_some(ManagerRecord {
+        manager: ServiceManager::Systemd,
+        unit: node.unit,
+        scope: Some(scope),
+    })
 }
 
 /// Whether the login session's variables `systemctl --user` needs are there: the runtime
@@ -473,6 +533,65 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| v.clone())
         }
+    }
+
+    #[test]
+    fn a_control_group_names_the_service_and_its_scope() {
+        let user = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/node1-testnet-relay.service\n";
+        assert_eq!(
+            cgroup_unit(user),
+            Some(("node1-testnet-relay.service".to_owned(), Scope::User))
+        );
+        let system = "0::/system.slice/heartwood-relay.service\n";
+        assert_eq!(
+            cgroup_unit(system),
+            Some(("heartwood-relay.service".to_owned(), Scope::System))
+        );
+        // A process in a sub-group of its unit (a delegated one), and a unit with an instance name.
+        let nested = "0::/system.slice/heartwood@node1.service/payload\n";
+        assert_eq!(
+            cgroup_unit(nested),
+            Some(("heartwood@node1.service".to_owned(), Scope::System))
+        );
+        // The version 1 layout, with the unified line empty.
+        let v1 = "12:cpu:/\n1:name=systemd:/system.slice/x.service\n0::/\n";
+        assert_eq!(
+            cgroup_unit(v1),
+            Some(("x.service".to_owned(), Scope::System))
+        );
+        // A terminal's scope, a session, the user manager itself and nothing at all name no unit.
+        for none in [
+            "0::/user.slice/user-1000.slice/session-3.scope\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-1.scope\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n",
+            "0::/\n",
+            "",
+        ] {
+            assert_eq!(cgroup_unit(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_unit_runs_the_node_only_when_its_main_process_is_the_node() {
+        let dir = std::env::temp_dir().join(format!("hw-cli-detect-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("42")).unwrap();
+        std::fs::write(
+            dir.join("42/cgroup"),
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/n.service\n",
+        )
+        .unwrap();
+        let detect = |main: Option<u32>| detect_unit_of(42, &dir, &|_| main);
+        let found = detect(Some(42)).unwrap();
+        assert_eq!(found.unit, "n.service");
+        assert_eq!(found.scope, Some(Scope::User));
+        assert_eq!(found.manager, ServiceManager::Systemd);
+        // Another main process (the node is a child of a wrapper), none, or a manager that cannot
+        // be asked: not the unit's node.
+        assert_eq!(detect(Some(7)), None);
+        assert_eq!(detect(None), None);
+        // A process with no control group file.
+        assert_eq!(detect_unit_of(43, &dir, &|_| Some(43)), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
