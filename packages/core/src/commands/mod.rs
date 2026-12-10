@@ -298,26 +298,34 @@ fn role_texts(group: clap::Command, role: Role) -> clap::Command {
 pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
     let args = heartwood_cli::argv::rewrite(args);
     let mut cli = command();
-    if let Some(verb) = heartwood_cli::argv::missing_role(&args)
-        && heartwood_cli::argv::asks_help(&args)
-    {
-        return Err(verb_help(verb));
-    }
     if let Some(verb) = heartwood_cli::argv::missing_role(&args) {
-        let named = (args.get(2).and_then(|w| w.to_str())).filter(|w| !w.starts_with('-'));
-        let what = named.map_or_else(String::new, |word| format!("`{word}` is not a role: "));
-        let message = format!(
-            "`{verb}` needs a role: {what}name a role (relay, forger, core, indexer) or all, as in `heartwood {verb} relay`"
-        );
-        return Err(cli.error(ErrorKind::MissingSubcommand, message));
+        if heartwood_cli::argv::asks_help(&args) {
+            return Err(verb_help(verb));
+        }
+        let word = |at: usize| args.get(at).and_then(|w| w.to_str());
+        let named = word(2).filter(|w| !w.starts_with('-'));
+        let later = args.iter().skip(2).filter_map(|w| w.to_str());
+        let later = later
+            .into_iter()
+            .find(|w| *w == "all" || Role::ALL.iter().any(|r| r.name() == *w));
+        let what = match (named, later) {
+            (Some(word), _) => {
+                format!("`{word}` is not a role: name a role (relay, forger, core, indexer) or all")
+            }
+            (None, Some(_)) => "put the role right after it, before the flags".to_owned(),
+            (None, None) => "name a role (relay, forger, core, indexer) or all".to_owned(),
+        };
+        let example = later.unwrap_or("relay");
+        let message = format!("`{verb}` needs a role: {what}, as in `heartwood {verb} {example}`");
+        return Err(verb_command(verb).error(ErrorKind::MissingSubcommand, message));
     }
     let matches = cli.try_get_matches_from_mut(args)?;
     Cli::from_arg_matches(&matches).map(|cli| cli.command)
 }
 
-/// The help of a verb typed without a role (`heartwood start --help`): the words it takes and
-/// where each one's help is.
-fn verb_help(verb: &str) -> clap::Error {
+/// The command a verb typed without a role stands for: the words it takes and where each one's
+/// help is.
+fn verb_command(verb: &str) -> clap::Command {
     let all = ["start", "stop", "restart", "status"].contains(&verb);
     let (what, more) = match all {
         true => (
@@ -326,7 +334,7 @@ fn verb_help(verb: &str) -> clap::Error {
         ),
         false => ("<relay|forger|core|indexer>", String::new()),
     };
-    let mut help = clap::Command::new("heartwood")
+    clap::Command::new("heartwood")
         .bin_name(format!("heartwood {verb}"))
         .about(format!(
             "`heartwood {verb} <role>` is `heartwood <role> {verb}`"
@@ -334,7 +342,12 @@ fn verb_help(verb: &str) -> clap::Error {
         .override_usage(format!("heartwood {verb} {what} [OPTIONS]"))
         .after_help(format!(
             "See `heartwood <role> {verb} --help` for a role's options{more}."
-        ));
+        ))
+}
+
+/// The help of a verb typed without a role (`heartwood start --help`).
+fn verb_help(verb: &str) -> clap::Error {
+    let mut help = verb_command(verb);
     let shown = help.try_get_matches_from_mut(["heartwood", "--help"]).err();
     shown.unwrap_or_else(|| help.error(ErrorKind::DisplayHelp, verb))
 }

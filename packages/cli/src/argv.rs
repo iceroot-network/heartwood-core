@@ -13,7 +13,8 @@
 //!
 //! A bare `start`, `stop`, `restart`, `run` or `log` names nothing it may change, and a verb
 //! followed by a word that is no role (`status foo`) names nothing at all: [`missing_role`] finds
-//! both, and the caller refuses them as a usage error (or gives the verb's help when it is asked). The shim also reads `--no-daemon` (the
+//! both, and the caller refuses them as a usage error (or gives the verb's help when it is asked;
+//! `help start` is `start --help`). The shim also reads `--no-daemon` (the
 //! earlier node's parser negated any boolean flag that way) as `--daemon=false` on the commands that
 //! take `--daemon` (a role's `start` and `stop`), up to a `--` that ends the flags; elsewhere it is
 //! left as typed, so the error names it. It leaves every other argument as it is.
@@ -112,7 +113,7 @@ const DAEMON_VERBS: [&str; 2] = ["start", "stop"];
 pub fn rewrite(args: Vec<OsString>) -> Vec<OsString> {
     let mut args = args.into_iter();
     let mut out: Vec<OsString> = args.by_ref().take(1).collect();
-    let rest: Vec<OsString> = args.collect();
+    let rest = help_last(args.collect());
     let word = |at: usize| rest.get(at).and_then(|w| w.to_str());
     let (first, second) = (word(0), word(1));
     let verb = |w: &str| if w == "logs" { "log" } else { w }.to_owned();
@@ -146,6 +147,17 @@ pub fn rewrite(args: Vec<OsString>) -> Vec<OsString> {
         });
     }
     out
+}
+
+/// `help <verb> [<role>]` as `<verb> [<role>] --help`, which the verb's own help answers; any
+/// other line as it is (clap's `help` takes the tree's own groups).
+fn help_last(mut rest: Vec<OsString>) -> Vec<OsString> {
+    let verb = rest.get(1).and_then(|w| w.to_str());
+    if rest.first().is_some_and(|w| w == "help") && verb.is_some_and(|v| VERBS.contains(&v)) {
+        rest.remove(0);
+        rest.push("--help".into());
+    }
+    rest
 }
 
 /// The verb of a line (as [`rewrite`] gives it, the program first) that names no role: a bare
