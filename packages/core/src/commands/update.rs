@@ -17,7 +17,10 @@
 //!    (the old one kept as `heartwood.prev`), relays started and checked to run the new file, their
 //!    sync waited for, forgers started last; a relay that does not come up is rolled back.
 //!
-//! `--rollback` puts `heartwood.prev` back with the same restart.
+//! `--rollback` puts `heartwood.prev` back with the same restart. The roles an update is to restart
+//! are kept in `<update dir>/running-before` until they run again, so that a restart that chooses
+//! them (`update --rollback --restart` after a failed update) also starts a forger the update left
+//! stopped ([`heartwood_cli::update_run::recorded`]).
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
@@ -28,7 +31,7 @@ use std::time::Duration;
 use clap::{Args, Subcommand};
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::NETWORK_HELP;
-use heartwood_cli::lifecycle::{self, Known, Lifecycle, parse_duration};
+use heartwood_cli::lifecycle::{self, Known, Lifecycle, RunError, parse_duration};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::recovery::Confirm;
 use heartwood_cli::seams::{Instance, Role, StatusRow};
@@ -398,12 +401,18 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let chosen = update_run::chosen(&self.known, &self.choice()?);
+        // The roles an earlier update meant to run and left stopped run again with this restart.
+        let recorded = update_run::recorded(&self.update_dir());
+        let (known, revived) = update_run::revive(&self.known, &recorded);
+        let chosen = update_run::chosen(&known, &self.choice(&known)?);
         let ops = Ops {
             passphrases: self.update.passphrases.clone(),
             quiet: self.update.quiet || self.update.json,
         };
-        for k in &chosen {
+        for k in chosen
+            .iter()
+            .filter(|k| !revived.contains(&k.instance.name()))
+        {
             let i = &k.instance;
             update_run::check_program(i, &self.target).map_err(|e| e.to_string())?;
             let argv = node_argv(&ops, i).map_err(|e| e.to_string())?;
@@ -436,6 +445,12 @@ impl Run {
                 others.join(", ")
             ));
         }
+        if !revived.is_empty() {
+            say(format!(
+                "ran before the update that failed, stopped since, started again: {}",
+                revived.join(", ")
+            ));
+        }
         say(match names.is_empty() {
             true => "restart: nothing".to_owned(),
             false => format!("restart: {}", names.join(", ")),
@@ -465,9 +480,15 @@ impl Run {
             swap_back,
             mark: std::cell::Cell::new(None),
         };
-        let plan = update_run::plan(&self.known, &chosen);
-        update_run::execute(&plan, &ops, self.update.sync_timeout, say)
-            .map_err(|e| e.to_string())?;
+        // Kept before the first stop, so that a run that dies still leaves what it was to run.
+        let intended = [recorded.clone(), names.clone()].concat();
+        let dir = self.update_dir();
+        update_run::record(&dir, &intended)
+            .map_err(|e| format!("{}: {e}: nothing was changed", dir.display()))?;
+        let plan = update_run::plan_reviving(&known, &chosen, &revived);
+        let done = update_run::execute(&plan, &ops, self.update.sync_timeout, say);
+        self.keep_stopped(&recorded, done.as_ref().err(), say);
+        done.map_err(|e| e.to_string())?;
         if !kept.is_empty() {
             say(format!(
                 "still on the old binary: {} (a crash restart of its supervisor starts the new one)",
@@ -477,9 +498,43 @@ impl Run {
         Ok(names)
     }
 
+    /// Keep the roles that a run meant to run and that do not run after it (those it left stopped,
+    /// and the earlier `recorded` ones it did not start) as the roles a later run starts again,
+    /// and say how to start each by hand.
+    fn keep_stopped(
+        &self,
+        recorded: &[String],
+        failed: Option<&RunError>,
+        say: &mut dyn FnMut(String),
+    ) {
+        let left = failed.map_or(&[][..], |e| e.left_stopped.as_slice());
+        let meant = |k: &&Known| [recorded, left].concat().contains(&k.instance.name());
+        let runs = |k: &&Known| {
+            heartwood_cli::process::status(&k.instance).is_ok_and(|r| r.status.is_running())
+        };
+        let stopped: Vec<&Known> = self
+            .known
+            .iter()
+            .filter(meant)
+            .filter(|k| !runs(k))
+            .collect();
+        let names: Vec<String> = stopped.iter().map(|k| k.instance.name()).collect();
+        let _ = update_run::record(&self.update_dir(), &names);
+        for k in stopped {
+            let i = &k.instance;
+            say(format!(
+                "not running, and it ran before the update: {} (`heartwood start {} --token {} --network {}` starts it; `heartwood update --rollback --restart` starts it on the previous binary)",
+                i.name(),
+                i.role,
+                i.token,
+                i.network
+            ));
+        }
+    }
+
     /// The roles chosen by the restart flags, or by a question per running role (in restart order)
     /// on a terminal; nothing with `--no-restart` or without a terminal.
-    fn choice(&self) -> Result<Restart, String> {
+    fn choice(&self, known: &[Known]) -> Result<Restart, String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -498,7 +553,7 @@ impl Run {
                 roles,
             });
         }
-        let mut running: Vec<&Known> = self.known.iter().filter(|k| k.running).collect();
+        let mut running: Vec<&Known> = known.iter().filter(|k| k.running).collect();
         running.sort_by_key(|k| k.instance.role != Role::Forger);
         let mut roles = Vec::new();
         for k in running {

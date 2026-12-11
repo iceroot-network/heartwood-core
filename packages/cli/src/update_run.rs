@@ -2,7 +2,8 @@
 //! before anything is stopped, the order, and the rollback.
 //!
 //! - **Which roles.** Only roles that run now, and only those the operator chose (`--restart`, a
-//!   `--restart-<role>`, or a yes to each question): a forger that does not run is never started.
+//!   `--restart-<role>`, or a yes to each question): a forger that does not run is never started,
+//!   unless an update that was meant to run it left it stopped (below).
 //!   A chosen relay or core takes with it the running forger of its node (its token on its
 //!   network), which stops before it and starts after its sync; a forger chosen without its relay or
 //!   core starts again only once that running relay or core is synced ([`plan`]).
@@ -19,6 +20,12 @@
 //!   (stopped by another hand since, such as a forger moved to another machine) is not started by
 //!   the run, and no forger starts after a relay or core left so: only a role this run stopped
 //!   starts again.
+//! - **Roles that ran before.** The names of the roles an update meant to run on the new binary
+//!   are kept in `<update dir>/running-before` ([`record`], [`recorded`]) from before its first
+//!   stop, and only those still stopped after the run stay in it. A later run (`update --rollback
+//!   --restart`, after a failed update left the forger stopped) takes the recorded roles that do
+//!   not run among the roles it restarts ([`revive`]): they are started, not stopped first
+//!   ([`plan_reviving`]).
 //! - **Rollback.** A relay or core that does not start on the new file is stopped again, the
 //!   previous binary is put back, and the same starts run on it; its forger starts only once it is
 //!   synced again. A forger or an indexer that does not start on the new file, or a sync that does
@@ -96,6 +103,53 @@ pub fn plan(known: &[Known], chosen: &[Known]) -> Vec<Step> {
     let first_forger = |s: &Step| matches!(s, Step::Start(i) if i.role == Role::Forger);
     let at = steps.iter().position(first_forger).unwrap_or(steps.len());
     steps.splice(at..at, waits);
+    steps
+}
+
+/// The file in the update directory that names the roles an update meant to run.
+const RUNNING_BEFORE: &str = "running-before";
+
+/// The names of the roles an earlier update meant to run and left stopped (none when the file is
+/// missing or unreadable).
+pub fn recorded(update_dir: &Path) -> Vec<String> {
+    let text = fs::read_to_string(update_dir.join(RUNNING_BEFORE)).unwrap_or_default();
+    let names = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    names.map(str::to_owned).collect()
+}
+
+/// Keep `names` as the roles that [`recorded`] gives, replacing the file as a whole (no file for
+/// no names).
+pub fn record(update_dir: &Path, names: &[String]) -> std::io::Result<()> {
+    let path = update_dir.join(RUNNING_BEFORE);
+    if names.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let temp = update_dir.join(format!(".{RUNNING_BEFORE}.{}", std::process::id()));
+    fs::write(&temp, format!("{}\n", names.join("\n")))?;
+    fs::rename(&temp, &path)
+}
+
+/// `known` with the roles that `recorded` names and that do not run marked as running, and the
+/// names of those roles: planned as running, they are chosen and started again like the rest.
+pub fn revive(known: &[Known], recorded: &[String]) -> (Vec<Known>, Vec<String>) {
+    let back = |k: &Known| !k.running && recorded.contains(&k.instance.name());
+    let names = known.iter().filter(|k| back(k));
+    let names = names.map(|k| k.instance.name()).collect();
+    let known = known.iter().map(|k| Known {
+        running: k.running || back(k),
+        ..k.clone()
+    });
+    (known.collect(), names)
+}
+
+/// [`plan`], without the stop of each role in `revived` (the names [`revive`] gives): it does not
+/// run, and a stop that found it stopped would leave it stopped as another hand's.
+pub fn plan_reviving(known: &[Known], chosen: &[Known], revived: &[String]) -> Vec<Step> {
+    let mut steps = plan(known, chosen);
+    steps.retain(|s| !matches!(s, Step::Stop(i) if revived.contains(&i.name())));
     steps
 }
 

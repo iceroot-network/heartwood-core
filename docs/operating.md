@@ -1858,7 +1858,19 @@ use the binary and that it will not restart (`also uses this binary, not restart
 without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
 **Which roles it restarts.** Only roles that run now: `update` never starts a forger that was not
-running. With `--restart` or a `--restart-<role>` flag, the roles named; with no such flag on a
+running, with one exception: before it stops anything, `update` writes the names of the roles it is to
+restart to `<data-root>/update/running-before` (a text file, one role name per line; not part of
+`installed.json`), and removes from it each role that runs again when the run ends. A role that an
+update stopped and could not start again stays in it (a forger that did not start on the new binary, or
+whose relay did not sync). The next `update` or `update --rollback` that chooses roles to restart (a
+flag below) then takes those recorded roles that do not run among them, starts them (it does not stop
+them first), and says so (`ran before the update that failed, stopped since, started again: <names>`).
+So after a failed update, `heartwood update --rollback --restart` puts the previous binary back and
+starts the forger the update stopped. A run that does not choose such a role says
+`not running, and it ran before the update: <name>` with the command that starts it by hand
+(`heartwood start <role> --token <token> --network <network>`), and keeps it in the file. A role you
+stopped on purpose after a failed update (a forger moved to another machine) is in the file too: remove
+the file (`rm <data-root>/update/running-before`) before a restart that must not start it. With `--restart` or a `--restart-<role>` flag, the roles named; with no such flag on a
 terminal, it asks once for each running role (`restart <name> on the new binary?`); with no flag and
 no terminal, or with `--no-restart`, none, and it says
 `still on the old binary: <names> (a crash restart of its supervisor starts the new one)`.
@@ -1895,7 +1907,7 @@ the same checks of the version floor and the store schema, and restarts the same
 binary it replaces for the length of the run: when a relay or core does not come up on the binary put
 back, that binary is put back in turn (and `heartwood.prev` and `installed.json` are as they were), and
 the roles that ran before start again on it. No role that ran before is left stopped by a rollback that
-could be undone. It is refused
+could be undone, and the roles a failed update left stopped start again with `--restart` (above). It is refused
 when `update` has installed nothing on this machine (`cannot roll back: update has installed nothing
 here`), or when `heartwood.prev` is missing or does not match (`cannot roll back: ... is missing or does
 not match the SHA-256 in installed.json`).

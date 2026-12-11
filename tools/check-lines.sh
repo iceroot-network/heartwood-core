@@ -983,7 +983,11 @@ CHECKS=(
     # restores the binary it replaces, the started file found from the node's start time, the settle after a start, the
     # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
     # to the next 50, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12300"
+    # heartwood-core goes from 12,300 to 12,350 for the rollback that restarts the roles a failed update left stopped (the roles an
+    # update is to restart kept in a file of the update directory, started again by the next restart that chooses them, and said when
+    # none is chosen); it measures 12,343 with them, rounded up to the next 50, nothing trimmed. This raise is proposed to a
+    # maintainer with the pull request, as the heartwood-cli one above: no named exception of governance/release-and-freeze.md covers it yet.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12350"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"

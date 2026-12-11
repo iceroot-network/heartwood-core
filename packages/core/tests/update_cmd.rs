@@ -1026,6 +1026,82 @@ fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_rel
     assert_eq!(home.pid("relay"), relay_pid);
 }
 
+/// A home whose forger an update stopped and could not start again: the release's binary cannot
+/// supervise a node, so the start fails after the binary is replaced. The forger runs alone (no
+/// relay), so that no sync is waited for; the passphrase file is returned.
+fn forger_left_stopped(test: &str) -> (Home, String) {
+    let home = Home::new(test);
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("forger", &pass);
+    let out = home.update(&["--yes", "--restart-forger", "--passphrase-file", &pass]);
+    refused(
+        &out,
+        1,
+        "`heartwood update --rollback --restart` puts the previous one back",
+    );
+    assert_eq!(home.status("forger"), "stopped");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    (home, pass)
+}
+
+#[test]
+fn a_rollback_restart_starts_the_forger_that_the_failed_update_left_stopped() {
+    let (home, pass) = forger_left_stopped("rollback-forger");
+    // The update kept what it was to run, before it stopped anything.
+    let kept = fs::read_to_string(home.update_dir().join("running-before")).unwrap();
+    assert_eq!(kept, "heartwood-testnet-forger\n");
+    let out = rollback_with(&home, &["--restart", "--passphrase-file", &pass]);
+    let stdout = ok(&out);
+    // The forger does not run, so it is named, started and never stopped first.
+    assert!(
+        stdout.contains("ran before the update that failed, stopped since, started again: heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("restart: heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("already stopped"), "{stdout}");
+    assert!(
+        stdout.contains("started heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("rolled back to an unstamped binary"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("forger"), "online");
+    // Nothing is left to start: the record is gone, and a second run starts nothing.
+    assert!(!home.update_dir().join("running-before").exists());
+}
+
+#[test]
+fn a_rollback_that_does_not_choose_the_stopped_forger_names_it_and_the_command_to_start_it() {
+    let (home, pass) = forger_left_stopped("rollback-forger-named");
+    let stdout = ok(&rollback_with(&home, &["--no-restart"]));
+    assert!(stdout.contains("restart: nothing"), "{stdout}");
+    assert!(
+        stdout.contains("not running, and it ran before the update: heartwood-testnet-forger"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("`heartwood start forger --token heartwood --network testnet` starts it"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("forger"), "stopped");
+    // It stays recorded, and the command it names starts it.
+    let kept = fs::read_to_string(home.update_dir().join("running-before")).unwrap();
+    assert_eq!(kept, "heartwood-testnet-forger\n");
+    home.start("forger", &pass);
+    assert_eq!(home.status("forger"), "online");
+}
+
 #[test]
 fn a_forger_stopped_while_the_question_waits_is_not_started_again() {
     let home = Home::new("forger-moved");

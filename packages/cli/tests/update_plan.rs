@@ -18,8 +18,8 @@ use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, started_after,
-    users_of,
+    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, plan_reviving,
+    record, recorded, revive, started_after, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -205,6 +205,91 @@ fn the_restart_stops_the_forger_first_replaces_then_starts_the_relay_waits_and_s
     );
     assert!(lines.contains(&"synced: heartwood-devnet-relay".to_owned()));
     assert!(lines.contains(&"started heartwood-devnet-forger (pid 42, supervisor)".to_owned()));
+}
+
+#[test]
+fn a_recorded_forger_the_failed_update_left_stopped_starts_again_after_the_relays_sync_without_a_stop()
+ {
+    // The relay runs on the previous binary again; the forger the update stopped does not run.
+    let roles = vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, false),
+    ];
+    let recorded = vec!["heartwood-devnet-forger".to_owned()];
+    let (planned, revived) = revive(&roles, &recorded);
+    assert_eq!(revived, recorded);
+    let steps = plan_reviving(&planned, &chosen(&planned, &all()), &revived);
+    let fake = Fake {
+        synced: true,
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &fake);
+    assert_eq!(done, Ok(()));
+    // The forger is never stopped (a stop would find it stopped and leave it so), and starts last.
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+    assert!(lines.contains(&"started heartwood-devnet-forger (pid 42, supervisor)".to_owned()));
+    // Without the record the forger is not among the roles, as before.
+    let (planned, revived) = revive(&roles, &[]);
+    assert!(revived.is_empty());
+    let chosen = chosen(&planned, &all());
+    assert_eq!(chosen.len(), 1, "only the running relay");
+    // A forger not recorded, or recorded and running, is not revived.
+    let both = vec![known("heartwood", Role::Forger, true), roles[1].clone()];
+    let named = vec![
+        "heartwood-devnet-forger".to_owned(),
+        "other-devnet-forger".to_owned(),
+    ];
+    assert_eq!(revive(&both, &named).1, ["heartwood-devnet-forger"]);
+    assert_eq!(revive(&both[..1], &named).1, Vec::<String>::new());
+}
+
+#[test]
+fn a_revived_forger_whose_relay_does_not_sync_stays_stopped_and_is_named() {
+    let roles = vec![
+        known("heartwood", Role::Relay, true),
+        known("heartwood", Role::Forger, false),
+    ];
+    let (planned, revived) = revive(&roles, &["heartwood-devnet-forger".to_owned()]);
+    let steps = plan_reviving(&planned, &chosen(&planned, &all()), &revived);
+    let fake = Fake::default();
+    let (done, _) = run(&steps, &fake);
+    let reason = done.unwrap_err();
+    assert!(reason.contains("no API answer"), "{reason}");
+    assert!(
+        !fake
+            .acts()
+            .contains(&"start heartwood-devnet-forger".to_owned()),
+        "{:?}",
+        fake.acts()
+    );
+}
+
+#[test]
+fn the_roles_an_update_meant_to_run_are_kept_in_one_file_and_forgotten_when_none_is_left() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("update-running-before");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert!(recorded(&dir).is_empty());
+    let names = ["a-devnet-forger".to_owned(), "a-devnet-relay".to_owned()];
+    record(&dir, &names).unwrap();
+    assert_eq!(recorded(&dir), names);
+    record(&dir, &names[..1]).unwrap();
+    assert_eq!(recorded(&dir), names[..1]);
+    record(&dir, &[]).unwrap();
+    assert!(recorded(&dir).is_empty());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "no file is left");
+    record(&dir, &[]).unwrap();
 }
 
 #[test]
