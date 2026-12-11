@@ -17,7 +17,10 @@
 //!    (the old one kept as `heartwood.prev`), relays started and checked to run the new file, their
 //!    sync waited for, forgers started last; a relay that does not come up is rolled back.
 //!
-//! `--rollback` puts `heartwood.prev` back with the same restart.
+//! `--rollback` puts `heartwood.prev` back with the same restart. The roles an update is to restart
+//! are kept in `<update dir>/running-before` until they run again, so that a restart that chooses
+//! them (`update --rollback --restart` after a failed update) also starts a forger the update left
+//! stopped ([`heartwood_cli::update_run::recorded`]).
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
@@ -28,7 +31,7 @@ use std::time::Duration;
 use clap::{Args, Subcommand};
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::NETWORK_HELP;
-use heartwood_cli::lifecycle::{self, Known, Lifecycle, parse_duration};
+use heartwood_cli::lifecycle::{self, Known, Lifecycle, RunError, parse_duration};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::recovery::Confirm;
 use heartwood_cli::seams::{Instance, Role, StatusRow};
@@ -138,8 +141,15 @@ pub fn run_internal(command: Internal) -> ExitCode {
 pub fn run(update: Update) -> ExitCode {
     let quiet = update.quiet || update.json;
     let mut say = |line: String| super::say(quiet, line);
-    crate::exit(Run::new(update).and_then(|run| run.go(&mut say)))
+    match Run::new(update).and_then(|run| run.go(&mut say)) {
+        Ok(code) => code,
+        Err(error) => crate::exit(Err::<(), _>(error)),
+    }
 }
+
+/// The exit status of `update --check` when the channel's newest release is older than the
+/// installed one: not an update and not a failure, so that a script can tell it from "up to date".
+const BEHIND: u8 = 3;
 
 /// Seconds since 1970.
 fn now() -> u64 {
@@ -206,10 +216,15 @@ impl Run {
         Ok(Box::new(source))
     }
 
-    fn go(self, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn go(self, say: &mut dyn FnMut(String)) -> Result<ExitCode, String> {
         if self.update.check {
             return self.check(say);
         }
+        self.change(say).map(|()| ExitCode::SUCCESS)
+    }
+
+    /// Everything but `--check`: the install, the reinstall and the rollback.
+    fn change(self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let _lock =
             heartwood_update::lock::acquire(&self.update_dir()).map_err(|e| e.to_string())?;
         if self.update.rollback {
@@ -251,8 +266,9 @@ impl Run {
         channel.map_err(|e| format!("could not check for updates: {e}"))
     }
 
-    /// `--check`: the newest release against the installed one.
-    fn check(&self, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    /// `--check`: the newest release against the installed one; exit status [`BEHIND`] when the
+    /// channel is behind this binary.
+    fn check(&self, say: &mut dyn FnMut(String)) -> Result<ExitCode, String> {
         let channel = self.channel()?;
         let channel = channel.current().map_err(|e| e.to_string())?;
         let installed = crate::RELEASE.unwrap_or("none");
@@ -263,7 +279,15 @@ impl Run {
             self.network
         ));
         say(line);
-        Ok(())
+        Ok(match is_behind(installed, &channel.newest) {
+            true => ExitCode::from(BEHIND),
+            false => ExitCode::SUCCESS,
+        })
+    }
+
+    /// Say `line` now, as `say` does, from a place that has no `say` (the swap of the binary).
+    fn say_now(&self, line: String) {
+        super::say(self.update.quiet || self.update.json, line);
     }
 
     fn print_json(&self, text: &str) {
@@ -301,9 +325,10 @@ impl Run {
                 previous_tag: from,
                 now: now(),
             };
-            swap::install(&request, KeepOld::LinkOrCopy)
-                .map(drop)
-                .map_err(|e| e.to_string())
+            swap::install(&request, KeepOld::LinkOrCopy).map_err(|e| e.to_string())?;
+            // Said as the binary is replaced, before the roles start on it, not after their restart.
+            self.say_now(format!("installed {tag} at {}", self.target.display()));
+            Ok(())
         };
         let swap_back = || {
             swap::rollback(&self.target, &self.update_dir(), now())
@@ -311,7 +336,6 @@ impl Run {
                 .map_err(|e| e.to_string())
         };
         let restarted = self.restart(binary, &swap_in, &swap_back, say)?;
-        say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
             r#"{{"installed":"{tag}","previous":"{installed}","restarted":{restarted:?}}}"#
         ));
@@ -377,12 +401,18 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let chosen = update_run::chosen(&self.known, &self.choice()?);
+        // The roles an earlier update meant to run and left stopped run again with this restart.
+        let recorded = update_run::recorded(&self.update_dir());
+        let (known, revived) = update_run::revive(&self.known, &recorded);
+        let chosen = update_run::chosen(&known, &self.choice(&known)?);
         let ops = Ops {
             passphrases: self.update.passphrases.clone(),
             quiet: self.update.quiet || self.update.json,
         };
-        for k in &chosen {
+        for k in chosen
+            .iter()
+            .filter(|k| !revived.contains(&k.instance.name()))
+        {
             let i = &k.instance;
             update_run::check_program(i, &self.target).map_err(|e| e.to_string())?;
             let argv = node_argv(&ops, i).map_err(|e| e.to_string())?;
@@ -415,6 +445,12 @@ impl Run {
                 others.join(", ")
             ));
         }
+        if !revived.is_empty() {
+            say(format!(
+                "ran before the update that failed, stopped since, started again: {}",
+                revived.join(", ")
+            ));
+        }
         say(match names.is_empty() {
             true => "restart: nothing".to_owned(),
             false => format!("restart: {}", names.join(", ")),
@@ -444,9 +480,15 @@ impl Run {
             swap_back,
             mark: std::cell::Cell::new(None),
         };
-        let plan = update_run::plan(&self.known, &chosen);
-        update_run::execute(&plan, &ops, self.update.sync_timeout, say)
-            .map_err(|e| e.to_string())?;
+        // Kept before the first stop, so that a run that dies still leaves what it was to run.
+        let intended = [recorded.clone(), names.clone()].concat();
+        let dir = self.update_dir();
+        update_run::record(&dir, &intended)
+            .map_err(|e| format!("{}: {e}: nothing was changed", dir.display()))?;
+        let plan = update_run::plan_reviving(&known, &chosen, &revived);
+        let done = update_run::execute(&plan, &ops, self.update.sync_timeout, say);
+        self.keep_stopped(&recorded, done.as_ref().err(), say);
+        done.map_err(|e| e.to_string())?;
         if !kept.is_empty() {
             say(format!(
                 "still on the old binary: {} (a crash restart of its supervisor starts the new one)",
@@ -456,9 +498,43 @@ impl Run {
         Ok(names)
     }
 
+    /// Keep the roles that a run meant to run and that do not run after it (those it left stopped,
+    /// and the earlier `recorded` ones it did not start) as the roles a later run starts again,
+    /// and say how to start each by hand.
+    fn keep_stopped(
+        &self,
+        recorded: &[String],
+        failed: Option<&RunError>,
+        say: &mut dyn FnMut(String),
+    ) {
+        let left = failed.map_or(&[][..], |e| e.left_stopped.as_slice());
+        let meant = |k: &&Known| [recorded, left].concat().contains(&k.instance.name());
+        let runs = |k: &&Known| {
+            heartwood_cli::process::status(&k.instance).is_ok_and(|r| r.status.is_running())
+        };
+        let stopped: Vec<&Known> = self
+            .known
+            .iter()
+            .filter(meant)
+            .filter(|k| !runs(k))
+            .collect();
+        let names: Vec<String> = stopped.iter().map(|k| k.instance.name()).collect();
+        let _ = update_run::record(&self.update_dir(), &names);
+        for k in stopped {
+            let i = &k.instance;
+            say(format!(
+                "not running, and it ran before the update: {} (`heartwood start {} --token {} --network {}` starts it; `heartwood update --rollback --restart` starts it on the previous binary)",
+                i.name(),
+                i.role,
+                i.token,
+                i.network
+            ));
+        }
+    }
+
     /// The roles chosen by the restart flags, or by a question per running role (in restart order)
     /// on a terminal; nothing with `--no-restart` or without a terminal.
-    fn choice(&self) -> Result<Restart, String> {
+    fn choice(&self, known: &[Known]) -> Result<Restart, String> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -477,7 +553,7 @@ impl Run {
                 roles,
             });
         }
-        let mut running: Vec<&Known> = self.known.iter().filter(|k| k.running).collect();
+        let mut running: Vec<&Known> = known.iter().filter(|k| k.running).collect();
         running.sort_by_key(|k| k.instance.role != Role::Forger);
         let mut roles = Vec::new();
         for k in running {
@@ -569,6 +645,11 @@ fn check_line(installed: &str, newest: &ReleaseTag) -> (bool, String) {
         _ => format!("up to date: {installed}"),
     };
     (newer, line)
+}
+
+/// Whether the channel's `newest` release is older than the `installed` stamp.
+fn is_behind(installed: &str, newest: &ReleaseTag) -> bool {
+    ReleaseTag::parse(installed).is_ok_and(|tag| *newest < tag)
 }
 
 /// What is installed: this binary's release stamp, if it has one.
@@ -730,6 +811,8 @@ mod tests {
             says("v0.1.0-testnet.2"),
             (false, "up to date: v0.1.0-testnet.2".to_owned())
         );
+        assert!(!is_behind("v0.1.0-testnet.2", &newest) && !is_behind("none", &newest));
+        assert!(is_behind("v0.1.0-testnet.3", &newest) && !is_behind("v0.1.0-testnet.1", &newest));
         let (newer, line) = says("v0.1.0-testnet.3");
         assert!(
             !newer && line.starts_with("the channel is behind this binary"),

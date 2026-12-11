@@ -983,7 +983,11 @@ CHECKS=(
     # restores the binary it replaces, the started file found from the node's start time, the settle after a start, the
     # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
     # to the next 50, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12300"
+    # heartwood-core goes from 12,300 to 12,350 for the rollback that restarts the roles a failed update left stopped (the roles an
+    # update is to restart kept in a file of the update directory, started again by the next restart that chooses them, and said when
+    # none is chosen); it measures 12,343 with them, rounded up to the next 50, nothing trimmed. This raise is proposed to a
+    # maintainer with the pull request, as the heartwood-cli one above: no named exception of governance/release-and-freeze.md covers it yet.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12350"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1060,7 +1064,11 @@ CHECKS=(
     # node's start time and its program, a token given twice, the relay or core that stands, a forger started with the plain
     # command, the forger unit that wants a stopped relay, the settle after a start); it measures 17,884 with them, rounded up
     # to the next 50, nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:17900"
+    # heartwood-cli goes from 17,900 to 18,000 for the testnet.4 follow-ups of the node CLI (a node that a unit written by hand runs, found
+    # by its control group and its unit's main process; the rollback hint when only a forger fails; restarts counted only under a
+    # supervisor; one warning said once); it measures 17,962 with them, rounded up to the next 50, nothing trimmed. This raise is
+    # proposed to a maintainer with the pull request: no named exception of governance/release-and-freeze.md covers it yet.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18000"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"
