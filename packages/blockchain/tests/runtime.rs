@@ -1190,6 +1190,55 @@ fn the_online_record_forgets_an_announcement_five_rounds_after_its_round_at_a_ro
     node.stop().expect("a clean stop");
 }
 
+#[test]
+fn the_online_record_learns_the_seats_at_the_start_and_at_each_commit() {
+    use heartwood_transactions::pool_query::OnlineValidators;
+    let fixture = Fixture::new("online-seats");
+    let (blocks, states) = fixture.chain(24);
+    let online = Arc::new(Mutex::new(heartwood_pool::ValidatorVersions::new()));
+    let mut parts = fixture.parts();
+    parts.online = Arc::clone(&online);
+    let node = fixture.spawn_with(parts, BlockProcessor);
+    let handle = node.handle();
+    let outsider = [250; 32];
+    // At the start the record holds the seats of the state's round and of the round after it.
+    let committed = handle.committed();
+    let seats = committed.seated_now_or_next();
+    assert!(!seats.is_empty());
+    assert!(!seats.contains(&outsider));
+    for account in committed.round.seated() {
+        assert!(seats.contains(account.as_bytes()));
+    }
+    {
+        let record = online.lock().unwrap();
+        assert!(seats.iter().all(|seat| record.expects_online(seat)));
+        assert!(!record.expects_online(&outsider));
+    }
+    // Cleared by hand, the next commit tells it again: after a round-crossing commit it holds the
+    // seats of the new view.
+    online
+        .lock()
+        .unwrap()
+        .set_seated(std::collections::BTreeSet::new());
+    let last_of = |round: u32| {
+        (0..states.len())
+            .rev()
+            .find(|&at| states[at].round().number() == round)
+            .expect("the chain reaches the round")
+    };
+    let six = last_of(6);
+    feed(&handle, &blocks[..six + 1]);
+    wait_height(&handle, states[six + 1].tip().height);
+    let committed = handle.committed();
+    assert_eq!(committed.round.number(), 7);
+    let seats = committed.seated_now_or_next();
+    let record = online.lock().unwrap();
+    assert!(seats.iter().all(|seat| record.expects_online(seat)));
+    assert!(!record.expects_online(&outsider));
+    drop(record);
+    node.stop().expect("a clean stop");
+}
+
 // ---- fix round: well-formed blocks only ----
 
 #[test]

@@ -975,6 +975,77 @@ fn the_weight_stage_puts_the_voter_over_the_threshold_and_then_under_it() {
     assert!(weight(&under) > weight(&base));
 }
 
+/// The validators the attestations show online, and the ones a round seats: the pool expects only
+/// the seated ones to be online.
+struct SeatedOnline<'a> {
+    online: &'a BTreeSet<[u8; 32]>,
+    seated: &'a BTreeSet<[u8; 32]>,
+}
+
+impl OnlineValidators for SeatedOnline<'_> {
+    fn is_online(&self, validator: &[u8; 32]) -> bool {
+        self.online.contains(validator)
+    }
+
+    fn expects_online(&self, validator: &[u8; 32]) -> bool {
+        self.seated.contains(validator)
+    }
+}
+
+#[test]
+fn a_vote_for_a_candidate_no_round_seats_is_not_judged_offline_and_one_for_a_seated_one_is() {
+    let fix = fixture();
+    let cast = Cast::new("offline").expect("a cast");
+    let online = genesis_online(fix);
+    let candidate = *cast.candidates[0].account.address.as_bytes();
+    let edge = last_plan(fix, "offline-vote", "offline", TIP, 0);
+    let refused = edge
+        .phases
+        .iter()
+        .find_map(|phase| match phase {
+            Phase::Refused(stage) => stage.items.first(),
+            _ => None,
+        })
+        .expect("a refused vote");
+    let mut ledger = fix.ledger.clone();
+    // The confirmed phases first, so the candidate is registered as the stage expects.
+    let mut height = TIP;
+    for phase in &edge.phases {
+        if let Phase::Confirmed(stage) = phase {
+            for item in &stage.items {
+                height += 1;
+                let ctx = context(&fix.dev, height);
+                let result = Handlers.apply(
+                    &ctx,
+                    &mut ledger,
+                    &item.tx,
+                    &mut BlockScope::plain(Pause::Free),
+                );
+                assert!(result.is_ok(), "{result:?}");
+            }
+        }
+    }
+    // The genesis validators are seated and attested; the candidate is neither.
+    let seated = online.clone();
+    let judged = |seats: &BTreeSet<[u8; 32]>| {
+        let record = SeatedOnline {
+            online: &online,
+            seated: seats,
+        };
+        check_pool_entry(&ledger, &refused.tx, &Quiet, &record)
+    };
+    assert_eq!(judged(&seated), Ok(()), "the candidate is not seated");
+    let mut with_candidate = seated;
+    with_candidate.insert(candidate);
+    assert_eq!(
+        judged(&with_candidate),
+        Err(EntryRefusal::Offline {
+            validator: candidate
+        }),
+        "the candidate is seated and silent"
+    );
+}
+
 #[test]
 fn the_offline_vote_stage_is_refused_by_the_pool_and_only_by_the_pool() {
     let fix = fixture();

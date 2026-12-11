@@ -29,6 +29,7 @@
 //! after the tip can still withhold ([`Committed::withheld_until_round`], `docs/finality.md`
 //! section 9.3).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use heartwood_crypto::blocks::BlockId;
@@ -447,6 +448,15 @@ impl Committed {
     /// The round-start ranking of the round the state is in, when the view holds one.
     pub fn start_ranking(&self) -> Option<&StartRanking> {
         (self.start_rankings.iter().rev()).find(|start| start.round == self.round.number())
+    }
+
+    /// The accounts seated in the state's round and in the round the block after the tip opens:
+    /// the validators a vote is held to the online rule for.
+    pub fn seated_now_or_next(&self) -> BTreeSet<[u8; 32]> {
+        let next = self.next_round.iter();
+        let rounds = std::iter::once(&self.round).chain(next);
+        let seats = rounds.flat_map(|round| round.seated().iter().chain(round.order()));
+        seats.map(|account| *account.as_bytes()).collect()
     }
 
     /// The round the block after the tip is in: the round it opens, else the state's round.
