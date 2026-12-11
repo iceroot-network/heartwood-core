@@ -157,6 +157,13 @@ pub trait ChainView: Send + Sync {
     /// The validators seated for the current round, in the round's order.
     fn active_validators(&self) -> Vec<Address>;
 
+    /// The validators registered and not resigned for good, whether or not a round seats them. A
+    /// relay that does not know which validators it hosts admits the forger links of these. A view
+    /// that cannot list them answers with the seated ones, which is the earlier admission.
+    fn registered_validators(&self) -> Vec<Address> {
+        self.active_validators()
+    }
+
     /// The id of the transaction whose bytes (`T = U || W`) are `bytes`, or `None` when the bytes
     /// are not a transaction the node's codec reads. The transaction codecs belong to the node
     /// (the transactions crate), not to this crate.

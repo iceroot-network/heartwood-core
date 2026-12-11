@@ -75,13 +75,18 @@ fn start() {
 }
 
 /// The chain in `round`: validators 0 to 3 seated with their first consensus key from round 1;
-/// validator 0 has a second key from round 3 (so it is pending in round 2); validator 7 is
-/// registered and not seated.
+/// validator 0 has a second key from round 3 (so it is pending in round 2); validator 8 is
+/// registered and the next round seats it. Validator 10 is registered and no round seats it, and
+/// has a second key from round 3; validator 12 is registered and resigned for good.
 fn chain_in(round: u32) -> KeyedChain {
     KeyedChain::in_round(round)
         .with_seated([0, 2, 4, 6])
         .with_key(address(0), 3, key(0, 1))
         .with_key(address(8), 1, key(8, 0))
+        .with_key(address(10), 1, key(10, 0))
+        .with_key(address(10), 3, key(10, 1))
+        .with_key(address(12), 1, key(12, 0))
+        .with_resigned_for_good(address(12))
 }
 
 /// The consensus key of validator `index` for `role` (0: the first key, 1: the second).
@@ -1130,9 +1135,76 @@ async fn a_relay_that_hosts_nothing_logs_one_line_for_a_key_no_validator_registe
     let lines = warnings.refusals();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("was refused: the key is not one of the validators seated in the current or the next round"),
+        lines[0].contains("was refused: the key is not the consensus key of a registered validator that has not resigned for good"),
         "{}",
         lines[0]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_does_not_know_its_validators_admits_a_registered_validator_no_round_seats() {
+    let (warnings, _guard) = Warnings::collect();
+    let relay = Relay::at(2);
+    relay.open(1);
+    // Validator 10 is registered; neither this round nor the next seats it.
+    assert!(
+        !relay
+            .node
+            .keyed()
+            .active_validators()
+            .contains(&address(10))
+    );
+    assert_eq!(relay.slot(1, &key(10, 0)).await.unwrap(), b"5");
+    assert_eq!(relay.session.on_this_node(), [address(10)]);
+    assert!(warnings.refusals().is_empty(), "{:?}", warnings.refusals());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_does_not_know_its_validators_refuses_one_that_resigned_for_good_and_a_stranger()
+ {
+    let (warnings, _guard) = Warnings::collect();
+    let relay = Relay::at(2);
+    relay.open(1);
+    relay.open(2);
+    for (number, key) in [(1, key(12, 0)), (2, key(100, 0))] {
+        let (status, message) = refused(relay.slot(number, &key).await);
+        assert_eq!(
+            (status, message.as_str()),
+            (403, "Key unauthorised on internal route")
+        );
+    }
+    assert!(relay.session.on_this_node().is_empty());
+    let lines = warnings.refusals();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for line in &lines {
+        assert!(
+            line.contains("registered validator that has not resigned for good"),
+            "{line}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registered_validator_that_no_round_seats_is_judged_again_at_every_request() {
+    // In round 3 validator 10's first key was replaced a round ago and its second key is active.
+    let relay = Relay::at(3);
+    relay.open(1);
+    relay.open(2);
+    let (status, message) = refused(relay.slot(1, &key(10, 0)).await);
+    assert_eq!(
+        (status, message.as_str()),
+        (403, "Consensus key not in force")
+    );
+    assert_eq!(relay.slot(2, &key(10, 1)).await.unwrap(), b"5");
+    // The link of the second key, held in round 3, is judged again when the round moves on and
+    // its key is replaced in round 4.
+    relay
+        .node
+        .set(chain_in(4).with_key(address(10), 4, key(10, 2)));
+    let (status, message) = refused(relay.slot(2, &key(10, 1)).await);
+    assert_eq!(
+        (status, message.as_str()),
+        (403, "Consensus key not in force")
     );
 }
 
@@ -1384,6 +1456,24 @@ async fn what_a_link_posts_is_kept_recorded_and_served_in_the_status_reply() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_link_of_a_validator_no_round_seats_attests_and_is_served_in_the_status_reply() {
+    let relay = Relay::at(2);
+    relay.open(1);
+    let k = key(10, 0);
+    assert_eq!(
+        relay.ask(1, &k).await.unwrap(),
+        AttestationRequest::Round(2)
+    );
+    let object = relay.attestation(10, 2);
+    assert_eq!(relay.post(1, &k, object.clone()).await.unwrap(), b"true");
+    assert_eq!(relay.session.store().len(), 1);
+    let recorded = relay.online.0.lock().unwrap().clone();
+    assert_eq!(recorded, [(address(10), 2, "0.4.2".to_owned())]);
+    let reply = get_status_decode_response(&relay.status.get_status().await.unwrap()).unwrap();
+    assert_eq!(reply.attestations, [object]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_status_reply_does_not_wait_for_a_signature() {
     let relay = Relay::at(2);
     let started = Instant::now();
@@ -1569,6 +1659,48 @@ async fn a_forger_links_with_each_of_its_keys_and_each_link_attests() {
         .expect("the status");
     let reply = get_status_decode_response(&reply).unwrap();
     assert_eq!(reply.attestations.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forger_of_a_validator_no_round_seats_links_over_tls_and_attests() {
+    let relay = Relay::at(2);
+    let server = serve(&relay).await;
+    // Validator 10 is registered and no round seats it; a validator that resigned for good is
+    // refused the route.
+    let waiting = session_from(&server, FORGER, &identity_of(seed(10, 0)))
+        .await
+        .expect("the link");
+    let answer = call(&waiting, RouteId::GetAttestationRequest, b"{}".to_vec())
+        .await
+        .expect("the poll answers");
+    assert_eq!(
+        internal::decode::<AttestationRequest>(&answer),
+        Ok(AttestationRequest::Round(2))
+    );
+    let post = AttestationPost {
+        attestation: relay.attestation(10, 2),
+    };
+    let posted = call(&waiting, RouteId::PostAttestation, internal::encode(&post)).await;
+    assert_eq!(posted.expect("the post is taken"), b"true");
+    assert_eq!(relay.session.on_this_node(), [address(10)]);
+    let gone = session_from(&server, FORGER, &identity_of(seed(12, 0)))
+        .await
+        .expect("the TLS link opens");
+    let body = internal::encode(&SlotNumberRequest { timestamp: None });
+    assert!(call(&gone, RouteId::GetSlotNumber, body).await.is_err());
+    assert_eq!(relay.session.on_this_node(), [address(10)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registered_key_of_a_validator_no_round_seats_from_outside_remote_access_gets_no_route() {
+    let relay = Relay::at(2);
+    let server = serve(&relay).await;
+    let session = session_from(&server, peer(4), &identity_of(seed(10, 0)))
+        .await
+        .expect("the TLS link opens");
+    let body = internal::encode(&SlotNumberRequest { timestamp: None });
+    assert!(call(&session, RouteId::GetSlotNumber, body).await.is_err());
+    assert!(!relay.session.is_attached());
 }
 
 #[tokio::test(start_paused = true)]

@@ -59,7 +59,7 @@ pub struct AttestationLinks {
 
 impl AttestationLinks {
     /// A session over `node`'s registered validators, on `clock`, that does not know which
-    /// validators its relay hosts (the seated ones are admitted) and keeps its attestations in an
+    /// validators its relay hosts (the registered ones are admitted) and keeps its attestations in an
     /// unkeyed store of its own; a node gives it its keyed store with
     /// [`AttestationLinks::with_store`].
     pub fn new(node: Arc<dyn NodeServices>, clock: Arc<dyn Clock>) -> AttestationLinks {
