@@ -54,8 +54,9 @@ its relay, its forger and any failover or API relays all work for that validator
 **The forger link is authenticated.** A forger connects to its relay over the same TLS 1.3 profile as
 every node. It checks the relay's key against the node id you configured before it signs anything, and
 the relay admits the forger's internal routes only to a connection that presents the registered
-consensus key of a validator it hosts and whose address is in the relay's `remoteAccess` list (the
-rules are in [wire.md](spec/wire.md), "The forger link"). A forger on another machine is therefore a
+consensus key of a validator it hosts, or, on a relay with no list of hosted validators, of any
+registered validator that has not resigned for good, and whose address is in the relay's `remoteAccess`
+list (the rules are in [wire.md](spec/wire.md), "The forger link"). A forger on another machine is therefore a
 supported shape; section 9 shows it. Long-running two-machine forger telemetry will be updated from
 public testnet operation.
 
@@ -253,7 +254,9 @@ network files is published with the
   the start: either it has a new name (the message says it) or the setting is gone (the message says
   why).
 - The relay does not need `validators.json` to run, but it reads it when it is there to learn which
-  validators it hosts (section 8). Keep the consensus seeds off every machine that runs a relay only
+  validators it hosts (section 8). A validator that is registered and waits for a seat needs no list on
+  its relay: a relay with none admits its forger link and carries its attestation (see "A validator that
+  waits for a seat", below). Keep the consensus seeds off every machine that runs a relay only
   (section 7 shows the encrypted form).
 
 **Choosing the instance.** Every role command takes `--token` and `--network`; a flag always wins. To
@@ -1326,8 +1329,23 @@ is empty: no forger can reach this relay's internal routes"): an empty list does
 everyone. A host name is refused and the relay does not start. See section 9 for the split-machine case.
 
 A relay that hosts no validators (it has no `validators.json`) admits the consensus key of any
-validator seated in the current or the next round; a relay with a hosted list admits only the keys of
-the validators on it.
+registered validator that has not resigned for good, active for the round or pending for the next, and
+that of every validator seated in the current or the next round; a relay with a hosted list admits only
+the keys of the validators on it. The link still needs the validator's own consensus key in the TLS
+handshake and a source address in `remoteAccess`, so widen `remoteAccess` only to machines you trust:
+anyone who registers a validator has a key a relay with no list admits. A validator that resigned
+temporarily is admitted on purpose, because it has to attest before it can be revoked.
+
+**A validator that waits for a seat.** A validator that is registered and ranks below the seats can run
+its forger before it has a seat. From the release that carries this rule, its relay needs no
+`validators.json`: the forger links, the relay asks it for an attestation once a round, and the
+attestation travels in the relay's status replies (up to 16 waiting validators in a reply, first the
+ones the relay hosts). A vote that names a validator that no round seats is not refused as
+`validator_offline`; a vote that names a validator that the current round or the next seats and whose
+attestation the node does not hold still is. On an earlier release a relay with no list refuses the
+link of a validator that no round seats: put `validators.json` in that relay's configuration directory
+until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
+refused: the key is not the consensus key of a registered validator that has not resigned for good".
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -2198,7 +2216,7 @@ disk space, and that the database is on a local SSD.
 **The forger runs but the relay ignores it.** The relay's `remoteAccess` must include the forger's
 address as a plain IP; the forger's `relays` must be IP addresses with the right port and the relay's
 node id; and the key in `validators.json` must be the validator's registered consensus key, active for
-the round or pending for the next.
+the round or pending for the next, of a validator that has not resigned for good.
 
 **The forger will not forge or sign a slot.**
 
@@ -2216,7 +2234,8 @@ the round or pending for the next.
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
   writes "The relay's quorum does not allow forging" at debug level only, one line a slot; at a
   higher log level the line is not there. If too few are online, check the relay's peers (as for a
-  relay that does not sync, above) and that your own validators' attestations are made:
+  relay that does not sync, above) and that your own validators' attestations are made (a validator
+  that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
 
 If you suspect a security problem, do not post it in public: report it privately as

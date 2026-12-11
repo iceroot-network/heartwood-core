@@ -292,7 +292,7 @@ attestations, and a reader looks at no more than that many. The validators calle
 those that the round of the node's tip seats and those that the next round seats. When the node
 holds no more attestations than the limit, the reply carries all of them: the seated validators
 first, then the others, each group by highest round and then by address. When it holds more, the
-reply still carries exactly `activeValidators` of them, but keeps at least `min(U, 4, ⌊activeValidators / 8⌋)`
+reply still carries exactly `activeValidators` of them, but keeps at least `min(U, 16, ⌊activeValidators / 3⌋)`
 places for validators that are not seated, `U` being the number of their attestations the node holds
 (with fewer than 8 seats nothing is reserved); if the seated attestations held do not fill the other
 places, the unseated ones take what is left as well. The reserved places go first to the unseated
@@ -314,10 +314,11 @@ seated validator through a peer only when that peer's latest reply carried its a
 validators attributed to a peer are replaced by each reply that is read), so an attestation a reply
 leaves out stops counting through that peer at once. A reply that reserves places still carries
 all the seated attestations its node holds, up to `activeValidators` minus the reserve of at most
-`⌊activeValidators / 8⌋` and 4: of those it holds, at least 49 of 53 when it holds that many, against
+`⌊activeValidators / 3⌋` and 16: of those it holds, at least 37 of 53 when it holds that many, against
 the 27 that the gate needs. Seated here includes the next round's seats, so at a seat change one of
 the attestations carried can be that of a validator that leaves, and the count for the next round's
-gate is 48. The five rounds for which an online record keeps a validator's
+gate is 36. A reader applies no rule to the mix of seated and unseated attestations in a reply, so a
+node that reserves four places and one that reserves sixteen read each other's replies alike. The five rounds for which an online record keeps a validator's
 entry apply to the record that the pool reads, and do not soften this for the gate. A node whose
 `p2p` option `minimumValidatorReach` is set above that number, and which learns of the validators from a
 single peer, can be held below it while that peer's replies reserve places.
@@ -358,12 +359,14 @@ link that was not pinned.
 
 The link authenticates the forger with its consensus key, used as the TLS client key of the link. A
 relay admits the internal routes only to a connection whose key is the registered consensus key of a
-validator in its own configuration, active for the round or pending for the next, and whose source
-address is in its `remoteAccess` list, which is a second check; an empty list admits nobody.
+validator it hosts, active for the round or pending for the next, and whose source address is in its
+`remoteAccess` list, which is a second check; an empty list admits nobody.
 
-A relay that hosts no validators (it has no list of them) admits the consensus key of any validator
-seated in the current or the next round; a relay with a hosted list admits only the keys of the
-validators on it.
+A relay that hosts no validators (it has no list of them) admits the consensus key of any registered
+validator that has not resigned for good, and that of every validator seated in the current or the
+next round (a seated validator that resigned for good keeps forging until its round ends); a relay with
+a hosted list admits only the keys of the validators on it. The text of the refusal is the same in
+both cases. This is a rule of the relay, not of the chain, and no byte on the wire changes.
 
 - A forger that holds several validators' keys keeps one link per consensus key to each relay.
 - A newer link with the same key replaces the older only after its own handshake completes.
