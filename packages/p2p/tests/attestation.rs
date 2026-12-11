@@ -382,11 +382,11 @@ fn verifying_attestations_leaves_the_transaction_counter_and_sampling_unchanged(
     assert_eq!(mldsa::accepted_transactions(), 0);
 }
 
-/// The validators of a network that is full: 53 seated (0 to 52) and 6 registered and not seated
-/// (60 to 65), all attesting in `round`.
+/// The validators of a network that is full: 53 seated (0 to 52) and 24 registered and not seated
+/// (60 to 83), more than a reply reserves for them (16), all attesting in `round`.
 const SEATED: u8 = 53;
 const FIRST_UNSEATED: u8 = 60;
-const UNSEATED: u8 = 6;
+const UNSEATED: u8 = 24;
 
 /// A chain in `round` with the full population registered.
 fn full_chain(round: u32) -> KeyedChain {
@@ -479,7 +479,7 @@ fn a_full_reply_reserves_slots_for_the_unseated_and_rotates_what_it_leaves_out()
     let names = named(&reply);
     let reserved = usize::from(UNSEATED).min(UNSEATED_RESERVE);
     assert_eq!(names.iter().filter(|n| is_unseated(**n)).count(), reserved);
-    assert_eq!(reserved, 4);
+    assert_eq!(reserved, 16);
     let dropped =
         |names: &[u8]| -> Vec<u8> { (0..SEATED).filter(|n| !names.contains(n)).collect() };
     assert_eq!(dropped(&names).len(), reserved);
@@ -558,7 +558,7 @@ fn stores_keyed_by_two_node_ids_choose_other_attestations_in_the_same_round() {
             "nodes {a} and {b}: seated left out"
         );
     }
-    // Which four of six unseated a node offers: two nodes may agree by chance, not all of them.
+    // Which sixteen of 24 unseated a node offers: two nodes may agree by chance, not all of them.
     let offers: Vec<Vec<u8>> = nodes.iter().map(|names| unseated(names)).collect();
     assert!(
         pairs().any(|(a, b)| offers[a] != offers[b]),
@@ -613,11 +613,13 @@ fn one_node_id_with_other_secrets_chooses_other_attestations() {
     );
 }
 
-/// The validators of a crowded network: 53 seated, and sixteen registered and not seated (60 to
-/// 75).
+/// The validators of a crowded network: 53 seated, and forty registered and not seated (60 to
+/// 99).
+const CROWD: u8 = 40;
+
 fn crowded_chain(round: u32) -> KeyedChain {
     start();
-    (FIRST_UNSEATED..FIRST_UNSEATED + 16).fold(
+    (FIRST_UNSEATED..FIRST_UNSEATED + CROWD).fold(
         KeyedChain::in_round(round).with_seated(0..SEATED),
         |chain, index| chain.with_key(address(index), 1, seed(index, 0).public_key()),
     )
@@ -630,13 +632,13 @@ fn a_hosted_entrant_is_offered_first_whatever_ground_unseated_attestations_are_h
     for round in [2_u32, 3] {
         let chain = crowded_chain(round);
         let seated = chain.seated();
-        // The rank the node's key gives each candidate in this round: the Sybils are the ten that
-        // rank first, the entrant is the one that ranks last of the sixteen.
+        // The rank the node's key gives each candidate in this round: the Sybils are the thirty
+        // nine that rank first, the entrant is the one that ranks last of the forty.
         let probe = AttestationStore::keyed_with_secret(node, secret);
-        let mut ranked: Vec<u8> = (FIRST_UNSEATED..FIRST_UNSEATED + 16).collect();
+        let mut ranked: Vec<u8> = (FIRST_UNSEATED..FIRST_UNSEATED + CROWD).collect();
         ranked.sort_by_key(|index| probe.rank(&address(*index), u64::from(round)));
-        let sybils = ranked[..10].to_vec();
-        let entrant = ranked[15];
+        let sybils = ranked[..usize::from(CROWD) - 1].to_vec();
+        let entrant = ranked[usize::from(CROWD) - 1];
         let fill = |store: &AttestationStore, hosted: bool| {
             for validator in 0..SEATED {
                 let bytes = object(&chain, validator, 2, "1");
@@ -663,8 +665,8 @@ fn a_hosted_entrant_is_offered_first_whatever_ground_unseated_attestations_are_h
             !reply.contains(&entrant),
             "round {round}: not offered by rank"
         );
-        assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 4);
-        // Posted over the node's own link, it is offered, and the other three slots follow rank.
+        assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 16);
+        // Posted over the node's own link, it is offered, and the other fifteen slots follow rank.
         let hosted = AttestationStore::keyed_with_secret(node, secret);
         fill(&hosted, true);
         let reply = named(&hosted.objects(&chain, &seated, 53));
@@ -673,20 +675,21 @@ fn a_hosted_entrant_is_offered_first_whatever_ground_unseated_attestations_are_h
             reply.contains(&entrant),
             "round {round}: hosted entrant offered"
         );
-        for sybil in &sybils[..3] {
+        for sybil in &sybils[..15] {
             assert!(
                 reply.contains(sybil),
                 "round {round}: rank still fills the rest"
             );
         }
-        assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 4);
+        assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 16);
     }
 }
 
 #[test]
 fn the_seated_attestations_of_the_lowest_rounds_give_way_first() {
     let chain = full_chain(2);
-    // Validators 10 to 13 attested a round ago: those are the ones a full reply leaves out.
+    // Validators 10 to 13 attested a round ago: those are the first the full reply leaves out (it
+    // leaves out sixteen seated ones for the unseated).
     let objects = population(
         &chain,
         |validator| if (10..14).contains(&validator) { 1 } else { 2 },
@@ -696,7 +699,7 @@ fn the_seated_attestations_of_the_lowest_rounds_give_way_first() {
     for index in 10..14 {
         assert!(!reply.contains(&index), "validator {index} is kept");
     }
-    assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 4);
+    assert_eq!(reply.iter().filter(|n| is_unseated(**n)).count(), 16);
 }
 
 #[test]
@@ -735,17 +738,18 @@ fn without_unseated_attestations_or_with_room_the_reply_is_what_it_was() {
             "secret {secret}"
         );
     }
-    // 40 seated and 6 unseated: all 46, seated first, then by round and address.
-    let forty: Vec<_> = all
+    // 29 seated and 24 unseated: all 53, seated first, then by round and address.
+    let room = SEATED - UNSEATED;
+    let fits: Vec<_> = all
         .iter()
-        .filter(|(v, _, _)| *v < 40 || is_unseated(*v))
+        .filter(|(v, _, _)| *v < room || is_unseated(*v))
         .cloned()
         .collect();
-    assert_eq!(forty.len(), 46);
+    assert_eq!(fits.len(), 53);
     for node in [1, 2] {
-        let reply = store_of(node, &chain, &forty).objects(&chain, &seated, 53);
-        assert_eq!(reply.len(), 46);
-        assert_eq!(reply, reference(&forty, &seated, 53), "node {node}");
+        let reply = store_of(node, &chain, &fits).objects(&chain, &seated, 53);
+        assert_eq!(reply.len(), 53);
+        assert_eq!(reply, reference(&fits, &seated, 53), "node {node}");
     }
     // A reply that cannot reserve (fewer than eight slots) is what it was.
     let store = store_of(1, &chain, &all);
@@ -753,6 +757,94 @@ fn without_unseated_attestations_or_with_room_the_reply_is_what_it_was() {
         store.objects(&chain, &seated, 7),
         reference(&all, &seated, 7)
     );
+}
+
+/// The seats a reply keeps for the unseated at `limit`: a third of the reply and sixteen, none
+/// under eight.
+fn cap_of(limit: usize) -> usize {
+    match limit {
+        0..=7 => 0,
+        _ => 16.min(limit / 3),
+    }
+}
+
+#[test]
+fn the_places_for_the_unseated_follow_the_limit_and_the_number_held() {
+    let chain = crowded_chain(2);
+    let seated = chain.seated();
+    for held in [0_u8, 1, 7, 16, 17, 40] {
+        let objects: Vec<_> = (0..SEATED)
+            .chain(FIRST_UNSEATED..FIRST_UNSEATED + held)
+            .map(|validator| (validator, 2, object(&chain, validator, 2, "1")))
+            .collect();
+        let store = store_of(3, &chain, &objects);
+        let held = usize::from(held);
+        for limit in [0_usize, 7, 8, 24, 53, 100] {
+            let reply = named(&store.objects(&chain, &seated, limit));
+            let case = format!("limit {limit}, {held} unseated held");
+            let total = usize::from(SEATED) + held;
+            assert_eq!(reply.len(), limit.min(total), "{case}");
+            let unseated = reply.iter().filter(|n| is_unseated(**n)).count();
+            if total <= limit {
+                assert_eq!(unseated, held, "{case}: room for all");
+                continue;
+            }
+            // A reply that cannot carry everything keeps min(held, cap) places for the unseated,
+            // and the seated ones that are left take the rest.
+            let kept = held.min(cap_of(limit));
+            let room = limit.saturating_sub(usize::from(SEATED));
+            assert_eq!(unseated, kept.max(room).min(held), "{case}: unseated");
+            assert_eq!(reply.len() - unseated, limit - unseated, "{case}: seated");
+            if limit == 53 {
+                // What the forging gate counts through one peer: seated attestations, 27 needed.
+                assert!(reply.len() - unseated >= 37, "{case}: the gate's count");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reader_takes_any_mix_up_to_the_limit() {
+    // A reader has no rule on the mix: a reply of the earlier four unseated places and one of the
+    // sixteen both read whole, with nothing ignored or refused.
+    let chain = crowded_chain(2);
+    let seated = chain.seated();
+    let limit = reply_limit(&chain);
+    for held in [4_u8, 16] {
+        let objects: Vec<_> = (0..SEATED)
+            .chain(FIRST_UNSEATED..FIRST_UNSEATED + 40)
+            .map(|validator| (validator, 2, object(&chain, validator, 2, "1")))
+            .collect();
+        let store = store_of(5, &chain, &objects);
+        let reply = store.objects(&chain, &seated, limit);
+        // Cut the reply to `held` unseated by hand: the earlier node's composition.
+        let names = named(&reply);
+        let mut cut = Vec::new();
+        let mut unseated = 0;
+        for (bytes, name) in reply.iter().zip(&names) {
+            if is_unseated(*name) {
+                unseated += 1;
+                if unseated > usize::from(held) {
+                    continue;
+                }
+            }
+            cut.push(bytes.clone());
+        }
+        // Fill up to the limit with seated objects the reply left out.
+        for validator in 0..SEATED {
+            if cut.len() == limit {
+                break;
+            }
+            if !names.contains(&validator) {
+                cut.push(object(&chain, validator, 2, "1"));
+            }
+        }
+        assert_eq!(cut.len(), limit);
+        let read = verified(&chain, &AttestationStore::new(), &cut);
+        assert_eq!(read.ignored, 0, "{held} unseated");
+        assert_eq!(read.malformed, 0, "{held} unseated");
+        assert_eq!(read.verified.len(), limit, "{held} unseated");
+    }
 }
 
 #[test]
@@ -832,7 +924,7 @@ fn a_receiver_that_reads_a_status_as_before_accepts_the_new_reply() {
             .filter(|found| (FIRST_UNSEATED..FIRST_UNSEATED + UNSEATED)
                 .any(|index| address(index) == found.validator))
             .count(),
-        4
+        16
     );
 }
 
