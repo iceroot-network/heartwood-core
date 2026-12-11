@@ -109,7 +109,7 @@ fn without_a_seat_set_every_validator_is_expected_online() {
     world.activate(&b, 100 * ONE_ROOT);
     let dir = TempDir::new("offline-no-seats");
     let mut pool = pool_in(&dir, |_| {});
-    let vote = world.tx(&b, 2, &|builder| {
+    let vote = world.tx(&b, world.nonce(b.address) + 1, &|builder| {
         builder.vote(&[("vera", 10_000)]).expect("a vote")
     });
     assert_eq!(
@@ -130,19 +130,21 @@ fn a_vote_for_a_validator_no_round_seats_needs_no_attestation() {
     let dir = TempDir::new("offline-unseated");
     let mut pool = pool_in(&dir, |_| {});
 
-    let waiting = world.tx(&b, 2, &|builder| {
+    let waiting_nonce = world.nonce(b.address) + 1;
+    let waiting = world.tx(&b, waiting_nonce, &|builder| {
         builder.vote(&[("wolf", 10_000)]).expect("a vote")
     });
     post(&mut pool, &mut world, &waiting).expect("a validator no round seats is not judged");
 
     // A seated validator that is silent is still refused, and so is a vote that names it with others.
-    let seated = world.tx(&b, 3, &|builder| {
+    let next_nonce = waiting_nonce + 1;
+    let seated = world.tx(&b, next_nonce, &|builder| {
         builder.vote(&[("vera", 10_000)]).expect("a vote")
     });
     let refused = post(&mut pool, &mut world, &seated).expect_err("vera is seated and silent");
     assert_eq!(refused.refusal.code, PoolCode::Offline);
     assert_eq!(refused.refusal.reason, "validator_offline");
-    let both = world.tx(&b, 3, &|builder| {
+    let both = world.tx(&b, next_nonce, &|builder| {
         builder
             .vote(&[("wolf", 5_000), ("vera", 5_000)])
             .expect("a vote")
@@ -164,22 +166,36 @@ fn a_revoke_needs_the_senders_attestation_whether_or_not_it_is_seated() {
     world.register_validator(&v, "vera", &key(), &key());
     world.register_validator(&w, "wolf", &key(), &key());
     world.activate(&b, 100 * ONE_ROOT);
-    let resign = world.make(v.address, 2, &[(0, &v.secret)], Some(0), &|builder| {
-        builder
-            .validator_resign(ResignKind::Temporary)
-            .expect("a resignation")
-    });
+    let resign_nonce = world.nonce(v.address) + 1;
+    let resign = world.make(
+        v.address,
+        resign_nonce,
+        &[(0, &v.secret)],
+        Some(0),
+        &|builder| {
+            builder
+                .validator_resign(ResignKind::Temporary)
+                .expect("a resignation")
+        },
+    );
     world.confirm(&resign).expect("a temporary resignation");
     // The seat set names nobody: vera is not expected for a vote, a revoke still needs its node.
     world.online.set_seated(BTreeSet::new());
     let dir = TempDir::new("offline-revoke");
     let mut pool = pool_in(&dir, |_| {});
     world.advance(6);
-    let revoke = world.make(v.address, 3, &[(0, &v.secret)], Some(0), &|builder| {
-        builder
-            .validator_resign(ResignKind::Revoke)
-            .expect("a revocation")
-    });
+    let revoke_nonce = world.nonce(v.address) + 1;
+    let revoke = world.make(
+        v.address,
+        revoke_nonce,
+        &[(0, &v.secret)],
+        Some(0),
+        &|builder| {
+            builder
+                .validator_resign(ResignKind::Revoke)
+                .expect("a revocation")
+        },
+    );
     let refused = post(&mut pool, &mut world, &revoke).expect_err("vera is not shown online");
     assert_eq!(refused.refusal.code, PoolCode::Offline);
     world.online.set(v.bytes(), 9, "0.1.0".to_owned());

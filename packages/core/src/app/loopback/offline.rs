@@ -771,17 +771,23 @@ async fn a_vote_for_registered_validators_that_no_round_seats_is_admitted_withou
         wanted
     };
     let height = relay.handle.committed().tip.height + 1;
+    let ledger = tree.genesis.state.ledger();
+    let next_nonce = |from: usize| {
+        let sender = address_of_seed(&tree.genesis.seeds.accounts[from].seed);
+        let account = ledger.account(&sender).expect("a funded fixture account");
+        account.nonce() + 1
+    };
     let waiting = by_address(&all[30..50]);
     assert_eq!(waiting.len(), 20);
     assert_eq!(
-        verdict(&relay, vote(&tree, 0, 1, &waiting, height)).await,
+        verdict(&relay, vote(&tree, 0, next_nonce(0), &waiting, height)).await,
         None,
         "twenty validators no round seats, none attested"
     );
     let mixed = by_address(&all[29..49]);
     assert_eq!(mixed.len(), 20);
     assert_eq!(
-        verdict(&relay, vote(&tree, 1, 1, &mixed, height)).await,
+        verdict(&relay, vote(&tree, 1, next_nonce(1), &mixed, height)).await,
         Some("validator_offline"),
         "one of the twenty is seated and silent"
     );
