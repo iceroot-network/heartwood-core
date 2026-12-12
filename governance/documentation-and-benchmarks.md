@@ -6,15 +6,13 @@ sentence can cost them. Write only what you can back.
 ## Claims
 
 - **Every fact has a source.** A file and line, a command you ran, or a published document. If you
-  cannot name one, do not write the fact. Write a question or a `TO FILL AT THE GATE` placeholder, as
-  the existing guides do.
+  cannot name one, do not write the fact. Mark uncertain details as provisional.
 - **Use the right status word.** Say whether a thing is *implemented* (the code does it today),
   *experimental* (it exists but is not relied on), *planned* (not built), or *deprecated*. The
   operator guide's "Not built yet" table and the specification's `PROVISIONAL` markers are the model.
   Do not describe a planned feature in the present tense.
 - **Do not invent** commands, flags, endpoints, ports, hosts, dates, version numbers, release
   locations, checksums, names of networks, response times, bounties, audits, partners or roadmap.
-  `docs/operating.md` marks the ones that do not exist yet as `TO FILL AT THE GATE`. Leave them so.
 - **Say what a statement is.** [docs/hardening.md](../docs/hardening.md) separates what the nodes
   enforce, friction, and advice, and promises no safety. Keep that honesty.
 - **Fix the text first.** The specification wins over the code. If you find a mismatch, report it or fix
@@ -62,5 +60,4 @@ Write the number with its unit and its spread. If a run was not on a dedicated h
 extrapolate, or compare numbers from different machines as if they were equal. Never put a made-up
 figure in a table "for illustration".
 
-Do not run `tools/retest/` or `tools/realnet/` to produce figures; they use remote hosts and spend
-money. See [testing.md](testing.md).
+Use local benchmarks to produce figures. See [testing.md](testing.md).

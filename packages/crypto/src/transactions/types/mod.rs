@@ -140,7 +140,7 @@ impl Operation {
         }
     }
 
-    /// The operation's type name (D13).
+    /// The operation's type name.
     pub fn type_name(&self) -> &'static str {
         self.kind().name()
     }

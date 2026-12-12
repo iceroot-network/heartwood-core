@@ -38,7 +38,7 @@ pub const MARKER: &str = "vector records judged: ";
 /// The operations that may carry `judged_in`, as (class, operation, test file). Another operation,
 /// or one of these with another file, does not get the outcome without a decision; the manifest
 /// writer and the loader both refuse it. Adding an entry changes the length asserted by the tests,
-/// and a change of this list is decided by the chief of staff.
+/// and the tests verify the complete set.
 pub const OPERATIONS: [(&str, &str, &str); 4] = [
     (
         "I19",
@@ -718,7 +718,7 @@ mod tests {
 
     #[test]
     fn only_the_four_operations_may_be_judged_elsewhere_in_their_own_files() {
-        // A change of this list comes to the chief of staff: the length is part of the rule.
+        // The length of the list is part of the rule.
         assert_eq!(OPERATIONS.len(), 4);
         let measure = "packages/indexer/tests/measure_vectors.rs";
         let received = "packages/indexer/tests/received_vectors.rs";

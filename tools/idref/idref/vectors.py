@@ -22,8 +22,7 @@ That table is a partition (every operation has one producing subject): every ope
 in a record has exactly one row, and every row has records.
 
 Real signatures only: every public key and signature in a vector comes from the fixture that
-tools/sign-fixtures writes (and that both ML-DSA backends verify).  No tampered, invalid or missing
-signature is made here; the cases that would need one are listed in SECURITY_TEST_LIST.
+tools/sign-fixtures writes (and that both ML-DSA backends verify).
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ implemented by Heartwood Core: the consensus formats and rules, the state digest
 profile, the node API and the measurement formulas. The finality rules (the tally, the validator-set hash,
 evidence, jailing and recovery) are in `docs/finality.md`, which is part of this specification and lies
 outside this directory; this text cites it by section number. The field-level schema of the peer-to-peer
-route payloads is fixed with the wire gate and is not yet part of the text (`wire.md`). The
+route payloads is provisional and is not yet specified (`wire.md`). The
 whitepaper is the authority for intent; where a number is written in both places,
 the whitepaper wins and this text is corrected.
 
@@ -33,7 +33,7 @@ statements" below). Every other statement is intended to be exact.
 | `api.md` | The node API |
 | `indexer.md` | The indexer API, the received table, events, measurement formulas |
 | `../finality.md` | The finality rules: the tally, the validator-set hash, evidence, jailing, recovery (outside this directory; cited by section) |
-| `assets.md`, `assets-whitepaper-claims.md`, `asset-metadata.md`, `verified-assets.md` | The asset release, in force from height 1 on the public test network (`protocolVersion` 2, milestone keys `seedbed.assets`, `seedbed.timeLocks`, `seedbed.htlc` and `seedbed.swaps`; a network that sets none of them has no asset layer): native assets, locks and the swap, the whitepaper claims they state, the hosted metadata document and verified-asset lists (the last two are read outside consensus). Three of the four files (`assets.md`, `asset-metadata.md` and `verified-assets.md`) are still marked draft |
+| `assets.md`, `asset-metadata.md`, `verified-assets.md` | The asset release, in force from height 1 on the public test network (`protocolVersion` 2, milestone keys `seedbed.assets`, `seedbed.timeLocks`, `seedbed.htlc` and `seedbed.swaps`; a network that sets none of them has no asset layer): native assets, locks and the swap, the hosted metadata document and verified-asset lists (the last two are read outside consensus). These three files are drafts |
 | `banned-words-v1.txt` | The banned-words list read by `names.md` |
 
 Whitepaper sections behind `primitives.md` and `transactions.md`: "Post-quantum cryptography" and
@@ -292,19 +292,19 @@ same way, and this table does not index them. A key is a word or a short phrase.
 | `proof format` | `api.md` | The bytes of a finality proof and its limits (4,194,304 bytes, 1,100 headers, 32 segments, 256 keys) | The first proofs measured on a network that enforces finality (`docs/finality.md` section 15) |
 | `the number of blocks that wait` | `api.md` | The number of the newest final blocks that wait for a proof and answer `final: false` after an election takes effect; the rules fix no number, and the tests hold the node to the bound `TIP_TAIL` on their chains | A measurement of real networks (`docs/finality.md` section 15) |
 | `declaration-unicode` | `indexer.md` | The Unicode version (15.1) of the category tables of the declaration memo | The wallet and portal implementations |
-| `hello-layout` | `wire.md` | The byte layouts of the hello and the attestation object | The wire gate |
+| `hello-layout` | `wire.md` | The byte layouts of the hello and the attestation object | Wire encoding |
 | `body-fault-blame` | `blocks.md` | A peer is scored for a body that does not match its header only after the node holds a body that matches the same header | A vector class for the node's peer scoring |
 | `held-ahead-bound` | `blocks.md` | The waits (1, 2, 4 and 8 seconds, at most four block times) before a node asks again for a block dropped as too far ahead of its clock | A measurement of real networks |
 | `header-over-limit` | `blocks.md` | A block whose header claims more transactions than `block.maxTransactions` or a payload length above `block.maxPayload` is the block's fault whatever its body holds, with the code the order of the checks gives | A vector class for the node's peer scoring |
-| `claim-nonce` | `operations.md` | `claim_not_first` is judged on the claim's own `nonce` (not 1), not on the account's earlier transactions | A decision between the rule column and the earlier sentence, which said the claimant had already sent a transaction |
+| `claim-nonce` | `operations.md` | `claim_not_first` is judged on the claim's own `nonce` (not 1), not on the account's earlier transactions | The claim’s own nonce |
 | `builder-digest-length` | `genesis.md` | The length of a name in a builder digest is one byte for 0 to 254, and 255 followed by four little-endian bytes beyond | An independent implementation that reads the rule |
-| `distribution-policy` | `genesis.md` | The whole policy section of the distribution profile: pools, accounts, counts, thresholds and the refusals of the policy | The approval of the distribution profile |
-| `pool-account-registrations` | `genesis.md` | A pool account or a donation account sends no name and no validator registration; the request is `protocol_account_registration` | The approvers' decision on registrations by protocol accounts |
+| `distribution-policy` | `genesis.md` | The whole policy section of the distribution profile: pools, accounts, counts, thresholds and the refusals of the policy | Draft distribution profile |
+| `pool-account-registrations` | `genesis.md` | A pool account or a donation account sends no name and no validator registration; the request is `protocol_account_registration` | Draft distribution profile |
 | `genesis-files` | `genesis.md` | The layouts of the files the `heartwood genesis` commands read and write | The commands' own formats; other readers may choose others |
-| `pool-key-unknown` | `genesis.md` | A key under `pools` of the distribution file that is not one of the seven pool keys is `bad_input`; an account for the participation pool stays `pool_account_unexpected` | The commands' own file formats; the approval of the distribution profile |
-| `team-lock-schedule` | `genesis.md` | The team lock schedule: its inputs, constants, file and refusals | The approval of the distribution profile; the drafting of the team lock's transactions |
-| `calendar-months` | `genesis.md` | Tranche k unlocks at the genesis date plus 3k calendar months, counted from the genesis date, the last day of a shorter month | The approval of the schedule (fixed spans of 90 or 91 days were the other readings) |
-| `slot-rounding-up` | `genesis.md` | The unlock slot is the first slot that starts at or after the unlock instant | The approval of the schedule |
+| `pool-key-unknown` | `genesis.md` | A key under `pools` of the distribution file that is not one of the seven pool keys is `bad_input`; an account for the participation pool stays `pool_account_unexpected` | The commands' own file formats; the draft distribution profile |
+| `team-lock-schedule` | `genesis.md` | The team lock schedule: its inputs, constants, file and refusals | Draft distribution profile and team-lock transactions |
+| `calendar-months` | `genesis.md` | Tranche k unlocks at the genesis date plus 3k calendar months, counted from the genesis date, the last day of a shorter month | Draft team-lock schedule |
+| `slot-rounding-up` | `genesis.md` | The unlock slot is the first slot that starts at or after the unlock instant | Draft team-lock schedule |
 | `reorg-in-steps` | `indexer.md` | A reorganisation shows the indexer a shorter chain after the last reverting commit and never a mixture; the event stream carries the reverted events first | The clients of the event stream |
 | `event-epoch` | `indexer.md` | Each index file has a random 64-bit stream epoch, and a request with another epoch gets a `reset` | The clients of the event stream; `Last-Event-ID` resumption |
 | `declaration-candidates` | `indexer.md` | A transaction with an empty memo is not a candidate declaration | The declarations route and the vote library's record |
@@ -317,7 +317,7 @@ same way, and this table does not index them. A key is a word or a short phrase.
 | `reliability-genesis` | `indexer.md` | The genesis block is no validator's block | The reliability figure and the vote library's `production` |
 | `snapshot-by-slot` | `indexer.md` | Under rounds by slot the snapshot rows stay with the opening block, `snapshot_block_identifier` names the opening block's parent, and a round no block opened has no entry | The reward-sharing intervals' snapshot times and the vote library's round history |
 | `validator-as-of` | `indexer.md` | A block before a validator's registration gives `validator_not_found` | The routes that take a `block_identifier` |
-| `release-entry` | `assets.md` | The field names and layouts of the asset views and their entry into `api.md` and `indexer.md` (the list of views is approved) | The answer to the layout packet for `api.md` and `indexer.md`, written with the asset release |
+| `release-entry` | `assets.md` | The field names and layouts of the asset views and their entry into `api.md` and `indexer.md` | `assets.md` section 16 |
 
 ## Test vectors
 

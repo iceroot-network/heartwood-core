@@ -1,13 +1,4 @@
 # Code owners of Heartwood Core.
-#
-# The only owner named is @NayiemW, who GitHub lists as an admin of this repository and whom the
-# organisation's README names as the lead of Mono Labs R&D LLC. No team and no maintainers file
-# exists; adding owners or a team is a maintainer decision (governance/maintainer-decisions.md).
-#
-# This file does nothing by itself. A code-owner review is required only where branch protection or a
-# ruleset turns on "Require review from Code Owners". That setting is not on when this file was written.
-# See governance/policy-persistence.md.
-#
 # The last matching pattern wins.
 
 # Governance and security policy

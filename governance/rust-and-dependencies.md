@@ -19,8 +19,7 @@ This file applies the repository's own settings. Where a rule is enforced by a t
 
 ## Panics, arithmetic, concurrency, resources
 
-- **Convention, not a tool.** The repository has no lint against `unwrap` or `expect`. Do not add
-  either on a path that input can reach (network bytes, files, command lines, API requests, store
+- **Panics.** Keep `unwrap` and `expect` off paths that input can reach (network bytes, files, command lines, API requests, store
   contents). Return a typed error instead. A panic ends the node's process in a release build; the
   signature verifier alone catches one on purpose.
 - **Arithmetic.** Workspace crates build in release with `overflow-checks = true`. Dependencies build

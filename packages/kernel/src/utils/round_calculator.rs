@@ -406,8 +406,7 @@ mod round_scheme_tests {
     /// the origin on and names no first slot for a round below the first round, so `None` is the
     /// verdict here. The reference model's `round_first_slot` answers a slot before the origin for
     /// such a round (47 for origin slot 100, first round 9, round 8); until it refuses a round
-    /// below its first round, this verdict of the Rust function is not agreed against it
-    /// (`forTheMainSession` of the second review of step 0).
+    /// below its first round, this verdict of the Rust function is not agreed against it.
     #[test]
     fn a_slot_before_the_origin_has_no_round() {
         let scheme = RoundScheme::by_slot(SlotOrigin {

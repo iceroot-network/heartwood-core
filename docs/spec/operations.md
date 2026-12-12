@@ -11,8 +11,7 @@ integers of 1, 2, 4, 8 and 16 bytes; `‖` joins fields. A number without a unit
 sizes say so; amounts are base units of ROOT (1 ROOT = 10^18 base units) unless the text says ROOT.
 A refusal code is a lower-case identifier that never changes; the catalogue is in section 11.
 
-Text marked PROVISIONAL (banned-words) rests on a decision that is still pending; the recommendation
-is written and will be replaced if the answer differs.
+PROVISIONAL (banned-words) marks draft list text.
 
 ## 1. Shared body fragments
 

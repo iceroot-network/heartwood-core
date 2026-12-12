@@ -11,8 +11,7 @@
 //! A code that is not listed is not a ban. The test of this module reads the codes of the block
 //! processor, the state's header judge and rules, the block and transaction decoders and the
 //! witness check, and fails for a code that is not in the table, so that a new code forces a
-//! decision. The table with the reason for each row is also kept in a note of the lane's handover
-//! (`POSTED-BAN-CODES.md`).
+//! decision.
 //!
 //! The rule applied to each code: the offence is given when the code is fixed by the bytes of
 //! the block and the fixed layouts and constants of the protocol (a length, a width, an order, a

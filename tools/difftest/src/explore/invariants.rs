@@ -1,4 +1,4 @@
-//! The invariants I1 to I9 of `ID-PLAN.md`, section 6.4, written against the ledger's records and a
+//! The invariants I1 to I9 written against the ledger's records and a
 //! small ghost state the explorer keeps beside them. Each check reads the records through the
 //! accessors only and recomputes what it needs, so it does not share code with the rules it judges
 //! (the state's own `check` functions are run too, under the name SELF, as a second opinion).

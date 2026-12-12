@@ -9,8 +9,7 @@ This file defines the syntax of a name, the rules a new name must meet, the list
 the name record and the invariants of the registry. The operations that create or move names are in
 `operations.md` (`NAME_REGISTER`, `NAME_CLAIM`, `VALIDATOR_REGISTER`).
 
-Text marked PROVISIONAL (banned-words) rests on a decision that is still pending: the text of the
-lists. The mechanism is fixed; the recommendation for the lists is written.
+PROVISIONAL (banned-words) marks the draft text of the lists. The mechanism is fixed.
 
 ## 1. Syntax
 
@@ -75,8 +74,7 @@ version 1. This file does not repeat it. The vectors of class
   (`python3 -m idref.banned --dict FILE`, in `tools/idref`) that tests a list against a dictionary file
   the reader supplies: it reports the roots that sit inside some word, and the list's own problems
   (50 to 150 roots, lowercase letters, 4 to 20 long, none repeated or inside another). Version 1 has not been checked against a standard
-  dictionary, and a root can still sit inside an ordinary word or a place name; each such hit is
-  decided by the reviewers before the list is final.
+  dictionary. A root can still sit inside an ordinary word or a place name. Check for these matches before finalizing a later list.
 - **Outside consensus.** Wallets and explorers show verified labels from a label list, hide
   offensive names with a display blocklist, flag look-alikes of verified names and warn before sending
   to an unverified name. Those lists are shipped in releases and updated over HTTPS without a signing

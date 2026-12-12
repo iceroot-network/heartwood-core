@@ -93,16 +93,14 @@ update, re-vendor or re-pin them, and do not add a `[patch]`, `[replace]` or `[s
 
 ### Migration
 
-The code has a `non_exhaustive` scheme type, a scheme byte on the wire and versioned tags, but this
-repository documents no procedure for adding or retiring a signature scheme, hash, KDF or cipher, and
-none for key rotation of the cryptography itself. Do not invent one. Propose it to the maintainers as a
-design, with the specification change and the milestone that would activate it.
+The code has a `non_exhaustive` scheme type, a scheme byte on the wire and versioned tags. Propose
+changes to signature schemes, hashes, KDFs, ciphers or key rotation to the maintainers. Include the
+specification change and the activating milestone.
 
 ### Side channels
 
-The repository states no constant-time or side-channel policy for its own code. Do not claim that code
-is constant-time, and do not "fix" timing on a hunch. If you see a timing or cache concern, report it
-privately as in [security-reporting.md](security-reporting.md).
+Claims about constant-time behaviour need evidence. Report timing and cache concerns privately as in
+[security-reporting.md](security-reporting.md).
 
 ## Tests are not proof
 

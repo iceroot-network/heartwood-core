@@ -360,7 +360,7 @@ mod tests {
             }
 
             /// The verdict of a block by kind: a block is valid in a pause exactly when every
-            /// transaction is of a kind of the list (D3's list), and always below the pause.
+            /// transaction is of a kind of the list, and always below the pause.
             #[test]
             fn the_verdict_of_a_block_is_the_pause_list_s(
                 kinds in prop::collection::vec(prop::option::weighted(0.7, 0usize..7), 0..12),

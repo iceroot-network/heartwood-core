@@ -1,4 +1,4 @@
-"""Run lists of build B (models M3, M4, M5), in the shapes run_queue.py reads (see its EXTRA table)."""
+"""Run lists of build B (models M3, M4, M5), for Apalache and simulation."""
 
 M3_INV = "inv3 inv3covered flagMatch sane"
 

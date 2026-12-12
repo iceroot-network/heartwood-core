@@ -1495,7 +1495,7 @@ ac-trace: ## AC3-TRACE (TRACES=<directory or file of the model's ITF traces>; TR
 	@[ -n '$(TRACES)' ] || { echo "ac-trace: set TRACES to the directory (or file) of the model's traces" >&2; exit 2; }
 	$(TOOLCHAIN) && cargo run --release --locked -q -p heartwood-difftest --bin difftest -- ac-trace --traces '$(TRACES)' $(if $(TRACE_MIN),--min '$(TRACE_MIN)') $(if $(TRACE_MODEL),--model '$(TRACE_MODEL)')
 
-ac-l2h-900: ## AC-L2H-900 (L2_CHAINS=<chains, 20>, L2H_CASES=<abstract cases, 10000>, L2_SEED): D25's chains of 5 rounds at htlc.minLockBlocks 900 (scenarios/lockstep/htlc-900.json) and the abstract chains over the 900-block window
+ac-l2h-900: ## AC-L2H-900 (L2_CHAINS=<chains, 20>, L2H_CASES=<abstract cases, 10000>, L2_SEED): chains of 5 rounds at htlc.minLockBlocks 900 (scenarios/lockstep/htlc-900.json) and the abstract chains over the 900-block window
 	$(TOOLCHAIN) && cargo run --release --locked -q -p heartwood-difftest --bin difftest -- ac-l2h-900 --chains '$(or $(L2_CHAINS),20)' --cases '$(or $(L2H_CASES),10000)' --seed '$(or $(L2_SEED),1)'
 
 ac-twins: ## AC3-PAUSE and AC3-FORK headless twins (scenarios/lockstep/pause-twin.json, fork-twin.json; TWIN=<one file>)
