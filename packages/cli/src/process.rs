@@ -16,10 +16,11 @@
 //!   ([`recorded_start`]); it stops the node, then starts the command line its supervisor recorded
 //!   with the caller's environment, as pm2's `--update-env` does, as a daemon.
 //! - `status` gives the process table row: ID, Name, Version, Status, Uptime, Restarts, CPU, RAM.
-//!   The state file is trusted only while the supervisor's lock is held; a node whose lock is held
-//!   without one is `online (unsupervised)`, or `online (systemd)` when its start recorded a
-//!   service manager ([`crate::supervisor::manager`]); `stop`, `restart` and `kill` refuse such a
-//!   node and name the manager's command.
+//!   The version comes from the supervisor's state while it holds its lock, or from an `errored`
+//!   record when no node has taken over. A node running independently (`online (unsupervised)`
+//!   or `online (systemd)`) reports the installed binary's version when its launch path and start
+//!   time identify that binary, and `unknown` otherwise. `stop`, `restart` and `kill` refuse a
+//!   service-managed node and name the manager's command.
 //! - `log` prints the last lines of the output capture (15 by default), of the error capture or
 //!   of the node's own log file, and follows it when asked; a file that does not exist is said to
 //!   be missing, never "not running"; for a node a service manager runs, whose output is in the
@@ -42,7 +43,7 @@ use heartwood_kernel::{Clock, SystemClock};
 use nix::sys::signal::Signal;
 
 use crate::errors::ProcessError;
-use crate::instance::token_option;
+use crate::instance::{path_vars, token_option};
 use crate::process_table;
 use crate::seams::{Env, Instance, ProcessOps, Role, StatusRow, SupervisedStatus};
 use crate::supervisor::manager::ManagerRecord;
@@ -344,11 +345,10 @@ pub fn recorded_start(instance: &Instance) -> Result<Vec<OsString>, ProcessError
         let reason = "its supervisor runs in the foreground (`start --no-daemon`): stop it, then start it again where it should run".to_owned();
         return Err(ProcessError::Refused { name, reason });
     }
-    let argv: Vec<OsString> = read_state(instance)?
-        .argv
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    let argv = recorded_argv(instance)?.ok_or_else(|| ProcessError::State {
+        path: instance.state_path(),
+        reason: "no state file".into(),
+    })?;
     if let Some(program) = argv.first().map(Path::new).filter(|p| !p.is_file()) {
         let reason = format!(
             "its recorded program {} is no longer there: stop it, then start it with the program you mean",
@@ -399,24 +399,18 @@ pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
     loop {
         let state = SupervisorState::read(&instance.state_path()).ok().flatten();
         let gone = !is_locked(&instance.supervisor_lock_path())?;
-        let ended = |s: &SupervisorState| {
-            matches!(
-                s.status,
-                SupervisedStatus::Errored | SupervisedStatus::Stopped
-            )
-        };
-        if gone || state.as_ref().is_some_and(ended) {
+        if gone || state.as_ref().is_some_and(|s| !s.status.is_running()) {
             let exit = state.and_then(|s| s.last_exit);
             let exit = exit.map_or_else(String::new, |exit| format!(" ({exit})"));
             let error = instance.error_log_path();
             let last = tail(&error, 3).map(|(text, _)| String::from_utf8_lossy(&text).into_owned());
             let last = last.unwrap_or_default();
             let why = last.lines().map(str::trim).rfind(|line| !line.is_empty());
-            let why = why.map_or_else(
-                || format!("see `heartwood {} log --error`", instance.role),
-                |line| format!("{line}: see `heartwood {} log --error`", instance.role),
+            let why = why.map_or_else(String::new, |line| format!("{line}: "));
+            let reason = format!(
+                "it exited at its start{exit}: {why}see `heartwood {} log --error`",
+                instance.role
             );
-            let reason = format!("it exited at its start{exit}: {why}");
             return Err(ProcessError::Refused { name, reason });
         }
         if Instant::now() >= deadline {
@@ -428,39 +422,47 @@ pub fn settled(instance: &Instance) -> Result<(), ProcessError> {
 
 /// The process table row of `instance`.
 pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
+    let lock = instance.supervisor_lock_path();
+    let owner = held_pid(&lock)?;
+    let supervised = owner.is_some() || is_locked(&lock)?;
     let state = SupervisorState::read(&instance.state_path())?;
-    let supervised = is_locked(&instance.supervisor_lock_path())?;
-    let managed = managed_by(instance)?;
-    let (status, pid) = match &state {
-        _ if managed.is_some() => (
-            SupervisedStatus::OnlineSystemd,
-            read_pid(&instance.pid_path()),
-        ),
-        _ if !supervised && is_locked(&instance.lock_path())? => (
-            SupervisedStatus::OnlineUnsupervised,
-            read_pid(&instance.pid_path()),
-        ),
-        Some(state) if supervised => (state.status, state.pid),
-        None if supervised => (SupervisedStatus::Launching, None),
-        Some(state) if state.status == SupervisedStatus::Errored => (state.status, None),
-        _ => (SupervisedStatus::Stopped, None),
+    let (status, pid, recorded) = match &state {
+        _ if !supervised && is_locked(&instance.lock_path())? => {
+            let status = match ManagerRecord::read(&instance.manager_path())? {
+                Some(_) => SupervisedStatus::OnlineSystemd,
+                None => SupervisedStatus::OnlineUnsupervised,
+            };
+            (status, read_pid(&instance.pid_path()), None)
+        }
+        Some(s) if supervised && owner.is_none_or(|pid| pid == s.supervisor_pid) => {
+            (s.status, s.pid, Some(s))
+        }
+        _ if supervised => (SupervisedStatus::Launching, None, None),
+        Some(s) if s.status == SupervisedStatus::Errored => (s.status, None, Some(s)),
+        _ => (SupervisedStatus::Stopped, None, None),
     };
     let running = pid.filter(|_| status.is_running());
+    let now = SystemClock.now_ms();
     let sample = running.and_then(|pid| process_table::sample(pid).ok());
-    let started = state.as_ref().and_then(|s| s.started_at_ms);
+    let age = sample.and_then(|s| s.age);
     // A start time in the future, or one too far in the past to subtract, gives no uptime. A node
     // with no supervisor (under a service manager, or run by hand) has no start record: its
     // uptime is its process's age.
-    let uptime = started
+    let uptime = recorded
+        .and_then(|s| s.started_at_ms)
         .filter(|_| supervised && running.is_some())
-        .and_then(|at| SystemClock.now_ms().checked_sub(at))
-        .and_then(|ms| u64::try_from(ms).ok())
+        .and_then(|at| u64::try_from(now.checked_sub(at)?).ok())
         .map(Duration::from_millis)
-        .or_else(|| sample.and_then(|s| s.age).filter(|_| !supervised));
+        .or_else(|| age.filter(|_| !supervised));
+    let version = recorded
+        .map(|s| s.version.as_str())
+        .or_else(|| process_table::running_version(running?, age?, now))
+        .or_else(|| (status == SupervisedStatus::Stopped && state.is_none()).then_some(VERSION))
+        .unwrap_or("unknown");
     Ok(StatusRow {
         pid,
         name: instance.name(),
-        version: state.as_ref().map_or(VERSION, |s| &s.version).to_owned(),
+        version: version.to_owned(),
         status,
         uptime,
         restarts: state.as_ref().map_or(0, |s| s.restarts),
@@ -624,16 +626,9 @@ impl ProcessOps for Supervisors {
 
 /// The five `HEARTWOOD_PATH_*` variables of `instance`'s directories.
 pub fn path_env(instance: &Instance) -> Env {
-    let paths = &instance.paths;
-    let dirs = [
-        ("CONFIG", &paths.config),
-        ("DATA", &paths.data),
-        ("CACHE", &paths.cache),
-        ("LOG", &paths.log),
-        ("TEMP", &paths.temp),
-    ];
-    let var = |(kind, dir): (&str, &PathBuf)| (format!("HEARTWOOD_PATH_{kind}").into(), dir.into());
-    dirs.into_iter().map(var).collect()
+    path_vars(&instance.paths)
+        .map(|(name, dir)| (name.into(), dir.into()))
+        .collect()
 }
 
 /// `len` bytes of `file` (at `path`) from `start`.
@@ -642,13 +637,6 @@ fn read_range(file: &mut File, path: &Path, start: u64, len: u64) -> Result<Vec<
     at(path, file.seek(SeekFrom::Start(start)))?;
     at(path, file.take(len).read_to_end(&mut bytes))?;
     Ok(bytes)
-}
-
-/// The supervisor's state; a missing file is an error here.
-fn read_state(instance: &Instance) -> Result<SupervisorState, ProcessError> {
-    let path = instance.state_path();
-    let reason = "no state file".into();
-    SupervisorState::read(&path)?.ok_or(ProcessError::State { path, reason })
 }
 
 /// The pid of the supervisor that holds `instance`'s supervisor lock, as the lock file records
@@ -670,7 +658,7 @@ fn read_pid(path: &Path) -> Option<u32> {
 }
 
 /// Wait until the lock at `path` is released, for at most `timeout`; gives whether it was.
-fn wait_unlocked(path: &Path, timeout: Duration) -> Result<bool, ProcessError> {
+pub(crate) fn wait_unlocked(path: &Path, timeout: Duration) -> Result<bool, ProcessError> {
     let deadline = Instant::now() + timeout;
     while is_locked(path)? {
         if Instant::now() >= deadline {
