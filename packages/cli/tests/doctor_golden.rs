@@ -588,12 +588,20 @@ fn the_schema_names_the_code_s_words() {
         Basis::System,
     ];
     assert_eq!(names(&finding["basis"]["enum"]), bases.map(|b| b.name()));
-    let subjects = [Subject::Host, Subject::Relay, Subject::Forger];
+    let subjects = [
+        Subject::Host,
+        Subject::Relay,
+        Subject::Forger,
+        Subject::Indexer,
+    ];
     assert_eq!(
         names(&finding["subject"]["enum"]),
         subjects.map(|s| s.name())
     );
-    let roles: Vec<&str> = Role::SPLIT.iter().map(|r| r.name()).collect();
+    let roles: Vec<&str> = [Role::Relay, Role::Forger, Role::Indexer]
+        .iter()
+        .map(|r| r.name())
+        .collect();
     assert_eq!(
         names(&schema["properties"]["scope"]["properties"]["roles"]["items"]["enum"]),
         roles

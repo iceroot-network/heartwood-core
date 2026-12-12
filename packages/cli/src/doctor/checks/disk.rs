@@ -74,7 +74,12 @@ pub fn space(input: &CheckInput<'_>) -> Vec<Finding> {
     run(input, (None, Basis::System), || {
         let stats = data_stats(input.view)?;
         let (free, total) = (stats.available_bytes, stats.total_bytes);
-        let (per_day, how) = growth(input.view);
+        // The indexer has no relay API of its own to measure store growth against.
+        let (per_day, how) = if input.options.roles == crate::doctor::RoleSelection::Indexer {
+            (PLANNING_PER_DAY, "planning-no-height")
+        } else {
+            growth(input.view)
+        };
         let lasts_under = |days: u128| u128::from(free) < u128::from(per_day) * days;
         let fail = under(free, total, 5) || free < 2 * GIB || lasts_under(14);
         let (status, key) = graded(fail, under(free, total, 15) || lasts_under(180));

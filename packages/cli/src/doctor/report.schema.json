@@ -21,7 +21,7 @@
       "properties": {
         "instance": {"type": "string", "description": "<token>-<network>"},
         "network": {"type": "string"},
-        "roles": {"type": "array", "items": {"enum": ["relay", "forger"]}, "description": "The roles found on this host."},
+        "roles": {"type": "array", "items": {"enum": ["relay", "forger", "indexer"]}, "description": "The selected roles found on this host."},
         "profile": {"enum": ["default", "onboarding"]},
         "windowMinutes": {"type": "integer", "minimum": 5, "maximum": 1440}
       },
@@ -73,7 +73,7 @@
       "type": "object",
       "properties": {
         "id": {"type": "string", "description": "The check's id, as heartwood doctor checks lists it."},
-        "subject": {"enum": ["host", "relay", "forger"]},
+        "subject": {"enum": ["host", "relay", "forger", "indexer"]},
         "status": {"enum": ["fail", "warn", "unknown", "pass", "skipped"]},
         "basis": {"enum": ["log", "chain", "process", "socket", "config", "system"], "description": "What the finding rests on; log means log lines only, which other parties can write into."},
         "facts": {

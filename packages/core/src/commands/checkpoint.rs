@@ -29,7 +29,7 @@ use crate::config::Base;
 /// A checkpoint command.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum CheckpointCommand {
-    /// Print the release checkpoint of the instance's network.
+    /// Print the network's release checkpoint (requires a relay profile from `config publish`).
     Show(ShowFlags),
     /// Check the relay's stored chain against the release checkpoint.
     Verify(VerifyFlags),

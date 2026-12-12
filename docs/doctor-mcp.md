@@ -42,7 +42,7 @@ clients, as the same JSON in one text item.
 | Tool | Input | Output |
 |---|---|---|
 | `list_checks` | none | each check's id, title, area, subjects, sources and documentation link |
-| `run_checks` | `roles` (`relay`, `forger`, `all`), `checks` (at most 64 ids), `profile` (`default`, `onboarding`), `window_minutes` (5 to 1,440) | the report, format `heartwood-doctor-report/2`, with addresses always redacted; `fresh`, `cachedForSeconds` and `nextRunInSeconds` |
+| `run_checks` | `roles` (`relay`, `forger`, `core`, `indexer`, `all`), `checks` (at most 64 ids), `profile` (`default`, `onboarding`), `window_minutes` (5 to 1,440) | the report, format `heartwood-doctor-report/2`, with addresses always redacted; `fresh`, `cachedForSeconds` and `nextRunInSeconds` |
 | `get_report` | none | the last report of this server, or `null` |
 | `read_log_summary` | `role` (`relay`, `forger`), `window_minutes` (5 to 1,440) | for each known line kind and level: the count and the first and last time; the count of other lines; at most 20 excerpts of at most 160 characters in `untrusted` |
 | `explain_check` | `id` | what the check measures, what it reads, its rules per status, its advice, the phrase its advice shows for each fixed word of its facts (`words`) and its documentation link: the text of `heartwood doctor explain` |
@@ -95,8 +95,8 @@ restrict,from="<client address>",command="/usr/bin/env -i HOME=<home> USER=<user
 ```
 
 - `<home>` is the node user's home directory and `<user>` its name; `<token>` and `<network>` name
-  the instance. A node that uses `CORE_PATH_*` variables gets them written into the same line,
-  after `USER=<user>`, as `CORE_PATH_CONFIG=... CORE_PATH_DATA=...` and so on.
+  the instance. A node that uses `HEARTWOOD_PATH_*` variables gets them written into the same line,
+  after `USER=<user>`, as `HEARTWOOD_PATH_CONFIG=... HEARTWOOD_PATH_DATA=...` and so on.
 - `restrict` turns off the terminal and every kind of forwarding. The forced command means the key
   starts the doctor's server and nothing else, whatever the client asks for.
 - `env -i` gives the command a fixed environment: neither the variables an SSH client may send nor

@@ -428,20 +428,18 @@ impl Base {
         let lookup = |name: &str| process.iter().find(|(key, _)| key == name).map(|(_, v)| v);
         let (mut token, mut network) = (token.map(str::to_owned), network.map(str::to_owned));
         if token.is_none() || network.is_none() {
-            let named = |dir: PathBuf| std::fs::read(dir.join("config.json")).ok();
-            let dir = lookup("HEARTWOOD_PATH_CONFIG").filter(|dir| !dir.is_empty());
-            let text = dir.map(PathBuf::from).and_then(named).or_else(|| {
-                let (token, network) = (token.as_deref(), network.as_deref());
-                let empty = |_: &str| None;
-                let own = resolve_paths(
-                    token.unwrap_or("heartwood"),
-                    network.unwrap_or(""),
-                    &empty,
-                    home,
-                    cwd,
-                );
-                named(own.config)
-            });
+            let candidates = heartwood_cli::instance::config_paths(
+                token
+                    .as_deref()
+                    .unwrap_or(heartwood_cli::instance::DEFAULT_TOKEN),
+                network.as_deref(),
+                &|name| lookup(name).cloned(),
+                home,
+                cwd,
+            );
+            let text = candidates
+                .into_iter()
+                .find_map(|path| std::fs::read(path).ok());
             let file: Value = text
                 .and_then(|t| serde_json::from_slice(&t).ok())
                 .unwrap_or_default();

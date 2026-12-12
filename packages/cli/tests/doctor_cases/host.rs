@@ -27,7 +27,11 @@ fn sized(cpus: Option<u32>, memory: u64, relay: bool, forger: bool) -> FakeView 
         swap_total: 0,
         swap_free: 0,
     });
-    view.roles_present = Ok(RolePresence { relay, forger });
+    view.roles_present = Ok(RolePresence {
+        indexer: false,
+        relay,
+        forger,
+    });
     view
 }
 
@@ -45,7 +49,7 @@ fn free(available: u64) -> FakeView {
         swap_total: 0,
         swap_free: 0,
     });
-    for role in Role::SPLIT {
+    for role in RolePresence::ROLES {
         view.role_statuses
             .insert(role, Err(Unknown::new(Source::Process, Reason::NotRunning)));
     }
@@ -101,6 +105,15 @@ fn user(name: &'static str, view: FakeView, status: Status, advice: &'static str
 
 /// Every case of the area.
 pub fn cases() -> Vec<Case> {
+    let mut indexer = free(500);
+    indexer.role_statuses.insert(
+        Role::Indexer,
+        Ok(ProcStatus {
+            uid: 1000,
+            rss_bytes: Some(2),
+            swap_bytes: Some(1),
+        }),
+    );
     let mut no_memory = sized(Some(4), 8 * GIB, true, false);
     no_memory.meminfo = Err(Unknown::new(Source::Proc, Reason::NotBuilt));
     let mut no_total = free(0);
@@ -208,6 +221,12 @@ pub fn cases() -> Vec<Case> {
             free(19),
             Status::Fail,
             "exhausted",
+        ),
+        memory(
+            "memory: the indexer uses swap",
+            indexer,
+            Status::Warn,
+            "swap",
         ),
         memory("memory: 2% available", free(20), Status::Warn, "low"),
         memory("memory: 10% available", free(100), Status::Warn, "low"),

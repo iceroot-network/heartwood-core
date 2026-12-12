@@ -35,7 +35,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "roles": {"type": "string", "enum": ["relay", "forger", "all"], "description": "The roles examined; all by default."},
+          "roles": {"type": "string", "enum": ["relay", "forger", "core", "indexer", "all"], "description": "The roles examined; all by default."},
           "checks": {"type": "array", "items": {"type": "string", "enum": "CHECK_IDS"}, "maxItems": 64, "uniqueItems": true, "description": "Only these checks; every check of the profile when left out."},
           "profile": {"type": "string", "enum": ["default", "onboarding"], "description": "The set of checks; default by default."},
           "window_minutes": {"type": "integer", "minimum": 5, "maximum": 1440, "description": "How far the log and chain checks look back; 60 by default."}

@@ -66,9 +66,12 @@ pub(crate) fn unknown(input: In<'_>, subject: Subject, cause: Unknown) -> Vec<Fi
 
 /// The `unknown` findings about every role.
 pub(crate) fn unknown_roles(input: In<'_>, cause: Unknown) -> Vec<Finding> {
-    Role::SPLIT
-        .map(|r| unknown(input, subject_of(r), cause))
-        .concat()
+    input
+        .entry
+        .subjects
+        .iter()
+        .map(|subject| Finding::unknown(input.id(), *subject, &cause))
+        .collect()
 }
 
 /// The `skipped` finding about a role that does not run here.
@@ -115,7 +118,9 @@ pub fn roles(input: &CheckInput<'_>) -> Vec<Finding> {
         Ok(presence) => presence,
         Err(cause) => return unknown_roles(input, cause),
     };
-    let present = Role::SPLIT.into_iter().filter(|role| presence.has(*role));
+    let present = crate::doctor::view::RolePresence::ROLES
+        .into_iter()
+        .filter(|role| presence.has(*role));
     let found: Vec<Finding> = present.map(|role| role_finding(input, role)).collect();
     // With no role here that `--role` keeps, the entry still gives a finding on each role it keeps.
     match found.iter().any(|f| input.options.roles.wants(f.subject)) {

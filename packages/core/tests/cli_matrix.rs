@@ -464,7 +464,11 @@ fn a_verb_without_a_role_and_a_log_of_all_are_usage_errors() {
         refused(
             &home.run(&[verb]),
             2,
-            "name a role (relay, forger, core, indexer) or all",
+            if matches!(verb, "run" | "log") {
+                "name a role (relay, forger, core, indexer), as in"
+            } else {
+                "name a role (relay, forger, core, indexer) or all"
+            },
         );
     }
     refused(&home.run(&["log", "all"]), 2, "log takes one role");

@@ -192,10 +192,11 @@ fn a_verb_without_a_role_is_a_usage_error() {
     for verb in ["start", "stop", "restart", "run", "log", "logs"] {
         let error = parse(words(&format!("heartwood {verb}"))).unwrap_err();
         assert_eq!(error.exit_code(), 2, "{verb}");
-        assert!(
-            error
-                .to_string()
-                .contains("name a role (relay, forger, core, indexer) or all")
+        let message = error.to_string();
+        assert!(message.contains("name a role (relay, forger, core, indexer)"));
+        assert_eq!(
+            message.contains(" or all"),
+            matches!(verb, "start" | "stop" | "restart")
         );
     }
 }

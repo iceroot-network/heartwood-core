@@ -3,7 +3,7 @@ The token's running instances across its networks (exit 1 when none runs)
 Usage: heartwood top [OPTIONS]
 
 Options:
-      --token <TOKEN>      The token: the first part of the node's directories and of its process names (`heartwood` when neither this flag nor config.json names one)
+      --token <TOKEN>      The token (default: heartwood, independent of config.json)
       --network <NETWORK>  Only the instances of this network
       --role <ROLE>        Only the instances of this role (relay, forger, core or indexer)
       --json               The rows as JSON

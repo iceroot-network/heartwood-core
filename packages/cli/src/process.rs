@@ -16,7 +16,7 @@
 //!   ([`recorded_start`]); it stops the node, then starts the command line its supervisor recorded
 //!   with the caller's environment, as pm2's `--update-env` does, as a daemon.
 //! - `status` gives the process table row: ID, Name, Version, Status, Uptime, Restarts, CPU, RAM.
-//!   The version comes from the supervisor's state while it holds its lock, or from an `errored`
+//!   The version and restarts come from the supervisor's state while it holds its lock, or from an `errored`
 //!   record when no node has taken over. A node running independently (`online (unsupervised)`
 //!   or `online (systemd)`) reports the installed binary's version when its launch path and start
 //!   time identify that binary, and `unknown` otherwise. `stop`, `restart` and `kill` refuse a
@@ -34,6 +34,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -465,7 +466,7 @@ pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
         version: version.to_owned(),
         status,
         uptime,
-        restarts: state.as_ref().map_or(0, |s| s.restarts),
+        restarts: recorded.map_or(0, |s| s.restarts),
         cpu_percent: sample.map(|s| s.cpu_percent),
         rss_bytes: sample.map(|s| s.rss_bytes),
     })
@@ -539,7 +540,8 @@ pub fn log_file(
         let (name, path) = (instance.name(), path.to_path_buf());
         return Err(ProcessError::NoLog { name, path });
     }
-    let (text, mut offset) = tail(path, lines)?;
+    let mut file = at(path, File::open(path))?;
+    let (text, mut offset) = tail_file(&mut file, path, lines)?;
     let mut out = std::io::stdout().lock();
     let header = format!(
         "Tailing last {lines} lines for [{}] process (change the value with --lines option)",
@@ -552,24 +554,38 @@ pub fn log_file(
     }
     loop {
         thread::sleep(FOLLOW);
-        let len = at(path, fs::metadata(path))?.len();
-        // A rotated capture starts again from its beginning.
-        offset = if len < offset { 0 } else { offset };
-        let mut file = at(path, File::open(path))?;
-        let new = read_range(&mut file, path, offset, len - offset)?;
-        at(path, out.write_all(&new))?;
-        offset = len;
+        let mut next = match File::open(path) {
+            // Rotation can leave a gap between removing the old name and creating the new one.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            result => at(path, result)?,
+        };
+        let before = at(path, file.metadata())?;
+        let after = at(path, next.metadata())?;
+        // Keep the old file open until the comparison, so its inode cannot be reused.
+        if (before.dev(), before.ino()) != (after.dev(), after.ino()) || after.len() < offset {
+            offset = 0;
+        }
+        at(path, next.seek(SeekFrom::Start(offset)))?;
+        at(
+            path,
+            std::io::copy(&mut (&mut next).take(after.len() - offset), &mut out),
+        )?;
+        offset = at(path, next.stream_position())?;
+        file = next;
     }
 }
 
 /// The last `lines` lines of the file at `path` (found in its last `64 KiB × (lines + 1)`), and
 /// the file's length.
 pub fn tail(path: &Path, lines: usize) -> Result<(Vec<u8>, u64), ProcessError> {
-    let mut file = at(path, File::open(path))?;
+    tail_file(&mut at(path, File::open(path))?, path, lines)
+}
+
+fn tail_file(file: &mut File, path: &Path, lines: usize) -> Result<(Vec<u8>, u64), ProcessError> {
     let len = at(path, file.metadata())?.len();
     let window = u64::try_from(lines).unwrap_or(u64::MAX).saturating_add(1);
     let window = window.saturating_mul(64 * 1024).min(len);
-    let text = read_range(&mut file, path, len - window, window)?;
+    let text = read_range(file, path, len - window, window)?;
     let body = text.strip_suffix(b"\n").unwrap_or(&text);
     let newlines = body.iter().enumerate().rev().filter(|(_, b)| **b == b'\n');
     let from = match lines.checked_sub(1) {

@@ -200,6 +200,7 @@ pub const RUNNING: RoleState = RoleState::Running { supervised: true };
 pub fn view() -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: true,
     });
@@ -259,6 +260,7 @@ pub fn case(
 pub fn absent(name: &'static str, check: &'static str) -> Case {
     let mut view = view();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: false,
     });

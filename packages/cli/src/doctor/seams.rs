@@ -394,6 +394,10 @@ pub trait NodeView {
     fn relay(&self, relay: &Instance) -> Result<RelayFacts, NodeViewError>;
     /// The forger's configuration.
     fn forger(&self, forger: &Instance) -> Result<ForgerFacts, NodeViewError>;
+    /// Warnings from the indexer's profile and pinned relay checks.
+    fn indexer(&self, _instance: &Instance) -> Result<Vec<String>, NodeViewError> {
+        Err(NodeViewError::NotBuilt)
+    }
     /// Parse a per-validator record under its actual file name, returning only diagnostic facts.
     fn parse_validator_record(
         &self,
@@ -620,7 +624,7 @@ pub enum Subject {
     Forger,
     /// The combined role, which no check judges yet.
     Core,
-    /// The indexer, which no check judges yet.
+    /// The indexer.
     Indexer,
 }
 

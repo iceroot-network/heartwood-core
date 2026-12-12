@@ -7,14 +7,15 @@
       "area": "config",
       "subjects": [
         "relay",
-        "forger"
+        "forger",
+        "indexer"
       ],
       "sources": [
         "the configuration"
       ],
       "rules": {
         "pass": "The role's configuration loads through the node's own loader with no start warning.",
-        "warn": "It loads, and the relay's start would warn about settings it does not read or honour; each warning is listed as untrusted text.",
+        "warn": "It loads, and the role's start would warn about settings it does not read or honour; each warning is listed as untrusted text.",
         "fail": "The loader refuses the configuration: the role will not start.",
         "unknown": "The loader was not run: the configuration directory can be written by other users (keys.dir), or the process could not read it.",
         "skipped": "The role does not run on this host."

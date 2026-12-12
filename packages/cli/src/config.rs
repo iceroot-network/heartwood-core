@@ -21,7 +21,6 @@ use serde_json::json;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use crate::instance::InstanceFlags;
 use crate::seams::Instance;
 
 /// The template's files and their modes. The `.env` is the template with its ports filled in.
@@ -112,13 +111,6 @@ pub enum ConfigError {
 pub(crate) fn io(path: &Path, error: impl fmt::Display) -> ConfigError {
     let (path, message) = (path.to_path_buf(), error.to_string());
     ConfigError::Io { path, message }
-}
-
-/// The flags of `first`, the other's where it gives none: a `config` command takes the instance's
-/// flags before or after its own name.
-pub fn merged(first: InstanceFlags, other: InstanceFlags) -> InstanceFlags {
-    let (token, network) = (first.token.or(other.token), first.network.or(other.network));
-    InstanceFlags { token, network }
 }
 
 /// The default peer-to-peer and API ports of the network called `network`: 7668 and 7669 on

@@ -3,7 +3,7 @@ A network's files
 Usage: heartwood network <COMMAND>
 
 Commands:
-  generate  Generate a network's files
+  generate  Generate a practice chain (requires a devnet build and --chain-only)
   help      Print this message or the help of the given subcommand(s)
 
 Options:

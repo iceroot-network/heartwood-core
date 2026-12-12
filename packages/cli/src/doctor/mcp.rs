@@ -280,7 +280,16 @@ impl Session<'_> {
             Some(_) => return Err((INVALID_PARAMS, "Invalid params", None)),
         };
         if !fits(&tool["inputSchema"], &Value::Object(args.clone())) {
-            let text = "Refused before anything ran: the arguments do not fit the input schema.";
+            let roles = tool
+                .pointer("/inputSchema/properties/roles")
+                .zip(args.get("roles"));
+            let text = if name == "run_checks"
+                && roles.is_some_and(|(schema, value)| !fits(schema, value))
+            {
+                "Refused before anything ran: invalid roles [possible values: relay, forger, core, indexer, all]."
+            } else {
+                "Refused before anything ran: the arguments do not fit the input schema."
+            };
             return Ok(json!({"content": [{"type": "text", "text": text}], "isError": true}));
         }
         let options = options(args);

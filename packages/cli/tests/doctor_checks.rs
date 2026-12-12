@@ -1004,3 +1004,54 @@ fn the_onboarding_run_reads_each_of_the_five_routes_once() {
     assert_eq!(paths.len(), 5, "{paths:?}");
     assert_eq!(paths.iter().filter(|p| **p == "/api/block").count(), 1);
 }
+
+#[test]
+fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
+    use heartwood_cli::doctor::RoleSelection;
+    use heartwood_cli::doctor::seams::Subject;
+    use heartwood_cli::{Role, StatusRow, SupervisedStatus};
+    let mut world = FakeWorld::default();
+    let scope = scope("/nodes/node1");
+    let options = DoctorOptions {
+        roles: RoleSelection::Indexer,
+        ..DoctorOptions::default()
+    };
+    let missing = run(&world, &scope, &options);
+    assert!(missing.scope.roles.is_empty());
+    assert!(
+        missing
+            .findings
+            .iter()
+            .any(|f| f.id.as_str() == "process.roles"
+                && f.subject == Subject::Indexer
+                && f.status == Status::Unknown)
+    );
+    for role in [Role::Relay, Role::Indexer] {
+        let row = StatusRow {
+            pid: Some(4242),
+            name: scope.instance(role).name(),
+            version: "0.1.0".into(),
+            status: SupervisedStatus::OnlineSystemd,
+            uptime: None,
+            restarts: 0,
+            cpu_percent: None,
+            rss_bytes: None,
+        };
+        world.processes.rows.insert(role, (row, None));
+    }
+    for options in [options, DoctorOptions::default()] {
+        let report = run(&world, &scope, &options);
+        assert_eq!(report.scope.roles, [Role::Indexer]);
+        let found = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "process.roles")
+            .map(|f| (f.subject, f.status))
+            .collect::<Vec<_>>();
+        assert_eq!(found, [(Subject::Indexer, Status::Pass)]);
+        if options.roles == RoleSelection::Indexer {
+            assert!(report.findings.iter().all(|f| f.status == Status::Skipped
+                || matches!(f.subject, Subject::Host | Subject::Indexer)));
+        }
+    }
+}

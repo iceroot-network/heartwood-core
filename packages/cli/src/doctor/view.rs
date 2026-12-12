@@ -428,16 +428,19 @@ pub struct RolePresence {
     pub relay: bool,
     /// The forger.
     pub forger: bool,
+    /// The indexer.
+    pub indexer: bool,
 }
 
 impl RolePresence {
+    /// Roles with dedicated process and configuration diagnostics.
+    pub const ROLES: [Role; 3] = [Role::Relay, Role::Forger, Role::Indexer];
+
     /// Whether `role` is present.
     pub fn has(self, role: Role) -> bool {
-        if role == Role::Relay {
-            self.relay
-        } else {
-            self.forger
-        }
+        (role == Role::Relay && self.relay)
+            || (role == Role::Forger && self.forger)
+            || (role == Role::Indexer && self.indexer)
     }
 }
 
@@ -514,6 +517,8 @@ pub trait View {
     fn relay_config(&self) -> Result<&RelayFacts, Unknown>;
     /// The forger's configuration, likewise.
     fn forger_config(&self) -> Result<&ForgerFacts, Unknown>;
+    /// Warnings from the indexer's loader.
+    fn indexer_config(&self) -> Result<&[String], Unknown>;
     /// The version floor's verdict on `version` at `height`.
     fn floor(
         &self,
@@ -560,12 +565,12 @@ type Slot<T> = OnceCell<Result<T, Unknown>>;
 type Pair<T> = [Slot<T>; 2];
 type Memo<K, T> = RefCell<BTreeMap<K, Result<T, Unknown>>>;
 
-/// The position of `role` in [`Role::SPLIT`].
+/// The position of `role` in [`Role::ALL`], which starts with the split roles.
 fn at(role: Role) -> usize {
-    Role::SPLIT
+    Role::ALL
         .iter()
         .position(|r| *r == role)
-        .unwrap_or_default()
+        .unwrap_or(usize::MAX)
 }
 
 /// A cached result as a reference.
@@ -583,8 +588,9 @@ struct Cells {
     sockets: Slot<Vec<SocketRow>>,
     files: Memo<NodeFile, Option<FileFacts>>,
     presence: Slot<RolePresence>,
-    processes: Pair<ProcessFacts>,
-    statuses: Pair<ProcStatus>,
+    processes: [Slot<ProcessFacts>; Role::ALL.len()],
+    indexer: Slot<Vec<String>>,
+    statuses: [Slot<ProcStatus>; Role::ALL.len()],
     inodes: Pair<Vec<u64>>,
     relay: Slot<RelayFacts>,
     forger: Slot<ForgerFacts>,
@@ -616,6 +622,7 @@ pub struct Gathered<'w> {
     budget: Budget,
     roots: ReadableRoots,
     cells: Cells,
+    roles: crate::doctor::RoleSelection,
 }
 
 impl<'w> Gathered<'w> {
@@ -634,6 +641,7 @@ impl<'w> Gathered<'w> {
             budget: Budget::new(now_ms, options.budget),
             roots: ReadableRoots::for_paths(&scope.paths),
             cells: Cells::default(),
+            roles: options.roles,
         }
     }
 
@@ -939,9 +947,20 @@ impl View for Gathered<'_> {
                 }
                 Ok(false)
             };
+            let indexer =
+                self.roles.wants(crate::doctor::seams::Subject::Indexer) && run(Role::Indexer)?;
+            if self.roles == crate::doctor::RoleSelection::Indexer {
+                return Ok(RolePresence {
+                    indexer,
+                    ..RolePresence::default()
+                });
+            }
+            // An indexer holds the relay lock to protect its database. It is not a relay.
+            let holds_relay = indexer && self.process(Role::Indexer)?.row.status.is_running();
             Ok(RolePresence {
-                relay: run(Role::Relay)?,
+                relay: !holds_relay && run(Role::Relay)?,
                 forger: run(Role::Forger)?,
+                indexer,
             })
         });
         get(slot).copied()
@@ -994,6 +1013,18 @@ impl View for Gathered<'_> {
             Ok(procfs::socket_inodes(&targets))
         });
         get(slot).map(Vec::as_slice)
+    }
+
+    fn indexer_config(&self) -> Result<&[String], Unknown> {
+        get(self.cells.indexer.get_or_init(|| {
+            self.time(Source::Config)?;
+            self.loaders_allowed()?;
+            self.world
+                .node()
+                .indexer(&self.scope.instance(Role::Indexer))
+                .map_err(|error| Unknown::from_node(Source::Config, &error))
+        }))
+        .map(Vec::as_slice)
     }
 
     fn relay_config(&self) -> Result<&RelayFacts, Unknown> {

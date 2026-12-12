@@ -6,8 +6,8 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::System;
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding};
-use crate::doctor::seams::Subject::Host;
-use crate::doctor::view::{NodeDir, NodeFile, Reason, Source, Unknown};
+use crate::doctor::seams::{Subject::Host, subject_of};
+use crate::doctor::view::{NodeDir, NodeFile, Reason, RolePresence, Source, Unknown};
 use crate::seams::Role;
 
 /// The planning estimates, shipped as data.
@@ -34,6 +34,10 @@ pub fn resources(input: &CheckInput<'_>) -> Vec<Finding> {
             .cpus
             .ok_or(Unknown::new(Source::Proc, Reason::Unparsed))?;
         let (memory, presence) = (view.meminfo()?.total, view.roles_present()?);
+        // The planning table only estimates the split roles.
+        if presence.indexer {
+            return Err(Unknown::new(Source::Build, Reason::NotBuilt));
+        }
         let unparsed = Unknown::new(Source::Build, Reason::Unparsed);
         let planning: serde_json::Value = serde_json::from_str(PLANNING).map_err(|_| unparsed)?;
         let present: Vec<Role> = Role::SPLIT
@@ -88,7 +92,11 @@ pub fn memory(input: &CheckInput<'_>) -> Vec<Finding> {
         if let Some(verdict) = low {
             return done(verdict, percent);
         }
-        for role in Role::SPLIT {
+        let shadow = view.roles_present().is_ok_and(|p| p.indexer && !p.relay);
+        for role in RolePresence::ROLES {
+            if !input.options.roles.wants(subject_of(role)) || (shadow && role == Role::Relay) {
+                continue;
+            }
             match view.role_status(role) {
                 Ok(status) if status.swap_bytes.unwrap_or(0) > 0 => {
                     return done((Warn, "swap"), vec![("role", Fact::Word(role.name()))]);

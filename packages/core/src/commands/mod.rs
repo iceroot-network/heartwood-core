@@ -48,9 +48,10 @@ use heartwood_cli::{Instance, ProcessError, Role, process, process_table, system
 
 /// What `heartwood --help` says after the command list.
 const AFTER_HELP: &str = "\
-Every role command can also be typed verb first or with a colon: `heartwood start relay`, \
-`heartwood restart forger`, `heartwood logs relay` and `heartwood relay:start` are \
-`heartwood relay start`, `forger restart` and `relay log`.
+For run, start, stop, restart, status and log, use either word order or a colon, such as \
+`heartwood start relay`, `heartwood relay start` or `heartwood relay:start`. \
+`logs relay` also means `relay log`. Use `forger confirm-record` or `forger:confirm-record` \
+with the role first.
 
 Several roles at once: `heartwood start all`, `stop all`, `restart all` and `status` \
 (or `status all`) act on the known roles of one token (repeat --token for more). They stop \
@@ -308,14 +309,19 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
         let later = later
             .into_iter()
             .find(|w| *w == "all" || Role::ALL.iter().any(|r| r.name() == *w));
-        let what = match (named, later) {
-            (Some(word), _) => {
-                format!("`{word}` is not a role: name a role (relay, forger, core, indexer) or all")
-            }
-            (None, Some(_)) => "put the role right after it, before the flags".to_owned(),
-            (None, None) => "name a role (relay, forger, core, indexer) or all".to_owned(),
+        let choices = if takes_all(verb) {
+            "name a role (relay, forger, core, indexer) or all"
+        } else {
+            "name a role (relay, forger, core, indexer)"
         };
-        let example = later.unwrap_or("relay");
+        let what = match (named, later) {
+            (Some(word), _) => format!("`{word}` is not a role: {choices}"),
+            (None, Some(_)) => "put the role right after it, before the flags".to_owned(),
+            (None, None) => choices.to_owned(),
+        };
+        let example = later
+            .filter(|r| *r != "all" || takes_all(verb))
+            .unwrap_or("relay");
         let message = format!("`{verb}` needs a role: {what}, as in `heartwood {verb} {example}`");
         return Err(verb_command(verb).error(ErrorKind::MissingSubcommand, message));
     }
@@ -323,10 +329,14 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, clap::Error> {
     Cli::from_arg_matches(&matches).map(|cli| cli.command)
 }
 
+fn takes_all(verb: &str) -> bool {
+    matches!(verb, "start" | "stop" | "restart" | "status")
+}
+
 /// The command a verb typed without a role stands for: the words it takes and where each one's
 /// help is.
 fn verb_command(verb: &str) -> clap::Command {
-    let all = ["start", "stop", "restart", "status"].contains(&verb);
+    let all = takes_all(verb);
     let (what, more) = match all {
         true => (
             "<relay|forger|core|indexer|all>",

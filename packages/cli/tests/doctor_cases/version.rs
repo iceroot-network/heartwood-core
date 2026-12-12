@@ -45,6 +45,7 @@ fn floor(name: &'static str, view: FakeView, status: Status, advice: &'static st
 fn running(relay: Option<&str>, forger: Option<&str>) -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: relay.is_some(),
         forger: forger.is_some(),
     });
@@ -119,6 +120,7 @@ pub fn cases() -> Vec<Case> {
     });
     let mut not_here = FakeView::new();
     not_here.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -370,6 +372,7 @@ pub fn cases() -> Vec<Case> {
             {
                 let mut view = FakeView::new();
                 view.roles_present = Ok(RolePresence {
+                    indexer: false,
                     relay: false,
                     forger: true,
                 });
