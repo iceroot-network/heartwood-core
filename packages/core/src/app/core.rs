@@ -54,7 +54,12 @@ pub fn run_core(run: &CoreRun) -> Result<(), CoreError> {
     if let Some(forger) = relay.forger() {
         let dir = &forger.base.paths.config;
         let network = &forger.base.network;
-        super::forger::check_keys_in_dir(dir, network, run.relay.passphrase_file.as_deref())?;
+        super::forger::check_keys_in_dir(
+            dir,
+            network,
+            &forger.base.token,
+            run.relay.passphrase_file.as_deref(),
+        )?;
     }
     Ok(super::relay::launch(
         heartwood_cli::Role::Core,

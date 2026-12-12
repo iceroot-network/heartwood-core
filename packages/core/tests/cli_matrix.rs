@@ -845,6 +845,74 @@ fn a_node_its_unit_runs_is_stopped_and_restarted_only_through_systemctl() {
 }
 
 #[test]
+fn a_service_forger_refuses_both_manual_start_paths() {
+    let mut home = Home::new("service-forger-conflict", "guard");
+    home.run_unsupervised("forger");
+    let unit = home.unit("forger");
+    home.record("forger", &unit, Some("user"));
+    assert_eq!(home.status("forger"), "online (systemd)");
+    let pid = home.pid("forger");
+
+    let supervised = home
+        .base()
+        .args([
+            "supervise",
+            "--role",
+            "forger",
+            "--token",
+            "guard",
+            "--network",
+            "devnet",
+            "--daemon",
+            "--",
+            BIN,
+            "forger",
+            "run",
+        ])
+        .output()
+        .unwrap();
+    for out in [home.run(&["forger", "start", "--supervisor"]), supervised] {
+        refused(
+            &out,
+            1,
+            &format!("run by the service {unit} is already running"),
+        );
+        refused(
+            &out,
+            1,
+            "heartwood forger stop --network devnet --token guard",
+        );
+    }
+    assert_eq!(home.pid("forger"), pid);
+    assert!(home.state("forger").is_none());
+}
+
+#[test]
+fn a_relay_restart_and_stop_report_that_a_hand_started_forger_stays_running() {
+    let mut home = Home::new("relay-forger-note", "manual");
+    let fake = home.fake_systemd();
+    home.run_unsupervised("relay");
+    home.record("relay", &home.unit("relay"), Some("user"));
+    home.supervise("forger");
+    let forger = home.pid("forger");
+    let installed = home.run(&["service", "install", "--role", "forger"]);
+    let warning = self::text(&installed.stderr);
+    assert!(installed.status.success(), "{warning}");
+    assert!(
+        warning.contains("manual-devnet-forger was started by hand")
+            && warning.contains("heartwood forger stop --network devnet --token manual"),
+        "{warning}"
+    );
+    let note = "Note: manual-devnet-forger was started by hand and was not restarted by this relay command. Stop it with `heartwood forger stop --network devnet --token manual` to reload its keys.";
+
+    said(&home.run(&["relay", "restart"]), note);
+    assert_eq!(home.pid("forger"), forger);
+    fs::write(fake.join("stop.pid"), home.pid("relay").to_string()).unwrap();
+    said(&home.run(&["relay", "stop"]), note);
+    assert_eq!(home.pid("forger"), forger);
+}
+
+#[test]
 fn a_stopped_unit_node_with_a_stale_record_is_found_from_its_unit_file() {
     let mut home = Home::new("systemd-stale", "u3");
     home.fake_systemd();

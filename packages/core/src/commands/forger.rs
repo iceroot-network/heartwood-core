@@ -205,7 +205,8 @@ pub fn run(command: ForgerCommand) -> ExitCode {
             }
             let flags = InstanceFlags { token, network };
             on_instance(Role::Forger, &flags, |i| -> Result<(), super::RoleError> {
-                super::core::refuse_running(i, &[Role::Core, Role::Forger])?;
+                super::core::refuse_running(i, &[Role::Core])?;
+                heartwood_cli::process::RunningForger::refuse_start(i)?;
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
                 }

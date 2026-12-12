@@ -66,6 +66,121 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn replaced_key_files_name_both_ids_and_the_commands_that_rewrite_the_references() {
+    use heartwood_cli::key::{self, Cost, KeyKind, Passphrase};
+    use heartwood_primitives::{Address, Hrp};
+
+    let node = Node::new("replaced-sealed-keys");
+    let config = node.root.join("config");
+    fs::create_dir(&config).unwrap();
+    let pass = Passphrase::from_text("scratch key file");
+    let cost = Cost {
+        memory_mib: 19,
+        iterations: 2,
+    };
+    let seal = |path: &Path| {
+        key::new(path, KeyKind::MlDsa65, cost, &pass)
+            .unwrap()
+            .key_id
+    };
+    let address = Address::ZERO.to_text(Hrp::Tice);
+    let key = config.join("replacement.key");
+    let expected = seal(&key);
+    let replacement = config.join("new.key");
+    let actual = seal(&replacement);
+    let node_args = [
+        "config",
+        "node-key",
+        "--network",
+        "testnet",
+        "--keystore",
+        "replacement.key",
+        "--force",
+    ];
+    let forger_args = [
+        "config",
+        "forger",
+        "--network",
+        "testnet",
+        "--address",
+        &address,
+        "--consensus-keystore",
+        "replacement.key",
+        "--force",
+    ];
+    for config_args in [&node_args[..], &forger_args] {
+        let written = node.run(config_args);
+        assert!(written.status.success(), "{}", text(&written.stderr));
+    }
+    fs::rename(&replacement, &key).unwrap();
+    let refused = node.run(&[
+        "config",
+        "node-key",
+        "--network",
+        "testnet",
+        "--show-node-id",
+    ]);
+    let error = self::text(&refused.stderr);
+    assert!(!refused.status.success(), "{error}");
+    assert!(
+        error.contains(&format!("node-key.json expects {expected}")),
+        "{error}"
+    );
+    for (role, metadata, args) in [
+        ("relay", "node-key.json", &node_args[..]),
+        ("forger", "validators.json", &forger_args[..]),
+    ] {
+        let refused = node.run(&[role, "start", "--network", "testnet"]);
+        let error = text(&refused.stderr);
+        assert!(!refused.status.success(), "{error}");
+        for part in [
+            key.to_str().unwrap(),
+            &format!("{metadata} expects {expected}"),
+            &format!("holds key id {actual}"),
+            &format!("heartwood {}", args.join(" ")),
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+        let repaired = node.run(args);
+        assert!(repaired.status.success(), "{}", text(&repaired.stderr));
+        let checked = node.run(&[role, "start", "--network", "testnet"]);
+        assert!(
+            text(&checked.stderr).contains("give --passphrase-file"),
+            "{}",
+            text(&checked.stderr)
+        );
+    }
+
+    let pending = config.join("pending.key");
+    seal(&pending);
+    let pending_args = [
+        "config",
+        "forger",
+        "--network",
+        "testnet",
+        "--address",
+        &address,
+        "--next-consensus-keystore",
+        "pending.key",
+    ];
+    let written = node.run(&pending_args);
+    assert!(written.status.success(), "{}", text(&written.stderr));
+    seal(&replacement);
+    fs::rename(&replacement, &pending).unwrap();
+    let refused = node.run(&["forger", "start", "--network", "testnet"]);
+    let error = text(&refused.stderr);
+    assert!(!refused.status.success(), "{error}");
+    assert!(
+        error.contains(&format!("{address} (pendingConsensus)")),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("heartwood {}", pending_args.join(" "))),
+        "{error}"
+    );
+}
+
+#[test]
 fn service_writes_and_removes_a_unit_and_prints_the_commands() {
     let node = Node::new("service");
     let (out, flags) = (
@@ -389,6 +504,30 @@ fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(records.is_dir(), "{}", fs::read_to_string(&log).unwrap());
+    let refused = node
+        .command(&[
+            "forger",
+            "run",
+            "--token",
+            "node1",
+            "--network",
+            "devnet",
+            "--never-signed",
+        ])
+        .env("HEARTWOOD_SERVICE_MANAGER", "systemd")
+        .env("HEARTWOOD_SERVICE_UNIT", "node1-devnet-forger.service")
+        .output()
+        .unwrap();
+    let error = text(&refused.stderr);
+    assert!(!refused.status.success(), "{error}");
+    assert!(
+        error.contains("node1-devnet-forger") && error.contains("started by hand"),
+        "{error}"
+    );
+    assert!(
+        error.contains("heartwood forger stop --network devnet --token node1"),
+        "{error}"
+    );
     assert!(
         Command::new("kill")
             .args(["-INT", &trial.0.id().to_string()])

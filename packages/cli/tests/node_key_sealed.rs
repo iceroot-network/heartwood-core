@@ -86,10 +86,13 @@ fn a_sealed_node_key_opens_to_its_seed_with_the_passphrase_only() {
     assert!(!said.contains("another passphrase") && !said.contains(PASSPHRASE));
     // A key file that holds another key than the id the node key file names.
     let said = refusal(open_sealed(&dir, "node.key", &id_of(6), &right));
-    assert!(
-        said.contains("another key than the node key file names"),
-        "{said}"
-    );
+    assert!(said.contains("node-key.json expects"), "{said}");
+    for id in [id_of(5), id_of(6)] {
+        assert!(
+            said.contains(&heartwood_primitives::hex::encode(&id.0)),
+            "{said}"
+        );
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

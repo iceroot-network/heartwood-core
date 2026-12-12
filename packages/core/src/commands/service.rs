@@ -9,6 +9,7 @@ use heartwood_cli::Role;
 use heartwood_cli::config::ConfigError;
 use heartwood_cli::config_forger;
 use heartwood_cli::instance::{Instance, InstanceFlags};
+use heartwood_cli::process::RunningForger;
 use heartwood_cli::service::{Manager, RunOptions, install_text_with, shell_word, uninstall_text};
 use heartwood_forger::first_start::NEVER_SIGNED_RISK;
 use heartwood_forger::forger_service::uses_records_by_validator;
@@ -78,6 +79,13 @@ pub fn run(command: ServiceCommand) -> ExitCode {
                 )
                 .map_err(|error| error.to_string())?;
                 if f.role == Role::Forger {
+                    if let Ok(Some(RunningForger::Manual)) = RunningForger::find(instance) {
+                        let stop = RunningForger::stop_command(instance);
+                        eprintln!(
+                            "{} was started by hand. Run `{stop}` before enabling or starting the service.",
+                            instance.name()
+                        );
+                    }
                     if install.never_signed.is_some() {
                         eprintln!("Warning: {NEVER_SIGNED_RISK}");
                     } else {

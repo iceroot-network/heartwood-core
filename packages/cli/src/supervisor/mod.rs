@@ -378,6 +378,9 @@ impl Supervisor {
         })?;
         let name = instance.name();
         let dir = RunDir::open(&instance)?;
+        if instance.role == Role::Forger {
+            crate::process::RunningForger::refuse_start(&instance)?;
+        }
         let lock = signals::take_lock_in(&dir, &instance.supervisor_lock_path())?;
         let lock = lock.ok_or_else(|| ProcessError::AlreadyRunning { name: name.clone() })?;
         signals::record_pid(&lock, &instance.supervisor_lock_path())?;

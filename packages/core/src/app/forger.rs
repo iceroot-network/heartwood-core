@@ -22,6 +22,8 @@ use std::time::Duration;
 use heartwood_cli::config_forger::{
     self, KeySecret, LoadedKey, plaintext_allowed, plaintext_refusal,
 };
+use heartwood_cli::process::RunningForger;
+use heartwood_cli::supervisor::manager::ManagerRecord;
 use heartwood_cli::{Role, host_lock};
 use heartwood_crypto::Milestones;
 use heartwood_forger::attestation::{Attester, Schedule};
@@ -97,9 +99,15 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     let base = &forger.base;
     // Before a key is read: no core file, no attach, private directories.
     super::hardening::seed_holder(&base.paths, &base.network).map_err(config)?;
+    let instance = lock::instance(Role::Forger, &base.token, &base.network, &base.paths);
+    let locked = |error: &dyn std::fmt::Display| ForgerError::Locked(error.to_string());
+    if ManagerRecord::from_env(&instance, &|name| std::env::var(name).ok()).is_some() {
+        RunningForger::refuse_start(&instance).map_err(|error| locked(&error))?;
+    }
     check_keys_in(
         &base.paths.config,
         &base.network,
+        &base.token,
         forger.passphrase_file.as_deref(),
         true,
     )?;
@@ -107,9 +115,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     let runtime = Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(component)?;
     let signals = Signals::listen_in(&runtime, Role::Forger.name());
-    let instance = lock::instance(Role::Forger, &base.token, &base.network, &base.paths);
-    let _lock =
-        ProcessLock::acquire(&instance).map_err(|error| ForgerError::Locked(error.to_string()))?;
+    let _lock = ProcessLock::acquire(&instance).map_err(|error| locked(&error))?;
     let logger = options::logger(&forger.logger, &base.env).map_err(config)?;
     let stem = format!("{}-{}-{}", base.token, base.network, Role::Forger.name());
     let _logs = heartwood_logger::init(&logger, &base.paths.log, &stem).map_err(component)?;
@@ -565,6 +571,7 @@ pub(crate) fn check_keys(
     check_keys_in(
         &instance.paths.config,
         &instance.network,
+        &instance.token,
         passphrase_file,
         false,
     )
@@ -575,9 +582,10 @@ pub(crate) fn check_keys(
 pub(crate) fn check_keys_in_dir(
     config_dir: &Path,
     network: &str,
+    token: &str,
     passphrase_file: Option<&Path>,
 ) -> Result<(), ForgerError> {
-    check_keys_in(config_dir, network, passphrase_file, true)
+    check_keys_in(config_dir, network, token, passphrase_file, true)
 }
 
 /// The key file of `config_dir` for a forger on `network`: it must be there and read (its mode, its
@@ -587,12 +595,14 @@ pub(crate) fn check_keys_in_dir(
 fn check_keys_in(
     config_dir: &Path,
     network: &str,
+    token: &str,
     passphrase_file: Option<&Path>,
     terminal: bool,
 ) -> Result<(), ForgerError> {
     // Before the key file or a passphrase is read.
     super::hardening::harden_process_for(network).map_err(config)?;
-    let validators = config_forger::describe(config_dir).map_err(config)?;
+    let validators =
+        config_forger::describe_for_start(config_dir, network, token).map_err(config)?;
     if validators.is_empty() {
         return Err(config(format!(
             "{} lists no validator",
@@ -835,8 +845,14 @@ mod tests {
     fn a_forger_on_a_development_network_starts_from_a_plaintext_key_file() {
         let dir = Scratch::new("forger-keys");
         keys(&dir);
-        assert_eq!(check_keys_in(dir.path(), "devnet", None, false), Ok(()));
-        assert_eq!(check_keys_in(dir.path(), "devnet-two", None, true), Ok(()));
+        assert_eq!(
+            check_keys_in(dir.path(), "devnet", "heartwood", None, false),
+            Ok(())
+        );
+        assert_eq!(
+            check_keys_in(dir.path(), "devnet-two", "heartwood", None, true),
+            Ok(())
+        );
     }
 
     #[test]
@@ -844,7 +860,7 @@ mod tests {
         let dir = Scratch::new("forger-plain");
         keys(&dir);
         for network in ["testnet", "mainnet"] {
-            let refused = check_keys_in(dir.path(), network, None, true).unwrap_err();
+            let refused = check_keys_in(dir.path(), network, "heartwood", None, true).unwrap_err();
             assert!(refused.to_string().contains(network), "{refused}");
         }
     }
@@ -852,7 +868,7 @@ mod tests {
     #[test]
     fn a_forger_without_a_key_file_does_not_start() {
         let dir = Scratch::new("forger-none");
-        let refused = check_keys_in(dir.path(), "devnet", None, true).unwrap_err();
+        let refused = check_keys_in(dir.path(), "devnet", "heartwood", None, true).unwrap_err();
         assert!(refused.to_string().contains("validators.json"), "{refused}");
     }
 
