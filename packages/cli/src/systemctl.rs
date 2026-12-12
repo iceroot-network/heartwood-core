@@ -25,7 +25,7 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::errors::ProcessError;
 use crate::process::Stopped;
@@ -165,7 +165,7 @@ fn reads_system_journal() -> bool {
 
 impl UnitNode {
     /// The words of a `systemctl` call of `verb` on this unit.
-    fn systemctl_words(&self, verb: &str) -> Vec<String> {
+    pub(crate) fn systemctl_words(&self, verb: &str) -> Vec<String> {
         let mut words = vec!["systemctl".to_owned()];
         if self.scope == Scope::User {
             words.push("--user".into());
@@ -324,11 +324,7 @@ impl UnitNode {
         let was = is_locked(&lock)?;
         self.systemctl(instance, "stop", say)?;
         // systemctl returns once the unit's processes have exited; the lock is given a moment.
-        let deadline = Instant::now() + RELEASE_WAIT;
-        while is_locked(&lock)? && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if is_locked(&lock)? {
+        if !crate::process::wait_unlocked(&lock, RELEASE_WAIT)? {
             let reason = format!("still holds its lock after `systemctl stop {}`", self.unit);
             let name = instance.name();
             return Err(ProcessError::Refused { name, reason });

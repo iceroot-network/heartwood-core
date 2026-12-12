@@ -16,6 +16,7 @@ use heartwood_cli::doctor::seams::{
     AccessEntry, BuildFacts, ChainFacts, FloorFacts, ForgerFacts, LoadRefusal, NodeView,
     NodeViewError, RelayFacts, StoreWindow, WindowStart,
 };
+use heartwood_cli::doctor::sources::fs::{SignedEntry, SigningRecordFacts};
 use heartwood_cli::supervisor::signals::is_locked;
 use heartwood_crypto::Params;
 use heartwood_database::Settings;
@@ -195,14 +196,49 @@ impl NodeView for CoreNodeView {
         let logger = options::logger(&config.logger, &config.base.env);
         let logger = logger.map_err(|_| options_refused(&paths.config))?;
         let hosts = options.relays.iter();
+        let signing_record = if heartwood_forger::forger_service::uses_records_by_validator(
+            &config.crypto.milestones,
+        ) {
+            paths
+                .data
+                .join(heartwood_forger::signing_record::DIRECTORY)
+                .join(heartwood_forger::signing_record_by_validator::RECORD_DIRECTORY)
+        } else {
+            heartwood_forger::signing_record_by_key::path(&paths.data)
+        };
         Ok(ForgerFacts {
             hosts: hosts.map(|h| SocketAddr::new(h.address, h.port)).collect(),
             local_address: options.local_address,
             aux_set: false,
             file_log_level: logger.file.unwrap_or(Level::Emergency),
             key_file: paths.config.join(heartwood_cli::config_forger::FILE_NAME),
-            signing_record: heartwood_forger::signing_record_by_key::path(&paths.data),
+            signing_record,
             chain: chain(&config.crypto),
+        })
+    }
+
+    fn parse_validator_record(&self, name: &str, bytes: &[u8]) -> Option<SigningRecordFacts> {
+        use heartwood_forger::signing_record_by_validator::{
+            SigningRecordByValidator, record_path,
+        };
+        use heartwood_primitives::hex::encode;
+
+        let record = SigningRecordByValidator::from_text(bytes).ok()?;
+        let expected = record_path(Path::new(""), &record.validator);
+        if expected.file_name()? != name {
+            return None;
+        }
+        Some(SigningRecordFacts {
+            known_format: true,
+            genesis_hash: encode(&record.genesis_hash),
+            chain_id: Some(record.chain_id),
+            entries: vec![SignedEntry {
+                key_id: encode(&record.key_id.0),
+                height: record.last.height,
+                slot: record.last.slot,
+                block_id: encode(record.last.id.as_bytes()),
+            }],
+            key_mode: 0,
         })
     }
 

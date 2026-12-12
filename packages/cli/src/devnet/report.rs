@@ -446,14 +446,6 @@ pub(crate) fn node_env(node: &ManifestNode) -> Result<Env> {
     let mut env: Env = pairs
         .map(|(key, v)| (key.into(), value(v).into()))
         .collect();
-    let dirs = [
-        ("CONFIG", paths.config),
-        ("DATA", paths.data),
-        ("CACHE", paths.cache),
-    ];
-    let dirs = dirs
-        .into_iter()
-        .chain([("LOG", paths.log), ("TEMP", paths.temp)]);
-    env.extend(dirs.map(|(kind, dir)| (format!("HEARTWOOD_PATH_{kind}").into(), dir.into())));
+    env.extend(crate::instance::path_vars(&paths).map(|(name, dir)| (name.into(), dir.into())));
     Ok(env)
 }

@@ -137,6 +137,9 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
         RoleState::Errored => (Fail, "errored"),
         RoleState::Stopped => (Fail, "not-running"),
         RoleState::Starting | RoleState::Stopping => (Warn, "changing"),
+        RoleState::Running { supervised: false } if subject == Subject::Forger => {
+            (Warn, "unsupervised-forger")
+        }
         RoleState::Running { supervised: false } => (Warn, "unsupervised"),
         RoleState::Running { .. } if row.restarts >= RESTARTS && recent => {
             let minutes = row.uptime.map_or(0, |up| up.as_secs() / 60);

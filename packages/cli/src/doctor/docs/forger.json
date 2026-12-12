@@ -108,8 +108,8 @@
         "the forger's log"
       ],
       "rules": {
-        "pass": "No record yet (the forger has not signed), or the directories 0700 (the forger's and its key files' directory) and the key files and marker 0600, with this chain's id and genesis hash in every file.",
-        "warn": "A key's recorded slot is ahead of the current slot by this host's clock.",
+        "pass": "The record files and directories are private, with this chain's id and genesis hash in every file, or the older by-key layout has no record.",
+        "warn": "There are no per-validator records, a validator address named with --validator has no record, or a recorded slot is ahead of the current slot by this host's clock.",
         "fail": "Another chain's id or genesis hash (the forger will not start); a mode or directory mode open to group or others; a file that does not parse, or a key file under another key's name.",
         "unknown": "The record's metadata or the forger's configuration cannot be read.",
         "skipped": "No forger runs on this host."
@@ -117,6 +117,8 @@
       "advice": {
         "pass": "The signing record {path} is private and belongs to this chain.",
         "absent": "The forger has not signed a block yet, so it has no signing record.",
+        "validator-missing": "No validator signing record was found at {path}. Check the forger's data directory and follow the signing record recovery procedure in the operator guide.",
+        "wide-mode-validators": "The validator signing records at {path} are open to other users on this host (files' mode {mode}, directories' mode {dirMode}). Run `chmod 700` on {path} and its parent, and `chmod 600` on each record file.",
         "wide-mode": "The signing record {path} (files' mode {mode}, directories' mode {dirMode}) is open to other users on this host. Run `chmod 700` on its directory and on the key files' directory beside it, and `chmod 600` on {path} and on each key file.",
         "wide-mode-keys": "The signing record's key files beside {path}, which does not exist (files' mode {mode}, directories' mode {dirMode}), are open to other users on this host. Run `chmod 700` on the directory of {path} and on the key files' directory beside it, and `chmod 600` on each key file.",
         "unparsed": "The signing record {path} does not parse, so the forger will not start. Read the forger's error log (`heartwood forger log --error`) before changing anything.",

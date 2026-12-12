@@ -98,6 +98,8 @@ pub struct RunError {
     pub reason: String,
     /// The roles this run stopped and did not start again.
     pub left_stopped: Vec<String>,
+    /// Commands to recover forgers left stopped after their relays are synced.
+    pub forger_recovery: Vec<String>,
 }
 
 impl fmt::Display for RunError {
@@ -105,6 +107,12 @@ impl fmt::Display for RunError {
         f.write_str(&self.reason)?;
         if !self.left_stopped.is_empty() {
             write!(f, "\nleft stopped: {}", self.left_stopped.join(", "))?;
+        }
+        for command in &self.forger_recovery {
+            write!(
+                f,
+                "\nOnce its relay is synced, start the forger with `{command}`."
+            )?;
         }
         Ok(())
     }
@@ -549,6 +557,7 @@ pub fn execute(
     let fail = |reason: String, left: &[String]| RunError {
         reason,
         left_stopped: left.to_vec(),
+        forger_recovery: Vec::new(),
     };
     for step in steps {
         if let Step::Start(instance) = step {

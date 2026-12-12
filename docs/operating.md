@@ -562,7 +562,10 @@ block is above the record's height bound. File age can trigger a warning. For an
 below the chain, follow [Raise an existing signing record](#raise-an-existing-signing-record).
 
 - **Never signed and no record.** From v0.1.0-testnet.5, install the forger service with
-  `heartwood service install --role forger --never-signed [ADDRESS,...]` and start the service.
+  `heartwood service install --role forger --never-signed [ADDRESS,...]`. When reinstalling a unit,
+  keep its token, network, unit scope and passphrase file. Once the unit is in its manager's directory,
+  run `systemctl --user daemon-reload` and `systemctl --user restart <token>-<network>-forger.service`.
+  For a system unit, run the two `systemctl` commands as root without `--user`.
   You assert that each named validator has never signed on this chain, including blocks that
   never reached it. The relay must report itself synced and show no block for the validator.
   An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
@@ -1163,9 +1166,11 @@ no service manager, and it prints the commands that enable the unit. The unit is
 the command writes nothing under `/etc`: it prints a system unit to save as
 `/etc/systemd/system/<unit>`. `--out DIR` writes the unit into a directory of your choice instead, so
 that you can read it and place it yourself. The roles are `relay`, `forger`, `core` and `indexer`.
+Add `--dry-run` to print the unit without creating a directory or replacing a file. Forger
+signing-record warnings go to standard error before the unit is written.
 
 ```sh expect="heartwood-testnet-relay.service" expect="Environment=HEARTWOOD_PATH_DATA="
-mkdir -p ~/units
+heartwood service install --role relay --network testnet --out ~/units --dry-run
 heartwood service install --role relay --network testnet --out ~/units
 cat ~/units/heartwood-testnet-relay.service
 ```
@@ -1741,10 +1746,9 @@ from source, and for a machine that does not use `update`. To upgrade by hand:
    to 4, copy `<data>/database` (the note below).
 4. Replace the binary and run `heartwood version`.
 5. Start the relay and wait until it is in sync.
-6. Start the forger. For a validator on a chain that runs its rounds by slot, use the appropriate
-   one-time `forger run` flag only if the record is missing (section 7). Use `--never-signed` for a
-   validator that has never signed. Use `--first-start-without-record` to rebuild a lost record
-   from a validator's block on the chain. Start without the flag after the record is written.
+6. Start the forger with its existing configuration. If a validator has no record on a chain
+   that runs its rounds by slot, follow [the signing record procedure](#the-signing-record).
+   It covers both first start with an installed service and recovery of a lost record.
 
 **A store of an earlier release.** A release whose store has a new layout does not upgrade the store of an earlier
 release: at the first start of the new release the relay stops, and its message names the two schema versions and
@@ -1888,8 +1892,9 @@ use the binary and that it will not restart (`also uses this binary, not restart
 `restart: <names>`, and asks `go on?` unless `--yes` or `--force` is given. Without a terminal and
 without `--yes` it changes nothing (`no terminal to confirm on: pass --yes`).
 
-**Which roles it restarts.** Only roles that run now: `update` never starts a forger that was not
-running. With `--restart` or a `--restart-<role>` flag, the roles named; with no such flag on a
+**Which roles it restarts.** Only roles that run now. For each known stopped forger, it prints
+`<name> is not running: update leaves it stopped`. With `--restart` or a `--restart-<role>` flag,
+the roles named; with no such flag on a
 terminal, it asks once for each running role (`restart <name> on the new binary?`); with no flag and
 no terminal, or with `--no-restart`, none, and it says
 `still on the old binary: <names> (a crash restart of its supervisor starts the new one)`.
@@ -1903,7 +1908,8 @@ never reads the node's own `/proc/<pid>/exe`: a node that holds keys is not dump
 and the program its restart runs (its unit's `ExecStart`, or the command line its supervisor
 recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
-`--sync-timeout` leaves its forger stopped, and the exit status is 1.
+`--sync-timeout` leaves its forger stopped, and the exit status is 1. Under `left stopped:` the updater
+prints the command to start each affected forger once its relay is synced.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
 mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,
@@ -2234,6 +2240,10 @@ By symptom:
 - "another update is running (pid N)": wait for it.
 - "<forger>: its unit wants <relay>, which does not run ...": see section 17, "Several roles at once":
   start the relay, wait for its sync, run the update again.
+- The message "it serves no API to read its sync from" means a planned forger restart needs to
+  check its relay's sync.
+  Run `heartwood update --no-restart`. Then stop the forger, restart the relay, wait for its sync
+  and start the forger manually.
 
 **The relay does not sync, or has no peers.** Check that the P2P port is open and that `peers.json` has at
 least one working seed, with its node id. Check the clock (`timedatectl`, `chronyc tracking`), the free
@@ -2246,6 +2256,12 @@ the round or pending for the next, of a validator that has not resigned for good
 
 **The forger will not forge or sign a slot.**
 
+- If the forger reports "the validator has no signing record", check its data directory. For a service,
+  use the `HEARTWOOD_PATH_DATA` in its unit. The expected file is
+  `<data>/forger/signing-record-by-validator/<address hex>.json`. Run
+  `heartwood doctor --check forger.signing-record --validator ADDRESS` with the same instance
+  and data directory to check for the file. If the record is missing, follow
+  [the signing record procedure](#the-signing-record) for the validator's signing history.
 - "Validator will not sign: ... which this key has already signed" or "another key of this validator
   has signed slot ...": the signing record holds a block by this key, or by another key of the
   validator, for that slot or a later one. Right after the forger restarts or fails over inside a

@@ -17,9 +17,11 @@ use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::lifecycle::{Known, Lifecycle, Step};
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
+use heartwood_cli::supervisor::manager::Scope;
+use heartwood_cli::systemctl::UnitNode;
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, plan, started_after,
-    users_of,
+    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, forger_start_command,
+    plan, started_after, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -46,6 +48,8 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     /// Whether a relay reads as synced.
     synced: bool,
+    no_api: bool,
+    unit_scope: Option<Scope>,
     /// The role whose stop fails.
     stop_fails: Option<&'static str>,
     /// The role whose start check fails.
@@ -133,9 +137,28 @@ impl Lifecycle for Fake {
     }
 
     fn pause(&self, _: Duration) {}
+
+    fn sync_unreadable(&self, _: &Instance) -> Option<String> {
+        self.no_api
+            .then(|| "it serves no API to read its sync from".to_owned())
+    }
 }
 
 impl UpdateOps for Fake {
+    fn forger_start_command(&self, instance: &Instance) -> String {
+        let unit = self.unit_scope.map(|scope| UnitNode {
+            unit: format!("{}.service", instance.name()),
+            scope,
+            file: None,
+            enabled: None,
+        });
+        forger_start_command(
+            instance,
+            unit.as_ref(),
+            Some(Path::new("/srv/op/pass file")),
+        )
+    }
+
     fn swap(&self) -> Result<(), String> {
         self.log("swap".into());
         match self.swap_fails {
@@ -440,6 +463,58 @@ fn a_sync_that_does_not_come_leaves_the_forger_stopped_and_fails() {
             .contains(&"start heartwood-devnet-forger".to_owned())
     );
     assert!(!fake.acts().contains(&"swap back".to_owned()));
+    assert!(error.ends_with("Once its relay is synced, start the forger with `heartwood forger start --token heartwood --network devnet --passphrase-file '/srv/op/pass file'`."), "{error}");
+
+    for (scope, command) in [
+        (
+            Scope::User,
+            "systemctl --user start heartwood-devnet-forger.service",
+        ),
+        (
+            Scope::System,
+            "systemctl start heartwood-devnet-forger.service",
+        ),
+    ] {
+        let fake = Fake {
+            unit_scope: Some(scope),
+            ..Fake::default()
+        };
+        let error = run(&steps, &fake).0.unwrap_err();
+        assert!(
+            error.ends_with(&format!("start the forger with `{command}`.")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_relay_with_no_api_refuses_a_forger_restart_before_stopping_or_swapping() {
+    let known = relay_and_forger();
+    for choice in [all(), only(Role::Forger)] {
+        let steps = plan(&known, &chosen(&known, &choice));
+        let fake = Fake {
+            no_api: true,
+            ..Fake::default()
+        };
+        let (done, _) = run(&steps, &fake);
+        let error = done.unwrap_err();
+        assert!(
+            error.contains("heartwood-devnet-relay: it serves no API"),
+            "{error}"
+        );
+        assert!(error.contains("heartwood update --no-restart"), "{error}");
+        assert!(!error.contains("left stopped:"), "{error}");
+        assert!(fake.acts().is_empty(), "{:?}", fake.acts());
+    }
+
+    let relay = &known[..1];
+    let steps = plan(relay, &chosen(relay, &all()));
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
+    assert_eq!(run(&steps, &fake).0, Ok(()));
+    assert!(fake.acts().contains(&"swap".to_owned()));
 }
 
 #[test]

@@ -965,6 +965,17 @@ fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_rel
     ];
     let out = rollback_with(&home, &restart);
     refused(&out, 1, "not synced after 2s");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("left stopped: heartwood-testnet-forger"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "heartwood forger start --token heartwood --network testnet --passphrase-file {pass}"
+        )),
+        "{stderr}"
+    );
     let stdout = text(&out.stdout);
     assert!(
         stdout.contains("restart: heartwood-testnet-relay, heartwood-testnet-forger"),
@@ -1008,6 +1019,105 @@ fn a_relay_restart_stops_its_forger_first_and_a_forger_restart_waits_for_its_rel
     );
     assert_eq!(home.status("forger"), "stopped");
     assert_eq!(home.pid("relay"), relay_pid);
+}
+
+#[test]
+fn update_names_each_known_stopped_forger() {
+    let home = Home::new("stopped-forgers");
+    home.good_release();
+    for token in ["heartwood", "other"] {
+        ok(&home.run(&[
+            "service",
+            "install",
+            "--role",
+            "forger",
+            "--token",
+            token,
+            "--network",
+            "testnet",
+        ]));
+    }
+    let stdout = ok(&home.update(&[
+        "--yes",
+        "--restart",
+        "--token",
+        "heartwood",
+        "--token",
+        "other",
+    ]));
+    for token in ["heartwood", "other"] {
+        assert!(
+            stdout.contains(&format!(
+                "{token}-testnet-forger is not running: update leaves it stopped"
+            )),
+            "{stdout}"
+        );
+        assert!(
+            !stdout.contains(&format!("started {token}-testnet-forger")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
+    let home = Home::new("api-disabled");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    let profile = serde_json::json!({
+        "core": {"plugins": []},
+        "forger": {"plugins": []},
+        "relay": {"plugins": [
+            {"package": "heartwood-state"},
+            {"package": "heartwood-database"},
+            {"package": "heartwood-transactions"},
+            {"package": "heartwood-pool"},
+            {"package": "heartwood-p2p"},
+            {"package": "heartwood-blockchain"},
+            {"package": "heartwood-api", "options": {"server": {"http": {"enabled": false}}}}
+        ]}
+    });
+    let config = home.dir.join("config/heartwood/testnet");
+    fs::write(config.join(".env"), "").unwrap();
+    fs::write(config.join("peers.json"), r#"{"list":[]}"#).unwrap();
+    fs::create_dir_all(config.join("crypto")).unwrap();
+    for file in ["genesisBlock.json", "exceptions.json"] {
+        fs::write(config.join("crypto").join(file), "{}").unwrap();
+    }
+    fs::write(config.join("app.json"), profile.to_string()).unwrap();
+    let before = (
+        home.pid("relay"),
+        home.pid("forger"),
+        home.inode(&home.bin()),
+    );
+    let out = home.update(&[
+        "--yes",
+        "--restart",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, "heartwood-testnet-relay: it serves no API");
+    assert!(text(&out.stderr).contains("heartwood update --no-restart"));
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    assert_eq!(
+        (
+            home.pid("relay"),
+            home.pid("forger"),
+            home.inode(&home.bin())
+        ),
+        before
+    );
+    ok(&home.update(&["--yes", "--no-restart"]));
+    assert_eq!(
+        (home.pid("relay"), home.pid("forger")),
+        (before.0, before.1)
+    );
+    assert_ne!(home.inode(&home.bin()), before.2);
 }
 
 #[test]

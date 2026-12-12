@@ -185,6 +185,77 @@ fn the_process_table_reads_proc_on_linux() {
 }
 
 #[test]
+fn status_uses_the_version_of_the_process_in_the_row() {
+    use heartwood_cli::process::status;
+    use heartwood_cli::supervisor::manager::{ManagerRecord, Scope, ServiceManager};
+
+    let relay = instance(&scratch("status-version"), Role::Relay);
+    run_dir(&relay).unwrap();
+    let node_lock = take_lock(&relay.lock_path()).unwrap().unwrap();
+    let pid = std::process::id();
+    fs::write(relay.pid_path(), pid.to_string()).unwrap();
+    let manager = ManagerRecord {
+        manager: ServiceManager::Systemd,
+        unit: format!("{}.service", relay.name()),
+        scope: Some(Scope::User),
+    };
+    manager.write(&relay.manager_path()).unwrap();
+
+    let baseline = status(&relay).unwrap();
+    assert_eq!(baseline.status, SupervisedStatus::OnlineSystemd);
+    assert_eq!(baseline.pid, Some(pid));
+    let mut state = SupervisorState {
+        name: relay.name(),
+        status: SupervisedStatus::Stopped,
+        supervisor_pid: 1,
+        pid: None,
+        argv: Vec::new(),
+        started_at_ms: None,
+        restarts: 0,
+        unstable: 0,
+        last_exit: None,
+        version: "4.3.1-heartwood.0.1.0".into(),
+    };
+    for saved in [SupervisedStatus::Stopped, SupervisedStatus::Errored] {
+        state.status = saved;
+        state.write(&relay.state_path()).unwrap();
+        let row = status(&relay).unwrap();
+        assert_eq!(row.status, baseline.status);
+        assert_eq!(row.pid, baseline.pid);
+        assert_eq!(row.version, baseline.version);
+    }
+
+    ManagerRecord::remove(&relay.manager_path()).unwrap();
+    let row = status(&relay).unwrap();
+    assert_eq!(row.status, SupervisedStatus::OnlineUnsupervised);
+    assert_eq!(row.version, baseline.version);
+    drop(node_lock);
+
+    let row = status(&relay).unwrap();
+    assert_eq!(row.status, SupervisedStatus::Errored);
+    assert_eq!(row.pid, None);
+    assert_eq!(row.version, state.version);
+
+    let lock_path = relay.supervisor_lock_path();
+    let supervisor_lock = take_lock(&lock_path).unwrap().unwrap();
+    record_pid(&supervisor_lock, &lock_path).unwrap();
+    state.status = SupervisedStatus::Online;
+    state.pid = Some(pid);
+    state.supervisor_pid = pid.wrapping_add(1);
+    state.write(&relay.state_path()).unwrap();
+    let row = status(&relay).unwrap();
+    assert_eq!(row.status, SupervisedStatus::Launching);
+    assert_eq!(row.version, "unknown");
+
+    state.supervisor_pid = pid;
+    state.write(&relay.state_path()).unwrap();
+    let row = status(&relay).unwrap();
+    assert_eq!(row.status, SupervisedStatus::Online);
+    assert_eq!(row.pid, Some(pid));
+    assert_eq!(row.version, state.version);
+}
+
+#[test]
 fn status_gives_no_uptime_for_a_start_time_it_cannot_subtract() {
     let root = scratch("uptime");
     let relay = instance(&root, Role::Relay);
