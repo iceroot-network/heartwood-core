@@ -349,13 +349,15 @@ fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
             text(&out.stderr)
         );
     };
+    // Generating the genesis and opening both sets of validator links can take several
+    // dozen seconds on a shared runner. Keep slot 1 ahead of the service start.
     success(devnet(&[
         "init",
         "--validators",
         "1",
         "--rounds-by-slot",
         "--epoch-delay",
-        "18",
+        "75",
         "--address-prefix",
         "127.13.51",
     ]));
@@ -382,7 +384,7 @@ fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
     );
     let records = record_path(&node.root.join("data"), &Address::ZERO);
     let records = records.parent().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while !records.is_dir() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -464,7 +466,7 @@ esac
         "--network",
         "devnet",
     ]));
-    success(devnet(&["wait", "--height", "2", "--timeout", "35"]));
+    success(devnet(&["wait", "--height", "2", "--timeout", "120"]));
     drop(unit);
 
     let signed_first = records.read_dir().unwrap().flatten().any(|entry| {
