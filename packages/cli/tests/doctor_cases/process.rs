@@ -296,6 +296,13 @@ pub fn cases() -> Vec<Case> {
             "unsupervised",
         ),
         roles(
+            "roles: a forger without a supervisor gets service guidance",
+            view(up, Some(SupervisedStatus::OnlineUnsupervised)),
+            FORGER,
+            Status::Warn,
+            "unsupervised-forger",
+        ),
+        roles(
             "roles: 3 restarts in 599 s",
             restarted(3, 599),
             RELAY,
