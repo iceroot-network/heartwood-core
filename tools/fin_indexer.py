@@ -123,7 +123,7 @@ def plan_lines(devnet):
         f"0. refuse a directory that is not RUN/devnet beside the run's private home {run.home} (and is not the person's home)",
         f"1. write {run.indexer_dir}/{{config,data,cache,log,temp}} with the launcher's builder (the chain's genesis files of node A, "
         "the indexer's profile, peers.json = node A only, modes 0700 and 0600)",
-        "2. the node key: " + " ".join(["BINARY", "config", "node-key", "--token", g.INDEXER_TOKEN, "--network", g.NETWORK]),
+        "2. reuse the node key or create it if absent: " + " ".join(["BINARY", "config", "node-key", "--token", g.INDEXER_TOKEN, "--network", g.NETWORK]),
         "3. the indexer, in the background on its own session, its process recorded in " + run.step_state + ": "
         + " ".join(["BINARY", "indexer", "run", "--token", g.INDEXER_TOKEN, "--network", g.NETWORK]),
         f"4. wait (at most {WAIT_SECONDS} s) until it reports node A's chain and has reached its relay; print `indexer 127.0.0.1:PORT`",
@@ -148,7 +148,9 @@ def up(devnet, heartwood, system=None, env=None, out=print, port=None):
     # An indexer tree of an earlier chain would be read by this chain's indexer (its data, its stored
     # chain): a tree is reused only for the chain it was made for. The run directory of an earlier chain
     # is removed by the person, by its literal path, or another one is used.
-    if os.path.exists(run.indexer_dir) and (state or {}).get("genesis_hash") != manifest.get("genesisHash"):
+    if not manifest.get("genesisHash"):
+        raise g.GateError("the devnet manifest has no genesis hash")
+    if os.path.exists(run.indexer_dir) and (state or {}).get("genesis_hash") != manifest["genesisHash"]:
         raise g.GateError(f"{run.indexer_dir} exists and is not this chain's indexer tree: use another run directory")
     if not g.port_is_free(cfg.indexer_address(), g.P2P_PORT):
         raise g.GateError(f"{cfg.indexer_address()}:{g.P2P_PORT} is in use: the indexer's peer address is taken")
@@ -164,11 +166,14 @@ def up(devnet, heartwood, system=None, env=None, out=print, port=None):
                       "genesis_hash": manifest.get("genesisHash")})
     g.write_indexer_tree(cfg, run, manifest, nodes, port)
     indexer_env = g.indexer_env(run, cfg)
-    code, output = system.run(g.node_key_argv(cfg), env=indexer_env)
-    with open(os.path.join(run.logs, "indexer-node-key.log"), "a", encoding="utf-8") as handle:
-        handle.write(output)
-    if code != 0:
-        raise g.GateError(f"the indexer's node key could not be made (exit {code}): {output.strip()[-400:]}")
+    # The CLI deliberately refuses to overwrite a node identity. On a restart the
+    # indexer validates the original key as it opens the same chain store.
+    if not os.path.lexists(os.path.join(indexer_env["HEARTWOOD_PATH_CONFIG"], "node-key.json")):
+        code, output = system.run(g.node_key_argv(cfg), env=indexer_env)
+        with open(os.path.join(run.logs, "indexer-node-key.log"), "a", encoding="utf-8") as handle:
+            handle.write(output)
+        if code != 0:
+            raise g.GateError(f"the indexer's node key could not be made (exit {code}): {output.strip()[-400:]}")
     pid = system.spawn(g.indexer_argv(cfg), indexer_env, os.path.join(run.logs, "indexer.log"))
     record = g.record_process(pid)
     try:

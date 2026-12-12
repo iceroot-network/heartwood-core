@@ -708,7 +708,16 @@ impl Api for MemoryNode<'_> {
                                        "details": { "refusal": error.code() } } })),
                         Ok(())
                             if self.online.as_ref().is_some_and(|online| {
-                                check_pool_entry(&chain.0, &tx, &Quiet, &OnlineSet(online)).is_err()
+                                check_pool_entry(
+                                    &chain.0,
+                                    &tx,
+                                    &Quiet,
+                                    &SeatedOnline {
+                                        online,
+                                        seated: online,
+                                    },
+                                )
+                                .is_err()
                             }) =>
                         {
                             invalid.push(json!({ "index": index,
@@ -726,6 +735,15 @@ impl Api for MemoryNode<'_> {
             }
             // The validators the node shows, with an attestation for those it holds one for (all of
             // them when it runs no pool policy).
+            "/round/validators" => {
+                let roster: Vec<_> = self
+                    .dev
+                    .validators
+                    .iter()
+                    .map(|name| json!({"name":name}))
+                    .collect();
+                json!({"validators":roster})
+            }
             "/validator/list" => {
                 let rows: Vec<(String, bool)> = (self.dev.validators.iter())
                     .zip(&self.dev.validator_accounts)
@@ -817,15 +835,6 @@ fn a_stage_that_assumes_a_genesis_account_is_stopped_when_it_is_not_there() {
     edge.assumes[0].1 = GENESIS_VALIDATOR_NONCE + 8;
     let error = runner.edge(&fix.dev, &edge).unwrap_err();
     assert!(error.to_string().contains("assumes 9"), "{error}");
-}
-
-/// The validators a node's attestations show online: exactly these.
-struct OnlineSet<'a>(&'a BTreeSet<[u8; 32]>);
-
-impl OnlineValidators for OnlineSet<'_> {
-    fn is_online(&self, validator: &[u8; 32]) -> bool {
-        self.0.contains(validator)
-    }
 }
 
 /// Every genesis validator is attested; nobody else is.
@@ -999,31 +1008,19 @@ fn a_vote_for_a_candidate_no_round_seats_is_not_judged_offline_and_one_for_a_sea
     let online = genesis_online(fix);
     let candidate = *cast.candidates[0].account.address.as_bytes();
     let edge = last_plan(fix, "offline-vote", "offline", TIP, 0);
-    let refused = edge
-        .phases
-        .iter()
-        .find_map(|phase| match phase {
-            Phase::Refused(stage) => stage.items.first(),
-            _ => None,
-        })
-        .expect("a refused vote");
+    let votes = items(&edge);
+    let waiting = votes[2];
     let mut ledger = fix.ledger.clone();
-    // The confirmed phases first, so the candidate is registered as the stage expects.
-    let mut height = TIP;
-    for phase in &edge.phases {
-        if let Phase::Confirmed(stage) = phase {
-            for item in &stage.items {
-                height += 1;
-                let ctx = context(&fix.dev, height);
-                let result = Handlers.apply(
-                    &ctx,
-                    &mut ledger,
-                    &item.tx,
-                    &mut BlockScope::plain(Pause::Free),
-                );
-                assert!(result.is_ok(), "{result:?}");
-            }
-        }
+    // Judge the waiting vote immediately after funding and registration.
+    for (height, item) in (TIP + 1..).zip(&votes[..2]) {
+        Handlers
+            .apply(
+                &context(&fix.dev, height),
+                &mut ledger,
+                &item.tx,
+                &mut BlockScope::plain(Pause::Free),
+            )
+            .expect("funding and registration");
     }
     // The genesis validators are seated and attested; the candidate is neither.
     let seated = online.clone();
@@ -1032,7 +1029,7 @@ fn a_vote_for_a_candidate_no_round_seats_is_not_judged_offline_and_one_for_a_sea
             online: &online,
             seated: seats,
         };
-        check_pool_entry(&ledger, &refused.tx, &Quiet, &record)
+        check_pool_entry(&ledger, &waiting.tx, &Quiet, &record)
     };
     assert_eq!(judged(&seated), Ok(()), "the candidate is not seated");
     let mut with_candidate = seated;
@@ -1047,77 +1044,43 @@ fn a_vote_for_a_candidate_no_round_seats_is_not_judged_offline_and_one_for_a_sea
 }
 
 #[test]
-fn the_offline_vote_stage_is_refused_by_the_pool_and_only_by_the_pool() {
+fn offline_vote_confirms_the_waiting_vote_then_the_seated_vote_with_the_next_nonce() {
     let fix = fixture();
     let cast = Cast::new("offline").expect("a cast");
     let online = genesis_online(fix);
+    let roster = SeatedOnline {
+        online: &online,
+        seated: &online,
+    };
     let mut ledger = fix.ledger.clone();
     let edge = last_plan(fix, "offline-vote", "offline", TIP, 0);
     let candidate = &cast.candidates[0];
-    let mut height = TIP;
-    let mut refused = 0;
-    for phase in &edge.phases {
-        for item in &phase.stage().items {
-            height += 1;
-            let ctx = context(&fix.dev, height);
-            verify_signatures(&ctx, &ledger, &item.tx).unwrap_or_else(|failure| {
-                panic!("{} has a bad signature: {failure:?}", item.operation())
-            });
-            let pool = check_pool_entry(&ledger, &item.tx, &Quiet, &OnlineSet(&online));
-            match phase {
-                Phase::Confirmed(_) => {
-                    assert_eq!(item.expect, None);
-                    assert_eq!(pool, Ok(()), "{}", item.operation());
-                    let result = Handlers.apply(
-                        &ctx,
-                        &mut ledger,
-                        &item.tx,
-                        &mut BlockScope::plain(Pause::Free),
-                    );
-                    assert!(result.is_ok(), "{}: {result:?}", item.operation());
-                }
-                Phase::Refused(_) => {
-                    refused += 1;
-                    assert_eq!(item.expect, Some(stages::OFFLINE_REFUSAL));
-                    // The rules of the state admit it; the pool turns it away because the
-                    // candidate is not attested.
-                    assert_eq!(
-                        pool,
-                        Err(EntryRefusal::Offline {
-                            validator: *candidate.account.address.as_bytes()
-                        })
-                    );
-                    assert!(judge_unsigned(&ctx, &ledger, &item.tx).is_ok());
-                    let mut scratch = ledger.clone();
-                    assert!(
-                        Handlers
-                            .apply(
-                                &ctx,
-                                &mut scratch,
-                                &item.tx,
-                                &mut BlockScope::plain(Pause::Free)
-                            )
-                            .is_ok()
-                    );
-                    assert!(entries_of(item).contains(&candidate.name));
-                    assert_eq!(entries_of(item).len(), 20);
-                    // Nothing is applied: the admitted vote takes the same block and nonce.
-                    height -= 1;
-                }
-                Phase::Pending(_) | Phase::Await(..) => {
-                    unreachable!("a pool phase in a stage of this test")
-                }
-            }
-        }
-    }
-    assert_eq!(refused, 1);
+    assert!(edge.phases.iter().all(|p| matches!(p, Phase::Confirmed(_))));
     let all = items(&edge);
     assert_eq!(all.len(), 4);
-    assert_eq!((all[2].nonce, all[3].nonce), (1, 1));
+    assert_eq!((all[2].nonce, all[3].nonce), (1, 2));
     assert_eq!(all[2].sender, all[3].sender);
+    assert_ne!(all[2].tx.id(), all[3].tx.id());
+    assert!(entries_of(all[2]).contains(&candidate.name));
+    assert_eq!(entries_of(all[2]).len(), 20);
+    for (height, item) in (TIP + 1..).zip(&all) {
+        let ctx = context(&fix.dev, height);
+        assert_eq!(item.expect, None);
+        verify_signatures(&ctx, &ledger, &item.tx).expect("valid signature");
+        assert!(judge_unsigned(&ctx, &ledger, &item.tx).is_ok());
+        assert_eq!(check_pool_entry(&ledger, &item.tx, &Quiet, &roster), Ok(()));
+        Handlers
+            .apply(
+                &ctx,
+                &mut ledger,
+                &item.tx,
+                &mut BlockScope::plain(Pause::Free),
+            )
+            .expect("confirmed in order");
+    }
     let record = ledger.validators().get(&candidate.account.address);
     assert_eq!(record.map(|r| r.status), Some(ValidatorStatus::Active));
-    // The admitted vote names the first genesis validator and no candidate.
+    // The second vote names the first genesis validator and no candidate.
     let admitted = entries_of(all[3]);
     assert!(admitted.contains(&fix.dev.validators[0]));
     assert!(!admitted.contains(&candidate.name));
@@ -1171,7 +1134,7 @@ fn only_the_registration_stages_register_a_validator() {
 }
 
 #[test]
-fn a_node_in_memory_runs_the_last_stages_and_the_refusal_agrees() {
+fn a_node_in_memory_runs_the_last_stages_and_confirms_both_votes() {
     let fix = fixture();
     let online = genesis_online(fix);
     for stage in ["wide", "weight", "offline-vote"] {
@@ -1237,7 +1200,7 @@ fn the_offline_command_prints_the_last_stages_with_the_refusals_they_expect() {
         (&["wide"], 2, 0),
         (&["weight", "--phase", "above"], 2, 0),
         (&["weight", "--phase", "below"], 1, 0),
-        (&["offline-vote"], 4, 1),
+        (&["offline-vote"], 4, 0),
     ];
     for (command, transactions, expects) in cases {
         let run = |seed: &str| {

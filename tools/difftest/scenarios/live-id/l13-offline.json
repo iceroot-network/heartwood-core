@@ -1,6 +1,6 @@
 {
   "id": "S-ID-L13",
-  "title": "ERR_OFFLINE: a vote for an unattested validator refused, then a vote for an attested one admitted",
+  "title": "Confirm a vote for a registered waiting validator, then a vote for attested seat holders",
   "run": "id-a",
   "steps": [
     {

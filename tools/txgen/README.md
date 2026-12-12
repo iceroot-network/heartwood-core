@@ -30,8 +30,10 @@ heartwood-txgen --dir DEVNET --offline --tip 1 --hex traffic     # print, post n
   account. Each prints one line per transaction posted and, for a transaction a rule or the pool's
   policy turns away, one line with the refusal it expected and the one the node gave; the exit
   code is 0 only when every refusal was the one expected. Every refused transaction is a valid,
-  correctly signed transaction that breaks one rule (a burn under the minimum, an identical vote,
-  a vote for a validator no attestation shows online); none holds an altered byte.
+  correctly signed transaction that breaks one rule (a burn under the minimum, an identical vote).
+  In `offline-vote`, the candidate is registered and waiting for a seat. The first vote includes
+  that candidate and the second switches to attested seat holders. Both confirm, with successive
+  nonces. The online requirement applies only to seated validators.
 - The stages of the finality drills for the seatless validators (a development network only; each is
   refused on any other network):
   - `seatless-keys --to-node N` (offline; run before the forgers start) derives two validators'
