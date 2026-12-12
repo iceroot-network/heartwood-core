@@ -58,6 +58,9 @@ pub struct ServiceInstall {
     /// With no addresses, this covers every validator the forger holds.
     #[arg(long, value_name = "ADDRESS", num_args = 0.., value_delimiter = ',')]
     pub never_signed: Option<Vec<String>>,
+    /// Print the unit without writing it.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// Run `command`.
@@ -66,18 +69,6 @@ pub fn run(command: ServiceCommand) -> ExitCode {
         ServiceCommand::Install(install) => {
             let f = &install.service;
             super::on_instance(f.role, &f.instance, |instance| {
-                let text = install_text_with(
-                    instance,
-                    f.role,
-                    manager(f),
-                    &super::program()?,
-                    RunOptions {
-                        passphrase_file: install.passphrase_file.as_deref(),
-                        never_signed: install.never_signed.as_deref(),
-                    },
-                    f.out.as_deref(),
-                )
-                .map_err(|error| error.to_string())?;
                 if f.role == Role::Forger {
                     if let Ok(Some(RunningForger::Manual)) = RunningForger::find(instance) {
                         let stop = RunningForger::stop_command(instance);
@@ -98,6 +89,19 @@ pub fn run(command: ServiceCommand) -> ExitCode {
                         }
                     }
                 }
+                let text = install_text_with(
+                    instance,
+                    f.role,
+                    manager(f),
+                    &super::program()?,
+                    RunOptions {
+                        passphrase_file: install.passphrase_file.as_deref(),
+                        never_signed: install.never_signed.as_deref(),
+                    },
+                    f.out.as_deref(),
+                    install.dry_run,
+                )
+                .map_err(|error| error.to_string())?;
                 print!("{text}");
                 Ok::<(), String>(())
             })

@@ -370,6 +370,12 @@ pub const MAX_SIGNING_RECORD_FILES: usize = 16_384;
 /// The key files' directory of the signing record, beside its marker.
 pub const SIGNING_RECORD_KEYS: &str = "signing-record-by-key";
 
+/// The directory of the records indexed by validator address.
+pub const SIGNING_RECORD_VALIDATORS: &str = "signing-record-by-validator";
+
+/// The per-validator record directory limit used by the forger's `ValidatorRecords`.
+pub const MAX_VALIDATOR_RECORD_FILES: usize = 1_024;
+
 /// One key's entry of the signing record: public chain data only; the block's bytes are dropped
 /// while parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,7 +390,7 @@ pub struct SignedEntry {
     pub block_id: String,
 }
 
-/// The forger's signing record: the marker, one file per consensus key id, or both.
+/// The forger's signing record, from the marker and key files or from the validator files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SigningRecordFacts {
     /// Whether every file has a format the forger reads.
@@ -529,6 +535,23 @@ pub fn merge_signing_record(
     }
     record.entries = entries.into_values().collect();
     Ok(Some(record))
+}
+
+/// Combine records from distinct validator files. Keep every slot and consensus key, including
+/// files left on disk from earlier validator configurations.
+pub fn merge_validator_records(records: Vec<SigningRecordFacts>) -> Option<SigningRecordFacts> {
+    let mut records = records.into_iter();
+    let mut merged = records.next()?;
+    for record in records {
+        if record.genesis_hash != merged.genesis_hash {
+            merged.genesis_hash.clear();
+        }
+        if record.chain_id != merged.chain_id {
+            merged.chain_id = None;
+        }
+        merged.entries.extend(record.entries);
+    }
+    Some(merged)
 }
 
 /// One file of the signing record, with its kind.

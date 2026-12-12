@@ -310,10 +310,18 @@ pub struct ForgerFacts {
     pub file_log_level: Level,
     /// The key file's path: metadata only.
     pub key_file: PathBuf,
-    /// The signing record's path.
+    /// The by-key marker or the directory of per-validator records, as selected by the chain.
     pub signing_record: PathBuf,
     /// The chain definition.
     pub chain: ChainFacts,
+}
+
+impl ForgerFacts {
+    /// Whether this chain uses a separate signing record file for each validator.
+    pub fn records_by_validator(&self) -> bool {
+        self.signing_record
+            .ends_with(super::sources::fs::SIGNING_RECORD_VALIDATORS)
+    }
 }
 
 /// What the version floor says of a version at a height.
@@ -386,6 +394,14 @@ pub trait NodeView {
     fn relay(&self, relay: &Instance) -> Result<RelayFacts, NodeViewError>;
     /// The forger's configuration.
     fn forger(&self, forger: &Instance) -> Result<ForgerFacts, NodeViewError>;
+    /// Parse a per-validator record under its actual file name, returning only diagnostic facts.
+    fn parse_validator_record(
+        &self,
+        _name: &str,
+        _bytes: &[u8],
+    ) -> Option<super::sources::fs::SigningRecordFacts> {
+        None
+    }
     /// The version floor's verdict on `version` at `height`, with the node's own version gate.
     fn floor(
         &self,

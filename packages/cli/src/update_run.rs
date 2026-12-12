@@ -117,6 +117,34 @@ pub trait UpdateOps: Lifecycle {
     /// Whether the started `instance` (its process `pid`, when known) runs the file now at the
     /// replaced path.
     fn runs_target(&self, instance: &Instance, pid: Option<u32>) -> Result<(), String>;
+
+    /// The command the operator can use to start a forger left stopped.
+    fn forger_start_command(&self, instance: &Instance) -> String;
+}
+
+/// Start the stopped forger through its unit or the supervisor, with any explicit passphrase file.
+pub fn forger_start_command(
+    instance: &Instance,
+    unit: Option<&crate::systemctl::UnitNode>,
+    passphrase_file: Option<&Path>,
+) -> String {
+    use crate::service::shell_word;
+    if let Some(unit) = unit {
+        return unit
+            .systemctl_words("start")
+            .iter()
+            .map(|word| shell_word(Path::new(word)))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let mut command = format!(
+        "heartwood forger start --token {} --network {}",
+        instance.token, instance.network,
+    );
+    if let Some(file) = passphrase_file {
+        command.push_str(&format!(" --passphrase-file {}", shell_word(file)));
+    }
+    command
 }
 
 /// A failed start phase.
@@ -138,11 +166,33 @@ pub fn execute(
     let fail = |reason: String, left: &[String]| RunError {
         reason,
         left_stopped: left.to_vec(),
+        forger_recovery: steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Start(i) if i.role == Role::Forger && left.contains(&i.name()) => {
+                    Some(ops.forger_start_command(i))
+                }
+                _ => None,
+            })
+            .collect(),
     };
     for step in steps {
-        if let Step::Start(instance) = step {
-            ops.check_start(instance)
-                .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?;
+        match step {
+            Step::Start(instance) => ops
+                .check_start(instance)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or replaced"), &[]))?,
+            Step::WaitSynced(instance) => {
+                if let Some(why) = ops.sync_unreadable(instance) {
+                    return Err(fail(
+                        format!(
+                            "{}: {why}. Nothing was stopped or replaced. Use `heartwood update --no-restart` and restart the roles manually.",
+                            instance.name(),
+                        ),
+                        &[],
+                    ));
+                }
+            }
+            _ => {}
         }
     }
     lifecycle::check_wants(steps, ops)
