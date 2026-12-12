@@ -986,7 +986,8 @@ CHECKS=(
     # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12400"
+    # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12500"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1059,7 +1060,8 @@ CHECKS=(
     # command, the forger unit that wants a stopped relay, the settle after a start); it measures 17,884 with them, rounded up
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18000"
+    # Compare key-file headers and report how the active forger was started (18,097 lines).
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18100"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

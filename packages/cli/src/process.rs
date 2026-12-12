@@ -42,8 +42,9 @@ use heartwood_kernel::{Clock, SystemClock};
 use nix::sys::signal::Signal;
 
 use crate::errors::ProcessError;
+use crate::instance::token_option;
 use crate::process_table;
-use crate::seams::{Env, Instance, ProcessOps, StatusRow, SupervisedStatus};
+use crate::seams::{Env, Instance, ProcessOps, Role, StatusRow, SupervisedStatus};
 use crate::supervisor::manager::ManagerRecord;
 use crate::supervisor::signals::{
     KILL_AFTER, held_pid, is_locked, leads_group, leads_session, send, send_group, signal_if_locked,
@@ -63,6 +64,65 @@ const POLL: Duration = Duration::from_millis(50);
 /// How often `log` looks for new lines when following.
 const FOLLOW: Duration = Duration::from_millis(250);
 
+/// How the forger holding a node or supervisor lock was started.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunningForger {
+    /// A foreground forger or one under the built-in supervisor.
+    Manual,
+    /// A service-managed forger, with the unit that started it.
+    Service(ManagerRecord),
+}
+
+impl RunningForger {
+    /// Find the forger for these paths, including its supervisor between child runs.
+    pub fn find(instance: &Instance) -> Result<Option<Self>, ProcessError> {
+        let forger = Instance {
+            role: Role::Forger,
+            ..instance.clone()
+        };
+        if is_locked(&forger.supervisor_lock_path())? {
+            return Ok(Some(Self::Manual));
+        }
+        if !is_locked(&forger.lock_path())? {
+            return Ok(None);
+        }
+        let record = ManagerRecord::read(&forger.manager_path()).ok().flatten();
+        Ok(Some(record.map_or(Self::Manual, Self::Service)))
+    }
+
+    /// The scoped command to stop this instance's forger.
+    pub fn stop_command(instance: &Instance) -> String {
+        format!(
+            "heartwood forger stop --network {}{}",
+            instance.network,
+            token_option(&instance.token),
+        )
+    }
+
+    /// A start refusal naming the forger and how to stop it.
+    pub fn refusal(&self, instance: &Instance) -> ProcessError {
+        let how = match self {
+            Self::Manual => "started by hand".to_owned(),
+            Self::Service(record) => format!("run by the service {}", record.unit),
+        };
+        let stop = Self::stop_command(instance);
+        ProcessError::Refused {
+            name: instance.name(),
+            reason: format!(
+                "a forger {how} is already running. Stop it with `{stop}` before starting another"
+            ),
+        }
+    }
+
+    /// Refuse to start another forger when one already runs.
+    pub fn refuse_start(instance: &Instance) -> Result<(), ProcessError> {
+        match Self::find(instance)? {
+            Some(running) => Err(running.refusal(instance)),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Start `instance` under a supervisor, running `argv` (the node's command line, the program
 /// first) with `env`; as a daemon, or in the foreground until it stops.
 pub fn start(
@@ -73,7 +133,9 @@ pub fn start(
 ) -> Result<(), ProcessError> {
     let name = instance.name();
     run_dir(instance)?;
-    if is_locked(&instance.supervisor_lock_path())? || is_locked(&instance.lock_path())? {
+    if instance.role == Role::Forger {
+        RunningForger::refuse_start(instance)?;
+    } else if is_locked(&instance.supervisor_lock_path())? || is_locked(&instance.lock_path())? {
         return Err(ProcessError::AlreadyRunning { name });
     }
     let program = argv

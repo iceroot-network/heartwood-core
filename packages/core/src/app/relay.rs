@@ -401,7 +401,7 @@ pub fn prepare_with(
     refuse_key_log().map_err(config)?;
     check_stop(stop)?;
     // The node key, opened once.
-    let key = open_node_key(&relay.paths.config, &relay.network, unlock)?;
+    let key = open_node_key(&relay.paths.config, &relay.network, &relay.token, unlock)?;
     check_stop(stop)?;
     let identity = NodeIdentity::new(Arc::clone(&key) as Arc<dyn heartwood_p2p::tls::SeedSource>);
     // The pinned genesis block and the stored chain.
@@ -577,6 +577,7 @@ pub fn check_node_key(key: &NodeKey, registered: &[KeyId]) -> Result<(), RelayEr
 pub(crate) fn open_node_key(
     config_dir: &Path,
     network: &str,
+    token: &str,
     unlock: &Unlocker,
 ) -> Result<Arc<NodeKey>, RelayError> {
     let refused_on = (!plaintext_allowed(network)).then_some(network);
@@ -596,17 +597,29 @@ pub(crate) fn open_node_key(
             let file = node_key::path(config_dir);
             // Before the passphrase is read or the seed opened: no core file, no attach.
             super::hardening::harden_process_for(network).map_err(config)?;
+            let store = heartwood_cli::node_key::read_sealed(
+                config_dir,
+                &sealed.keystore,
+                &sealed.key_id,
+                network,
+                token,
+            )
+            .map_err(config)?;
             let passphrase = unlock.passphrase().map_err(|why| {
                 config(format!(
                     "the node key file {} names an encrypted key file: {why}",
                     file.display()
                 ))
             })?;
-            let key_file = config_dir.join(sealed.keystore);
-            let (seed, weak) =
-                LockedSeed::open(&key_file, sealed.key_id, &passphrase).map_err(config)?;
+            let opened = store
+                .open(&passphrase)
+                .map_err(|error| config(format!("the key file {}: {error}", sealed.keystore)))?;
+            let seed = LockedSeed::from_unlocked(&opened).map_err(config)?;
             let key = NodeKey::from_keeper(Box::new(seed), sealed.key_id, &file).map_err(config)?;
-            warn_weak_key(&key_file, weak);
+            warn_weak_key(
+                &config_dir.join(sealed.keystore),
+                opened.info().below_new_file_cost,
+            );
             if let Some(note) = heartwood_cli::key::secret_memory_note() {
                 heartwood_kernel::warning!("{note}");
             }
@@ -635,15 +648,24 @@ pub(crate) fn check_started_node_key(
     // Before the key file or the passphrase is read.
     super::hardening::harden_process_for(&instance.network).map_err(config)?;
     let dir = &instance.paths.config;
-    let sealed = matches!(node_key::load_stored(dir, None), Ok(Stored::Sealed(_)));
-    if sealed && passphrase_file.is_none() {
+    if passphrase_file.is_none()
+        && let Ok(Stored::Sealed(sealed)) = node_key::load_stored(dir, None)
+    {
+        heartwood_cli::node_key::read_sealed(
+            dir,
+            &sealed.keystore,
+            &sealed.key_id,
+            &instance.network,
+            &instance.token,
+        )
+        .map_err(config)?;
         return Err(config(format!(
             "{} names an encrypted key file, and a started relay has no terminal to ask for its passphrase: give --passphrase-file (a service manager's credential), or run the relay in the foreground with `relay run`",
             node_key::path(dir).display()
         )));
     }
     let unlock = Unlocker::new(passphrase_file.map(Path::to_path_buf));
-    open_node_key(dir, &instance.network, &unlock).map(|_| ())
+    open_node_key(dir, &instance.network, &instance.token, &unlock).map(|_| ())
 }
 
 /// The addresses the host itself has, which are never peers: Linux's local IPv4 routes and its

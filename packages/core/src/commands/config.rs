@@ -107,7 +107,12 @@ pub fn run(command: ConfigCommand) -> ExitCode {
         }),
         ConfigCommand::NodeKey(n) if n.show_node_id => {
             super::on_instance(Role::Relay, &n.instance, |i| {
-                show_node_id(&i.paths.config, &i.network, n.passphrase_file.clone())
+                show_node_id(
+                    &i.paths.config,
+                    &i.network,
+                    &i.token,
+                    n.passphrase_file.clone(),
+                )
             })
         }
         ConfigCommand::NodeKey(n) => super::on_instance(Role::Relay, &n.instance, |i| {
@@ -161,10 +166,11 @@ pub fn run(command: ConfigCommand) -> ExitCode {
 fn show_node_id(
     config_dir: &std::path::Path,
     network: &str,
+    token: &str,
     passphrase_file: Option<std::path::PathBuf>,
 ) -> Result<(), crate::app::relay::RelayError> {
     let unlock = crate::unlock::Unlocker::new(passphrase_file);
-    let key = crate::app::relay::open_node_key(config_dir, network, &unlock)?;
+    let key = crate::app::relay::open_node_key(config_dir, network, token, &unlock)?;
     println!("{}", key.node_id());
     Ok(())
 }
