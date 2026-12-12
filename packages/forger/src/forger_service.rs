@@ -1207,12 +1207,31 @@ impl<L: RelayLink + 'static> Inner<L> {
         if state.last_slot_number.is_some_and(|last| last >= slot) {
             return Ok(Err(AttemptEnd::Stopped));
         }
-        let allowed = matches!(
+        let synced = matches!(
             state.status,
             NetworkStateStatus::Default | NetworkStateStatus::Test
-        ) && state.can_forge(seats);
-        if !allowed {
-            debug!("The relay's quorum does not allow forging");
+        );
+        if !synced || !state.can_forge(seats) {
+            if !synced
+                && let Records::ByValidator {
+                    records,
+                    first_start,
+                } = &self.records
+                && first_start.never_signed.covers(&validator.address)
+                && records
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&validator.address)
+                    .is_none()
+            {
+                let address = validator.address.to_text(self.scope.chain.hrp);
+                warning!(
+                    "Validator {address} skips slot {slot}: the relay does not report itself synced ({:?}); --never-signed requires a synced relay for the first signature",
+                    state.status
+                );
+            } else {
+                debug!("The relay's quorum does not allow forging");
+            }
             return Ok(Err(AttemptEnd::Gate));
         }
         // The round of the block is the one its height gives (by slot, the one its slot gives); a

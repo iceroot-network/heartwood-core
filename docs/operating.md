@@ -561,11 +561,18 @@ per file. The forger refuses to sign if the record is missing or the validator's
 block is above the record's height bound. File age can trigger a warning. For an existing record
 below the chain, follow [Raise an existing signing record](#raise-an-existing-signing-record).
 
-- **Never signed and no record.** Use `heartwood forger run --never-signed [ADDRESS,...]` once.
+- **Never signed and no record.** From v0.1.0-testnet.5, install the forger service with
+  `heartwood service install --role forger --never-signed [ADDRESS,...]` and start the service.
   You assert that each named validator has never signed on this chain, including blocks that
-  never reached it. The relay must report no block for the validator, and an earlier-layout
-  record blocks this path. Name the intended addresses on a multi-validator forger. With no
-  address, the flag covers every validator it holds. The first signature writes the record.
+  never reached it. The relay must report itself synced and show no block for the validator.
+  An earlier-layout record blocks this path. Name the intended addresses on a multi-validator
+  forger. With no address, the flag covers every validator it holds. The first signature writes
+  the signing record. After that, the flag has no effect for that validator. For foreground
+  operation, use `heartwood forger run --never-signed [ADDRESS,...]`.
+
+  On v0.1.0-testnet.4 and earlier, start with the installed service stopped.
+  Keep `heartwood forger run --never-signed <address>` running until the validator forges its first block.
+  The first signature writes the signing record. Then stop the foreground forger and start the installed service.
 - **Signed before and lost the record.** Stop any existing signer before running
   `heartwood forger run --first-start-without-record` once. This flag is unscoped and can rebuild
   a record for any hosted validator whose record is missing. The forger requires the validator's
@@ -1220,6 +1227,12 @@ relay's height, section 21), which a relay behind its peers does not give.
 heartwood service install --role forger --network testnet --out ~/units
 cat ~/units/heartwood-testnet-forger.service
 ```
+
+**First start for a new validator.** From v0.1.0-testnet.5, add `--never-signed ADDRESS` when
+installing the forger unit. This asserts that the validator has never signed on this chain.
+The unit keeps the flag across starts, and the forger waits for a synced relay before making
+the first signature. Install without the flag for a validator that already has a signing record.
+If a record was lost, use the recovery procedure in section 7.
 
 **A system unit** carries a `User=` line with the account that ran `service install`, whose directories
 the unit names. Run `heartwood service install --system` as the node's own account, not as root: it

@@ -72,6 +72,15 @@ pub enum Manager {
     SystemdSystem,
 }
 
+/// Options passed to the role's foreground command.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunOptions<'a> {
+    /// The absolute path of the passphrase file.
+    pub passphrase_file: Option<&'a Path>,
+    /// The forger's operator assertion, with an empty list meaning all held validators.
+    pub never_signed: Option<&'a [String]>,
+}
+
 /// What `service install` wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
@@ -98,6 +107,9 @@ pub enum ServiceError {
         /// Why it is refused.
         why: String,
     },
+    /// The first-signature assertion is only available for a forger.
+    #[error("--never-signed requires --role forger and valid validator addresses")]
+    NeverSigned,
     /// `service uninstall` of a unit that is enabled or whose node runs: the file is kept.
     #[error(
         "{unit} is {why}, so its file is kept: disable it first, while the file is in place, \
@@ -292,6 +304,29 @@ pub fn render_for(
     version: Option<u32>,
     account: &str,
 ) -> Result<String, ServiceError> {
+    render_with(
+        instance,
+        role,
+        manager,
+        binary,
+        RunOptions {
+            passphrase_file,
+            ..RunOptions::default()
+        },
+        version,
+        account,
+    )
+}
+
+fn render_with(
+    instance: &Instance,
+    role: Role,
+    manager: Manager,
+    binary: &Path,
+    options: RunOptions<'_>,
+    version: Option<u32>,
+    account: &str,
+) -> Result<String, ServiceError> {
     // A path that is not UTF-8 is refused with the others: its stand-in is a control character.
     let text = binary.to_str().unwrap_or("\0");
     if !binary.is_absolute() || text.chars().any(char::is_control) {
@@ -302,8 +337,25 @@ pub fn render_for(
     let user = manager == Manager::SystemdUser;
     let (t, n) = (format!("--token={token}"), format!("--network={network}"));
     let mut exec = [text, role.name(), "run", &t, &n].map(word).join(" ");
-    if let Some(file) = passphrase_file {
+    if let Some(file) = options.passphrase_file {
         exec = format!("{exec} {}", passphrase_words(role, file)?);
+    }
+    if let Some(addresses) = options.never_signed {
+        use heartwood_primitives::address::{Address, Hrp};
+        if role != Role::Forger
+            || addresses.iter().any(|text| {
+                [Hrp::Ice, Hrp::Tice]
+                    .into_iter()
+                    .all(|hrp| Address::parse(text, hrp).is_err())
+            })
+        {
+            return Err(ServiceError::NeverSigned);
+        }
+        exec.push_str(" --never-signed");
+        if !addresses.is_empty() {
+            exec.push(' ');
+            exec.push_str(&word(&addresses.join(",")));
+        }
     }
     let mut unit = format!(
         "[Unit]\nDescription=Heartwood {role} of {token} on {network}\n\
@@ -379,10 +431,20 @@ pub fn install(
     dir: Option<&Path>,
 ) -> Result<Installed, ServiceError> {
     let text = render(instance, role, manager, binary, passphrase_file)?;
+    write_unit(instance, role, manager, &text, dir)
+}
+
+fn write_unit(
+    instance: &Instance,
+    role: Role,
+    manager: Manager,
+    text: &str,
+    dir: Option<&Path>,
+) -> Result<Installed, ServiceError> {
     let dir = unit_dir(manager, dir)?;
     let text = match relay_after(instance, role, &dir) {
-        Some(relay) => ordered_after(&text, &relay),
-        None => text,
+        Some(relay) => ordered_after(text, &relay),
+        None => text.to_owned(),
     };
     let unit = unit_name(instance, role);
     fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
@@ -451,6 +513,37 @@ pub fn install_text(
     passphrase_file: Option<&Path>,
     dir: Option<&Path>,
 ) -> Result<String, ServiceError> {
+    install_text_with(
+        instance,
+        role,
+        manager,
+        binary,
+        RunOptions {
+            passphrase_file,
+            ..RunOptions::default()
+        },
+        dir,
+    )
+}
+
+/// [`install_text`] with the options for the role's foreground command.
+pub fn install_text_with(
+    instance: &Instance,
+    role: Role,
+    manager: Manager,
+    binary: &Path,
+    options: RunOptions<'_>,
+    dir: Option<&Path>,
+) -> Result<String, ServiceError> {
+    let text = render_with(
+        instance,
+        role,
+        manager,
+        binary,
+        options,
+        host_version(),
+        &account(),
+    )?;
     let (unit, user) = (unit_name(instance, role), manager == Manager::SystemdUser);
     let ctl = if user {
         "systemctl --user"
@@ -459,7 +552,6 @@ pub fn install_text(
     };
     let steps = format!("{ctl} daemon-reload\n{ctl} enable --now {unit}");
     if !user && dir.is_none() {
-        let text = render(instance, role, manager, binary, passphrase_file)?;
         let text = match relay_after(instance, role, Path::new(SYSTEM_DIR)) {
             Some(relay) => ordered_after(&text, &relay),
             None => text,
@@ -469,7 +561,7 @@ pub fn install_text(
             "{text}\n# Save this as {SYSTEM_DIR}/{unit}, then run:\n# {steps}\n"
         ));
     }
-    let path = install(instance, role, manager, binary, passphrase_file, dir)?.path;
+    let path = write_unit(instance, role, manager, &text, dir)?.path;
     Ok(format!(
         "Wrote {}\nTo enable it from the manager's unit directory, run:\n{steps}\n",
         path.display()
@@ -531,7 +623,7 @@ pub fn uninstall_text(
 
 /// `path` as one word of a POSIX shell: as it is when it holds nothing the shell reads, else in
 /// single quotes.
-fn shell_word(path: &Path) -> String {
+pub fn shell_word(path: &Path) -> String {
     let text = path.to_string_lossy();
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@+,".contains(c);
     match !text.is_empty() && text.chars().all(plain) {

@@ -3069,16 +3069,38 @@ async fn under_the_flag_alone_a_validator_with_no_block_and_no_file_is_refused()
     assert!(!path.exists(), "no file is written");
 }
 
+/// A skipped first attempt writes no record, so the next slot requires a fresh sync report.
+#[tokio::test]
+async fn a_never_signed_validator_waits_for_a_synced_relay() {
+    let forger = ValidatorRig::new("never-signed-sync", 3, false);
+    let (service, seen) =
+        witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
+    for status in [
+        NetworkStateStatus::ColdStart,
+        NetworkStateStatus::BelowMinimumValidators,
+        NetworkStateStatus::Unknown,
+    ] {
+        *forger.rig.relay.status.lock().unwrap() = status;
+        forger.rig.clock_into_slot();
+        assert_eq!(service.attempt_slot(true).await.unwrap(), AttemptEnd::Gate);
+        assert!(
+            seen.values()
+                .all(|signatures| signatures.lock().unwrap().is_empty())
+        );
+        assert!(forger.rig.relay.posted().is_empty());
+    }
+    *forger.rig.relay.status.lock().unwrap() = NetworkStateStatus::Default;
+    let end = service.attempt_slot(true).await.unwrap();
+    assert!(matches!(end, AttemptEnd::Forged { .. }), "{end:?}");
+}
+
 /// A validator the operator said has never signed, and for which the relay shows a block, is
 /// refused: the statement is contradicted, and nothing is rebuilt or signed.
 #[tokio::test]
 async fn a_validator_said_to_have_never_signed_that_the_relay_shows_a_block_for_is_refused() {
     let (mut forger, lost, height, _) = rig_with_a_lost_record("never-signed-contradicted").await;
-    let both = FirstStart {
-        rebuild: true,
-        never_signed: NeverSigned::All,
-    };
-    let (service, seen) = witnessed_service_flags(&forger.rig, &forger.data, forger.seats, both);
+    let (service, seen) =
+        witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
     forger.service = service;
     forger.until_next(&lost).await;
     let posted = forger.rig.relay.posted().len();

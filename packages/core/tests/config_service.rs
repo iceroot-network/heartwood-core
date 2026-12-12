@@ -6,6 +6,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -194,4 +195,286 @@ fn the_help_of_service_install_names_every_role_the_command_accepts() {
             );
         }
     }
+}
+
+#[test]
+fn install_persists_the_assertion_and_warns_only_about_missing_records() {
+    use heartwood_forger::first_start::NEVER_SIGNED_RISK;
+    use heartwood_forger::signing_record_by_validator::record_path;
+    use heartwood_primitives::{Address, Hrp};
+    use serde_json::json;
+
+    let node = Node::new("never-signed");
+    let config = node.root.join("config");
+    let data = node.root.join("data");
+    let out = node.root.join("unit files");
+    let passphrase = node.root.join("pass file");
+    let a = Address::from_bytes([1; 32]);
+    let b = Address::from_bytes([2; 32]);
+    let first = a.to_text(Hrp::Tice);
+    let second = b.to_text(Hrp::Tice);
+    let configured = |address: &str, id: &str| json!({"address": address, "consensus": {"keystore": "unused.key", "keyId": id.repeat(32)}});
+    let crypto = config.join("crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    fs::write(
+        crypto.join("network.json"),
+        r#"{"name":"devnet","chainId":1,"hrp":"tice","epoch":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    fs::write(
+        crypto.join("milestones.json"),
+        r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8,"finality.roundsBySlot":true}]}"#,
+    ).unwrap();
+    fs::write(crypto.join("genesisBlock.json"), "{}").unwrap();
+    fs::write(crypto.join("exceptions.json"), "{}").unwrap();
+    let keys = config.join("validators.json");
+    let fixture = json!({
+        "format": "heartwood-validator-keys/1",
+        "validators": [configured(&first, "01"), configured(&second, "02")],
+    });
+    fs::write(&keys, fixture.to_string()).unwrap();
+    fs::set_permissions(keys, fs::Permissions::from_mode(0o600)).unwrap();
+    let record = record_path(&data, &b);
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, []).unwrap();
+
+    let args = [
+        "service",
+        "install",
+        "--role",
+        "forger",
+        "--network",
+        "devnet",
+        "--token",
+        "unit",
+        "--passphrase-file",
+        passphrase.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    let unit = out.join("unit-devnet-forger.service");
+    let plain = node.run(&args);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    let warning = text(&plain.stderr);
+    assert!(
+        warning.contains(&format!("missing signing records for {first}.")),
+        "{warning}"
+    );
+    assert!(warning.contains(&format!(
+        "heartwood service install --role forger --token unit --network devnet --out '{}' --passphrase-file '{}' --never-signed {first}",
+        out.display(), passphrase.display()
+    )), "{warning}");
+    assert!(!warning.contains(&second), "{warning}");
+    assert!(
+        !fs::read_to_string(&unit)
+            .unwrap()
+            .contains("--never-signed")
+    );
+    assert!(!record_path(&data, &a).exists());
+
+    let pair = format!("{first},{second}");
+    for addresses in [
+        vec![],
+        vec![first.as_str(), second.as_str()],
+        vec![pair.as_str()],
+    ] {
+        let explicit = [&args[..], &["--never-signed"], &addresses].concat();
+        let installed = node.run(&explicit);
+        assert!(installed.status.success(), "{}", text(&installed.stderr));
+        assert_eq!(
+            text(&installed.stderr).trim(),
+            format!("Warning: {NEVER_SIGNED_RISK}")
+        );
+        let expected = if addresses.is_empty() {
+            "--never-signed".to_owned()
+        } else {
+            format!("--never-signed {first},{second}")
+        };
+        let written = fs::read_to_string(&unit).unwrap();
+        assert!(
+            written
+                .lines()
+                .any(|line| line.starts_with("ExecStart=") && line.ends_with(&expected)),
+            "{written}"
+        );
+    }
+    let mut relay = args;
+    relay[3] = "relay";
+    let wrong_role = node.run(&[&relay[..], &["--never-signed"]].concat());
+    assert!(!wrong_role.status.success());
+    assert!(!out.join("unit-devnet-relay.service").exists());
+}
+
+#[cfg(feature = "devnet")]
+#[test]
+#[ignore = "integration"]
+fn plain_service_start_signs_the_first_slot_after_a_foreground_trial() {
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+
+    use heartwood_forger::signing_record_by_validator::{SigningRecordByValidator, record_path};
+    use heartwood_primitives::Address;
+
+    struct Foreground(Child);
+    impl Drop for Foreground {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    struct Relay<'a>(&'a dyn Fn(&[&str]) -> Output);
+    impl Drop for Relay<'_> {
+        fn drop(&mut self) {
+            (self.0)(&["stop", "--role", "relay", "--kill"]);
+        }
+    }
+
+    let scratch = Node::new("first-slot");
+    let root = scratch.root.join("devnet");
+    let devnet = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_heartwood"))
+            .args(["devnet", "--dir"])
+            .arg(&root)
+            .args(args)
+            .env("HOME", &scratch.root)
+            .output()
+            .unwrap()
+    };
+    let success = |out: Output| {
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    };
+    success(devnet(&[
+        "init",
+        "--validators",
+        "1",
+        "--rounds-by-slot",
+        "--epoch-delay",
+        "18",
+        "--address-prefix",
+        "127.13.51",
+    ]));
+    let _relay = Relay(&devnet);
+    success(devnet(&["start", "--role", "relay", "--keep-epoch"]));
+    let node = Node {
+        root: root.join("node1"),
+    };
+    let log = node.root.join("foreground.log");
+    let mut trial = Foreground(
+        node.command(&[
+            "forger",
+            "run",
+            "--token",
+            "node1",
+            "--network",
+            "devnet",
+            "--never-signed",
+        ])
+        .stdout(fs::File::create(&log).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
+    let records = record_path(&node.root.join("data"), &Address::ZERO);
+    let records = records.parent().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !records.is_dir() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(records.is_dir(), "{}", fs::read_to_string(&log).unwrap());
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &trial.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(trial.0.wait().unwrap().success());
+    assert_eq!(records.read_dir().unwrap().count(), 0);
+
+    success(node.run(&[
+        "service",
+        "install",
+        "--role",
+        "forger",
+        "--token",
+        "node1",
+        "--network",
+        "devnet",
+        "--never-signed",
+    ]));
+    let bin = node.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let systemctl = bin.join("systemctl");
+    // The test has no service manager. Its stand-in starts the actual ExecStart from the unit.
+    // The generated fixture arguments are plain words with no quoting or expansion.
+    fs::write(
+        &systemctl,
+        r#"#!/bin/sh
+set -ef
+case "$2" in
+    start)
+        args=$(sed -n 's/^ExecStart=.* forger run //p' "$HOME/.config/systemd/user/$3")
+        test -n "$args"
+        HEARTWOOD_SERVICE_MANAGER=systemd HEARTWOOD_SERVICE_UNIT="$3" HEARTWOOD_SERVICE_SCOPE=user \
+            "$TEST_HEARTWOOD" forger run $args </dev/null >"$HOME/installed.log" 2>&1 &
+        echo "$!" > "$HOME/unit.pid"
+        ;;
+    is-active) echo active ;;
+    show) cat "$HOME/unit.pid" ;;
+    stop) kill -INT "$(cat "$HOME/unit.pid")" ;;
+    *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(systemctl, fs::Permissions::from_mode(0o700)).unwrap();
+    let systemd = |args: &[&str]| {
+        let mut command = node.command(args);
+        command
+            .env(
+                "PATH",
+                std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+                    .unwrap(),
+            )
+            .env("TEST_HEARTWOOD", env!("CARGO_BIN_EXE_heartwood"))
+            .env("XDG_RUNTIME_DIR", &node.root)
+            .env("DBUS_SESSION_BUS_ADDRESS", "test")
+            .output()
+            .unwrap()
+    };
+    // Stop the started process on assertion failure too.
+    struct Unit<'a>(&'a dyn Fn(&[&str]) -> Output);
+    impl Drop for Unit<'_> {
+        fn drop(&mut self) {
+            (self.0)(&["stop", "forger", "--token", "node1", "--network", "devnet"]);
+        }
+    }
+    let unit = Unit(&systemd);
+    success(systemd(&[
+        "start",
+        "forger",
+        "--token",
+        "node1",
+        "--network",
+        "devnet",
+    ]));
+    success(devnet(&["wait", "--height", "2", "--timeout", "35"]));
+    drop(unit);
+
+    let signed_first = records.read_dir().unwrap().flatten().any(|entry| {
+        let bytes = fs::read(entry.path()).unwrap();
+        let record = SigningRecordByValidator::from_text(&bytes).unwrap();
+        record.last.height == 2 && record.last.slot == 1
+    });
+    assert!(
+        signed_first,
+        "{}",
+        fs::read_to_string(node.root.join("installed.log")).unwrap()
+    );
 }
