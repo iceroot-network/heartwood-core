@@ -2,8 +2,11 @@
 //! presents (`docs/spec/wire.md`, "The forger link").
 //!
 //! A relay admits the internal routes only to a connection whose key is the registered consensus
-//! key of a validator in its own configuration, active for the round or pending for the next, and
-//! whose source address is in its `remoteAccess` list. There is one link per consensus key; a newer
+//! key of a validator it hosts, active for the round or pending for the next, and whose source
+//! address is in its `remoteAccess` list. A relay that does not know which validators it hosts
+//! admits the key of any registered validator that has not resigned for good (and of the seated
+//! ones, which a validator that resigned for good keeps until its round ends), so a validator that
+//! waits for a seat can attest before it has one. There is one link per consensus key; a newer
 //! link with the same key replaces the older one only after its own handshake has finished (the
 //! server's one-session-per-node-id rule), and [`Links`] follows that.
 //!
@@ -29,8 +32,9 @@ use crate::view::ChainView;
 pub enum Refusal {
     /// The source address is not in `remoteAccess`.
     Address,
-    /// The key is no registered consensus key of a validator of this relay, or the connection
-    /// proved no key.
+    /// The key is no registered consensus key of a validator this relay admits (a hosted one, or
+    /// with no list any registered one that has not resigned for good), or the connection proved no
+    /// key.
     UnknownKey,
     /// The key was a validator's consensus key a round ago and is neither active for the round nor
     /// pending for the next.
@@ -103,7 +107,7 @@ impl Admission {
     }
 
     /// Why `refusal` refuses a link at this relay, in words for its log: the validators it names
-    /// are the hosted ones when the relay has a list, and the seated ones when it has none.
+    /// are the hosted ones when the relay has a list, and the registered ones when it has none.
     pub fn reason(&self, refusal: Refusal) -> &'static str {
         match (refusal, &self.hosted) {
             (Refusal::Address, _) => "the source address is not in remoteAccess",
@@ -114,7 +118,7 @@ impl Admission {
                 "the key is not one of the validators this relay hosts"
             }
             (Refusal::UnknownKey, None) => {
-                "the key is not one of the validators seated in the current or the next round"
+                "the key is not the consensus key of a registered validator that has not resigned for good"
             }
         }
     }
@@ -136,7 +140,8 @@ impl Admission {
         let candidates = match &self.hosted {
             Some(hosted) => hosted.clone(),
             None => {
-                let mut all = chain.active_validators();
+                let mut all = chain.registered_validators();
+                all.extend(chain.active_validators());
                 all.extend(seated());
                 all
             }

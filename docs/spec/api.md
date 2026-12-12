@@ -360,7 +360,7 @@ not rules of a block, so no block is refused for them):
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
 | `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid |
 | `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid |
-| `validator_offline` | inside `invalid`, code 3000 | A vote for a validator, or a revoke by one, that the attestations do not show online |
+| `validator_offline` | inside `invalid`, code 3000 | A vote for a validator that the current or the next round seats, or a revoke by a validator, that the attestations do not show online |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
 | `escrow_claim_pending` | inside `invalid`, code 3000 | A time-lock or hash-lock claim overlaps at least one pending claim by a different sender whose total fee equals or exceeds the arriving claim's total fee |

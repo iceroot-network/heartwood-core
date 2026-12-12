@@ -71,6 +71,8 @@ pub struct KeyedChain {
     /// The node keys (role 3) each validator registered.
     node_keys: BTreeMap<Address, Vec<AnyPublicKey>>,
     seated: Vec<Address>,
+    /// The registered validators that resigned for good.
+    resigned_for_good: Vec<Address>,
 }
 
 impl KeyedChain {
@@ -82,6 +84,7 @@ impl KeyedChain {
             keys: BTreeMap::new(),
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
+            resigned_for_good: Vec::new(),
         }
     }
 
@@ -99,6 +102,7 @@ impl KeyedChain {
             keys: BTreeMap::new(),
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
+            resigned_for_good: Vec::new(),
         }
     }
 
@@ -123,6 +127,7 @@ impl KeyedChain {
             keys: BTreeMap::new(),
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
+            resigned_for_good: Vec::new(),
         }
     }
 
@@ -152,6 +157,13 @@ impl KeyedChain {
     /// `validator` registered with a consensus key that is `key` from `round` on.
     pub fn with_key(mut self, validator: Address, round: u32, key: AnyPublicKey) -> KeyedChain {
         self.keys.entry(validator).or_default().push((round, key));
+        self
+    }
+
+    /// `validator` resigned for good: it stays registered, but it is not one a relay admits by
+    /// registration.
+    pub fn with_resigned_for_good(mut self, validator: Address) -> KeyedChain {
+        self.resigned_for_good.push(validator);
         self
     }
 
@@ -239,6 +251,11 @@ impl ChainView for KeyedChain {
     fn active_validators(&self) -> Vec<Address> {
         self.seated.clone()
     }
+    fn registered_validators(&self) -> Vec<Address> {
+        let all = self.keys.keys();
+        let kept = all.filter(|validator| !self.resigned_for_good.contains(validator));
+        kept.copied().collect()
+    }
     fn transaction_id(&self, _bytes: &[u8]) -> Option<TransactionId> {
         None
     }
@@ -322,6 +339,9 @@ impl ChainView for WithIdentity<'_> {
     }
     fn active_validators(&self) -> Vec<Address> {
         self.inner.active_validators()
+    }
+    fn registered_validators(&self) -> Vec<Address> {
+        self.inner.registered_validators()
     }
     fn transaction_id(&self, bytes: &[u8]) -> Option<TransactionId> {
         self.inner.transaction_id(bytes)

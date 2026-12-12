@@ -725,3 +725,71 @@ async fn unseated_entrants_attestations_reach_a_full_nodes_peer_and_its_pool_adm
     x.stop(Ok(())).await.expect("a clean stop");
     y.stop(Ok(())).await.expect("a clean stop");
 }
+
+/// A relay's pool holds a vote only to the validators a round seats. The fixture registers as
+/// many validators as it seats, so the seat set the node tells its online record at each commit
+/// is given by hand: the first 30 are seated, the other 23 are registered and wait for a seat.
+/// The node's view lists all 53 as registered (none has resigned), which a relay with no hosted
+/// list admits at its forger links. No attestation is held: a vote of 20 names that no round
+/// seats is admitted, one that names a seated validator is refused as offline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_vote_for_registered_validators_that_no_round_seats_is_admitted_without_an_attestation() {
+    let (tree, _) = tree_seated(
+        "offline-unseated",
+        &iso(now_seconds() - 1),
+        &Shape::default(),
+        SEATS,
+    );
+    let (relay, _plan) = serving(&core_profile(&tree)).await;
+    let chain: Arc<dyn ChainView> = relay.view.clone();
+    let all = chain.active_validators();
+    let mut registered = chain.registered_validators();
+    registered.sort();
+    let mut expected = all.clone();
+    expected.sort();
+    assert_eq!(registered, expected, "all 53 are registered, none resigned");
+
+    let seats = seats_of(
+        &tree,
+        &relay.relay.attestation,
+        &Arc::new(Mutex::new(Vec::new())),
+        &ShutdownSignal::new().1,
+    );
+    let seated_now: std::collections::BTreeSet<[u8; 32]> =
+        all[..30].iter().map(|a| *a.as_bytes()).collect();
+    relay
+        .online
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .set_seated(seated_now);
+    let by_address = |wanted: &[Address]| -> Vec<&str> {
+        let wanted: Vec<&str> = seats
+            .iter()
+            .filter(|seat| wanted.contains(&seat.address))
+            .map(|seat| seat.name.as_str())
+            .collect();
+        wanted
+    };
+    let height = relay.handle.committed().tip.height + 1;
+    let ledger = tree.genesis.state.ledger();
+    let next_nonce = |from: usize| {
+        let sender = address_of_seed(&tree.genesis.seeds.accounts[from].seed);
+        let account = ledger.account(&sender).expect("a funded fixture account");
+        account.nonce() + 1
+    };
+    let waiting = by_address(&all[30..50]);
+    assert_eq!(waiting.len(), 20);
+    assert_eq!(
+        verdict(&relay, vote(&tree, 0, next_nonce(0), &waiting, height)).await,
+        None,
+        "twenty validators no round seats, none attested"
+    );
+    let mixed = by_address(&all[29..49]);
+    assert_eq!(mixed.len(), 20);
+    assert_eq!(
+        verdict(&relay, vote(&tree, 1, next_nonce(1), &mixed, height)).await,
+        Some("validator_offline"),
+        "one of the twenty is seated and silent"
+    );
+    relay.stop(Ok(())).await.expect("a clean stop");
+}

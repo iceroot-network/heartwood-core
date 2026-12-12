@@ -212,6 +212,14 @@ pub trait PoolQuery {
 pub trait OnlineValidators {
     /// Whether the validator with account `validator` has an entry.
     fn is_online(&self, validator: &[u8; 32]) -> bool;
+
+    /// Whether the pool holds the validator with account `validator` to the online rule for a
+    /// vote: it is seated in the current round or the next. A validator that no round seats is not
+    /// expected online, because its forger can only attest through the relays that admit it. The
+    /// default expects every validator, which is the earlier rule.
+    fn expects_online(&self, _validator: &[u8; 32]) -> bool {
+        true
+    }
 }
 
 /// Why the pool's own policy does not take a transaction. None of these is a failure of whoever
@@ -241,9 +249,10 @@ pub enum EntryRefusal {
 ///
 /// - a claim is refused while its holder has any transaction in the pool or another claim is
 ///   pending for the holder (`operations.md` 7.12, pool policy);
-/// - a vote naming a validator that has not resigned and is not online, and a revoke by a
+/// - a vote naming a validator that has not resigned, is expected online (seated in the current
+///   round or the next, [`OnlineValidators::expects_online`]) and is not online, and a revoke by a
 ///   validator that is not online, are `ERR_OFFLINE` (the first validator in the order of the
-///   vote).
+///   vote); a vote naming a validator that no round seats is not judged against the record;
 pub fn check_pool_entry(
     ledger: &Ledger,
     transaction: &Transaction<Operation>,
@@ -277,7 +286,10 @@ pub fn check_pool_entry(
                     .validators()
                     .get(account)
                     .is_some_and(|record| record.status == ValidatorStatus::Active);
-                if active && !online.is_online(account.as_bytes()) {
+                if active
+                    && online.expects_online(account.as_bytes())
+                    && !online.is_online(account.as_bytes())
+                {
                     return Err(EntryRefusal::Offline {
                         validator: *account.as_bytes(),
                     });

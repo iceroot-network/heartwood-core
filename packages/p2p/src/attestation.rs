@@ -375,8 +375,9 @@ impl AttestationStore {
     ///
     /// When the store holds no more than `limit`, all of them are carried: the `seated`
     /// validators first, then the highest rounds, then by address. When it holds more, the reply
-    /// still has `limit` objects, but [`UNSEATED_RESERVE`] slots (at most `limit / 8`, and at most
-    /// the number of unseated attestations held) are kept for the unseated validators, so that an
+    /// still has `limit` objects, but up to [`UNSEATED_RESERVE`] slots (at most a third of `limit`,
+    /// none under eight, and at most the number of unseated attestations held) are kept for the
+    /// unseated validators, so that an
     /// entrant's attestation reaches the peers that a full set of seated ones would otherwise
     /// fill the reply against. The unseated whose attestation arrived over this node's own forger
     /// links ([`accept_posted`]) take those slots first; the others follow in the order of a hash
@@ -403,7 +404,11 @@ impl AttestationStore {
         seated_held.sort_by_key(by_round);
         unseated_held.sort_by_key(by_round);
         let short = seated_held.len().saturating_add(unseated_held.len()) > limit;
-        let reserved = UNSEATED_RESERVE.min(limit / 8).min(unseated_held.len());
+        let cap = match limit {
+            0..=7 => 0,
+            _ => UNSEATED_RESERVE.min(limit / UNSEATED_SHARE),
+        };
+        let reserved = cap.min(unseated_held.len());
         if short && reserved > 0 {
             let taken = reserved
                 .max(limit.saturating_sub(seated_held.len()))
@@ -443,14 +448,18 @@ impl AttestationStore {
 }
 
 /// The slots of a status reply kept for the attestations of unseated validators when the
-/// attestations held exceed the reply: at most an eighth of the reply's count, and four. The
+/// attestations held exceed the reply: at most a third of the reply's count, and sixteen. The
 /// forging gate counts the seated validators that each peer's latest reply carried, so the
 /// omission is felt by the gate at once, on the next ping, and the five rounds an online record
 /// keeps an entry do not absorb it. It stays safe because a reply that reserves still carries at
-/// least `limit - limit / 8` objects, all of them seated while the node holds that many (49 of 53
-/// seats), against the 27 the gate needs; an operator who sets `minimumValidatorReach` above
-/// that, with one peer, can be held below it.
-pub const UNSEATED_RESERVE: usize = 4;
+/// least `limit - min(16, limit / 3)` objects, all of them seated while the node holds that many
+/// (37 of 53 seats), against the 27 the gate needs; an operator who sets `minimumValidatorReach`
+/// above that, with one peer, can be held below it.
+pub const UNSEATED_RESERVE: usize = 16;
+
+/// The share of a reply's count that the unseated validators may take: a third. A reply of fewer
+/// than eight objects keeps nothing for them.
+pub const UNSEATED_SHARE: usize = 3;
 
 /// The rank of `validator` in the rotation of the reply served in `round` under `key`: the first
 /// eight bytes of the SHA-256 of the key, the validator's address and the round, from a stack

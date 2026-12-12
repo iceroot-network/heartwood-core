@@ -652,7 +652,9 @@ CHECKS=(
     # heartwood-pool goes from 2,250 to 2,460 for the admission bounds of the security fixes (the witness before the
     # sender view with a refusal budget, the balance-row bound, one pending claim per escrow entry, the swap reservation
     # order); it measures 2,453.
-    "heartwood-pool:packages/pool/src:2460"
+    # heartwood-pool goes from 2,460 to 2,500 for the seat set of the online record (the votes the offline rule is held
+    # to: the field, its setter and the answer of `expects_online`), with nothing trimmed; it measures 2,464.
+    "heartwood-pool:packages/pool/src:2500"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
