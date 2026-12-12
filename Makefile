@@ -365,6 +365,7 @@ release-tool-test: ## the tests of tools/release/*.py
 	python3 -W error -B tools/release/recovery_check_test.py
 	python3 -W error -B tools/release/genesis_check_test.py
 	python3 -W error -B tools/release/sync_check_test.py
+	python3 -W error -B tools/release/rebuild_linux_test.py
 
 # make check runs the ceilings only where tokei is installed; `make lines` needs it.
 lines-if-tokei:
@@ -707,6 +708,27 @@ test-cli: ## heartwood-cli alone: clippy (warnings are errors) and cargo test, w
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli --all-features
 
+# The production workflow runs doc and test-integration in separate jobs. Run the
+# guide on the Linux runner with network namespaces, and the independent command
+# suites in the integration job. Keep local rustdoc usable without namespaces.
+ifeq ($(GITHUB_ACTIONS),true)
+doc: ops-doc-check-paths
+test-integration: test-cli test-operator
+endif
+
+# Exercise the default binary before enabling any command test seams. The default build
+# compares every help page with its checked-in text.
+.PHONY: test-operator
+test-operator: ## operator commands, API contracts and local devnet helpers
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test colon --test config_service --test doctor_run_files --test fin4_checkpoint_cmd --test options_doc --test recovery_commands --test top_env --test openapi --test fin39_indexer --test fin38_anchor_hold --test key_command --test help_snapshots
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --features test-program --test cli_matrix --test update_cmd
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-api --lib --test chain_routes
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --test routes --test options_fees_routes --test network_routes --test schema_version
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --test rollback_entry_points --test finality_anchor -p heartwood-database --test reader --test restart
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --lib app::loopback::indexer::
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-txgen --lib --test edges
+	python3 -W error -B tools/fin_indexer_test.py
+
 forge-replay: build ## the forge replay of CORPUS/NAME (TO=H); DIRECTION=oracle has the reference rebuild a chain Heartwood forged
 	$(need-name)
 	$(if $(filter oracle,$(DIRECTION)),$(need-image))
@@ -953,6 +975,10 @@ l2-batch: build ## judge and replay every chain of the lockstep batches in CORPU
 	$(TOOLCHAIN) && $(gate) $(DIFFTEST) run l2-batch $(CORPUS) \
 	    $(foreach batch,$(subst $(comma), ,$(BATCH)),--batch '$(batch)') $(STRICT) $(ORACLE_ARGS)
 
+.PHONY: ops-doc-check-paths
+ops-doc-check-paths: ops-doc-check ## exercise the same guide under a scratch path with spaces
+	$(MAKE) ops-doc-check OPS_DOC_ROOT='$(OPS_DOC_ROOT) with spaces'
+
 ops-doc-check: ## the operator guide's Linux command blocks run as written (OPS_GUIDE, OPS_DOC_PREFIX, OPS_DOC_ROOT)
 	@now=$$(( 10#$$(date -u +%H) * 60 + 10#$$(date -u +%M) )); \
 	if [ $$now -ge 1400 ] || [ $$now -lt 40 ]; then \
@@ -960,7 +986,7 @@ ops-doc-check: ## the operator guide's Linux command blocks run as written (OPS_
 	fi
 	$(TOOLCHAIN) && CARGO_TARGET_DIR='$(abspath $(OPS_DOC_TARGET))' cargo build --release --locked -p heartwood-core
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX='$(OPS_DOC_PREFIX)' OPS_DOC_BINARY='$(abspath $(OPS_DOC_TARGET))/release/heartwood' \
-	    OPS_DOC_ROOT='$(abspath $(OPS_DOC_ROOT))' $(gate) tools/ops-doc-check.sh '$(OPS_GUIDE)'
+	    OPS_DOC_ROOT='$(OPS_DOC_ROOT)' $(gate) tools/ops-doc-check.sh '$(OPS_GUIDE)'
 # ---- end of the lockstep batch and the operator guide ----
 
 # ---- Hardening and stress test tools ----

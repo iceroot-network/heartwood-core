@@ -14,7 +14,7 @@
 
 ---
 
-> **Network status:** The current node release is the GPG-signed [`v0.1.0-testnet.3`](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.3). The public testnet (`chain_id: 17668`) has its bootstrap nodes live at height 1 ahead of block production on **Friday, 11 December 2026 at 18:00 UTC** (see [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/)). Heartwood Core also runs the public IceRoot development network, which you can open in the explorer at [`scan.iceroot.com/network?net=devnet`](https://scan.iceroot.com/network?net=devnet). Mainnet follows after independent security audits.
+> The public testnet (`chain_id: 17668`) is live. Check the [network explorer](https://scan.iceroot.com) for the current height. See the [latest node release](https://github.com/iceroot-network/heartwood-core/releases/latest) and [Run a testnet node](https://docs.iceroot.com/network/run-a-testnet-node/) for installation and verification. Heartwood Core also runs the public IceRoot development network, which you can open in the explorer at [`scan.iceroot.com/network?net=devnet`](https://scan.iceroot.com/network?net=devnet). Mainnet follows after independent security audits.
 
 ## Highlights
 
@@ -37,6 +37,8 @@ Run the core verification suites:
 | Command | Purpose |
 | --- | --- |
 | `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
+| `make test-cli test-operator` | CLI tests, operator commands, API contracts and devnet helpers |
+| `make ops-doc-check` | Run the operator guide's shell blocks in isolated Linux namespaces |
 | `make selftest` | `ML-DSA-65` start-up self-test |
 | `make check-vendor-test` | Verify vendored cryptographic verifier crates against `vendor/LOCKED.txt` and `vendor/MANIFEST.sha256` |
 | `make deny` | Audit dependency advisories, licenses, bans, and sources (`deny.toml` and `deny-tools.toml`) |
@@ -92,7 +94,7 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 | Website & Downloads | [iceroot.com](https://iceroot.com) · [iceroot.com/downloads](https://iceroot.com/downloads) |
 | Documentation & Whitepaper | [docs.iceroot.com](https://docs.iceroot.com) · [Draft Whitepaper](https://docs.iceroot.com/reference/whitepaper/) |
 | Network Explorer & Validators | [scan.iceroot.com](https://scan.iceroot.com) · [validators.iceroot.com](https://validators.iceroot.com) |
-| Testnet Release & Announcements | [v0.1.0-testnet.3](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.1.0-testnet.3) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Telegram](https://t.me/monolabs_org) |
+| Testnet Release & Announcements | [Latest node release](https://github.com/iceroot-network/heartwood-core/releases/latest) · [Run a Testnet Node](https://docs.iceroot.com/network/run-a-testnet-node/) · [Telegram](https://t.me/monolabs_org) |
 | Public Repositories | [desktop-wallet](https://github.com/iceroot-network/desktop-wallet) · [sdk-rust](https://github.com/iceroot-network/sdk-rust) · [sdk-typescript](https://github.com/iceroot-network/sdk-typescript) · [sdk-go](https://github.com/iceroot-network/sdk-go) · [programs](https://github.com/iceroot-network/programs) |
 
 ## License

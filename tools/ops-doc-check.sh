@@ -256,8 +256,8 @@ ln -s "$binary" "$run/bin/heartwood"
 # ---- the blocks ----
 
 block_env() { # block_env MACHINE: the clean environment of a machine's commands
-    echo "HOME=$run/m$1/home" "USER=operator" "LANG=C" "TERM=dumb" "TMPDIR=$run/m$1/tmp" "XDG_RUNTIME_DIR=$run/m$1/rt" \
-        "PATH=$run/bin:/usr/local/bin:/usr/bin:/bin" "OPS_HOME_1=$run/m1/home" "OPS_HOME_2=$run/m2/home"
+    block_vars=("HOME=$run/m$1/home" "USER=operator" "LANG=C" "TERM=dumb" "TMPDIR=$run/m$1/tmp" "XDG_RUNTIME_DIR=$run/m$1/rt" \
+        "PATH=$run/bin:/usr/local/bin:/usr/bin:/bin" "OPS_HOME_1=$run/m1/home" "OPS_HOME_2=$run/m2/home")
 }
 
 # A word of a fence, with an optional value: expect="some text", timeout=60, optional=tool.
@@ -305,9 +305,9 @@ for number in $(seq -f '%03g' 1 "$count"); do
     if [ "$follows" = 1 ]; then
         limit=8
     fi
-    # shellcheck disable=SC2046
+    block_env "$machine"
     timeout --signal=TERM --kill-after=15 "$limit" nsenter -t "$holder" -U -n --preserve-credentials -- \
-        env -i $(block_env "$machine") "${cmd[@]}" >"$log" 2>&1 </dev/null
+        env -i "${block_vars[@]}" "${cmd[@]}" >"$log" 2>&1 </dev/null
     status=$?
     ok=1
     if [ "$follows" = 1 ]; then
