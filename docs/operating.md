@@ -21,8 +21,9 @@ this guide does not repeat them.
 - What is not built yet is marked **Not built yet** and listed in the last section.
 - Every block in the language `sh` runs as written on a Linux machine with a release build:
   `make ops-doc-check` builds the release binary and runs those blocks in order on two private
-  machines (network namespaces inside a user namespace: no root on the host), so a command that stops
-  working fails the check. Blocks marked `text`, `json` and `ini` are shown, never run, so the
+  machines in distinct network namespaces. Local runs need no root access. On GitHub-hosted
+  runners the check uses sudo to set up and enter the networks, then drops privileges before
+  each command block. A command that stops working fails the check. Blocks marked `text`, `json` and `ini` are shown, never run, so the
   commands in a `text` block are not checked by it. The flows that need a development build are `text`
   blocks for that reason.
 
