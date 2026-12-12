@@ -371,15 +371,8 @@ fn render_with(
         exec,
         if user { "user" } else { "system" }
     );
-    let paths = &instance.paths;
-    for (kind, dir) in [
-        ("CONFIG", &paths.config),
-        ("DATA", &paths.data),
-        ("CACHE", &paths.cache),
-        ("LOG", &paths.log),
-        ("TEMP", &paths.temp),
-    ] {
-        unit += &environment(&format!("HEARTWOOD_PATH_{kind}"), dir)?;
+    for (name, dir) in crate::instance::path_vars(&instance.paths) {
+        unit += &environment(name, dir)?;
     }
     if !user {
         // A name of letters, digits and `._-` only, or the account's uid: nothing to quote.

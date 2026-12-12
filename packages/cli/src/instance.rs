@@ -17,11 +17,23 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use heartwood_kernel::paths::resolve_paths;
+use heartwood_kernel::paths::{Paths, resolve_paths};
 use serde_json::Value;
 
 use crate::errors::InstanceError;
 pub use crate::seams::{Instance, Role};
+
+/// Directory assignments shared by supervisor, devnet and systemd launches.
+pub(crate) fn path_vars(paths: &Paths) -> impl Iterator<Item = (&'static str, &Path)> {
+    [
+        ("HEARTWOOD_PATH_CONFIG", paths.config.as_path()),
+        ("HEARTWOOD_PATH_DATA", &paths.data),
+        ("HEARTWOOD_PATH_CACHE", &paths.cache),
+        ("HEARTWOOD_PATH_LOG", &paths.log),
+        ("HEARTWOOD_PATH_TEMP", &paths.temp),
+    ]
+    .into_iter()
+}
 
 /// The token when neither `--token` nor `config.json` names one.
 pub const DEFAULT_TOKEN: &str = "heartwood";

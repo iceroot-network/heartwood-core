@@ -1,14 +1,16 @@
 //! The process table of `status`: a running node's CPU use and resident memory, from `/proc` on
 //! Linux (from `/bin/ps`, with an explicit argv, elsewhere), and the table's text.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 use crate::errors::ProcessError;
 use crate::seams::StatusRow;
-use crate::supervisor::at;
+use crate::supervisor::{VERSION, at};
 
 /// The unit of the times in `/proc/<pid>/stat`: the kernel's `USER_HZ`, 100 on every
 /// architecture a node runs on.
@@ -35,6 +37,25 @@ pub fn sample(pid: u32) -> Result<Sample, ProcessError> {
     }
 }
 
+/// Check the absolute launch path against this CLI's executable. The node's command line stays
+/// readable when it is undumpable. Use ctime so replacing the executable with a file that
+/// preserves an old mtime still invalidates this check. Leave room for `/proc` clock rounding.
+pub(crate) fn running_version(pid: u32, age: Duration, sampled_ms: i64) -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.as_os_str().as_encoded_bytes();
+    let mut argv0 = vec![0; path.len() + 1];
+    let mut cmdline = File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    cmdline.read_exact(&mut argv0).ok()?;
+    let binary = fs::metadata("/proc/self/exe").ok()?;
+    let changed_ms = binary
+        .ctime()
+        .checked_mul(1000)?
+        .checked_add(binary.ctime_nsec() / 1_000_000)?;
+    let started_ms = sampled_ms.checked_sub(age.as_millis().try_into().ok()?)?;
+    (argv0.strip_suffix(b"\0")? == path && started_ms.checked_sub(changed_ms)? > 20)
+        .then_some(VERSION)
+}
+
 /// The resource use of `pid` from `/proc`: user and system time over the process's age, `VmRSS`,
 /// and the age itself (the system's uptime minus the process's start time). `/proc/<pid>/stat`
 /// and `status` stay readable for a process that is not dumpable.
@@ -49,13 +70,16 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
         .unwrap_or_default();
     let field = |n: usize| fields.get(n - 3).copied().unwrap_or(0.0) / USER_HZ;
     let uptime = read("/proc/uptime".into())?;
-    let uptime: Option<f64> = uptime.split(' ').next().and_then(|up| up.parse().ok());
-    let start = fields.get(22 - 3).copied().filter(|ticks| *ticks > 0.0);
-    let age = uptime.unwrap_or(0.0) - field(22);
-    let known_age = uptime
-        .zip(start)
-        .map(|(up, ticks)| up - ticks / USER_HZ)
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+    let uptime = uptime
+        .split(' ')
+        .next()
+        .and_then(|up| up.parse::<f64>().ok())
+        .unwrap_or_default();
+    let start = field(22);
+    let age = uptime - start;
+    let known_age = Duration::try_from_secs_f64(age)
+        .ok()
+        .filter(|_| start > 0.0);
     let status = read(format!("/proc/{pid}/status"))?;
     let rss = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
     let rss_kb: u64 = rss
