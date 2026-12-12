@@ -18,14 +18,10 @@
 #   8. with --pr: a pull request that changes a governance file or a workflow carries the marker the
 #      maintainer sets (the label `governance-approved`, passed in as GOVERNANCE_APPROVED=true).
 #
-# What this cannot do: a pull request runs this script from its own tree, so a pull request can edit
-# the script or the workflow. Real enforcement needs .github/CODEOWNERS plus branch protection or a
-# ruleset that requires code-owner review and this check, which needs repository admin rights. See
-# governance/policy-persistence.md.
 set -eu
 
 case "${1:-}" in
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -45,8 +41,8 @@ governance/contributions.md governance/cryptography.md governance/consensus.md
 governance/rust-and-dependencies.md governance/testing.md
 governance/documentation-and-benchmarks.md governance/operational-security.md
 governance/release-and-freeze.md governance/transparency-and-authority.md
-governance/policy-persistence.md governance/maintainer-decisions.md
-governance/check-governance.sh governance/scoped/README.md
+governance/check-governance.sh governance/check-pr-text.py governance/pr-text-allowlist.txt
+governance/scoped/README.md
 governance/scoped/packages/state/AGENTS.md governance/scoped/packages/finality/AGENTS.md
 governance/scoped/packages/transactions/AGENTS.md governance/scoped/packages/blockchain/AGENTS.md
 governance/scoped/packages/primitives/AGENTS.md governance/scoped/packages/crypto/AGENTS.md

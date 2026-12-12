@@ -1,10 +1,10 @@
 """Run lists of the follow-up lane of gate MODEL: the cheap rows at n = 7 and 10, the heal with a validator count,
 the temporal checks under weak fairness and the response properties above their bound.
 
-Read by run_queue.py as `--set f-cheap | f-heal | f-temporal | f-resp`; every entry is
+The run sets are f-cheap, f-heal, f-temporal and f-resp. Every entry is
 (id, model, params, mutation, invariants, steps, timeout seconds, expected, note), and a bound below the
 plan's is never a claim of the plan's coverage. A checked list that starts with `temporal:` or `tlc:` is a temporal
-property; run_queue.py passes it to run_quint.py as --temporal (Apalache) or --engine tlc --temporal.
+property; run_quint.py accepts it as --temporal (Apalache) or --engine tlc --temporal.
 """
 
 EXTRA = {}

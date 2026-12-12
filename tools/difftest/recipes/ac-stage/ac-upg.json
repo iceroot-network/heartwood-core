@@ -138,7 +138,7 @@
     {
       "when": "height 40",
       "name": "upgrade",
-      "does": "node 6's relay and forger are stopped by their recorded process ids and started again on the AC release on the same data directory, relay and forger both (FIN D28's runbook)"
+      "does": "node 6's relay and forger are stopped by their recorded process ids and started again on the AC release on the same data directory, relay and forger both"
     },
     {
       "when": "height 41",

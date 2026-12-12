@@ -33,10 +33,8 @@ and no memo except in `asset_exit`, whose id is that of the transaction with the
 same envelope inputs (nonce 2), whose two entries each give 5 base units to `bob` with unlock slot 99. These inputs are prose and no tool
 checks them; the independent readings do not recompute the transaction ids.
 
-Where the whitepaper's present text is incomplete or differs on a point listed under "Follow-ups for the whitepaper"
-in `assets-whitepaper-claims.md` (the fee formula's allowance and units, the key a swap's maker carries, the
-900-block minimum on development networks, the claim wording), the rule in this file is the one the candidate
-vectors use, and the revision of the whitepaper follows it; until then the rule here governs the asset layer.
+The test vectors follow this specification, including the fee formula and its units, the key carried
+by a swap maker, the 900-block minimum on development networks and the rules for claims.
 
 Whitepaper sections this file implements: "Asset identity", "Asset record", "Supply and distribution",
 "Authorities", "Supply counters and the invariant", "Burn", "Migration" (the exit and the distribution list),
@@ -50,8 +48,7 @@ registry, the canonical state digest, the header, the genesis rules, the address
 indexer) are frozen, and this file is written against them; the finality specification (`docs/finality.md`) is
 merged. A statement marked **PROVISIONAL (release-entry)** depends on text
 that the asset release adds to a file of the identity layer (the registry entries of its types, its routes in the node
-API, its sections in the state digest), which is written when the release is built and has to say what this file says;
-its row in section 17 says who writes it and when. The witness allowance is marked **Provisional** where `fees.md` keeps it so.
+API, its sections in the state digest), as listed in section 17. The witness allowance is marked **Provisional** where `fees.md` keeps it so.
 
 ## 1. Conventions of this file
 
@@ -155,9 +152,8 @@ the fee is in ROOT and does not join the sum: the sum alone is judged by the rul
 after the registry (`asset_not_found`), as `operations.md` 7.4 says.
 
 **PROVISIONAL (release-entry).** The type numbers are those of the milestone order, and `operations.md` section 2
-reserves the thirteen pairs 3 / 0 to 3 / 12 by number. The first step of the asset release (step 0) writes the thirteen
-rows of the registry into `operations.md` section 2, each pointing to the section of this file that holds the pair's
-name, body and rules, in the same commit as the thirteen registry arms of the code.
+reserves the thirteen pairs 3 / 0 to 3 / 12 by number. The thirteen registry rows in `operations.md` section 2 correspond to the thirteen registry arms and
+point to the names, bodies and rules in this file.
 
 ## 3. Field rules
 
@@ -839,9 +835,8 @@ exact.
 **Milestone values.** The surcharges of the table and the maximum of 256 entries are decided: they are milestone values, and a
 later milestone entry may change them. The floor's shape is that of `transactions.md` (Fee floor), whose `units` term is this layer's; the
 base rate and the witness allowance are milestone values of `fees.md` and `config.md`. **Provisional**: the witness allowance, which `fees.md` keeps provisional
-(`dynamicFees.witnessAllowance["ml-dsa-65"]`, 3,000) by its own decision. It is a pricing choice, a limit of the gate that is named
-and not decided here: the vectors use 3,000, and the value is decided with the mainnet fee decision and may then be changed by a
-milestone entry.
+(`dynamicFees.witnessAllowance["ml-dsa-65"]`, 3,000 bytes per signature). The vectors use 3,000.
+A milestone entry can change the value.
 
 ```example fee_constants
 min_fee_base_units_per_unit = 31250000000000
@@ -1326,8 +1321,8 @@ check fails at a restore.
 The node API serves these views. Amounts are decimal strings of base units, ids are lowercase hexadecimal and the
 API shows addresses in their text form (in the model and the reference tool addresses are lowercase hexadecimal).
 
-The list of views below is approved, with the members it adds to the answers of `api.md`; a member is written only on a network
-where a seedbed key is in force, and the answers of every other network stay byte-identical.
+The views below add members to answers in `api.md` only on networks with a seedbed key in force.
+Answers on other networks stay byte-identical.
 
 **PROVISIONAL (release-entry).** The node's own API reads like the Mesh API in its requests, answers and data layout
 (every call is a `POST` of a JSON object that names the network, snake-case field names, `offset`, `limit` and
@@ -1372,11 +1367,11 @@ The reference model computes all of these views from its state (`tools/seedbed-m
 
 | Where | Statement | Depends on |
 |---|---|---|
-| section 2 | The thirteen registry rows of the pairs 3 / 0 to 3 / 12 in `operations.md` section 2, which reserves them by number (**PROVISIONAL (release-entry)**) | Written by step 0 of the asset release, in the same commit as the thirteen registry arms |
-| section 8 | The witness allowance of 3,000 bytes per ML-DSA-65 signature, kept provisional as `fees.md` keeps it: a pricing choice, named as a limit of the gate | `fees.md`; the mainnet fee decision |
-| section 13 | The pool sentence on the reservation of a holder's nonce by a name claim and by a swap (`nonce_reserved` in both directions) | Added to the pool rules of `operations.md` when the reservation is built |
-| section 16 | The field names and layouts of the views, written into `api.md` and `indexer.md` with each group of the asset release that builds the route; the list of views and their members is approved (**PROVISIONAL (release-entry)**) | `api.md`, `indexer.md`, route by route with its vectors |
-| section 7 | The numbers of the four steps of `protocolVersion` and of the four floors of `p2p.minimumVersions` | Written by the release policy into the milestone entries of each network, at the gate of the first milestone |
+| section 2 | The thirteen registry rows of the pairs 3 / 0 to 3 / 12 in `operations.md` section 2, which reserves them by number (**PROVISIONAL (release-entry)**) | `operations.md` section 2 and the operation registry |
+| section 8 | The witness allowance of 3,000 bytes per ML-DSA-65 signature, provisional | `fees.md` |
+| section 13 | The pool sentence on the reservation of a holder's nonce by a name claim and by a swap (`nonce_reserved` in both directions) | `operations.md` pool rules |
+| section 16 | The field names and layouts of the views, listed in `api.md` and `indexer.md` (**PROVISIONAL (release-entry)**) | `api.md`, `indexer.md`, and their route vectors |
+| section 7 | The numbers of the four steps of `protocolVersion` and of the four floors of `p2p.minimumVersions` | Network milestone entries |
 
 Settled against the frozen files of the identity layer and the merged finality specification, and no longer
 provisional: the two section rows of the digest in `state.md` (rows 11 and 12, the same bytes as section 14 here, and the

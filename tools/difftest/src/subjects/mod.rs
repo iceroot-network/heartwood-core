@@ -258,7 +258,7 @@ mod tests {
             assert!(find(op).is_some(), "{op} has no entry in the table");
             judged += 1;
         }
-        // A change of this number comes to the chief of staff: see `judged::OPERATIONS`.
+        // The expected operation count comes from `judged::OPERATIONS`.
         assert_eq!(judged, 4, "the operations judged outside the table");
     }
 

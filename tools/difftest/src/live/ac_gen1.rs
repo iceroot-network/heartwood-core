@@ -145,7 +145,7 @@ pub fn judge_snapshot(f: &SnapshotFacts) -> Vec<Finding> {
     ]
 }
 
-/// The judge of the genesis refusals (D33): a genesis built with a group-3 body is refused by the
+/// The judge of the genesis refusals: a genesis built with a group-3 body is refused by the
 /// builder, and the same block by the processor.
 pub fn judge_genesis_refusals(builder_refused: bool, processor_refused: bool) -> Vec<Finding> {
     vec![

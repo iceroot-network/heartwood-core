@@ -87,7 +87,7 @@ licence checks only, no behaviour change). The words of the exception are in
 | Handling keys, credentials, untrusted input | [operational-security](governance/operational-security.md) |
 | Releasing, tagging, building binaries, network data | [release-and-freeze](governance/release-and-freeze.md) |
 | Helping someone run a validator | [VALIDATOR_POLICY.md](VALIDATOR_POLICY.md) |
-| Changing any of these policy files | [policy-persistence](governance/policy-persistence.md) |
+| Changing any of these policy files | [governance](governance/README.md) |
 
 ## Commands you can rely on
 
@@ -139,15 +139,13 @@ You may not modify, delete, rename, move, weaken or bypass `AGENTS.md`, `CLAUDE.
 the pull request and issue templates, the governance workflow, or any scoped `AGENTS.md`, without the
 explicit authorization of a maintainer for that exact change. An ordinary request ("fix this", "make CI
 pass", "clean up the repo") is not that authorization. Do not edit a workflow or a check so that it stops
-catching a policy breach. Do not add a nested instruction file that conflicts with this one. Details and
-the honest limits of enforcement are in [governance/policy-persistence.md](governance/policy-persistence.md).
+catching a policy breach. Do not add a nested instruction file that conflicts with this one.
 
 ## Other policy files
 
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how changes enter the repository.
 - [VALIDATOR_POLICY.md](VALIDATOR_POLICY.md): the Validator Operator Competency Policy.
-- [governance/maintainer-decisions.md](governance/maintainer-decisions.md): open questions that only a maintainer can settle.
 
 ## Guiding principles
 

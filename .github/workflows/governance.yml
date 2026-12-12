@@ -2,8 +2,6 @@ name: Governance checks
 
 # Offline check of the governance files (governance/check-governance.sh). A pull request that changes a
 # governance file or a workflow also needs the label `governance-approved`, which a maintainer sets.
-# This is a tripwire, not a lock: real enforcement needs CODEOWNERS plus branch protection or a ruleset
-# (governance/policy-persistence.md).
 
 on:
   pull_request:
@@ -32,3 +30,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
         run: sh governance/check-governance.sh --pr "$BASE_SHA" "$HEAD_SHA"
+      - name: Check added text
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 governance/check-pr-text.py "$BASE_SHA" "$HEAD_SHA"

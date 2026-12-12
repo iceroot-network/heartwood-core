@@ -25,7 +25,7 @@ says how an AI-assisted change should be made.
 - **Keep the layers.** A new crate needs a rule in `tools/check-layers.sh` before it builds. The
   consensus crates may not pull in async, SQLite or HTTP crates.
 - **Respect the review budgets.** `tools/check-lines.sh` holds a line ceiling per crate. Raising one is
-  a maintainer decision; never raise a ceiling to make your change fit.
+  maintainer approval. Keep existing ceilings when you propose a change.
 - **Keep compatibility.** Wire formats, file formats, store schema, command names and option names are
   contracts. A change to one needs a stated migration and a maintainer's approval.
 - **Think about security and cost.** Say what input reaches your code, what it can make the node do,

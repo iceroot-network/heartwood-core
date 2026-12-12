@@ -72,7 +72,7 @@ as many as its signers.
 | Parameter | Value | Note |
 |---|---|---|
 | `minFee` | 31,250,000,000,000 (3.125 × 10^13) base units | the base rate: a one-recipient transfer pays about 0.0099 ROOT |
-| `witnessAllowance["ml-dsa-65"]` | 3,000 bytes per signature | kept at the fresh genesis; provisional by its own decision, and one milestone value |
+| `witnessAllowance["ml-dsa-65"]` | 3,000 bytes per signature | kept at the fresh genesis; provisional and set by a milestone |
 | `feeBasisPoints` | 9,000 | section 4 |
 | `burn.minimumAmount` | 20,000,000,000,000,000 (0.02 ROOT) | a ROOT `BURN` below it is `burn_below_minimum` |
 
@@ -101,7 +101,7 @@ A surcharge of `S` base units is `addonBytes = S / minFee`, which is exact at th
 | `GENESIS_ISSUE`, and every genesis transaction | none | the fee is 0 | |
 | `EVIDENCE` | none | the fee is 0 | |
 
-The `addonBytes` of the six rows without a surcharge in ROOT are fixed numbers of bytes. The surcharges are fixed in ROOT by their decisions (250, 125, 125 and 25 ROOT) and are
+The `addonBytes` of the six rows without a surcharge in ROOT are fixed numbers of bytes. The surcharges are fixed in ROOT (250, 125, 125 and 25 ROOT) and are
 expressed in bytes at `minFee`.
 
 ## 4. The burn split

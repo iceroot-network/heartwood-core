@@ -1,4 +1,4 @@
-//! The registry of operation types: the wire numbers, the names (D13) and the answer for a type
+//! The registry of operation types: the wire numbers, the names and the answer for a type
 //! pair that is reserved or unknown.
 //!
 //! A transaction names its operation by `type_group` (`u32`) and `type` (`u16`). The pair is
@@ -239,7 +239,7 @@ impl OperationKind {
         }
     }
 
-    /// The operation's type name (D13): the upper-case name of the registry table, which the API
+    /// The operation's type name: the upper-case name of the registry table, which the API
     /// and the indexer print.
     pub const fn name(self) -> &'static str {
         match self {

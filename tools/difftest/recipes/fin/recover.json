@@ -55,7 +55,7 @@
   ],
   "uses": [
     "devnet init --rounds-by-slot --fields-from --seat-split 17,10,9,9,8",
-    "tools/release/recovery_check.py (the release step's checks of the record: D30's anchor bound, at least 36 live signers, the record's hash and entry text)",
+    "tools/release/recovery_check.py (the release step's checks of the record: the anchor bound, at least 36 live signers, the record's hash and entry text)",
     "heartwood devnet milestone-append (the release writer)"
   ],
   "steps": [

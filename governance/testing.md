@@ -25,9 +25,8 @@ What it does **not** do:
   static.crates.io (`tools/check-vendor.sh`). It needs the network, `curl` and `jq`, or
   `CHECK_VENDOR_OFFLINE=1` and a warm registry cache. `make deny` needs the network too and is not part
   of `make check`.
-- CI (`.github/workflows/ci.yml`) runs only on a push to `prod`. Nothing runs automatically on a pull
-  request to `dev`, apart from the governance check in `.github/workflows/governance.yml`. Run the gates
-  yourself before you propose a change.
+Run the applicable gates locally before you propose a change. CI runs production checks and the
+governance check on pull requests to `dev` and `prod`.
 
 ## Commands, by what they need
 
@@ -50,8 +49,7 @@ written.
 | `make devnet-smoke`, `make binary-tests` | Local devnets on loopback | Local ports |
 | `make pool-bench` | Benchmarks | A quiet machine; see [documentation-and-benchmarks.md](documentation-and-benchmarks.md) |
 
-Some documented targets are placeholders that fail by design ("no implementation yet"), for example
-`l2-id`, `id-wire-matrix` and `id-conservation-drill`. Do not report their failure as a defect, and do
+Some documented targets are placeholders that fail by design. Do not report their failure as a defect, and do
 not treat their absence as a pass.
 
 ## Off limits unless a maintainer asks, in an isolated environment
@@ -71,8 +69,7 @@ One carve-out. The Makefile gates `check` (through `doc`), `test-forger`, `binar
 those gates is allowed. Building the feature into a binary, or running a forger with a plan file, is not.
 
 `make release-check` fails if a `heartwood-attack` or `heartwood-txgen` binary sits in `target/release`.
-Crafted-input cases are not in the repository at all: `docs/compatibility.md` says they are kept as a
-list outside it for a maintainer to run.
+Keep crafted adversarial inputs out of the repository.
 
 ## Writing tests
 

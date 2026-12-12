@@ -644,12 +644,12 @@ impl StageDriver {
     fn gen1_step(&mut self, name: &str, moment: &Moment, facts: &mut Facts) -> Res<()> {
         match name {
             "genesis-refusal" => {
-                // The refusals of D33 are the builder's and the processor's own tests'; a live run
+                // The builder and processor tests cover these refusals. A live run
                 // has no crafted genesis to offer them (nothing is edited by hand).
                 self.push(
                     "gen1-genesis-refusal",
                     true,
-                    "NOT SHOWN live: the refusal of a group-3 genesis body is judged by the builder's and the processor's tests (D33)".to_owned(),
+                    "NOT SHOWN live: the refusal of a group-3 genesis body is judged by the builder's and the processor's tests".to_owned(),
                 );
                 Ok(())
             }

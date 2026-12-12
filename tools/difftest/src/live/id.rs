@@ -1,6 +1,6 @@
 //! The live runs of the ID devnet: `id-a` (2 rounds) and `id-b` (3 rounds), the scenarios
 //! S-ID-L01 to S-ID-L14 (without L08) and S-ID-L16, the crash test, the conservation drill and the
-//! sync measurement of D22.
+//! block download timing test.
 //!
 //! BUILT, NOT RUN. No devnet is brought up from this code in the build: the one ID devnet and the
 //! complete battery come after all of ID is built, on the word to run them. The pure parts (the run

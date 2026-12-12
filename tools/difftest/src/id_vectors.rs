@@ -920,7 +920,7 @@ mod tests {
     #[test]
     fn the_stored_manifest_judges_exactly_four_operations_and_their_tests_print_the_count() {
         let vectors = Vectors::load(&default_dir()).expect("the vectors load");
-        // The length of the list is part of the rule: another operation comes to the chief of staff.
+        // The length of the list is part of the rule.
         assert_eq!(judged::OPERATIONS.len(), 4);
         let judged_rows: Vec<(&str, &str, &str)> = vectors
             .rows

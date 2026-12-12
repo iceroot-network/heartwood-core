@@ -32,8 +32,7 @@ generates `vectors/id/` and checks it. The result is the same bytes on every run
 what the generator makes, not that the generator is right, which is what the unit tests are for. A change
 of the manifest hash needs a change of a line of the specification or of a test.
 
-No vector holds a tampered, truncated or missing signature, or a crafted handshake or frame: those cases
-are kept on `SECURITY_TEST_LIST` in `idref/vecclasses.py` for a maintainer's run.
+Vectors use unmodified signatures from the fixture.
 
 ## Licence
 

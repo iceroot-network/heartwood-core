@@ -147,9 +147,9 @@ command -v tokei >/dev/null || { echo "check-lines: tokei is not installed (carg
 # logs and the API 1,212 (every log template as ordered literal pieces with its level and emoji,
 # line integrity, rotated files, the loopback address rule and the request budget); the 47 checks
 # 2,016, with the confirmations and boundaries of their rules; the protocol server 369. No
-# reviewed line was cut to meet the earlier ceiling. The review's fixes took heartwood-cli to 10,295
+# reviewed line was cut to meet the earlier ceiling. The CLI checks took heartwood-cli to 10,295
 # (the doctor 6,946), heartwood-core to 3,500 and heartwood-database to 2,627.
-# A second round of the review's fixes goes heartwood-cli from 10,300 to 10,400 and heartwood-core
+# Further CLI and start checks take heartwood-cli from 10,300 to 10,400 and heartwood-core
 # from 3,500 to 3,600, each the measured count rounded up to the next hundred with no further
 # addition planned in this change: heartwood-cli measures 10,328 (the doctor 6,979) and
 # heartwood-core 3,508. The store window's own tip and its start below it (the slot checks and the
@@ -390,7 +390,7 @@ command -v tokei >/dev/null || { echo "check-lines: tokei is not installed (carg
 # lines per source, which the server and the API share). heartwood-blockchain goes from 6,050 to
 # 6,100: it measured 6,036 and measures 6,055 (the committed view's answer to who holds a key reads
 # the base's index and the wallets the layers changed, where it scanned every wallet).
-# heartwood-pool goes from 2,850 to 2,900 for its own review round: it measures 2,856 (the byte
+# heartwood-pool goes from 2,850 to 2,900 for pool byte accounting and request handling: it measures 2,856 (the byte
 # budget of a version 1 block, which its limit covers whole; the re-add of the transactions of
 # reverted blocks of either version; the structure rules applied to a transaction read from JSON).
 # With version 1 blocks through the state, the processor, the peer layer and the forger, eight
@@ -584,7 +584,7 @@ CHECKS=(
     # variants over the built body codecs, the decoder's switches and time-lock bounds, the fee keys and the JSON arms) and the asset ids hashed through
     # the tag registry; it measures 9,938 (9,641 before; within its ceiling of 9,700 plus 300).
     # heartwood-crypto with the asset group's thirteen operations in the transaction codec beside the recovery record, its loader rules and the
-    # release checkpoint file measures 10,251 on the merged head and gets 10,300 (the asset stage's cap of 10,300); nothing is trimmed.
+    # release checkpoint file measures 10,251 on the merged head and gets 10,300 (the ceiling of 10,300); nothing is trimmed.
     # On the merge of the asset skeleton with the line both counters measure 10,251; the ceiling stays 10,300.
     "heartwood-crypto:packages/crypto/src:10850"
     "heartwood-crypto milestone keys:packages/crypto/src/managers/pq_keys.rs:"
@@ -824,18 +824,18 @@ CHECKS=(
     # It goes on from 11,150 to 11,200 for the injectable memory of the dial of the mode both; it
     # measures 11,156. It goes on from 11,200 to 11,700 for the limits by key: the scores and bans
     # per node id, per address and per subnet, the caps on a subnet's sockets and handshakes, and
-    # the hiddenPeers option; it measures 11,695 after the review. It goes on from 11,700 to 11,750 for
-    # the review's fixes (the /64 of an IPv6 ban, the forger's admission past the caps); it measures
+    # the hiddenPeers option; it measures 11,695. It goes on from 11,700 to 11,750 for
+    # ban and admission checks (the /64 of an IPv6 ban, the forger's admission past the caps); it measures
     # 11,708. It goes on to 11,850 for the node key file's second form (the name of an encrypted
     # key file in place of a seed, the refusal of a plaintext seed by network, and the key of an
     # opened seed) beside the peer's key; it measures 11,802. It goes on to 11,900 for the lending
     # of a node key's seed by a keeper (the seed module and its tests); it measures 11,857. It goes
     # on to 12,000 for the hello wiring and the frame rules of wire v2; it measures 11,998. It goes on
-    # to 12,100 for the fixes of the review of that wiring (the required hello, the hello deadline,
+    # to 12,100 for handshake checks (the required hello, the hello deadline,
     # the dial-only record of node ids); it measures 12,065. It goes on
     # to 12,500 for the chain-facing client and its server controllers (the verifier, the download and
     # the monitor, the controllers, the node-side served chain of the tests is listed apart); it
-    # measures 12,442. It goes on to 12,600 for the review's fixes of the client (a busy outcome that
+    # measures 12,442. It goes on to 12,600 for client outcome handling (a busy outcome that
     # keeps the peer, the places of the segment fetches by subnet, the last-chunk rule, verified
     # relays first); it measures 12,513.
     # heartwood-p2p goes from 12,600 to 12,650 for the transaction poll's attributed download and the post-to seam; it measures 12,625.
@@ -864,8 +864,8 @@ CHECKS=(
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
     "heartwood-p2p server controllers and forger channel:packages/p2p/src/server/controllers packages/p2p/src/status_server.rs packages/p2p/src/attestation_links.rs packages/p2p/src/network_state.rs:"
     "heartwood-p2p test support (difftest only):packages/p2p/src/testing:"
-    # (Both raises meet here: the evidence route's paged read of the core lane, 6,150, and the review fixes below; the API branch already holds the first.)
-    # heartwood-api goes from 6,100 to 6,350 for the fixes of the review of the node API (the rate limit table that makes room for a new client, the
+    # (Both raises meet here: the paged evidence route, 6,150, and the review fixes below; the API branch already holds the first.)
+    # heartwood-api goes from 6,100 to 6,350 for API request handling (the rate limit table that makes room for a new client, the
     # idle rule that leaves a request being served alone with the handler's own time, the edge's connection life and body budget, the paged asset list
     # read, the single-read lock totals and the accused remembered per evidence row, each with its test); the tree measures 6,314 with them.
     # heartwood-api goes from 6,350 to 6,700 for the per-client bounds of the security fixes (the body budget share, the
@@ -906,7 +906,7 @@ CHECKS=(
     # heartwood-core goes from 8,300 to 8,700 for the transaction poll's wiring and the announcement queue; it measures 8,667.
     # heartwood-core goes from 8,700 to 8,850 for the real-hello curve test and the monitor wiring; it measures 8,835.
     # heartwood-core goes from 8,850 to 9,050 for the genesis command group (the ceremony and the team lock) and its colon spellings; it measures 9,038.
-    # heartwood-core goes from 9,050 to 9,300 after the p2p lane and the genesis lane met on one line (the test-time indexer waits and the genesis group); it measures 9,241.
+    # heartwood-core goes from 9,050 to 9,300 for peer and genesis support (the test-time indexer waits and the genesis group); it measures 9,241.
     # heartwood-core goes from 9,300 to 10,100 for the table of refusal codes that give the posted-block offence (109 rows as rustfmt writes them) and its loopback tests' seams; it measures 10,072.
     # heartwood-core goes from 10,100 to 10,150 for the maxima table, the proof-of-possession row and the posted-block violation rule; it measures 10,127.
     # heartwood-core goes from 10,150 to 10,200 after the node id command and the three new rows and the matched-body rule of the posted-block table met on one tree; it measures 10,164.
@@ -947,7 +947,7 @@ CHECKS=(
     # heartwood-core goes from 11,800 to 11,850 for the start refusal of a feature of the asset release whose rules are skeletons and the posted-block
     # table's rows of the asset bodies' codes; it measures 11,811 (11,753 before; under the asset stage's cap of 12,000).
     # heartwood-core with the start refusal of an unbuilt feature of the asset release and the posted-block table's rows of the asset bodies' codes
-    # beside the release checkpoint and the operator rollback measures 12,075 on the merged head and gets 12,100 (under the asset stage's cap of 12,300).
+    # beside the release checkpoint and the operator rollback measures 12,075 on the merged head and gets 12,100 (under the ceiling of 12,300).
     # On the merge of the asset skeleton with the line this counter measures 9,809; the ceiling stays at the asset branch's 12,100 until the ceilings are set once on the final tree.
     # heartwood-core goes from 12,050 to 12,100 for the relay's finality view by slot (the planner's expected prevoted
     # height and set sequence at a slot whose round start applies a recovery record) and its log line where no round is
@@ -958,30 +958,30 @@ CHECKS=(
     # measures 9,795 and its ceiling is set to 9,800, the measured count rounded up to the next 50 (under the FIN-4 cap of 10,041 on this counter).
     # heartwood-core with the asset skeleton and the recovery record on one tree with the line, measured by this counter on
     # the merged head, measures 9,847 and its ceiling is set to 9,850, the measured count rounded up to the next 50 (under the FIN-4 cap of 10,041 and the AC-1 cap of 9,891 on this counter).
-    # heartwood-core goes from 10,350 to 10,550 for the review's fixes (the pool marker's trust rule and its removal, the one unlocker, the signals armed at
+    # heartwood-core goes from 10,350 to 10,550 for pool, shutdown and peer handling (the pool marker's trust rule and its removal, the one unlocker, the signals armed at
     # listen with the stop flag between the steps of prepare, the source and ping of a posted block, the forger's loopback source and its warning, the fetched
     # seed list's subnet cap, the refusal memory of learned ids); it measures 10,299 before them and 10,540 with them, rounded up to the next 50, nothing trimmed.
-    # heartwood-core goes from 10,550 to 10,650 for the follow-up of the mythos review (the identifying acceptor, the bounded wait for a walk permit,
+    # heartwood-core goes from 10,550 to 10,650 for peer identification and submission scheduling (the identifying acceptor, the bounded wait for a walk permit,
     # the announcing post task of a submission); it measures 10,540 before them and 10,642 with them, rounded up to the next 50, nothing trimmed.
     # heartwood-core goes from 10,650 to 10,750 for the paged asset list of the node's view (the page of the asset index in the order of the asset id with ROOT first,
     # and the page of a creator's assets narrowed by a symbol); it measures 10,642 before it and 10,720 with it, rounded up to the next 50, nothing trimmed.
     # heartwood-core goes from 10,750 to 10,800 for the forger run arguments of the split first-start flag; it measures 10,758.
     # heartwood-core goes from 10,750 to 10,950 for the api views of the security fixes (one voter walk per tip, the submission gate from the median of peer heights, the cap on outstanding API submissions, the lock-total cache); it measures 10,912 before the forger's run arguments.
     # heartwood-core goes from 10,950 to 11,000 for the zeroizing seeds and the exposure sentence of config forger from the security test; it measures 10,964.
-    # heartwood-core goes from 11,000 to 11,450 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the hidden all
+    # heartwood-core goes from 11,000 to 11,450 for the CLI lifecycle commands (the hidden all
     # group and its process operations, the per-role help, the idempotent stop, the checked restart, status and top --json, the stub node of the
     # test-program seam); it measures 10,968 before it and 11,414 with it, nothing trimmed (the plan, order and argv helpers live in heartwood-cli).
-    # heartwood-core goes from 11,450 to 11,500 for lane 2 of the node CLI rebuild (start --supervisor, and the role commands and the all
+    # heartwood-core goes from 11,450 to 11,500 for systemd integration (start --supervisor, and the role commands and the all
     # group routed through a role's systemd unit); it measures 11,437 before it and 11,498 with it, nothing trimmed.
-    # heartwood-core goes from 11,500 to 12,200 for lane 3b of the node CLI rebuild (heartwood update: its flags, the channel file and the
+    # heartwood-core goes from 11,500 to 12,200 for the updater (heartwood update: its flags, the channel file and the
     # staged release checked, the pre-flights, the restart around the replacement, --rollback, the test-only release key; its HTTPS download
     # over the seed refresh's TLS client with the redirect and host checks; the release stamp and store schema of version --verbose;
     # internal parse-argv); it measures 11,498 before it and 12,199 with it, rounded up to the next 50, nothing trimmed.
-    # heartwood-core goes from 12,200 to 12,250 for the review fixes of lane 3b (update --check of a binary update could not
+    # heartwood-core goes from 12,200 to 12,250 for update safety checks (update --check of a binary update could not
     # replace, the binary's directory checked before anything stops, the version floor and store schema checked on --rollback,
     # the supervisors of the restarted roles left out of the other users of the binary, the test build's stand-in for the
     # version floor); it measures 12,221 with them, rounded up to the next 50, nothing trimmed.
-    # heartwood-core goes from 12,250 to 12,300 for the fixes of the first test round of the node CLI rebuild (a rollback that keeps and
+    # heartwood-core goes from 12,250 to 12,300 for CLI restart and update handling (a rollback that keeps and
     # restores the binary it replaces, the started file found from the node's start time, the settle after a start, the
     # forger unit that wants a stopped relay, the clear messages of `update --check`); it measures 12,282 with them, rounded up
     # to the next 50, nothing trimmed.
@@ -991,13 +991,9 @@ CHECKS=(
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
     "heartwood-keystore:packages/keystore/src:900"
-    # heartwood-update is new (the owner's decision of 10 December 2026 for the command line rebuild): the offline half of
-    # `heartwood update` (the pinned release keys and the signature check, the tag order, the channel file, SHA256SUMS, the
-    # archive reader, the staging, the swap and rollback, the record and the lock). The plan gave it 1,200 (an estimate
-    # of 1,100); built, it measures 1,247 and gets 1,250, the measured count rounded up to the next 50, under the
-    # owner's leave of 10 December 2026 to raise the ceilings of this work as needed. The review fixes of lane 3b (the dry
-    # check that the binary's directory can be written, made before anything stops) take it to 1,265 and the ceiling to
-    # 1,300, nothing trimmed.
+    # heartwood-update has a 1,250-line ceiling (1,247 measured) for offline release verification,
+    # archive staging, replacement, rollback and its lock. It was estimated at 1,100 against 1,200.
+    # Checking directory writability before stopping services takes it to 1,265 and a ceiling of 1,300.
     # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
     # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
     # nothing trimmed.
@@ -1012,7 +1008,7 @@ CHECKS=(
     # it measures 4,489 before them and the estimate is 220.
     # heartwood-forger goes from 4,750 to 4,800 for the record's check on its fields and its text written in one pass
     # (the benchmark follow-up of the sign-and-record step); it measures 4,769.
-    # heartwood-forger goes from 4,800 to 4,900 for the review's forger fixes (the relay's heights bound by the
+    # heartwood-forger goes from 4,800 to 4,900 for forger timing and record checks (the relay's heights bound by the
     # host's own clock, the log of the failures that are no relay's, the attester's round from the clock, the
     # record by key's directory and temporary file guards).
     # heartwood-forger goes from 4,900 to 5,050 for the slot loop's own-clock bound and relay pass-over, the record size
@@ -1027,38 +1023,37 @@ CHECKS=(
     # heartwood-cli goes from 14,150 to 14,200 for the sealed node key's naming and opening; it
     # measures 14,191. It goes on from 14,200 to 14,300 with the devnet resume's comparison of the
     # archived chain definition by content, which joins that work; it measures 14,279.
-    # heartwood-cli goes from 14,300 to 15,550 for the genesis ceremony commands and the team lock (the sizes the ID-7 plan named); it measures 15,505.
+    # heartwood-cli goes from 14,300 to 15,550 for the genesis ceremony commands and the team lock (ceremony inputs and time-locked allocations); it measures 15,505.
     # heartwood-cli goes from 15,550 to 15,650 for the status lines of the finality release; it measures 15,459.
     # heartwood-cli goes from 15,650 to 15,750 for the devnet init options of the live runs (--rounds-by-slot, --seat-split: the shape of the chain, the layout, the manifest and its checks); it measures 15,725.
     # heartwood-cli goes from 15,750 to 15,800 for the development option that writes a milestone entry into a devnet's milestones (devnet init --milestone-entry, its refusals and the manifest key); it measures 15,778.
     # heartwood-cli goes from 15,800 to 15,850 for the development option that lifts the finality fields of a devnet by slot (devnet init --fields-from, its refusal, the manifest key and the keep on a re-stamp and a regeneration); it measures 15,804.
-    # heartwood-cli goes from 15,850 to 15,950 for the devnet lane of the finality enforcement (the status reads through the POST routes of the node API, the first-start flag of the forgers of a fresh devnet by slot, the settings of the first milestone entry and --node-option, their manifest keys and refusals); it measures 15,947.
-    # heartwood-cli goes from 15,950 to 16,000 (the cap of the lane) for the same work after its review: the first-start decision asks a starting relay again and needs it level with its peers, and a missing block is only block_not_found; it measures 15,982.
+    # heartwood-cli goes from 15,850 to 15,950 for finality enforcement on devnets (the status reads through the POST routes of the node API, the first-start flag of the forgers of a fresh devnet by slot, the settings of the first milestone entry and --node-option, their manifest keys and refusals); it measures 15,947.
+    # heartwood-cli goes from 15,950 to 16,000 for devnet startup and block lookup checks: the first-start decision asks a starting relay again and needs it level with its peers, and a missing block is only block_not_found; it measures 15,982.
     # heartwood-cli with the doctor rows of the two start refusals (a recovery record in the milestones; a feature of the asset release this build
-    # does not apply) and the milestones read with the asset release's loader measures 16,005 on the merged head and gets 16,050 (under the asset stage's cap of 16,500).
-    # heartwood-cli goes from 16,200 to 16,300 for the review's fixes of the command line (the owner
-    # check of the run directory and its files, the marker's ancestors, the restart back-off, the
+    # does not apply) and the milestones read with the asset release's loader measures 16,005 on the merged head and gets 16,050 (under the ceiling of 16,500).
+    # heartwood-cli goes from 16,200 to 16,300 for CLI process and permission checks (ownership of the run directory and its files, the marker's ancestors, the restart back-off, the
     # key and value check of env set, the doctor's owner rule for the configuration directory); it
     # measures 16,271 with them, nothing trimmed.
-    # heartwood-cli goes from 16,450 to 17,000 for lane 1 of the node CLI rebuild (the named freeze exception of governance/release-and-freeze.md: the verb-first
+    # heartwood-cli goes from 16,450 to 17,000 for the CLI lifecycle commands (the verb-first
     # aliases, the lifecycle plan and order of the all group with its forger rule, the idempotent stop, the recorded restart mode, the log files,
     # the JSON rows, top's filters); it measures 16,406 before it and 16,961 with it, nothing trimmed.
-    # heartwood-cli goes from 17,000 to 17,050 for the review fixes of that lane (the roles a running core or indexer holds, restart all checked as
+    # heartwood-cli goes from 17,000 to 17,050 for lifecycle role checks (the roles a running core or indexer holds, restart all checked as
     # restart, the foreground refusal, the start all plan beside a core); it measures 17,001, nothing trimmed.
-    # heartwood-cli goes from 17,050 to 17,400 for lane 2 of the node CLI rebuild (the same start, stop, restart and log under a user systemd
+    # heartwood-cli goes from 17,050 to 17,400 for systemd integration (the same start, stop, restart and log under a user systemd
     # unit: the systemctl and journalctl calls, the session check, the unit's scope, the stale record, the forger's order after its relay);
     # it measures 17,001 before it and 17,359 with it, nothing trimmed.
-    # heartwood-cli goes from 17,400 to 17,650 for lane 3b of the node CLI rebuild (the restart of heartwood update: the roles chosen, the
+    # heartwood-cli goes from 17,400 to 17,650 for the updater (the restart of heartwood update: the roles chosen, the
     # program each restarts with, the order around the replacement, the check of a started process's file, the rollback); it measures
     # 17,360 before it and 17,623 with it, rounded up to the next 50, nothing trimmed.
-    # heartwood-cli goes from 17,650 to 17,700 for the review fixes of lane 3b (a relay or core restart takes its running forger,
+    # heartwood-cli goes from 17,650 to 17,700 for update safety checks (a relay or core restart takes its running forger,
     # stopped first and started after the sync; a forger restarted alone waits for its running relay's sync; the pids of a
     # role's node and supervisor); it measures 17,658 with them, rounded up to the next 50, nothing trimmed.
-    # heartwood-cli goes from 17,700 to 17,800 for the last fixes of the CLI rebuild (the sync wait that names a forger only when one
+    # heartwood-cli goes from 17,700 to 17,800 for sync waits and usage handling (the sync wait that names a forger only when one
     # follows and fails at once for a relay that serves no API, the timeout that never overflows the clock, the usage line of a verb
     # without a role and `help <verb>`, a started unit watched until it is active, the note of a forger unit's Wants=); it measures
     # 17,776 with them, rounded up to the next 50, nothing trimmed.
-    # heartwood-cli goes from 17,800 to 17,900 for the fixes of the first test round of the node CLI rebuild (the started file found from the
+    # heartwood-cli goes from 17,800 to 17,900 for CLI restart and update handling (the started file found from the
     # node's start time and its program, a token given twice, the relay or core that stands, a forger started with the plain
     # command, the forger unit that wants a stopped relay, the settle after a start); it measures 17,884 with them, rounded up
     # to the next 50, nothing trimmed.

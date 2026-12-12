@@ -18,7 +18,7 @@
 //! that forge next. A validator found on several peers is read at its best peer: one at our
 //! height and not forked, else the first.
 //!
-//! D10's forwarding window is in this count by design: an attestation counts from whichever
+//! The forwarding window is in this count by design: an attestation counts from whichever
 //! authenticated peer presents it during its round and the next, so a validator that has gone
 //! silent stays counted until the end of the round after its attestation's.
 //!

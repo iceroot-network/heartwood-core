@@ -6,8 +6,7 @@ model both encode transactions, both compute fees, both read headers) the genera
 they agree before it writes the record.  A disagreement stops the run: it is a defect of the
 specification or of a reading of it, and is fixed there.
 
-Real signatures only: keys and signatures come from the fixture (see vecworld).  The cases that
-need a tampered, missing or crafted input are not generated; SECURITY_TEST_LIST lists them.
+Keys and signatures come from the fixture (see vecworld).
 """
 
 from __future__ import annotations

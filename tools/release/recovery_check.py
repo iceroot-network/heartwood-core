@@ -41,7 +41,7 @@ The checks, in the order the report gives them (each refusal is a code; an advis
                         entry_not_alone), exactly `seats` distinct validators in ascending order
   counted_*             at least T = 2 * seats / 3 + 1 counted validators, each once, each in the record's set
   record_*              every counted validator's record is read, is of this chain and of that validator
-  anchor_bound          D30: the anchor is at or above the highest prevoted height (`maxHeightPrevoted`) in the
+  anchor_bound          the anchor is at or above the highest prevoted height (`maxHeightPrevoted`) in the
                         counted validators' records (record_above_anchor): a validator whose record holds a
                         height the chain has not reached keeps refusing to forge until it does
   anchor_range          at or above the release's finalized height and the chain's, at or below the tip, and the
@@ -212,7 +212,7 @@ def read_records(counted, directories, fresh, facts):
 
 
 def check_anchor_bound(record, records):
-    """D30: anchored at or above the highest prevoted height of the counted validators' records."""
+    """Anchored at or above the highest prevoted height of the counted validators' records."""
     height = record["anchor"]["height"]
     mhps = {v: r["maxHeightPrevoted"] for v, r in records.items()}
     if rc.anchor_bound_ok(height, list(mhps.values())):

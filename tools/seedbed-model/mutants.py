@@ -117,7 +117,7 @@ MUTANTS = {
     "symbol_allows_lowercase": ("fields.py", "0x41 <= c <= 0x5A or 0x30 <= c <= 0x39", "0x41 <= c <= 0x7A or 0x30 <= c <= 0x39"),
     "burn_minimum_dropped": ("rules_assets.py", "if b[\"asset\"] == ROOT_ASSET and b[\"amount\"] < params.burn_minimum:", "if False:"),
     "burn_not_counted": ("rules_assets.py", "    rec.burned += b[\"amount\"]\n    rec.hosted -= b[\"amount\"]", "    rec.hosted -= b[\"amount\"]"),
-    # rules and limits that the first review round found unpinned
+    # rules and limits checked by the mutation cases
     "key_address_unchecked": ("codec.py", "        if address_of(first.key) != sender:\n            raise Refusal(\"key_address_mismatch\")", "        if False:\n            raise Refusal(\"key_address_mismatch\")"),
     "time_lock_claim_in_one_pass": ("rules_escrow.py", "    entries = [_open_entry(st, i, b[\"asset\"], \"time_lock\") for i in b[\"ids\"]]\n    for e in entries:\n        if e.unlock_slot > ctx.slot:\n            raise Refusal(\"time_lock_not_unlocked\")", "    for i in b[\"ids\"]:\n        e = _open_entry(st, i, b[\"asset\"], \"time_lock\")\n        if e.unlock_slot > ctx.slot:\n            raise Refusal(\"time_lock_not_unlocked\")"),
     "genesis_judged_after_nonce": ("codec.py", "    if genesis:\n        raise Refusal(\"genesis_type_not_allowed\")\n    nonce = r.u64()\n    if nonce == 0:\n        raise Refusal(\"nonce_zero\")", "    nonce = r.u64()\n    if nonce == 0:\n        raise Refusal(\"nonce_zero\")\n    if genesis:\n        raise Refusal(\"genesis_type_not_allowed\")"),

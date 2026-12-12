@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Tests of fin_recipes.py. They start nothing: no process, no devnet, no network, no file is written.
 
-The refusals tested are the ordinary ones of a valid recipe asked for a longer stop than its run's length. Cases
-that need an altered recipe file (a field the format does not have, a wrong exception text, a topology whose
-seats do not add up, a step after the end of the run) are not written here; they are on the list of the lane's
-OWNER-SECURITY-TESTS file for a maintainer's run.
+The tests check that a valid recipe refuses a stop longer than its run.
 """
 
 import io

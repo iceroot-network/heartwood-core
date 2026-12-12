@@ -1,4 +1,4 @@
-# The mutation run of the state rules (ID-PLAN.md, section 6.4): cargo-mutants over the files that
+# The mutation run of the state rules: cargo-mutants over the files that
 # carry the name, validator, vote and share rules and the key index. A mutant is killed by a unit
 # test of its crate or by the explorer; one that survives is listed with the reason it is equivalent.
 #

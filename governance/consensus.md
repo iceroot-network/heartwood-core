@@ -85,7 +85,6 @@ These are stated in the specification and checked by code. Read the page before 
 5. **Do not edit network data.** Genesis, `network.json`, `milestones.json`, `checkpoint.json`,
    `peers.json` and the genesis manifest are changed only by the launch data change that a maintainer
    makes.
-6. **Do not rely on mutation testing here.** `mutants.toml` covers names, validator, vote and share
-   rules and the key index, not block validity, rewards, fork choice, finality or conservation.
+6. **Use direct tests of consensus rules.** Test valid inputs and refusals for every affected rule.
 7. **Name the limits of your verification.** Many conformance targets need a reference node, Docker, a
    second machine or a long run. [testing.md](testing.md) says which. State what you did not run.

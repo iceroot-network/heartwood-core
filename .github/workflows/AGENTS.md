@@ -14,6 +14,6 @@ This file applies to `.github/workflows/` and everything below it.
 - Do not change a trigger, a job, a condition or a check so that a gate passes more easily or stops running. That includes the `production-merge` job and the repository variable `REQUIRE_PR_MERGE`.
 - A new `make check` prerequisite must be added to a `targets:` list in `ci.yml`; a step fails when one is missing. Do not delete that step.
 - `vendor/` holds upstream `.github/` directories. They are not this repository's workflows.
-- `governance.yml` is a governance file: see [governance/policy-persistence.md](../../governance/policy-persistence.md).
+- `governance.yml` is a governance file: see [governance/README.md](../../governance/README.md).
 
 The rest of the policy is in the root [AGENTS.md](../../AGENTS.md) and [governance/](../../governance/README.md).

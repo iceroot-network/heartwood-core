@@ -44,9 +44,7 @@ While the testnet candidate is frozen, the freeze rules in
 
    `make check` includes `check-vendor`, which needs the network, `curl` and `jq` (or
    `CHECK_VENDOR_OFFLINE=1` with a warm registry cache). `make deny` needs the network and is not part
-   of `make check`. CI runs only when `prod` is pushed,
-   so nothing automatic checks a pull request to `dev` except the governance check. Run the gates
-   yourself.
+   of `make check`. Run the applicable gates locally before opening a pull request.
 3. Keep the change focused: one purpose, no unrelated edits.
 4. Add a regression test for a fix. Update the documentation for any change in behaviour.
 5. Do not weaken a check, a test or a lint to make something pass.
@@ -59,10 +57,9 @@ While the testnet candidate is frozen, the freeze rules in
 - Anything in cryptography, key handling, `vendor/`, `Cargo.toml`, `Cargo.lock`, `deny.toml`,
   `.cargo/config.toml`, the `Makefile` or `.github/` ([governance/cryptography.md](governance/cryptography.md)).
 - Changes to wire formats, file formats, store schema, command or option names.
-- Changes to the governance files themselves ([governance/policy-persistence.md](governance/policy-persistence.md)).
+- Changes to the governance files themselves ([governance/README.md](governance/README.md)).
 
-`.github/CODEOWNERS` lists the owners of these paths. It only takes effect where GitHub is set to
-require code-owner review.
+`.github/CODEOWNERS` lists the owners of these paths.
 
 ## Reporting
 

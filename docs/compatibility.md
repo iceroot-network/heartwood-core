@@ -100,16 +100,12 @@ addresses where the API writes address text). The 137 records of I19 and I20 are
 are counted apart. `make id-vec GATE=all` without `STRICT=` fails while any selected record is not a full
 pass; that is the condition of a gate, and it does not hold yet.
 
-### Cases that are not written
+### Refusal inputs
 
-The tests contain no tampered, truncated or otherwise deliberately broken signature, proof, key, header,
-block, frame or handshake, no junk body made to fail, no bit-flip loop and no fuzzer for handshakes or
-frames. A refusal is tested with a well-formed input that breaks a rule (a valid signature by a valid but
-unexpected key, a classical-only stock client, a connection that does nothing past its time limit, a
-wrong passphrase, a file with the wrong permissions) or on plain values with the verdict agreed against
-the reference model. The cases that need crafted input are kept as a list outside the repository for a maintainer to run; they
-are not in the tree.
-The vector records follow the same rule: every signature in a vector is real, and none is altered
+The tests check refusals using well-formed inputs that break a rule, such as a valid signature
+from an unexpected key, an idle connection past its deadline, a wrong passphrase or unsafe file
+permissions. Other checks compare verdicts on plain values against the reference model. Keep crafted
+adversarial inputs out of the repository. Vector signatures are valid and unmodified
 ([vectors/id/README.md](../vectors/id/README.md)).
 
 ## Layout
@@ -424,7 +420,7 @@ are not described or verified here, and the crates they read have been rewritten
 them may not run on this tree. The registered fuzz targets are `mldsa_verify`, `tx_decode`, `block_decode`,
 `header_decode`, `header_fields_decode`, `evidence_decode`, `address_text`, `amount_text`, `genesis_json`,
 `milestones_json`, `api_query_v2`, `api_amount_text`, `ac_body_decode`, `asset_fields`, `swap_offer_decode` and `proof_decode`. The decoder targets read bytes and call the
-decoder alone; the list is closed, and a target joins it only with its own approval. `header_fields_decode`
+decoder alone; the registered list is in `fuzz/Cargo.toml`. `header_fields_decode`
 reads the block header with the finality fields and the set hash, before and after the fields are lifted
 and as the head of a block; it is built and compile-checked, and its runs follow the finality stage's gate.
 It was added as a decoder target of its own because the finality fields and the set hash are read from the

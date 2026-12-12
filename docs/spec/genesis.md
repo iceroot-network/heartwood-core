@@ -282,9 +282,8 @@ distribution genesis the fixed part is 8 multisig conversions and 53 registratio
 
 PROVISIONAL (distribution-policy): everything in this section is the first reading of the distribution
 profile that `heartwood genesis assemble` applies and that `tools/idref` (`idref.genesis`) reads a second time.
-The profile is a DRAFT: not approved for a public network. The allocation figures, the counts and the
-thresholds below stay draft until the network's approvers sign them off; nothing here is a real address, key
-or name.
+The profile, including its allocation figures, counts and thresholds, is DRAFT, not final. No real
+address, key or name is part of the profile.
 
 **The pools.** The distribution has seven pools. A pool holds its allocation in one account, except the
 participation pool, which is issued as lines bound to participants and has no account.
@@ -379,7 +378,7 @@ is refused and a name that begins with a dot is not an input. A validator reques
 files, `consensus.seed` and `node.seed` (64 hexadecimal digits and a newline, mode 0600, in a directory of
 mode 0700, never replaced); no command prints a seed or a key or reads a phrase. A command writes nothing
 when it fails and a file it writes is never replaced. `genesisBlock.json` carries the DRAFT marking in its
-`status` member until the profile is approved; `genesis verify` compares that file's text, so the marking is
+`status` member; `genesis verify` compares that file's text, so the marking is
 checked. A key under `pools` in `distribution.json` that is not one of the seven pool keys is `bad_input`.
 PROVISIONAL (pool-key-unknown): a key that names no pool is a file that does not describe what it says;
 `pool_account_unexpected` stays for an account named for the participation pool.
@@ -396,7 +395,7 @@ A ceremony nonce that is not 64 hexadecimal digits (32 bytes), given to any comm
 PROVISIONAL (team-lock-schedule): the team lock is not in the genesis block (Body); this section gives the
 schedule the team places in ordinary signed transactions after genesis, as `heartwood genesis team-lock`
 computes and checks it. It is a pure function of three inputs and the constants of the profile. The constants
-are a DRAFT: not approved for a public network. The reference is `tools/idref/idref/teamlock.py`, whose
+are a DRAFT, not final. The reference is `tools/idref/idref/teamlock.py`, whose
 docstring is the authoritative wording.
 
 1. **Inputs.** The epoch; the genesis date, the instant the quarters count from, not before the epoch; and the
@@ -414,8 +413,8 @@ docstring is the authoritative wording.
    timestamp of its first second (`slot × blockTime`), must each fit a `u32`, or the schedule is refused.
 4. **Amounts.** Each of the 16 tranches is 1,125,000 ROOT (1,125,000 × 10^18 base units); the 16 sum to
    18,000,000 ROOT. With the 2,000,000 ROOT that stay liquid, the team pool's 20,000,000 ROOT are accounted
-   for. DRAFT: the count, the amount, the interval (3 months) and the first unlock (3 months after the genesis
-   date) wait for the approval of the distribution profile.
+   for. The count, the amount, the interval (3 months) and the first unlock (3 months after the genesis
+   date) are DRAFT, not final.
 5. **File.** Format `heartwood-team-lock/1` with the members `epoch`, `genesisDate`, `blockTime`, `status`,
    `total` and `tranches` (each with `index`, `unlockTime`, `unlockUnix`, `unlockSlot` and `amount`, the amount
    in base units as a decimal string), as `heartwood genesis team-lock build` writes it. `heartwood genesis team-lock verify` recomputes the schedule
@@ -530,10 +529,9 @@ valid block whatever these say. The codes are stable names for tools to compare.
 - Whether a pool account or a donation account may register a validator or a name in the genesis block is
   not decided by the block rules, which accept both when the request is signed by the multisig members after
   the conversion. PROVISIONAL (pool-account-registrations): the distribution profile refuses both
-  (`protocol_account_registration`, above) until the approvers decide; no command makes such a request.
+  (`protocol_account_registration`, above). No command makes such a request.
 - The team lock's transactions are not drafted: they wait for the time-locked transfer type of the asset
   operations and for ROOT's asset id, neither of which this specification defines yet. When they land, the
   schedule file gains a section of drafts (one transaction of 16 entries while the time-lock entry limit is at
   least 16, several otherwise) and the verifier and the reference check it.
-- The allocation, amount and tranche constants of the distribution profile and of the team lock are DRAFT, for
-  sign-off; no real address, key or name is part of this specification.
+- The allocation, amount and tranche constants of the distribution profile and of the team lock are DRAFT, not final.

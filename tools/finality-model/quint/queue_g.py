@@ -1,6 +1,6 @@
 """Run lists of the dedicated LV-3 model (`lv3.qnt`, temporal wrapper `lv3t.qnt`), all under TLC with weak fairness.
 
-Read by run_queue.py as `--set g-lv3-n4 | g-lv3-n4c | g-lv3-n4w | g-lv3-n7`; every entry is
+The run sets are g-lv3-n4, g-lv3-n4c, g-lv3-n4w and g-lv3-n7. Every entry is
 (id, model, params, mutation, invariants, steps, timeout seconds, expected, note); a checked name that starts with
 `tlc:` is a temporal property passed to run_quint.py as --engine tlc --temporal. The step bound is not used by TLC.
 """
