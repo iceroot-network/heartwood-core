@@ -29,7 +29,7 @@ pub const GATE_FORGING: u32 = 27;
 /// The seats finality needs (36 of 53).
 pub const GATE_FINALITY: u32 = 36;
 
-/// The refusal reason the relay names to a forger on the other release (FIN D28).
+/// The refusal reason the relay names to a forger on the other release.
 pub const REFUSAL_REASON: &str = "incompatible_protocol";
 
 /// The seat split of `SEATS` over `nodes` forging nodes, front-heavy as `devnet init` spreads them.

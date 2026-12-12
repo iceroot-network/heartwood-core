@@ -591,7 +591,7 @@ async fn an_honest_peer_on_another_fork_posts_valid_blocks_and_its_session_stays
     pair.stop().await;
 }
 
-/// The CoS's test in its live form, on a chain of two seats. A's forger holds one seat's key. The
+/// The live test of the refusal rule, on a chain of two seats. A's forger holds one seat's key. The
 /// honest peer on another fork is the other seat: it posts its own valid block, signed by its own
 /// key, in a slot the node's schedule gives to A's seat, chained to the node's tip. The route lets
 /// it through (chained, a seated and ranked producer) and the node thread refuses it

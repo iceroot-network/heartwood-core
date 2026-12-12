@@ -85,7 +85,7 @@ class Manifest(unittest.TestCase):
             man = json.load(f)
         repo = os.path.abspath(os.path.join(VEC, "..", ".."))
         judged = [(r["class"], r["op"], r["judged_in"]) for r in man["operations"] if "judged_in" in r]
-        # The length of the list is part of the rule: another operation comes to the chief of staff.
+        # The length of the list is part of the rule.
         self.assertEqual(len(V.JUDGED_ELSEWHERE), 4)
         self.assertEqual(sorted(judged), sorted(V.JUDGED_ELSEWHERE))
         for cls, name, path in judged:

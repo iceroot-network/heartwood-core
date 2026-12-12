@@ -1,4 +1,4 @@
-//! The sync measurement of D22: a fresh node syncs the chain of a finished run from genesis, and
+//! Block download timing: a fresh node syncs the chain of a finished run from genesis, and
 //! the time it takes is recorded against the pacing the specification keeps (`wire.md`, Limits:
 //! one `getBlocks` of up to 400 blocks per peer every 2 seconds, at most 10 chunks in parallel).
 //! Built, not run.
@@ -23,8 +23,8 @@ pub struct Pacing {
     pub parallel: u32,
 }
 
-/// D22's pacing, unchanged from the previous release.
-pub const D22: Pacing = Pacing {
+/// The block download pacing used by the timing test.
+pub const SYNC_PACING: Pacing = Pacing {
     chunk: 400,
     interval_s: 2,
     parallel: 10,
@@ -39,7 +39,7 @@ pub fn lower_bound_seconds(blocks: u32, peers: u32, pacing: Pacing) -> f64 {
 }
 
 /// The seconds a measurement may take before it fails: ten times the lower bound and a minute for
-/// the node to start (PROVISIONAL: the specification gives no figure, D22 records the measurement).
+/// the node to start (PROVISIONAL).
 pub fn allowance_seconds(blocks: u32, peers: u32, pacing: Pacing) -> f64 {
     10.0 * lower_bound_seconds(blocks, peers, pacing) + 60.0
 }
@@ -73,8 +73,8 @@ impl Measurement {
 /// The record lines of a measurement, and whether it passes: the node reached the target within
 /// the allowance.
 pub fn judge(m: &Measurement, peers: u32) -> (Vec<String>, bool) {
-    let lower = lower_bound_seconds(m.target, peers, D22);
-    let allowed = allowance_seconds(m.target, peers, D22);
+    let lower = lower_bound_seconds(m.target, peers, SYNC_PACING);
+    let allowed = allowance_seconds(m.target, peers, SYNC_PACING);
     let pass = m.reached && m.seconds <= allowed;
     let lines = vec![
         format!(
@@ -90,8 +90,8 @@ pub fn judge(m: &Measurement, peers: u32) -> (Vec<String>, bool) {
             m.reached
         ),
         format!(
-            "  D22 pacing {} blocks per request, {} s between requests, {} in parallel: lower bound {lower:.0} s with {peers} peers, allowance {allowed:.0} s",
-            D22.chunk, D22.interval_s, D22.parallel
+            "  Sync pacing {} blocks per request, {} s between requests, {} in parallel: lower bound {lower:.0} s with {peers} peers, allowance {allowed:.0} s",
+            SYNC_PACING.chunk, SYNC_PACING.interval_s, SYNC_PACING.parallel
         ),
     ];
     (lines, pass)
@@ -143,12 +143,12 @@ mod tests {
     #[test]
     fn the_pacing_gives_the_fewest_seconds() {
         // 159 blocks are one request: one interval whatever the peers.
-        assert_eq!(lower_bound_seconds(159, 4, D22), 2.0);
-        assert_eq!(lower_bound_seconds(400, 1, D22), 2.0);
-        assert_eq!(lower_bound_seconds(401, 1, D22), 4.0);
-        assert_eq!(lower_bound_seconds(4000, 2, D22), 10.0);
-        assert_eq!(lower_bound_seconds(4000, 40, D22), 2.0);
-        assert_eq!(allowance_seconds(159, 4, D22), 80.0);
+        assert_eq!(lower_bound_seconds(159, 4, SYNC_PACING), 2.0);
+        assert_eq!(lower_bound_seconds(400, 1, SYNC_PACING), 2.0);
+        assert_eq!(lower_bound_seconds(401, 1, SYNC_PACING), 4.0);
+        assert_eq!(lower_bound_seconds(4000, 2, SYNC_PACING), 10.0);
+        assert_eq!(lower_bound_seconds(4000, 40, SYNC_PACING), 2.0);
+        assert_eq!(allowance_seconds(159, 4, SYNC_PACING), 80.0);
     }
 
     #[test]

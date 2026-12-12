@@ -1,5 +1,5 @@
-//! Properties of the state's records over random states (`ID-PLAN` P-ID12 and P-ID13, at the
-//! sizes of the fast checks): an undo log restores the exact prior digest and ledger, whatever
+//! Properties of the state's records over small random states: an undo log restores the exact
+//! prior digest and ledger, whatever
 //! mix of changes and nested scopes it saw, and the state read back from its stored records equals
 //! the state in memory, record for record.
 //!

@@ -1,4 +1,4 @@
-//! The bounded explorer of the state rules (`docs/heartwood/ID-PLAN.md`, section 6.4, decision D23).
+//! The bounded explorer of the state rules.
 //!
 //! It drives the real `heartwood-transactions` handlers over the real `heartwood-state` state machine,
 //! not a model of them, through a universe small enough to exhaust: four accounts (the last poor

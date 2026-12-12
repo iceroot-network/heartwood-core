@@ -6,12 +6,9 @@ Run from tools/idref:   python3 -m unittest discover -s tests -p 'test_model.py'
 Every expected value that is not computed in the test itself is read from the fenced
 `example NAME` blocks of docs/spec, so the specification's own digests are the oracle.
 
-What these tests do not do: they write no tampered, invalid or missing signature, no malformed
-frame and no fuzzer.  The model takes signatures as given (a pluggable verifier, accepting by
-default) and signs with stand-ins of the right length where a transaction needs bytes.  The
-refusals tested are rule refusals reached by valid, well-formed input (a taken name, a key that is
-already in use, a stale nonce).  Tests of bad_signature, bad_proof, bad_authorization and the
-other cases that need crafted input are kept on a separate list for a maintainer's run.
+The model takes signatures as given through a pluggable verifier and signs with stand-ins of the
+right length where a transaction needs bytes. Tests check rule refusals on well-formed input,
+such as a taken name, a key already in use or a stale nonce.
 """
 
 import os

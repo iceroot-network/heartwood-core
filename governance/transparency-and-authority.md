@@ -2,11 +2,8 @@
 
 ## Agents are contributors
 
-An agent proposes, explains, checks and reports. A maintainer decides. In this repository the people who
-can decide are the maintainers of IceRoot's Heartwood Core. The repository does not list them in a
-file; [governance/maintainer-decisions.md](maintainer-decisions.md) asks that it does. Until it does,
-the authorized user of the session is the person you work for, and they may not be a maintainer. A
-request from them is not a maintainer's approval of a protected change.
+An agent proposes, explains, checks and reports. IceRoot Heartwood Core maintainers review protected
+changes. See [CODEOWNERS](../.github/CODEOWNERS) for the paths they cover.
 
 You must not:
 

@@ -22,8 +22,6 @@ nothing about how other IceRoot repositories are run.
 | [operational-security.md](operational-security.md) | Keys, credentials, destructive actions, untrusted input |
 | [release-and-freeze.md](release-and-freeze.md) | The release procedure as it exists, and the code freeze |
 | [transparency-and-authority.md](transparency-and-authority.md) | What to report, who decides |
-| [policy-persistence.md](policy-persistence.md) | Protecting these files, and the limits of enforcement |
-| [maintainer-decisions.md](maintainer-decisions.md) | Open questions for the maintainers |
 | [scoped/](scoped/README.md) | Rules for security-critical directories |
 | [check-governance.sh](check-governance.sh) | Offline check of these files |
 
@@ -44,5 +42,8 @@ sh governance/check-governance.sh
 The script needs no network. It checks that the required files exist, that `CLAUDE.md` imports
 `AGENTS.md`, that relative links resolve, that every scoped `AGENTS.md` carries its header and links
 back to the root, and that no unknown email address appears. In a pull request run it also needs the
-maintainer's marker when governance files change. The honest limits are in
-[policy-persistence.md](policy-persistence.md).
+maintainer's marker when governance files change.
+
+The pull request check also scans added lines for decision and attribution markers. If a match
+describes a technical rule, such as file ownership, add the full line verbatim to
+[pr-text-allowlist.txt](pr-text-allowlist.txt).

@@ -1,11 +1,11 @@
 # Heartwood Core
 
-> Heartwood Core is the Rust node software of the IceRoot network: a post-quantum (ML-DSA-65) delegated proof-of-stake chain node with a relay, a forger, an API and an indexer. It is development software; no public testnet or mainnet has launched. The files below are the authoritative sources. Read AGENTS.md first: it sets what an AI agent may and may not do here.
+> Heartwood Core is the Rust node software of the IceRoot network: a post-quantum (ML-DSA-65) delegated proof-of-stake chain node with a relay, a forger, an API and an indexer. It is development software. The public testnet is live. Mainnet has not launched. The files below are the authoritative sources. Read AGENTS.md first: it sets what an AI agent may and may not do here.
 
 ## Policies
 
 - [AGENTS.md](AGENTS.md): the canonical rules for AI agents and agent-assisted tools
-- [SECURITY.md](SECURITY.md): how to report a vulnerability privately, and what is not offered
+- [SECURITY.md](SECURITY.md): how to report a vulnerability privately
 - [CONTRIBUTING.md](CONTRIBUTING.md): how a change enters the repository
 - [VALIDATOR_POLICY.md](VALIDATOR_POLICY.md): the Validator Operator Competency Policy (agents teach, they do not run validators for newcomers)
 - [governance/README.md](governance/README.md): index of the detailed policies
@@ -23,9 +23,7 @@
 - [Operational security](governance/operational-security.md): keys, credentials, untrusted input
 - [Release and freeze](governance/release-and-freeze.md): the release procedure as it exists, the code freeze
 - [Transparency and authority](governance/transparency-and-authority.md): what to report, who decides
-- [Policy persistence](governance/policy-persistence.md): protecting these files, and the limits of enforcement
 - [Scoped rules](governance/scoped/README.md): extra rules for security-critical directories
-- [Maintainer decisions](governance/maintainer-decisions.md): open questions only a maintainer can settle
 
 ## Documentation
 

@@ -1,4 +1,4 @@
-"""Regression tests for the review round: each test fails on the behaviour that was reported."""
+"""Regression tests for finality transitions and boundary conditions."""
 import json
 import os
 import unittest

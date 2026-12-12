@@ -1123,7 +1123,7 @@ registration when the wallet signs), `assemble` (the coordinator's, judges the i
 genesis block and its manifest), `verify` (anyone: rebuilds the genesis from the published inputs and
 compares) and `team-lock build|verify`. Their files and refusals are in
 [genesis.md](spec/genesis.md), "The ceremony commands and their files". The genesis block carries the
-`DRAFT` marking until the distribution profile is approved.
+`DRAFT` marking for this draft profile.
 
 `assemble` writes `genesis-manifest.json` with the genesis block. Place it beside `crypto/` in the configuration
 directory of every node of the network, with the four `crypto` files: a node that holds it refuses to start on a

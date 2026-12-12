@@ -1,4 +1,4 @@
-//! The actions of the explorer (`ID-PLAN.md`, section 6.4) and their enumeration.
+//! The actions of the explorer and their enumeration.
 //!
 //! An action is a value: it names its accounts, names and keys by small indexes into the universe.
 //! A transaction action is built and signed when it is applied (see `build`), against the ledger it

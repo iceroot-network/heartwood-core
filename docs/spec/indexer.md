@@ -43,8 +43,7 @@ each commit leaves a complete chain prefix, so the data of a block is never visi
 derived from it, and a reverted block is never visible after its removal commit; between the removal commit
 and the last replacing commit the indexer shows a shorter chain than the old one and than the new one, never a
 mixture of the two; and the event stream carries the reverted events, newest first, before the events of the
-replacing blocks, oldest first, with ids that have no gap. PROVISIONAL (reorg-in-steps): the chief of staff's
-reading of 2026-11-01; the earlier text asked for one commit.
+replacing blocks, oldest first, with ids that have no gap. PROVISIONAL (reorg-in-steps).
 
 **Chain pinning.** At its first block the indexer records the chain id, the genesis hash and the
 ceremony id. A relay of another chain is refused, and `/indexer/status` says so. A client holds an
@@ -1355,7 +1354,7 @@ beyond section 6, and its field names carry no judgement.
 |---|---|---|---|
 | api-shape | The whole file | Routes, field names, the paging bounds, the event retention, the shape of `payouts` | Clients written against the interface; the route corpus |
 | api-shape | 2.15, 6.7 | `per_weight_ppb` and `weight_days` | The vote library's use of measured payouts |
-| release-entry | 2.19 to 2.22, 3 | The routes `/asset/transactions`, `/asset/holders`, `/lock/list` and `/swap/list`, the received kinds `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap`, and the indexer's table of native assets | The chief of staff's answer to the layout packet (`api.md` section 9); `assets.md` section 16 |
+| release-entry | 2.19 to 2.22, 3 | The routes `/asset/transactions`, `/asset/holders`, `/lock/list` and `/swap/list`, the received kinds `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap`, and the indexer's table of native assets | `assets.md` section 16 and `api.md` section 9 |
 | api-shape | 2.10 to 2.12 | `block_identifier` on the terms, sharing and declarations routes | Clients that read a measurement as of a block |
 | declaration-unicode | 5 | The Unicode version (15.1) of the category tables | The wallet and portal implementations |
 | declaration-candidates | 5 | A transaction with an empty memo is not a candidate declaration | The declarations route and the vote library's record |

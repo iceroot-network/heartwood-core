@@ -1,6 +1,6 @@
 //! The universe of the explorer: the keys, the accounts, the test milestone and the genesis ledger.
 //!
-//! Everything is small on purpose (`docs/heartwood/ID-PLAN.md`, section 6.4): four accounts of which
+//! Everything is small on purpose: four accounts of which
 //! the fourth is poor and never acts, two validator candidates, two names, and a milestone whose
 //! rounds are 4 blocks long and whose vote keys allow one or two entries. Keys are made from fixed
 //! seeds, so two runs build the same universe.

@@ -154,8 +154,7 @@ fetches the block from another peer. The node scores a peer for such a body only
 told apart, that is, only after it holds a body that matches the same header (from another peer, or one
 it built), because then the header can be satisfied and the disagreeing body is the peer's. Until such a
 body exists no peer is scored: a producer's signed header can be inconsistent with every body, and an honest
-peer that forwards the only body there is must not be punished for it. PROVISIONAL (body-fault-blame): the
-cases and the rule are the chief of staff's of 2026-10-31; a vector class for the node's scoring does not exist yet.
+peer that forwards the only body there is must not be punished for it. PROVISIONAL (body-fault-blame). A vector class for the node's scoring does not exist yet.
 
 A block whose header claims more transactions than `block.maxTransactions` or a payload length above
 `block.maxPayload` is the block's fault even when its body does not match the header; no body can make it valid,
