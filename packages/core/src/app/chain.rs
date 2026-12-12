@@ -41,7 +41,7 @@ use heartwood_primitives::mldsa::AnyPublicKey;
 use heartwood_primitives::{Address, ChainIdentity};
 use heartwood_state::round_state::{enactment_round, round_of};
 use heartwood_state::slot_rounds::{Parent, pending_key_due};
-use heartwood_state::validators::ValidatorRecord;
+use heartwood_state::validators::{ValidatorRecord, ValidatorStatus};
 use heartwood_transactions::pool_query::tx_rules;
 use tokio::sync::watch;
 
@@ -550,6 +550,13 @@ impl ChainView for NodeView {
 
     fn active_validators(&self) -> Vec<Address> {
         self.published().committed.round.order().to_vec()
+    }
+
+    fn registered_validators(&self) -> Vec<Address> {
+        let published = self.published();
+        let all = published.committed.validators.iter();
+        let kept = all.filter(|r| r.status != ValidatorStatus::ResignedPermanently);
+        kept.map(|r| r.account).collect()
     }
 
     fn transaction_id(&self, bytes: &[u8]) -> Option<TransactionId> {

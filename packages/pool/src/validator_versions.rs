@@ -1,7 +1,7 @@
 //! The node-local record of the software versions the validators announce, which feeds the
 //! offline rule (`ERR_OFFLINE`, attestation v2). Never consensus.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heartwood_transactions::pool_query::OnlineValidators;
 
@@ -23,6 +23,10 @@ pub struct VersionEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidatorVersions {
     entries: BTreeMap<[u8; 32], (u32, String)>,
+    /// The validators seated in the current round or the next, when the node has told the record;
+    /// not an announcement, so it is not in [`ValidatorVersions::entries`]. `None`: every
+    /// validator is expected online.
+    seated: Option<BTreeSet<[u8; 32]>>,
 }
 
 impl ValidatorVersions {
@@ -50,6 +54,12 @@ impl ValidatorVersions {
                 version: version.clone(),
             })
             .collect()
+    }
+
+    /// Tell the record which validators the current round and the next seat: only those are held to
+    /// the online rule for a vote. A record that is never told expects every validator.
+    pub fn set_seated(&mut self, seats: BTreeSet<[u8; 32]>) {
+        self.seated = Some(seats);
     }
 
     /// Record the announcement of `validator` in `round`; a later round replaces an earlier one.
@@ -82,6 +92,12 @@ impl OnlineValidators for ValidatorVersions {
     fn is_online(&self, validator: &[u8; 32]) -> bool {
         self.version(validator).is_some()
     }
+
+    fn expects_online(&self, validator: &[u8; 32]) -> bool {
+        self.seated
+            .as_ref()
+            .is_none_or(|seats| seats.contains(validator))
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +114,23 @@ mod tests {
         record.expire(7);
         assert_eq!(record.version(&[2; 32]), None);
         assert_eq!(record.version(&[1; 32]), Some("1.0.0"));
+    }
+
+    #[test]
+    fn the_seat_set_is_no_announcement_and_survives_a_clone_and_an_expiry() {
+        let mut record = ValidatorVersions::new();
+        assert!(record.expects_online(&[1; 32]), "a record never told");
+        record.set([1; 32], 1, "1.0.0".to_owned());
+        record.set_seated(BTreeSet::from([[1; 32], [2; 32]]));
+        assert!(record.expects_online(&[2; 32]));
+        assert!(!record.expects_online(&[3; 32]));
+        assert_eq!(record.entries().len(), 1);
+        let copy = record.clone();
+        record.expire(100);
+        assert!(record.entries().is_empty());
+        assert!(!copy.expects_online(&[3; 32]));
+        assert!(!record.expects_online(&[3; 32]));
+        record.set_seated(BTreeSet::new());
+        assert!(!record.expects_online(&[1; 32]));
     }
 }

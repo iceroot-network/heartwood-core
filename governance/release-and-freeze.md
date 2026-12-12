@@ -99,6 +99,17 @@ allowed.
   Release packaging and signing stay outside this repository, and the GPG check stays the
   maintainer's. The owner allowed it to ship before the testnet launch (11 December 2026, 18:00
   UTC) only when fully tested. The work stays in `cli-1210`.
+- **Relay fix for validators that wait for a seat (the owner, 11 December 2026).** The owner allowed:
+  the relay's admission of the forger link (`packages/p2p/src/server/forger_link.rs`,
+  `packages/p2p/src/view.rs`, `packages/core/src/app/chain.rs`), the pool's offline rule for votes
+  (`packages/transactions/src/pool_query/mod.rs`, `packages/pool/src/validator_versions.rs`,
+  `packages/blockchain`), the places a status reply keeps for unseated validators
+  (`packages/p2p/src/attestation.rs`), the tests and docs of these, the line ceiling of
+  heartwood-pool in `tools/check-lines.sh` (2,460 to 2,500), and the release tag. It does not cover
+  consensus, block or transaction validity, wire formats, signatures, genesis or network data, the
+  version gate that admits or refuses peers, the protocol version, storage formats, the forger, the
+  keystore and memlock crates, vendored crates, any version change in a Cargo file or any new
+  dependency.
 
 ## The release procedure as it exists
 

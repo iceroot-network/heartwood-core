@@ -348,6 +348,10 @@ height 10 and a delay of 106 a revoke at height 116 is refused and one at height
 active: a temporary resignation made permanent leaves the count unchanged. The count is of all
 registered validators whose status is active, seated or not.
 
+Pool policy (not consensus; a block's validity never depends on it): a node's pool refuses a revoke
+whose sender's attestation the node does not hold as `validator_offline` (`api.md`), so a validator
+that returns shows that its forger works before it is ranked again.
+
 Effects: kind 0 sets status temporary, kind 1 sets permanent, kind 2 sets active. The height of the
 transaction's block is recorded in the validator's `resigned` field by every kind (`state.md`). The status changes at once; the validator keeps
 its place in the current round, and the ranking reads the new status at the next round start
@@ -390,6 +394,13 @@ threshold are in `votes.md`; the state rules are here.
 Effects: the sender's vote is replaced by the entries (removed when `n` = 0). The sender's balance is
 neither locked nor bonded. A vote for a validator that has resigned is valid; a resigned validator is
 not ranked (`votes.md`).
+
+Pool policy (not consensus; a block's validity never depends on it): a node's pool refuses a vote
+that names a validator with status active that the current round or the next seats and whose
+attestation the node does not hold, as `validator_offline`, naming the first such validator of the
+vote (`api.md`). A vote that names a validator that no round seats is not judged against the
+attestations, so a validator that waits for a seat can be voted for before its forger is known to
+this node.
 
 ### 7.8 `KEY_ROTATE` (2 / 3)
 
