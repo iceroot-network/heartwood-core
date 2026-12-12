@@ -6,7 +6,14 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use heartwood_cli::Role;
-use heartwood_cli::instance::InstanceFlags;
+use heartwood_cli::config::ConfigError;
+use heartwood_cli::config_forger;
+use heartwood_cli::instance::{Instance, InstanceFlags};
+use heartwood_cli::service::{Manager, RunOptions, install_text_with, shell_word, uninstall_text};
+use heartwood_forger::first_start::NEVER_SIGNED_RISK;
+use heartwood_forger::forger_service::uses_records_by_validator;
+use heartwood_forger::signing_record_by_validator::record_path;
+use heartwood_primitives::Address;
 
 /// A `service` command.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
@@ -46,28 +53,123 @@ pub struct ServiceInstall {
     /// is not read here.
     #[arg(long = "passphrase-file")]
     pub passphrase_file: Option<PathBuf>,
+    /// For a forger unit, assert that the named validators have never signed on this chain.
+    /// With no addresses, this covers every validator the forger holds.
+    #[arg(long, value_name = "ADDRESS", num_args = 0.., value_delimiter = ',')]
+    pub never_signed: Option<Vec<String>>,
 }
 
 /// Run `command`.
 pub fn run(command: ServiceCommand) -> ExitCode {
-    use heartwood_cli::service::{Manager::*, install_text, uninstall_text};
-    let (install, f, passphrase_file) = match command {
-        ServiceCommand::Install(f) => (true, f.service, f.passphrase_file),
-        ServiceCommand::Uninstall(f) => (false, f, None),
+    match command {
+        ServiceCommand::Install(install) => {
+            let f = &install.service;
+            super::on_instance(f.role, &f.instance, |instance| {
+                let text = install_text_with(
+                    instance,
+                    f.role,
+                    manager(f),
+                    &super::program()?,
+                    RunOptions {
+                        passphrase_file: install.passphrase_file.as_deref(),
+                        never_signed: install.never_signed.as_deref(),
+                    },
+                    f.out.as_deref(),
+                )
+                .map_err(|error| error.to_string())?;
+                if f.role == Role::Forger {
+                    if install.never_signed.is_some() {
+                        eprintln!("Warning: {NEVER_SIGNED_RISK}");
+                    } else {
+                        match first_start_warning(instance, &install) {
+                            Ok(Some(warning)) => eprintln!("{warning}"),
+                            Ok(None) => {}
+                            Err(error) => eprintln!(
+                                "Warning: could not check for missing signing records: {error}"
+                            ),
+                        }
+                    }
+                }
+                print!("{text}");
+                Ok::<(), String>(())
+            })
+        }
+        ServiceCommand::Uninstall(f) => super::on_instance(f.role, &f.instance, |instance| {
+            uninstall_text(instance, f.role, manager(&f), f.out.as_deref())
+                .map(|text| print!("{text}"))
+        }),
+    }
+}
+
+fn manager(flags: &ServiceFlags) -> Manager {
+    if flags.system {
+        Manager::SystemdSystem
+    } else {
+        Manager::SystemdUser
+    }
+}
+
+fn first_start_warning(
+    instance: &Instance,
+    install: &ServiceInstall,
+) -> Result<Option<String>, String> {
+    use std::io::ErrorKind::NotFound;
+
+    // A unit can be written before its forger is configured. Reading the configured validators
+    // only inspects their metadata and never opens a keystore or passphrase file.
+    let config = &instance.paths.config;
+    match std::fs::symlink_metadata(config_forger::path(config)) {
+        Ok(_) => {}
+        Err(error) if error.kind() == NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    }
+    let files = crate::config::load_crypto(&instance.network, &config.join("crypto"))?;
+    if !uses_records_by_validator(&files.milestones) {
+        return Ok(None);
+    }
+    crate::app::hardening::harden_process_for(&instance.network)?;
+    let validators = match config_forger::describe(config) {
+        Ok(validators) => validators,
+        Err(ConfigError::Absent(_)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
     };
-    let manager = if f.system { SystemdSystem } else { SystemdUser };
-    super::on_instance(f.role, &f.instance, |i| {
-        let text = match install {
-            true => install_text(
-                i,
-                f.role,
-                manager,
-                &super::program()?,
-                passphrase_file.as_deref(),
-                f.out.as_deref(),
-            ),
-            false => uninstall_text(i, f.role, manager, f.out.as_deref()),
-        };
-        text.map(|text| print!("{text}")).map_err(|e| e.to_string())
-    })
+    let mut missing = Vec::new();
+    for validator in validators
+        .into_iter()
+        .filter(|entry| entry.enacted.is_some())
+    {
+        let address = Address::parse(&validator.address, files.network.hrp)
+            .map_err(|error| error.to_string())?;
+        let record = record_path(&instance.paths.data, &address);
+        match std::fs::symlink_metadata(&record) {
+            Ok(_) => {}
+            Err(error) if error.kind() == NotFound => {
+                missing.push(address.to_text(files.network.hrp))
+            }
+            Err(error) => return Err(format!("{}: {error}", record.display())),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let addresses = missing.join(",");
+    let mut command = format!(
+        "heartwood service install --role forger --token {} --network {}",
+        instance.token, instance.network,
+    );
+    if install.service.system {
+        command.push_str(" --system");
+    }
+    for (flag, path) in [
+        ("--out", install.service.out.as_deref()),
+        ("--passphrase-file", install.passphrase_file.as_deref()),
+    ] {
+        if let Some(path) = path {
+            command.push_str(&format!(" {flag} {}", shell_word(path)));
+        }
+    }
+    command.push_str(&format!(" --never-signed {addresses}"));
+    Ok(Some(format!(
+        "Warning: missing signing records for {addresses}. If these validators have never signed on this chain, reinstall with:\n{command}"
+    )))
 }
