@@ -20,9 +20,9 @@
 //! - the record is rebuilt from the validator's latest block on the chain ([`rebuilt_record`]);
 //!   a validator that has none is refused, with the reason said, unless it is named by
 //!   `--never-signed` and no record file of any layout is on disk ([`fresh_start`]);
-//! - the operator is told what the flag risks ([`RISK`]) before the record is written;
-//! - the record is written before the first signature ([`crate::forger_service`] writes it in the
-//!   attempt before any block of the validator is made, and signs only after it is on disk).
+//! - the operator is told what the flag risks ([`RISK`] or [`NEVER_SIGNED_RISK`]);
+//! - a rebuilt record is written before signing. On the never-signed path, the first signature
+//!   supplies the record, which must reach disk before the block is sent.
 //!
 //! The flags do nothing for a validator that has a record.
 
@@ -43,6 +43,12 @@ pub const RISK: &str = "A block this validator signed and the chain never receiv
 record rebuilt from the chain, and a header that follows it can contradict that block. A \
 contradiction is evidence against the validator. Start with this flag only when the validator's \
 record was lost and no other forger holds its key.";
+
+/// What the operator is told when using the first-signature assertion.
+pub const NEVER_SIGNED_RISK: &str = "--never-signed asserts that each covered validator has never \
+signed on this chain, including blocks that never reached it. If the assertion is wrong, a new \
+signature can contradict an earlier block and become evidence against the validator. Use this flag \
+only when the assertion is true and no other forger holds the validator's key.";
 
 /// Why a validator with no record cannot forge under the flag.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -100,7 +106,7 @@ pub fn fresh_start(own_latest: u32, earlier_layout: bool) -> bool {
 /// Tell the operator that a validator with no block and no record file starts without a record.
 pub fn warn_fresh_start(validator: &str) {
     warning!(
-        "Validator {validator} was named with --never-signed, has no block on the chain and no signing record: it starts without a rebuilt record, and its first signature writes one"
+        "Validator {validator} was named with --never-signed, has no block on the chain and no signing record: it starts without a rebuilt record, and its first signature writes one. {NEVER_SIGNED_RISK}"
     );
 }
 

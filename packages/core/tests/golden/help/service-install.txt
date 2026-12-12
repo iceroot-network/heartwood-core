@@ -15,5 +15,7 @@ Options:
           The directory the unit is written to or removed from, instead of the manager's own
       --passphrase-file <PASSPHRASE_FILE>
           An absolute path to the file that holds the passphrase of the role's encrypted key files: the unit's command carries `--passphrase-file <path>`, as `<role> run` takes it. The file is not read here
+      --never-signed [<ADDRESS>...]
+          For a forger unit, assert that the named validators have never signed on this chain. With no addresses, this covers every validator the forger holds
   -h, --help
           Print help
