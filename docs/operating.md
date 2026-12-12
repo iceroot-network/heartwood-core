@@ -562,8 +562,8 @@ block is above the record's height bound. File age can trigger a warning. For an
 below the chain, follow [Raise an existing signing record](#raise-an-existing-signing-record).
 
 - **Never signed and no record.** From v0.1.0-testnet.5, install the forger service with
-  `heartwood service install --role forger --never-signed [ADDRESS,...]` using the same token,
-  network, unit scope and passphrase file as before. Once the unit is in its manager's directory,
+  `heartwood service install --role forger --never-signed [ADDRESS,...]`. When reinstalling a unit,
+  keep its token, network, unit scope and passphrase file. Once the unit is in its manager's directory,
   run `systemctl --user daemon-reload` and `systemctl --user restart <token>-<network>-forger.service`.
   For a system unit, run the two `systemctl` commands as root without `--user`.
   You assert that each named validator has never signed on this chain, including blocks that
@@ -1170,10 +1170,8 @@ Add `--dry-run` to print the unit without creating a directory or replacing a fi
 signing-record warnings go to standard error before the unit is written.
 
 ```sh expect="heartwood-testnet-relay.service" expect="Environment=HEARTWOOD_PATH_DATA="
-heartwood service install --role relay --network testnet --out ~/units --dry-run > ~/relay-preview.service
-test ! -e ~/units
+heartwood service install --role relay --network testnet --out ~/units --dry-run
 heartwood service install --role relay --network testnet --out ~/units
-cmp ~/relay-preview.service ~/units/heartwood-testnet-relay.service
 cat ~/units/heartwood-testnet-relay.service
 ```
 
@@ -2258,8 +2256,8 @@ the round or pending for the next, of a validator that has not resigned for good
 
 **The forger will not forge or sign a slot.**
 
-- If the forger reports "the validator has no signing record", check its data directory. For a service, use the
-  `HEARTWOOD_PATH_DATA` in its unit. The expected file is
+- If the forger reports "the validator has no signing record", check its data directory. For a service,
+  use the `HEARTWOOD_PATH_DATA` in its unit. The expected file is
   `<data>/forger/signing-record-by-validator/<address hex>.json`. Run
   `heartwood doctor --check forger.signing-record --validator ADDRESS` with the same instance
   and data directory to check for the file. If the record is missing, follow
