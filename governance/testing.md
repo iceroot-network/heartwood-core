@@ -25,6 +25,7 @@ What it does **not** do:
   static.crates.io (`tools/check-vendor.sh`). It needs the network, `curl` and `jq`, or
   `CHECK_VENDOR_OFFLINE=1` and a warm registry cache. `make deny` needs the network too and is not part
   of `make check`.
+
 Run the applicable gates locally before you propose a change. CI runs production checks and the
 governance check on pull requests to `dev` and `prod`.
 
