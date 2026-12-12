@@ -3192,7 +3192,9 @@ fn the_indexer_catch_up_rolls_back_only_a_store_a_comparing_restore_has_read() {
     assert!(!code.contains("restore("));
     assert!(!code.contains("ChainStore::open"));
     assert!(!code.contains("plan_judged("));
-    let prepared = at(code, "prepare(&config, &run.relay())?");
+    let checked = at(code, "reader::check_existing(&index_path(&paths.data))?");
+    let prepared = at(code, "prepare_with(&config, &unlock, &stop)?");
+    assert!(checked < prepared);
     let started = at(code, "Indexing::start(&config, prepared)");
     assert!(prepared < started);
     let start = at(code, "pub async fn start(");

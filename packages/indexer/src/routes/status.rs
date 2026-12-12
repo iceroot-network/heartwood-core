@@ -19,52 +19,38 @@ pub fn indexer_status(context: &Context, _fields: &Fields) -> Answer {
         let status = status_of(snapshot.connection)?;
         // An index that was never bound to a chain has nothing to report yet.
         let pin = status.pin.ok_or_else(ApiError::unavailable)?;
-        let mut answer = Map::new();
-        answer.insert("chain_id".into(), Value::from(pin.chain_id));
-        answer.insert(
-            "genesis_hash".into(),
-            Value::from(text::hex_text(&pin.genesis_hash)),
-        );
-        answer.insert(
-            "ceremony_id".into(),
-            Value::from(text::hex_text(&pin.ceremony_id)),
-        );
+        let mut answer = Map::from_iter([
+            ("chain_id".into(), json!(pin.chain_id)),
+            (
+                "genesis_hash".into(),
+                json!(text::hex_text(&pin.genesis_hash)),
+            ),
+            (
+                "ceremony_id".into(),
+                json!(text::hex_text(&pin.ceremony_id)),
+            ),
+            ("software_version".into(), json!(context.software_version)),
+            ("state".into(), json!(status.state.name())),
+        ]);
         if let Some(tip) = status.tip {
-            answer.insert(
-                "indexed_block_identifier".into(),
-                block_identifier(tip.height, &tip.id),
-            );
-            answer.insert(
-                "indexed_timestamp".into(),
-                Value::from(text::unix_ms(context.network.epoch_seconds, tip.timestamp)),
-            );
+            let timestamp = text::unix_ms(context.network.epoch_seconds, tip.timestamp);
+            let block = block_identifier(tip.height, &tip.id);
+            answer.insert("indexed_block_identifier".into(), block);
+            answer.insert("indexed_timestamp".into(), json!(timestamp));
         }
-        answer.insert("state".into(), Value::from(status.state.name()));
         if let Some(halt) = &status.halt {
-            answer.insert(
-                "halt".into(),
-                json!({
-                    "code": halt.code,
-                    "block_identifier": block_identifier(halt.height, &halt.id),
-                }),
-            );
+            let block = block_identifier(halt.height, &halt.id);
+            let details = json!({ "code": halt.code, "block_identifier": block });
+            answer.insert("halt".into(), details);
         }
         if let Some(relay) = status.relay {
-            answer.insert(
-                "relay".into(),
-                json!({ "tip_index": relay.tip_index, "synced": relay.synced }),
-            );
+            let seen = json!({ "tip_index": relay.tip_index, "synced": relay.synced });
+            answer.insert("relay".into(), seen);
         }
         if let Some((oldest, newest)) = status.events {
-            answer.insert(
-                "events".into(),
-                json!({ "oldest_id": oldest, "newest_id": newest }),
-            );
+            let events = json!({ "oldest_id": oldest, "newest_id": newest });
+            answer.insert("events".into(), events);
         }
-        answer.insert(
-            "software_version".into(),
-            Value::from(context.software_version.as_str()),
-        );
         Ok(answer)
     })
 }

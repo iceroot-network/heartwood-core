@@ -302,7 +302,7 @@ fn every_call_that_lowers_the_stored_chain_is_named_with_its_guard() {
 /// only on its `Ok`. The command's work on the data directory is its function `roll_back_in`,
 /// which the command calls with the instance's data directory and the network's chain id and
 /// genesis hash; there the chain judged is that chain id with the genesis hash the store holds.
-const JUDGED: &str = "let guarded = rollback::plan_judged(store.database(), request, current, milestones, data, chain); \
+const JUDGED: &str = "let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain); \
     let refused = match guarded { Ok(plan) => {";
 
 /// That judgement as it is written in the rollback module, in its order: the first milestone
@@ -350,15 +350,21 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     }
     let deleted: Vec<_> = code.match_indices("rollback::roll_back(").collect();
     assert_eq!(deleted.len(), 1);
-    assert!(judged[0] + JUDGED.len() <= deleted[0].0);
+    let writer = code.find("ChainStore::open(&settings)").expect("writer");
+    let read = code
+        .find("Reader::for_recovery(&settings)")
+        .expect("reader");
+    assert!(read < judged[0] && judged[0] + JUDGED.len() <= writer && writer < deleted[0].0);
     // The judgement itself, and the start, which makes the same check by the same function.
     let judgement = code_of("packages/blockchain/src/rollback.rs");
     assert_eq!(judgement.matches(ORDER).count(), 1, "{judgement}");
     let start = code_of("packages/blockchain/src/restore.rs");
+    assert_eq!(start.matches("first_entry(stored, configured)").count(), 1);
     assert_eq!(
-        start.matches("first_entry(&stored, &configured)").count(),
+        start.matches("check_first(&stored, &configured)?").count(),
         1
     );
+    assert_eq!(start.matches("check_first(").count(), 3);
 }
 
 #[test]

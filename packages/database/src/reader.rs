@@ -114,11 +114,16 @@ impl Reader {
         Reader::open_with(settings, SnapshotPolicy::default())
     }
 
-    /// [`Reader::open`] whose snapshots follow `policy`.
-    pub fn open_with(settings: &Settings, policy: SnapshotPolicy) -> Result<Reader, DatabaseError> {
+    /// Read the committed SQLite schema number, including any frames still in the WAL.
+    /// Unlike opening a reader for chain queries, this also works for a different schema.
+    pub fn store_version(settings: &Settings) -> Result<i64, DatabaseError> {
+        Self::read_only(settings).map(|(_, version)| version)
+    }
+
+    fn read_only(settings: &Settings) -> Result<(Connection, i64), DatabaseError> {
         // No URI file names: the path is a path.
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut connection = Connection::open_with_flags(&settings.path, flags)?;
+        let connection = Connection::open_with_flags(&settings.path, flags)?;
         connection.busy_timeout(Duration::from_millis(5000))?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -134,52 +139,53 @@ impl Reader {
                 },
                 _ => DatabaseError::from(error),
             })?;
-        if version != i64::from(SCHEMA_VERSION) {
-            // A store of the version before the asset release is stepped by the writer's open, not
-            // by a reader. One that an earlier build made without a table appended to that version
-            // is refused here as the writer refuses it, naming the table.
-            if version == i64::from(SCHEMA_VERSION) - 1 {
-                let node: Option<i64> = connection
-                    .query_row(
-                        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chain_state'",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if node.is_some()
-                    && let Some(table) = crate::connection::missing_table(&connection)?
-                {
+        Ok((connection, version))
+    }
+
+    /// [`Reader::open`] whose snapshots follow `policy`.
+    pub fn open_with(settings: &Settings, policy: SnapshotPolicy) -> Result<Reader, DatabaseError> {
+        Self::open_schema(settings, policy, false)
+    }
+
+    /// Read the chain identity, blocks and milestone entries before a possible upgrade. These
+    /// reads use tables shared by versions 3 and 4. Serving readers still require version 4.
+    pub fn for_recovery(settings: &Settings) -> Result<Reader, DatabaseError> {
+        Self::open_schema(settings, SnapshotPolicy::default(), true)
+    }
+
+    fn open_schema(
+        settings: &Settings,
+        policy: SnapshotPolicy,
+        recovery: bool,
+    ) -> Result<Reader, DatabaseError> {
+        let (mut connection, version) = Self::read_only(settings)?;
+        let current = version == i64::from(SCHEMA_VERSION);
+        if current || version == 3 {
+            let node: Option<i64> = connection
+                .query_row(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chain_state'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if node.is_some() {
+                if let Some(table) = crate::connection::missing_table(&connection)? {
                     return Err(DatabaseError::MissingTable {
                         table,
-                        version: SCHEMA_VERSION - 1,
+                        version: if current { SCHEMA_VERSION } else { 3 },
                     });
                 }
+            } else if current || recovery {
+                return Err(DatabaseError::SchemaVersion {
+                    found: "none (the file holds tables of another program)".to_owned(),
+                    expected: SCHEMA_VERSION,
+                });
             }
+        }
+        if !(current || recovery && version == 3) {
             return Err(DatabaseError::SchemaVersion {
                 found: version.to_string(),
                 expected: SCHEMA_VERSION,
-            });
-        }
-        // The tables of a node's file exist; a file that has the version but no tables is not one.
-        let tables: Option<i64> = connection
-            .query_row(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chain_state'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if tables.is_none() {
-            return Err(DatabaseError::SchemaVersion {
-                found: "none (the file holds tables of another program)".to_owned(),
-                expected: SCHEMA_VERSION,
-            });
-        }
-        // The same tables the writer's open checks: a reader that opens first refuses a store of an
-        // earlier build of this version the same way.
-        if let Some(table) = crate::connection::missing_table(&connection)? {
-            return Err(DatabaseError::MissingTable {
-                table,
-                version: SCHEMA_VERSION,
             });
         }
         // A statement that runs past the lifetime cap of the snapshot it belongs to is interrupted

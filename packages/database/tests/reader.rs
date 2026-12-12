@@ -11,6 +11,30 @@ use heartwood_database::{
 };
 
 #[test]
+fn schema_preflight_sees_committed_wal_frames_before_and_after_checkpoint() {
+    let scratch = Scratch::new("reader-wal-version");
+    let settings = scratch.settings();
+    assert!(Reader::store_version(&settings).is_err());
+    assert!(!settings.path.exists());
+    drop(scratch.open());
+    let writer = rusqlite::Connection::open(&settings.path).unwrap();
+    writer
+        .execute_batch("PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 27;")
+        .unwrap();
+    let header = || {
+        let bytes = std::fs::read(&settings.path).unwrap();
+        u32::from_be_bytes(bytes.get(60..64).unwrap().try_into().unwrap())
+    };
+    assert_eq!(header(), heartwood_database::SCHEMA_VERSION);
+    assert_eq!(Reader::store_version(&settings).unwrap(), 27);
+    writer
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    assert_eq!(header(), 27);
+    assert_eq!(Reader::store_version(&settings).unwrap(), 27);
+}
+
+#[test]
 fn a_reader_cannot_open_a_file_that_does_not_exist_and_creates_nothing() {
     let scratch = Scratch::new("reader-missing");
     let error = Reader::open(&scratch.settings()).unwrap_err();

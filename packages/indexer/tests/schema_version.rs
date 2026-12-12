@@ -46,7 +46,16 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
     for version in [5, 4, 3] {
         let scratch = Scratch::new(&format!("schema-previous-{version}"));
         let file = previous_file(&scratch, version);
+        let journal_mode = || {
+            rusqlite::Connection::open(&file)
+                .unwrap()
+                .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        assert_eq!(journal_mode(), "delete");
+        let before = std::fs::read(&file).unwrap();
         let refused = [
+            heartwood_indexer::reader::check_existing(&file).err(),
             Index::open(&file).err(),
             Reader::open(&file, 2).err(),
             EventReader::open(&file).err(),
@@ -83,6 +92,8 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
             assert!(!message.contains("delete its data directory"), "{message}");
         }
         assert_eq!(version_of(&file), i64::from(version));
+        assert_eq!(journal_mode(), "delete");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
     }
 }
 

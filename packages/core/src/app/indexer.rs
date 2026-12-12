@@ -31,6 +31,8 @@ use heartwood_indexer::server::ServerHandle;
 use heartwood_indexer::{
     ChainPin, FromRelay, Health, IndexError, IndexerObserver, IndexerSink, Ingest, Shared,
 };
+use heartwood_kernel::Clock;
+use heartwood_p2p::PeerRepository;
 use heartwood_state::tally_glue::Tally;
 use thiserror::Error;
 use tokio::runtime::Builder;
@@ -38,13 +40,14 @@ use tokio::sync::watch;
 
 use super::hardening::seed_holder;
 use super::relay::{
-    Extras, RelayError, Serving, log_error, log_warnings, prepare, process_context,
+    Extras, RelayError, Serving, check_stop, log_error, log_warnings, prepare_with, process_context,
 };
 use super::services::copy_of;
 use crate::commands::indexer::IndexerRun;
 use crate::config::{Package, RelayConfig};
 use crate::lock::{self, ProcessLock};
 use crate::signals::Signals;
+use crate::unlock::Unlocker;
 use crate::{VERSION, options};
 
 /// The indexer could not start, or stopped on a fatal error.
@@ -156,7 +159,13 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
     crate::selftest::at_start(role.name())
         .map_err(|error| IndexerError::Relay(RelayError::SelfTest(error.to_string())))?;
     let result = (|| {
-        let prepared = prepare(&config, &run.relay())?;
+        let stop = signals.stop_flag();
+        check_stop(&stop)?;
+        heartwood_indexer::reader::check_existing(&index_path(&paths.data))?;
+        let unlock = Unlocker::new(run.passphrase_file.clone());
+        let prepared = prepare_with(&config, &unlock, &stop)?;
+        unlock.release();
+        check_stop(&stop)?;
         heartwood_kernel::info!(
             "The indexer's files, options, node key (node id {}) and stored chain (height {}) are in order",
             prepared.identity.node_id(),
@@ -170,18 +179,23 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
                 .wait(async {
                     tokio::select! {
                         () = signals.requested() => {}
-                        _ = halted.wait_for(Option::is_some) => {
+                        () = async {
+                            let _ = halted.wait_for(Option::is_some).await;
                             // The indexer stops following and keeps its history: the state is
                             // reported, and a signal ends the process.
                             started.serving.follower.stop();
                             std::future::pending::<()>().await;
-                        }
+                        } => {}
                     }
                 })
                 .await;
             started.stop(ended).await.map_err(IndexerError::from)
         })
     })();
+    let result = match result {
+        Err(IndexerError::Relay(RelayError::Stopped)) => Ok(()),
+        other => other,
+    };
     if let Err(error) = &result {
         log_error(error);
     }
@@ -256,7 +270,7 @@ pub struct Indexing {
 impl Indexing {
     /// Open the index at the instance's data directory, bind it to the chain of `config` and
     /// start the relay's parts with the history on the node thread. `prepared` is what
-    /// [`prepare`] made; its pool and API are not used.
+    /// [`prepare_with`] made; its pool and API are not used.
     pub async fn start(
         config: &RelayConfig,
         mut prepared: super::relay::Prepared,
@@ -368,7 +382,7 @@ impl Indexing {
         let (stop_notes, stopped) = watch::channel(false);
         let notes = tokio::spawn(note_relay(
             Arc::clone(&index),
-            Arc::clone(&serving.relay.monitor),
+            Arc::clone(&serving.relay.repository),
             serving.follower.clone(),
             relay_ip(config),
             stopped,
@@ -404,29 +418,47 @@ impl Indexing {
 /// indexer runs: `/indexer/status` reads it.
 async fn note_relay(
     index: Shared,
-    monitor: Arc<super::relay::Monitor>,
+    peers: Arc<PeerRepository>,
     follower: heartwood_blockchain::follower::FollowerHandle,
     relay: Option<std::net::IpAddr>,
     mut stopped: watch::Receiver<bool>,
 ) {
-    let mut last: Option<(u32, bool)> = None;
+    let mut last = None;
+    let mut contact = None;
     loop {
-        // The relay's own tip, as its last status says; the median of all peers only before the
-        // relay has been heard.
-        let relay_tip = (monitor.peers().into_iter())
-            .find(|peer| Some(peer.ip) == relay)
-            .and_then(|peer| peer.height);
-        let seen = (
-            relay_tip.unwrap_or_else(|| monitor.network_height()),
-            follower.status().synced,
-        );
-        if last != Some(seen) && seen.0 > 0 {
-            let saved = match index.lock() {
-                Ok(index) => index.set_relay(seen.0, seen.1),
-                Err(poisoned) => poisoned.into_inner().set_relay(seen.0, seen.1),
+        // Only the configured relay can supply its tip. Other peers' heights are not evidence
+        // that this process reached the relay.
+        let status = relay.and_then(|ip| peers.get(ip)).and_then(|peer| {
+            peer.with(|peer| {
+                if peer.stale
+                    || peer.sequential_errors != 0
+                    || !peer.recently_pinged(heartwood_kernel::SystemClock.now_ms())
+                {
+                    return None;
+                }
+                Some((peer.last_pinged?, peer.height()?))
+            })
+        });
+        let seen = status.map(|(_, height)| (height, follower.status().synced));
+        if let Some((ping, height)) = status
+            && contact != Some(ping)
+        {
+            heartwood_kernel::info!("Indexer relay answered at {ping} Unix ms, height {height}");
+            contact = Some(ping);
+        }
+        if last != seen {
+            let index = index
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let saved = match seen {
+                Some((height, synced)) => index.set_relay(height, synced),
+                None => index.clear_relay(),
             };
-            if saved.is_ok() {
-                last = Some(seen);
+            match saved {
+                Ok(()) => last = seen,
+                Err(error) => {
+                    heartwood_kernel::error!("Cannot update the indexer's relay status: {error}")
+                }
             }
         }
         tokio::select! {

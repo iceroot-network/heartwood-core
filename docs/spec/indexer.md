@@ -71,7 +71,7 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 
 | Route | Difference on the indexer |
 |---|---|
-| `/network/status` | The tip is the indexed tip. `sync_status.target_index` is the relay's tip as last seen. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent while the relay was never reached |
+| `/network/status` | The tip is the indexed tip. `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
 | `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
 | `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). A block above the indexed tip is `indexer_behind` |
@@ -708,7 +708,7 @@ A validator record:
 | `status` | `active`, `resigned_temporary` or `resigned_permanent` |
 | `registration_height` | Number |
 | `rank` | Optional: the rank at the latest snapshot; absent when not ranked |
-| `seated` | Boolean |
+| `seated` | Boolean indicating membership in the round roster at the stamp (section 8) |
 | `seated_seconds` | Seconds the validator was seated inside the 30-day window (section 8) |
 | `vote_weight`, `voters` | At the latest snapshot |
 | `production` | `{ "forged", "assigned" }`: `produced` and `produced + missed` of the 30-day window |
@@ -746,7 +746,7 @@ Request: `network_identifier`. Response:
 | `chain_id`, `genesis_hash`, `ceremony_id` | The chain the indexer is bound to |
 | `indexed_block_identifier`, `indexed_timestamp` | The indexed tip |
 | `state` | `following`, `catching_up`, `chain_mismatch` (the configured relay is of another chain) or `halted` (a block was refused by the state rules) |
-| `relay` | `{ "tip_index": number, "synced": boolean }` as last seen; absent when the relay was never reached |
+| `relay` | `{ "tip_index": number, "synced": boolean }` from the configured relay in this run, absent until a fresh response and when stale |
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
 | `software_version` | Text |
 
@@ -1277,10 +1277,13 @@ For a validator, an as-of block with timestamp `T` and a window of `L` days (30,
   no validator's block: PROVISIONAL (reliability-genesis)).
 - `missed` is the number of missed slots (section 2.5) scheduled to the validator whose start time
   is in the window.
-- `seated_seconds` is the time inside the window during which the validator held a seat. A
-  validator holds a seat from the time of a round snapshot at which it is seated until the time of
-  the next snapshot (the latest snapshot extends to `T`); `seated_seconds` is the total length of
-  the overlap of those periods with the window.
+- `seated_seconds` is the total time inside the window for which the validator held a seat.
+  Each round roster applies from the timestamp of its opening block until the next opening,
+  with the current period ending at `T` for this calculation. On a network that enforces finality
+  use the rosters in `/finality/rounds` (section 2.18), the history of the relay's `/round/validators`.
+  A change in rank can precede the change of seats. The incumbent keeps earning time until
+  the entrant takes the seat. Section 2.9 reports the rank cutoff separately. On other networks
+  the top ranks at each snapshot determine that round's roster directly.
 
 The figure exists when `seated_seconds` is at least 604,800 (7 days) and `produced + missed` is
 above 0:

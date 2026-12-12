@@ -30,7 +30,7 @@ use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::supervisor::{run_dir, signals::take_lock};
 use heartwood_crypto::Milestones;
 use heartwood_database::ChainRead;
-use heartwood_database::Settings;
+use heartwood_database::{Reader, Settings};
 use heartwood_kernel::config::Role;
 use heartwood_kernel::log::Level;
 use serde_json::json;
@@ -129,27 +129,45 @@ pub fn roll_back_in(
     log: &mut dyn FnMut(Level, String),
 ) -> Result<bool, String> {
     let settings = Settings::in_data_dir(data);
-    let mut store = ChainStore::open(&settings).map_err(text)?;
-    let meta = store.database().meta().map_err(text)?;
-    let ours = |hash: &[u8; 32]| meta.as_ref().is_some_and(|meta| meta.genesis_id == *hash);
+    // Keep the instance lock throughout. Refusals must leave even a version 3 store untouched.
+    let mut reader = Reader::for_recovery(&settings).map_err(text)?;
+    let snapshot = reader.snapshot().map_err(text)?;
+    let meta = snapshot.meta().map_err(text)?;
+    let ours = |hash: &[u8; 32]| {
+        meta.as_ref()
+            .is_some_and(|meta| meta.chain_id == chain_id && meta.genesis_id == *hash)
+    };
     let Some(genesis) = genesis_hash.filter(ours) else {
         return Err(format!(
             "{} is not this network's store",
             settings.path.display()
         ));
     };
-    let tip = store.database().last_block().map_err(text)?;
-    let current = tip
-        .map(|block| block.block.height)
-        .ok_or("the store has no block")?;
+    let tip = snapshot
+        .last_block()
+        .map_err(text)?
+        .ok_or("the store has no block")?
+        .block;
+    let current = tip.height;
     // The first milestone entry is compared as at the start, a marker of an owed finality anchor
     // write refuses the rollback, and on a network that enforces finality the anchor file is
     // judged, before anything is deleted.
     let chain = (chain_id, genesis);
-    let guarded =
-        rollback::plan_judged(store.database(), request, current, milestones, data, chain);
+    let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain);
     let refused = match guarded {
         Ok(plan) => {
+            drop(snapshot);
+            drop(reader);
+            let mut store = ChainStore::open(&settings).map_err(text)?;
+            if store
+                .database()
+                .last_block()
+                .map_err(text)?
+                .map(|block| block.block)
+                != Some(tip)
+            {
+                return Err("the store changed while planning the rollback".to_owned());
+            }
             // The first lines are logged before anything is deleted, the last after.
             for line in plan.opening() {
                 log(Level::Info, line);

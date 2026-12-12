@@ -244,7 +244,7 @@ impl IndexState {
 pub struct RelayTip {
     /// The relay's tip height.
     pub tip_index: u32,
-    /// Whether the relay says it is synced.
+    /// Whether the follower reports itself synced.
     pub synced: bool,
 }
 
@@ -279,7 +279,7 @@ pub struct Status {
     pub tip: Option<Tip>,
     /// The state.
     pub state: IndexState,
-    /// The relay as last seen.
+    /// The relay progress the follower recorded, cleared on restart and when stale.
     pub relay: Option<RelayTip>,
     /// Why it halted.
     pub halt: Option<Halt>,
@@ -351,7 +351,7 @@ impl Index {
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
         // A file that is not an index is refused before anything is changed in it, the journal
         // mode included.
-        refuse_foreign(&connection, path)?;
+        empty_index(&connection, path)?;
         let mode: String =
             connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -402,34 +402,13 @@ impl Index {
     }
 
     fn check_schema(&mut self) -> Result<(), IndexError> {
-        // (a file of another version is refused here, a file of another program before)
+        // Repeat the check under the writer lock before initializing an empty file.
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 =
-            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        let objects: i64 =
-            transaction.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get(0))?;
-        match (version, objects) {
-            (0, 0) => {
-                transaction.execute_batch(SCHEMA)?;
-                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            (0, _) => {
-                return Err(IndexError::SchemaVersion {
-                    file: self.path.clone(),
-                    found: "none (the file holds tables of another program)".to_owned(),
-                    expected: SCHEMA_VERSION,
-                });
-            }
-            (version, _) if version == i64::from(SCHEMA_VERSION) => {}
-            (version, _) => {
-                return Err(IndexError::SchemaVersion {
-                    file: self.path.clone(),
-                    found: version.to_string(),
-                    expected: SCHEMA_VERSION,
-                });
-            }
+        if empty_index(&transaction, &self.path)? {
+            transaction.execute_batch(SCHEMA)?;
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         // The event stream's epoch (`indexer.md` section 4): chosen once for the file, kept
         // across restarts; SQLite draws it from the system's source of randomness.
@@ -671,6 +650,15 @@ impl Index {
         ])
     }
 
+    /// Forget progress when starting the follower or losing its configured relay.
+    pub fn clear_relay(&self) -> Result<(), IndexError> {
+        self.connection.execute(
+            "DELETE FROM meta WHERE key IN ('relay_tip', 'relay_synced')",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Record that the node's state rules refused a block: the indexer stops following.
     pub fn halt(&self, code: &str, height: u32, id: &[u8; 32]) -> Result<(), IndexError> {
         if self.meta("halt_code")?.is_some() {
@@ -758,19 +746,28 @@ fn way_out(found: &str, file: &Path) -> String {
     }
 }
 
-/// Refuse a file that holds tables and is not an index of a version, with a read only.
-fn refuse_foreign(connection: &Connection, file: &Path) -> Result<(), IndexError> {
+/// True for an empty file, false for this version, an error for any other file.
+/// Check before selecting WAL mode and again before creating tables.
+pub(crate) fn empty_index(connection: &Connection, file: &Path) -> Result<bool, IndexError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let objects: i64 =
-        connection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get(0))?;
-    if version == 0 && objects != 0 {
-        return Err(IndexError::SchemaVersion {
-            file: file.to_path_buf(),
-            found: "none (the file holds tables of another program)".to_owned(),
-            expected: SCHEMA_VERSION,
-        });
+    if version == i64::from(SCHEMA_VERSION) {
+        return Ok(false);
     }
-    Ok(())
+    let found = if version == 0 {
+        let objects: i64 =
+            connection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get(0))?;
+        if objects == 0 {
+            return Ok(true);
+        }
+        "none (the file holds tables of another program)".to_owned()
+    } else {
+        version.to_string()
+    };
+    Err(IndexError::SchemaVersion {
+        file: file.to_path_buf(),
+        found,
+        expected: SCHEMA_VERSION,
+    })
 }
 
 /// The lowercase hex of `bytes`.

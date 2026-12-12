@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::declarations::{self, Declared};
 use crate::measure::{Payment, SnapshotAt, WeightLog};
 use crate::terms::Declaration;
-use crate::writer::{IndexError, read16, read32};
+use crate::writer::{IndexError, Tip, read16, read32};
 
 /// The ROOT asset.
 const ROOT: [u8; 32] = [0; 32];
@@ -496,21 +496,49 @@ pub fn missed_in(
     Ok(count.unsigned_abs())
 }
 
-/// The periods in which the validator held a seat up to the as-of time, half-open: from the
-/// snapshot at which it was seated to the next snapshot (the latest one extends to `as_of`).
-pub fn seat_periods(
-    rounds: &[Round],
-    places: &BTreeMap<u32, Place>,
-    as_of: i64,
-) -> Vec<(i64, i64)> {
-    let mut out = Vec::new();
-    for (at, round) in rounds.iter().enumerate() {
-        if places.get(&round.round).is_some_and(|place| place.seated) {
-            let end = rounds
-                .get(at.saturating_add(1))
-                .map_or(as_of, |next| next.at.time);
-            out.push((round.at.time, end));
-        }
+/// A validator's actual membership at the requested block and its half-open seat periods.
+#[derive(Default)]
+pub(crate) struct SeatHistory {
+    pub current: bool,
+    pub periods: Vec<(i64, i64)>,
+}
+
+/// Read the roster once for a whole page, or for the one validator of a reliability request.
+/// The next opening ends the interval even if the validator no longer appears in the ranking.
+/// Only networks without finality elect the top ranks directly at each snapshot.
+pub(crate) fn seat_history(
+    connection: &Connection,
+    at: Tip,
+    finality: bool,
+    days: u32,
+    validator: Option<&[u8; 32]>,
+) -> Result<BTreeMap<[u8; 32], SeatHistory>, IndexError> {
+    let (rounds, roster) = if finality {
+        ("finality_rounds", "finality_seats s")
+    } else {
+        ("snapshot_rounds", "round_snapshots s")
+    };
+    let eligible = if finality { "" } else { "AND s.seated = 1" };
+    let mut statement = connection.prepare(&format!(
+        "WITH periods AS (
+             SELECT r.round, r.height, b.timestamp AS start,
+                    LEAD(b.timestamp) OVER (ORDER BY r.round) AS stop
+             FROM {rounds} r JOIN blocks b ON b.height = r.height WHERE r.height <= ?1
+         )
+         SELECT s.validator, p.start, p.stop FROM periods p
+         JOIN {roster} ON s.height = p.height AND s.round = p.round
+         WHERE (p.stop IS NULL OR p.stop > ?2) AND (?3 IS NULL OR s.validator = ?3) {eligible}"
+    ))?;
+    let (low, high) = crate::reliability::bounds(i64::from(at.timestamp), days);
+    let mut rows = statement.query(params![at.height, low, validator])?;
+    let mut histories = BTreeMap::<_, SeatHistory>::new();
+    while let Some(row) = rows.next()? {
+        let history = histories.entry(row.get::<_, [u8; 32]>(0)?).or_default();
+        let stop: Option<i64> = row.get(2)?;
+        history.current |= stop.is_none();
+        history
+            .periods
+            .push((seconds(row.get(1)?)?, seconds(stop.unwrap_or(high))?));
     }
-    out
+    Ok(histories)
 }

@@ -764,3 +764,50 @@ fn the_rounds_route_lists_each_opened_round_newest_first_with_its_seats() {
     assert_eq!(answer["rounds"], Value::from(window[1..3].to_vec()));
     assert_eq!(answer["next_offset"], 3);
 }
+
+#[test]
+fn snapshot_and_reliability_count_actual_seats_through_a_delayed_change() {
+    let net = lifted::net_enforced(1);
+    let mut indexer = Indexer::new(&net, "seat-periods");
+    let (_, _, opened, _) = follow(&net, &mut indexer, 28);
+    let (leaving, entering) = opened
+        .iter()
+        .find_map(|r| r.change.as_ref())
+        .expect("change");
+    let effect = opened.iter().find(|r| r.sequence == 1).expect("effect");
+    let seconds = |height| (height - 1) * lifted::BLOCK_TIME;
+    let transition = seconds(effect.height);
+    let check = |height: u32, who: &[u8], seated: bool, elapsed: u32| {
+        let address = heartwood_primitives::Address::from_bytes(who.try_into().unwrap())
+            .to_text(heartwood_primitives::Hrp::Tice);
+        let block = json!({ "index": height });
+        let snapshot = indexer.ask("/validator/snapshot", &json!({ "block_identifier": block }));
+        let row = snapshot["validators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["address"] == address)
+            .expect("validator");
+        assert_eq!(row["seated"], seated, "{row} at {height}");
+        assert_eq!(row["seated_seconds"], elapsed, "{row} at {height}");
+        let reliability = indexer.ask(
+            "/validator/reliability",
+            &json!({
+                "validator_identifier": { "address": address }, "block_identifier": block,
+            }),
+        );
+        let windows = reliability["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 3);
+        for window in windows {
+            assert_eq!(window["seated_seconds"], elapsed, "{window} at {height}");
+        }
+        row["rank"].as_u64().expect("rank")
+    };
+    let waiting = effect.height - 1;
+    assert!(check(waiting, entering, false, 0) <= u64::from(SEATS));
+    assert!(check(waiting, leaving, true, seconds(waiting)) > u64::from(SEATS));
+    for height in [effect.height, effect.height + 1] {
+        check(height, entering, true, seconds(height) - transition);
+        check(height, leaving, false, transition);
+    }
+}

@@ -978,6 +978,7 @@ impl BlockSink for IndexerSink {
 pub fn open(path: &std::path::Path, pin: &crate::writer::ChainPin) -> Result<Shared, IndexError> {
     let mut index = Index::open(path)?;
     index.pin(pin)?;
+    index.clear_relay()?;
     Ok(Arc::new(std::sync::Mutex::new(index)))
 }
 
