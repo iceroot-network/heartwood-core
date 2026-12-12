@@ -470,7 +470,15 @@ fn the_asset_list_orders_filters_and_shows_the_members_of_the_layer() {
     assert_eq!(silver["metadata"], Value::Null);
 
     // The filters.
-    let by_symbol = call(&context, "/asset/list", json!({ "symbol": "SLV" })).expect("answers");
+    let document: Value = serde_json::from_str(include_str!("../assets/api.json")).expect("schema");
+    let filters = &document["components"]["schemas"]["AssetListRequest"]["properties"];
+    let mut request = json!({});
+    for (field, shape) in filters.as_object().expect("properties") {
+        if field == "symbol" && shape["type"] == "string" {
+            request[field] = json!("SLV");
+        }
+    }
+    let by_symbol = call(&context, "/asset/list", request).expect("answers");
     assert_eq!(by_symbol["total_count"], 1);
     assert_eq!(by_symbol["assets"][0]["currency"]["symbol"], "SLV");
     let hrp = Hrp::Tice;
@@ -781,17 +789,15 @@ fn the_per_asset_members_do_not_exist_before_the_layer() {
     assert!(details.get("balances").is_none());
 }
 
-/// The OpenAPI document is one file for every network and every height; the asset release adds
-/// nothing to it until the group that completes the API does (`api.md` 4.20), so that the answer of
-/// a network without a seedbed key does not change. A change of the file fails this test; the pin
-/// is the file with the route of `/finality/proof` (`api.md` 4.28), which the finality release added.
+/// All networks serve the same document, including conditional operations. Keep the
+/// digest alongside the dispatcher checks so other schema changes are reviewed too.
 #[test]
 fn the_openapi_document_is_pinned() {
     let text = include_str!("../assets/api.json");
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "871c6f9c74321570762609084be64982ed9836f180aba18deef68220f1edcbd2"
+        "b2adc75451fdcd175e25984acd88f23cb0b3e1955d699fc4dfa25e3c9b947220"
     );
 }
 

@@ -67,7 +67,22 @@ impl ChainRules for Rules {
 const LATE_MS: i64 = 10_000_000;
 
 /// The committed view of the node, as the API reads the chain.
-struct Chain(NodeHandle);
+type NextCommit = Arc<Mutex<Option<(Vec<u8>, u32)>>>;
+
+struct Chain(NodeHandle, NextCommit);
+
+impl Chain {
+    // A normal commit after the controller has read its response stamp.
+    async fn before_lookup(&self) {
+        let next = self.1.lock().expect("commit queue").take();
+        if let Some((bytes, height)) = next {
+            self.0
+                .handle_incoming_block(IncomingBlock { bytes }, false)
+                .expect("queued");
+            wait_height(&self.0, height).await;
+        }
+    }
+}
 
 impl ChainView for Chain {
     fn tip(&self) -> Tip {
@@ -83,25 +98,29 @@ impl ChainView for Chain {
     }
 
     fn block_at(&self, height: u32) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>> {
-        let found = self
-            .0
-            .committed()
-            .last_blocks
-            .iter()
-            .find(|block| block.block.height == height)
-            .cloned();
-        Box::pin(async move { Ok(found) })
+        Box::pin(async move {
+            self.before_lookup().await;
+            Ok(self
+                .0
+                .committed()
+                .last_blocks
+                .iter()
+                .find(|block| block.block.height == height)
+                .cloned())
+        })
     }
 
     fn block_by_id(&self, id: [u8; 32]) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>> {
-        let found = self
-            .0
-            .committed()
-            .last_blocks
-            .iter()
-            .find(|block| block.block.id == id)
-            .cloned();
-        Box::pin(async move { Ok(found) })
+        Box::pin(async move {
+            self.before_lookup().await;
+            Ok(self
+                .0
+                .committed()
+                .last_blocks
+                .iter()
+                .find(|block| block.block.id == id)
+                .cloned())
+        })
     }
 }
 
@@ -233,6 +252,7 @@ pub struct Served {
     pub peers: Arc<Peers>,
     pub context: Arc<ApiContext>,
     pub router: Router,
+    next_commit: NextCommit,
     _scratch: Scratch,
 }
 
@@ -338,12 +358,13 @@ impl Served {
             handle: handle.clone(),
             net: Arc::clone(&net),
         });
+        let next_commit = NextCommit::default();
         let context = Arc::new(ApiContext {
             config: setup.api,
             network: Arc::new(network),
             milestones: Arc::new(net.milestones.clone()),
             software_version: "0.1.0".into(),
-            chain: Arc::new(Chain(handle.clone())),
+            chain: Arc::new(Chain(handle.clone(), Arc::clone(&next_commit))),
             state: Arc::new(NoState),
             pool: Arc::clone(&pooled) as Arc<dyn PoolView>,
             submitter: pooled,
@@ -359,6 +380,7 @@ impl Served {
             peers,
             context,
             router,
+            next_commit,
             _scratch: scratch,
         }
     }
@@ -418,6 +440,11 @@ impl Served {
             .expect("a body");
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, headers, body)
+    }
+
+    pub fn commit_during_lookup(&self) {
+        let bytes = self.net.forge(&self.mirror, &[], &Knobs::default());
+        *self.next_commit.lock().expect("commit queue") = Some((bytes, self.mirror.height() + 1));
     }
 
     /// Feed the node a block and wait for it.

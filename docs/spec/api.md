@@ -612,6 +612,16 @@ next block; elsewhere it is an unknown field, as before.
 | `fees.add_on_bytes` | An object from operation name to its add-on bytes, for every operation name of the registry (`EVIDENCE` only on a network that enforces finality, as in section 4.3; the asset group's names as in `operation_types`, each with the value of its `dynamicFees.addonBytes` name, 0 where the entry sets none). A `BURN`, a `VALIDATOR_RESIGN`, the `GENESIS_ISSUE` and the `EVIDENCE` show 0 because they have no surcharge key; the fee floor of a ROOT `BURN` and of a `VALIDATOR_RESIGN` is itself 0 (`fees.md`), not only their surcharge. The surcharge of a `TIME_LOCK_TRANSFER` is paid once per entry |
 | `estimates` | Present when requested: one `{ "operation", "size", "signatures", "fee_units": number, "fee": text }` per request entry, and `"units"` when the request entry gave it |
 
+**Burn estimates are ROOT-only.** Both the relay and the indexer interpret `BURN` as a ROOT
+burn. The request has no asset selector. For a burn of an issued asset, use the returned
+`fees.min_fee` and `fees.witness_allowance["ml-dsa-65"]` with the signed transaction size
+in bytes and signature count. Subtract the allowance per signature, clamp at zero, divide by
+two and round up to get fee units. Multiply by `min_fee` in integer arithmetic for the floor
+in ROOT base units. For example, 3,428 bytes with one signature and a 3,000-byte allowance
+cost 214 units, or 6,687,500,000,000,000 base units at the rate below. The same ROOT burn
+estimate returns zero. The Rust function `heartwood_crypto::utils::fee_floor::minimum_fee_of`
+takes the full operation and distinguishes the two assets.
+
 The values are those in force for the next block (height `tip + 1`). `fee` is the fee floor of
 `fees.md` for the operation, size and signature count; a `BURN` of ROOT floors at 0. An `operation`
 that is not in the registry is `invalid_request` with refusal `unknown_type`, and so is `EVIDENCE` on a network that does
@@ -1272,10 +1282,9 @@ A native asset on a network where the layer is in force (the values are illustra
 The one route that is a `GET`. It returns the OpenAPI 3.0 document of this version of the API as
 `application/json`: the routes of sections 4 and the indexer's, the models of section 2 and the
 errors of section 3. The document is static: it is the same for every network and every height
-and it has no request body. Only a document is served; there is no interactive page. The routes and members of
-the asset release (4.19, 4.29 and the members above) enter the document with the group of the release that
-completes the API, not before, so that the answer of a network without a seedbed key does not change; until then
-a test pins the document's hash.
+and it has no request body. Only a document is served; there is no interactive page. It includes conditional routes. Check the features for the next block
+before using asset, lock and swap routes. The relay accepts the asset list's `creator` and
+`symbol` filters once the asset layer is in the committed state.
 
 ### 4.21 Routes of Mesh that the relay does not serve
 

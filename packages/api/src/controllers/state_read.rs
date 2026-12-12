@@ -28,10 +28,19 @@ where
     F: Fn() -> Fut,
     Fut: Future<Output = Answer>,
 {
+    consistent(|| Ok(context.chain.tip()), |_| read()).await
+}
+
+/// Retry when the stamp used to render a response moved during its data lookup.
+/// With enforced finality the tip and finalized height come from a single reading.
+pub(super) async fn consistent<T: Copy + PartialEq, F: Future<Output = Answer>>(
+    stamp: impl Fn() -> Result<T, ApiError>,
+    read: impl Fn(T) -> F,
+) -> Answer {
     for _ in 0..ATTEMPTS {
-        let before = context.chain.tip();
-        let answer = read().await;
-        if context.chain.tip() == before {
+        let before = stamp()?;
+        let answer = read(before).await;
+        if stamp()? == before {
             return answer;
         }
     }

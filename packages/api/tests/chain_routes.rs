@@ -281,6 +281,40 @@ async fn the_fees_are_those_of_the_next_block_and_the_estimates_follow_the_floor
         ])
     );
 
+    // A kind-only BURN quote covers ROOT. The issued-asset floor uses the returned size allowance.
+    let (_, quote) = served
+        .ask(
+            "/network/fees",
+            json!({
+                "estimates": [{"operation": "BURN", "size": 3428, "signatures": 1}]
+            }),
+        )
+        .await;
+    let ctx = served.net.block_context(4);
+    let floor = |asset_id| {
+        use heartwood_crypto::transactions::types::{Burn, Operation};
+        heartwood_crypto::utils::fee_floor::minimum_fee_of(
+            &Operation::Burn(Burn {
+                asset_id,
+                amount: 1,
+            }),
+            3428,
+            1,
+            4,
+            ctx.params,
+        )
+        .expect("burn fee")
+    };
+    assert_eq!(quote["estimates"][0]["fee_units"], 0);
+    assert_eq!(quote["estimates"][0]["fee"], floor([0; 32]).to_string());
+    let allowance = quote["fees"]["witness_allowance"]["ml-dsa-65"]
+        .as_u64()
+        .unwrap();
+    let rate: u128 = quote["fees"]["min_fee"].as_str().unwrap().parse().unwrap();
+    let units = 3428_u64.saturating_sub(allowance).div_ceil(2);
+    assert_eq!(units, 214);
+    assert_eq!(floor([1; 32]), u128::from(units) * rate);
+
     // The estimate of a real transaction is the floor the pool holds it to.
     let transaction = served
         .net
@@ -522,6 +556,26 @@ async fn a_block_shows_its_transfer_as_operations_and_its_credits_as_the_block_l
         "the fee operations sum to minus the total fee"
     );
     served.node.stop().expect("a clean stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_during_lookup_refreshes_block_and_transaction_confirmations() {
+    for (path, key) in [("/block", "block"), ("/block/transaction", "transaction")] {
+        let served = Served::start(key, Setup::new(2)).await;
+        let block = served.handle.committed().last_blocks[1].clone();
+        let mut fields =
+            json!({"block_identifier": {"index": 2, "hash": hex::encode(&block.block.id)}});
+        if key == "transaction" {
+            fields["transaction_identifier"] =
+                json!({"hash": hex::encode(&block.transactions[0].id)});
+        }
+        served.commit_during_lookup();
+        let (status, body) = served.ask(path, fields).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(served.handle.committed().tip.height, 4);
+        assert_eq!(body[key]["metadata"]["confirmations"], 3, "{path}");
+        served.node.stop().expect("a clean stop");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1177,7 +1231,7 @@ async fn a_client_over_the_limit_is_answered_429_and_a_trusted_proxy_tells_clien
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_openapi_document_describes_every_route_of_the_relay_and_no_history_route() {
+async fn the_openapi_document_describes_every_relay_route_and_marks_history_routes() {
     let served = Served::start("api-json", Setup::new(1)).await;
     let request = Request::builder()
         .method("GET")
@@ -1206,19 +1260,6 @@ async fn the_openapi_document_describes_every_route_of_the_relay_and_no_history_
             assert!(
                 !paths.contains_key(spec.path),
                 "{} is not served anywhere",
-                spec.path
-            );
-            continue;
-        }
-        // The routes of the asset release are not in the document until the group that completes
-        // the API puts them there (`api.md` 4.20): the document is the same for every network.
-        if matches!(
-            spec.route,
-            Route::AssetExits | Route::Lock | Route::AccountLocks
-        ) {
-            assert!(
-                !paths.contains_key(spec.path),
-                "{} is not documented yet",
                 spec.path
             );
             continue;
@@ -1254,7 +1295,7 @@ async fn the_openapi_document_describes_every_route_of_the_relay_and_no_history_
             }
         }
     }
-    assert_eq!(relay_paths, 28);
+    assert_eq!(relay_paths, 31);
     // The relay answers no history route: every route of the indexer is `not_supported` here.
     for spec in ROUTES {
         if spec.path.starts_with("/search")

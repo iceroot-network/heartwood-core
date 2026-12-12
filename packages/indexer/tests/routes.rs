@@ -902,3 +902,36 @@ fn a_read_that_spends_its_time_is_stopped_and_the_connection_serves_the_next_rea
         .expect("a read");
     assert_eq!(next, Some(Some(4)));
 }
+
+#[test]
+fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
+    let c = chain("schema");
+    let document: Value =
+        serde_json::from_str(include_str!("../../api/assets/api.json")).expect("schema");
+    for (path, list) in [("/account/keys", "events"), ("/validator/rounds", "rounds")] {
+        let reference =
+            document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                ["$ref"]
+                .as_str()
+                .expect("request reference");
+        let model = document
+            .pointer(reference.strip_prefix('#').expect("local"))
+            .expect("request");
+        let mut body = json!({});
+        for field in model["required"].as_array().expect("required fields") {
+            let key = field.as_str().expect("field");
+            body[key] = match model["properties"][key]["$ref"].as_str() {
+                Some("#/components/schemas/NetworkIdentifier") => {
+                    json!({"blockchain":"iceroot", "network": NETWORK})
+                }
+                Some("#/components/schemas/AccountIdentifier") => {
+                    json!({"address":text(&c.alice.address)})
+                }
+                Some("#/components/schemas/ValidatorIdentifier") => json!({"name":"alpha"}),
+                other => panic!("unexpected request member {other:?}"),
+            };
+        }
+        let reply = c.fixture.call(path, &body);
+        assert!(!listed(&reply, list).is_empty(), "{path}");
+    }
+}
