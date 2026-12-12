@@ -25,6 +25,7 @@
         "errored": "The supervisor gave up restarting the {role}. Read its error log with `heartwood {role} log --error`, fix the cause, then start it with `heartwood {role} start`. See https://docs.iceroot.com/validators/doctor/#process-roles.",
         "changing": "The {role} is starting or stopping. Run the doctor again in a minute.",
         "unsupervised": "The {role} runs without a supervisor and stops when this terminal closes. Start it with `heartwood {role} start --daemon` or as a service. See https://docs.iceroot.com/validators/doctor/#process-roles.",
+        "unsupervised-forger": "The forger runs without a supervisor and stops when this terminal closes. Start it with `heartwood forger start --daemon` or as a service. Before switching to systemd, check the validator's signing record and whether it has ever signed on this chain, including blocks that did not reach the chain. Use `heartwood service install --role forger --never-signed ADDRESS` only for a validator that has never signed on this chain. See the first-start guide at https://docs.iceroot.com/network/validators/#go-online.",
         "restarting": "The {role} restarted {restarts} times and has run for {minutes} minutes. Read its error log with `heartwood {role} log --error`. See https://docs.iceroot.com/validators/doctor/#process-roles."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#process-roles"
