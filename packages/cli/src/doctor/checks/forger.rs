@@ -5,9 +5,11 @@
 //! into the forger's log. A check passes on the absence of a line only when the node writes that
 //! line at the log level the file keeps; `forger.one-key-one-forger` has no such line and says so.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 
 use heartwood_kernel::log::Level;
+use heartwood_primitives::{Address, Hrp};
 
 use super::slots::{self, about, counted, int};
 use crate::doctor::registry::CheckInput;
@@ -148,10 +150,53 @@ pub fn one_key_one_forger(input: &CheckInput<'_>) -> Vec<Finding> {
 pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let view = input.view;
-        let absent = || out.one(Pass, System, "absent", Vec::new());
-        // The marker and the key files' directory: either is a record.
-        let file = view.file(NodeFile::SigningRecord)?;
-        let keys = view.file(NodeFile::SigningRecordKeys)?;
+        let by_validator = view
+            .forger_config()
+            .is_ok_and(|facts| facts.records_by_validator());
+        let mut missing = Vec::new();
+        let (file, keys) = if by_validator {
+            let addresses: BTreeSet<_> = input
+                .options
+                .validators
+                .iter()
+                .filter_map(|text| {
+                    [Hrp::Ice, Hrp::Tice]
+                        .into_iter()
+                        .find_map(|hrp| Address::parse(text, hrp).ok())
+                })
+                .collect();
+            for address in addresses {
+                let record = NodeFile::ValidatorSigningRecord(address);
+                if view.file(record)?.is_none()
+                    && let Some(path) = record.path(view.scope())
+                {
+                    missing.push(out.to(
+                        Warn,
+                        System,
+                        "validator-missing",
+                        vec![("path", Fact::Path(path))],
+                    ));
+                }
+            }
+            (None, view.file(NodeFile::SigningRecordValidators)?)
+        } else {
+            (
+                view.file(NodeFile::SigningRecord)?,
+                view.file(NodeFile::SigningRecordKeys)?,
+            )
+        };
+        let absent = || {
+            if !by_validator {
+                return out.one(Pass, System, "absent", Vec::new());
+            }
+            if !missing.is_empty() {
+                return Ok(missing.clone());
+            }
+            let dir = NodeFile::SigningRecordValidators
+                .path(view.scope())
+                .map(|path| ("path", Fact::Path(path)));
+            out.one(Warn, System, "validator-missing", dir.into_iter().collect())
+        };
         let Some(found) = file.as_ref().or(keys.as_ref()) else {
             return absent();
         };
@@ -166,8 +211,9 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
             let (mode, dir) = (Fact::Mode(mode), Fact::Mode(dir));
             // Without the marker, the finding names where it goes.
             let marker = NodeFile::SigningRecord.path(view.scope()).map(Fact::Path);
-            let (path, key) = match (&file, marker) {
-                (None, Some(marker)) => (("path", marker), "wide-mode-keys"),
+            let (path, key) = match (by_validator, &file, marker) {
+                (true, _, _) => (path, "wide-mode-validators"),
+                (false, None, Some(marker)) => (("path", marker), "wide-mode-keys"),
                 _ => (path, "wide-mode"),
             };
             let values = vec![path, ("mode", mode), ("dirMode", dir)];
@@ -187,13 +233,15 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
             return out.one(Fail, Chain, "other-network", vec![path]);
         }
         let now = slots::slot_at(chain, view.now_ms());
-        match record.entries.iter().find(|entry| entry.slot > now) {
+        let finding = match record.entries.iter().find(|entry| entry.slot > now) {
             Some(entry) => {
                 let values = vec![("slot", int(entry.slot)), ("current", int(now))];
-                out.one(Warn, Chain, "slot-ahead", values)
+                out.to(Warn, Chain, "slot-ahead", values)
             }
-            None => out.one(Pass, System, "pass", vec![path]),
-        }
+            None => out.to(Pass, System, "pass", vec![path]),
+        };
+        missing.push(finding);
+        Ok(missing)
     })
 }
 

@@ -59,3 +59,97 @@ fn linked_run_files_are_refused_at_their_open_and_their_targets_left_unchanged()
     }
     assert_eq!(std::fs::read_to_string(&state_target).unwrap(), STATE);
 }
+
+#[test]
+fn doctor_reads_per_validator_records_and_reports_a_named_missing_record() {
+    use heartwood_cli::doctor::registry::CheckId;
+    use heartwood_cli::doctor::{DoctorOptions, DoctorScope, HostWorld, run};
+    use heartwood_forger::signing_record_by_validator::{SigningRecordByValidator, record_path};
+    use heartwood_primitives::{Address, Hrp};
+    use serde_json::json;
+    use std::fs;
+
+    let node = Node::new("validator-record-check", "");
+    node.write(
+        "crypto/network.json",
+        &json!({
+            "name": "devnet",
+            "chainId": 1,
+            "hrp": "tice",
+            "epoch": "2026-01-01T00:00:00Z",
+            "genesisHash": "06".repeat(32),
+        })
+        .to_string(),
+    );
+    node.write("crypto/milestones.json",
+        r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8,"finality.roundsBySlot":true}]}"#);
+    node.write("crypto/genesisBlock.json", "{}");
+    node.write("crypto/exceptions.json", "{}");
+    node.app(
+        json!([]),
+        json!({"relays": [
+            {"address": "127.0.0.1", "port": 6102, "nodeId": "01".repeat(32)}
+        ]}),
+    );
+    // A doctor check does not need to open the key file.
+    node.write("validators.json", "unreadable as configuration");
+    let mut instance = node.instance(Role::Forger);
+    instance.network = "devnet".into();
+    fs::create_dir_all(instance.lock_path().parent().unwrap()).unwrap();
+    fs::write(instance.lock_path(), "").unwrap();
+    let view = node.view();
+    let facts = view.forger(&instance).unwrap();
+    assert!(facts.records_by_validator());
+    let scope = DoctorScope::of(&instance, None, None);
+    let world = HostWorld::new(&scope, &view);
+    let check = |validators| {
+        let report = run(
+            &world,
+            &scope,
+            &DoctorOptions {
+                checks: vec![CheckId::parse("forger.signing-record").unwrap()],
+                validators,
+                ..DoctorOptions::default()
+            },
+        );
+        report
+            .findings
+            .iter()
+            .map(|f| f.advice.key)
+            .collect::<Vec<_>>()
+    };
+    let address = Address::from_bytes([7; 32]);
+    let missing = || Address::from_bytes([8; 32]).to_text(Hrp::Tice);
+    assert_eq!(check(Vec::new()), ["validator-missing"]);
+
+    let file = record_path(&instance.paths.data, &address);
+    let dir = file.parent().unwrap();
+    assert_eq!(dir, facts.signing_record);
+    fs::create_dir_all(dir).unwrap();
+    node.chmod(dir.parent().unwrap(), 0o700);
+    node.chmod(dir, 0o700);
+    let record = json!({
+        "format": "heartwood-signing-record-by-validator/1",
+        "chainId": facts.chain.chain_id,
+        "genesisHash": facts.chain.genesis_hash,
+        "validator": "07".repeat(32),
+        "keyId": "08".repeat(32),
+        "height": 1,
+        "slot": 1,
+        "blockId": "09".repeat(32),
+        "bytes": "00",
+        "maxHeightPreviouslyForged": 0,
+        "maxHeightPrevoted": 0,
+        "confirmedAt": null,
+    });
+    let record = SigningRecordByValidator::from_value(&record).unwrap();
+    fs::write(&file, record.to_text()).unwrap();
+    node.chmod(&file, 0o600);
+    assert_eq!(check(vec![address.to_text(Hrp::Tice)]), ["pass"]);
+    let mut keys = check(vec![missing()]);
+    keys.sort_unstable();
+    assert_eq!(keys, ["pass", "validator-missing"]);
+
+    fs::write(&file, "{}").unwrap();
+    assert_eq!(check(Vec::new()), ["unparsed"]);
+}

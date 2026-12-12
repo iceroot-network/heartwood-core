@@ -354,6 +354,10 @@ pub enum NodeFile {
     SigningRecordDir,
     /// `<data>/forger/signing-record-by-key`, the signing record's key files.
     SigningRecordKeys,
+    /// `<data>/forger/signing-record-by-validator`, the files indexed by validator.
+    SigningRecordValidators,
+    /// A record file of an explicitly named validator.
+    ValidatorSigningRecord(heartwood_primitives::Address),
     /// `<data>/database/blockchain.db`.
     Store,
     /// `/run/systemd/timesync/synchronized`.
@@ -378,6 +382,16 @@ impl NodeFile {
             NodeFile::SigningRecord => paths.data.join("forger").join("signing-record-by-key.json"),
             NodeFile::SigningRecordDir => paths.data.join("forger"),
             NodeFile::SigningRecordKeys => paths.data.join("forger").join("signing-record-by-key"),
+            NodeFile::SigningRecordValidators => paths
+                .data
+                .join("forger")
+                .join(crate::doctor::sources::fs::SIGNING_RECORD_VALIDATORS),
+            NodeFile::ValidatorSigningRecord(address) => {
+                NodeFile::SigningRecordValidators.path(scope)?.join(format!(
+                    "{}.json",
+                    heartwood_primitives::hex::encode(address.as_bytes())
+                ))
+            }
             NodeFile::Store => paths.data.join("database").join("blockchain.db"),
             NodeFile::TimesyncMarker => "/run/systemd/timesync/synchronized".into(),
             NodeFile::ContainerMarker => "/run/systemd/container".into(),
@@ -1056,19 +1070,36 @@ impl View for Gathered<'_> {
                         .map_err(|error| Unknown::from_fs(Source::SigningRecord, &error)),
                 }
             }
-            let paths = NodeFile::SigningRecord.path(self.scope);
-            let (Some(path), Some(dir)) = (paths, NodeFile::SigningRecordKeys.path(self.scope))
-            else {
+            let by_validator = self
+                .forger_config()
+                .is_ok_and(ForgerFacts::records_by_validator);
+            let layout = if by_validator {
+                NodeFile::SigningRecordValidators
+            } else {
+                NodeFile::SigningRecordKeys
+            };
+            let Some(dir) = layout.path(self.scope) else {
                 return Ok(None);
             };
             // Every file is parsed as it is read and its bytes dropped; together they are read up
             // to MAX_SIGNING_RECORD_TOTAL, each key file up to MAX_SIGNING_RECORD.
             let mut left = files::MAX_SIGNING_RECORD_TOTAL;
-            let marker = found(self.world.fs().read(&readable(&path)?, left))?;
+            let marker = match NodeFile::SigningRecord
+                .path(self.scope)
+                .filter(|_| !by_validator)
+            {
+                Some(path) => found(self.world.fs().read(&readable(&path)?, left))?,
+                None => None,
+            };
             let length = |bytes: &Vec<u8>| u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             left = left.saturating_sub(marker.as_ref().map_or(0, length));
             let names = found(self.world.fs().list(&readable(&dir)?))?.unwrap_or_default();
-            if names.len() > files::MAX_SIGNING_RECORD_FILES {
+            let max_files = if by_validator {
+                files::MAX_VALIDATOR_RECORD_FILES
+            } else {
+                files::MAX_SIGNING_RECORD_FILES
+            };
+            if names.len() > max_files {
                 return Err(Unknown::new(Source::SigningRecord, Reason::TooLarge));
             }
             let parse = |error| Unknown::from_parse(Source::SigningRecord, error);
@@ -1084,11 +1115,23 @@ impl View for Gathered<'_> {
                 let (file, max) = (dir.join(&name), files::MAX_SIGNING_RECORD.min(left));
                 if let Some(bytes) = found(self.world.fs().read(&readable(&file)?, max))? {
                     left = left.saturating_sub(length(&bytes));
-                    keys.push(files::parse_signing_record_key(&name, &bytes).map_err(parse)?);
+                    let facts = if by_validator {
+                        self.world
+                            .node()
+                            .parse_validator_record(&name, &bytes)
+                            .ok_or_else(|| Unknown::new(Source::SigningRecord, Reason::Unparsed))?
+                    } else {
+                        files::parse_signing_record_key(&name, &bytes).map_err(parse)?
+                    };
+                    keys.push(facts);
                     key_mode |= self.world.fs().facts(&file).map_or(0, |f| f.own.mode);
                 }
             }
-            let record = files::merge_signing_record(marker.as_deref(), keys).map_err(parse)?;
+            let record = if by_validator {
+                files::merge_validator_records(keys)
+            } else {
+                files::merge_signing_record(marker.as_deref(), keys).map_err(parse)?
+            };
             Ok(record.map(|record| SigningRecordFacts { key_mode, ..record }))
         });
         get(slot).map(Option::as_ref)

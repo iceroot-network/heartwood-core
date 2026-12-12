@@ -523,10 +523,12 @@ pub fn install_text(
             ..RunOptions::default()
         },
         dir,
+        false,
     )
 }
 
-/// [`install_text`] with the options for the role's foreground command.
+/// [`install_text`] with the options for the role's foreground command. A dry run returns only
+/// the rendered unit and does not write it.
 pub fn install_text_with(
     instance: &Instance,
     role: Role,
@@ -534,6 +536,7 @@ pub fn install_text_with(
     binary: &Path,
     options: RunOptions<'_>,
     dir: Option<&Path>,
+    dry_run: bool,
 ) -> Result<String, ServiceError> {
     let text = render_with(
         instance,
@@ -544,6 +547,13 @@ pub fn install_text_with(
         host_version(),
         &account(),
     )?;
+    if dry_run {
+        let dir = unit_dir(manager, dir)?;
+        return Ok(match relay_after(instance, role, &dir) {
+            Some(relay) => ordered_after(&text, &relay),
+            None => text,
+        });
+    }
     let (unit, user) = (unit_name(instance, role), manager == Manager::SystemdUser);
     let ctl = if user {
         "systemctl --user"

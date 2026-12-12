@@ -165,7 +165,7 @@ fn reads_system_journal() -> bool {
 
 impl UnitNode {
     /// The words of a `systemctl` call of `verb` on this unit.
-    fn systemctl_words(&self, verb: &str) -> Vec<String> {
+    pub(crate) fn systemctl_words(&self, verb: &str) -> Vec<String> {
         let mut words = vec!["systemctl".to_owned()];
         if self.scope == Scope::User {
             words.push("--user".into());

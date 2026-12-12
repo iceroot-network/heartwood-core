@@ -419,6 +419,16 @@ impl Run {
             true => "restart: nothing".to_owned(),
             false => format!("restart: {}", names.join(", ")),
         });
+        for k in self
+            .known
+            .iter()
+            .filter(|k| k.instance.role == Role::Forger && !k.running)
+        {
+            say(format!(
+                "{} is not running: update leaves it stopped",
+                k.instance.name()
+            ));
+        }
         if !self.yes() {
             let asked = std::io::stdin()
                 .is_terminal()
@@ -680,6 +690,15 @@ impl Lifecycle for UpdateRun<'_> {
 }
 
 impl UpdateOps for UpdateRun<'_> {
+    fn forger_start_command(&self, instance: &Instance) -> String {
+        let unit = heartwood_cli::systemctl::unit_of(instance).ok().flatten();
+        update_run::forger_start_command(
+            instance,
+            unit.as_ref(),
+            self.ops.passphrases.passphrase_file.as_deref(),
+        )
+    }
+
     fn swap(&self) -> Result<(), String> {
         (self.swap_in)()?;
         self.mark.set(Some(Mark::now()));

@@ -368,6 +368,22 @@ fn install_persists_the_assertion_and_warns_only_about_missing_records() {
         out.to_str().unwrap(),
     ];
     let unit = out.join("unit-devnet-forger.service");
+    let preview = node.run(&[&args[..], &["--dry-run"]].concat());
+    assert!(preview.status.success(), "{}", text(&preview.stderr));
+    assert!(text(&preview.stderr).contains(&format!("missing signing records for {first}.")));
+    assert!(text(&preview.stdout).starts_with("[Unit]\n"));
+    assert!(!out.exists());
+
+    fs::write(&out, "not a directory").unwrap();
+    let failed = node.run(&args);
+    assert!(!failed.status.success());
+    let stderr = text(&failed.stderr);
+    assert!(
+        stderr.starts_with(&format!("Warning: missing signing records for {first}.")),
+        "{stderr}"
+    );
+    fs::remove_file(&out).unwrap();
+
     let plain = node.run(&args);
     assert!(plain.status.success(), "{}", text(&plain.stderr));
     let warning = text(&plain.stderr);
@@ -386,6 +402,12 @@ fn install_persists_the_assertion_and_warns_only_about_missing_records() {
             .contains("--never-signed")
     );
     assert!(!record_path(&data, &a).exists());
+    assert_eq!(preview.stdout, fs::read(&unit).unwrap());
+    let explicit = node.run(&[&args[..], &["--dry-run", "--never-signed", &first]].concat());
+    assert!(explicit.status.success(), "{}", text(&explicit.stderr));
+    assert!(text(&explicit.stdout).contains(&format!("--never-signed {first}")));
+    assert!(text(&explicit.stderr).contains(NEVER_SIGNED_RISK));
+    assert_eq!(preview.stdout, fs::read(&unit).unwrap());
 
     let pair = format!("{first},{second}");
     for addresses in [
