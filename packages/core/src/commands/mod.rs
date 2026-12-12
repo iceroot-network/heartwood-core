@@ -43,7 +43,7 @@ use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use heartwood_cli::instance::InstanceFlags;
 use heartwood_cli::lifecycle::{already_stopped, restarted, started, stopped};
-use heartwood_cli::process::Stopped;
+use heartwood_cli::process::{RunningForger, Stopped};
 use heartwood_cli::{Instance, ProcessError, Role, process, process_table, systemctl};
 
 /// What `heartwood --help` says after the command list.
@@ -483,6 +483,25 @@ fn refuse_inside_core(role: Role, i: &Instance, verb: &'static str) -> Result<()
     }
 }
 
+fn note_manual_forger(instance: &Instance, quiet: bool) {
+    if instance.role == Role::Relay
+        && let Ok(Some(RunningForger::Manual)) = RunningForger::find(instance)
+    {
+        let forger = Instance {
+            role: Role::Forger,
+            ..instance.clone()
+        };
+        let stop = RunningForger::stop_command(&forger);
+        say(
+            quiet,
+            format!(
+                "Note: {} was started by hand and was not restarted by this relay command. Stop it with `{stop}` to reload its keys.",
+                forger.name(),
+            ),
+        );
+    }
+}
+
 /// Stop, restart, show or tail `role`'s instance as `command` asks.
 pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
     match command {
@@ -502,6 +521,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                         Stopped::Already => already_stopped(&i.name()),
                     };
                     say(quiet, line);
+                    note_manual_forger(i, quiet);
                     Ok(())
                 },
             )
@@ -512,6 +532,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 if let Some(unit) = systemctl::unit_of(i)? {
                     let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
                     say(flags.quiet, restarted(&i.name(), pid));
+                    note_manual_forger(i, flags.quiet);
                     return Ok(());
                 }
                 let argv = process::recorded_start(i).map_err(|e| match e {
@@ -528,6 +549,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 process::settled(i)?;
                 let row = process::started_row(i)?;
                 say(flags.quiet, restarted(&row.name, row.pid));
+                note_manual_forger(i, flags.quiet);
                 Ok(())
             })
         }

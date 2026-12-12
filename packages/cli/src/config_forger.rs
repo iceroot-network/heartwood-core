@@ -105,6 +105,41 @@ fn sealed(config_dir: &Path, name: &str) -> Result<KeyId, ConfigError> {
     Ok(info.key_id)
 }
 
+/// Describe the configured validators and check their sealed key references without decrypting.
+pub fn describe_for_start(
+    config_dir: &Path,
+    network: &str,
+    token: &str,
+) -> Result<Vec<ValidatorShown>, ConfigError> {
+    describe_with(config_dir, |address, slot, name, expected| {
+        let actual = sealed(config_dir, name)?;
+        if actual == expected {
+            return Ok(());
+        }
+        let address = address_text(address)?;
+        let file = config_dir.join(name);
+        let token = crate::instance::token_option(token);
+        let prefix = format!("heartwood config forger --network {network} --address {address}");
+        let command = if slot == "pendingConsensus" {
+            let option = crate::node_key::keystore_option("--next-consensus-keystore", name);
+            format!(
+                "Rebuild the enacted entries before restoring the pending entry with `{prefix} {option}{token}`."
+            )
+        } else {
+            let option = crate::node_key::keystore_option("--consensus-keystore", name);
+            format!(
+                "If this replacement is intentional, run `{prefix} {option} --force{token}`. Include every validator you intend to keep and re-add any pending entries."
+            )
+        };
+        Err(keys(format!(
+            "the key file {} holds key id {}, but {FILE_NAME} expects {} for validator {address} ({slot}). {command}",
+            file.display(),
+            hex::encode(&actual.0),
+            hex::encode(&expected.0),
+        )))
+    })
+}
+
 fn sealed_consensus_entry(name: &str, id: &KeyId) -> Value {
     json!({"keystore": name, "keyId": hex::encode(&id.0)})
 }
@@ -393,6 +428,13 @@ impl Drop for Wiped {
 
 /// The validators of the key file in `config_dir`, without their secrets.
 pub fn describe(config_dir: &Path) -> Result<Vec<ValidatorShown>, ConfigError> {
+    describe_with(config_dir, |_, _, _, _| Ok(()))
+}
+
+fn describe_with(
+    config_dir: &Path,
+    check: impl Fn(&str, &str, &str, KeyId) -> Result<(), ConfigError>,
+) -> Result<Vec<ValidatorShown>, ConfigError> {
     let document = open(&path(config_dir))?;
     let list = (document.get("validators").and_then(Value::as_array)).ok_or_else(invalid)?;
     if list.len() > MAX_VALIDATORS {
@@ -400,7 +442,10 @@ pub fn describe(config_dir: &Path) -> Result<Vec<ValidatorShown>, ConfigError> {
             "{FILE_NAME} lists more than {MAX_VALIDATORS} validators"
         )));
     }
-    let shown: Vec<ValidatorShown> = list.iter().map(shown).collect::<Result<_, _>>()?;
+    let shown: Vec<ValidatorShown> = list
+        .iter()
+        .map(|entry| shown(entry, &check))
+        .collect::<Result<_, _>>()?;
     // The forger's loader refuses a key held twice, whichever entry and slot holds it.
     let mut held = std::collections::BTreeSet::new();
     for id in shown
@@ -497,7 +542,14 @@ fn invalid() -> ConfigError {
 }
 
 /// What the validator `entry` shows.
-fn shown(entry: &Value) -> Result<ValidatorShown, ConfigError> {
+fn shown(
+    entry: &Value,
+    check: &impl Fn(&str, &str, &str, KeyId) -> Result<(), ConfigError>,
+) -> Result<ValidatorShown, ConfigError> {
+    let address = entry
+        .get("address")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
     // The secrets are borrowed from the document, which wipes them when it is dropped: no owned
     // copy of one is made here.
     let seed = |name: &str| -> Result<Option<(KeyId, String)>, ConfigError> {
@@ -510,6 +562,7 @@ fn shown(entry: &Value) -> Result<ValidatorShown, ConfigError> {
                 .and_then(|text| hex::decode_array::<32>(text).ok())
                 .map(KeyId)
                 .ok_or_else(invalid)?;
+            check(address, name, file, id)?;
             return Ok(Some((id, format!("(sealed in {file}: not shown)"))));
         }
         let bytes = found
@@ -526,9 +579,8 @@ fn shown(entry: &Value) -> Result<ValidatorShown, ConfigError> {
         }
         Ok(Some((public.key_id(), hex::encode(public.as_bytes()))))
     };
-    let address = entry.get("address").and_then(Value::as_str);
     Ok(ValidatorShown {
-        address: address.ok_or_else(invalid)?.to_owned(),
+        address: address.to_owned(),
         enacted: seed("consensus")?,
         pending: seed("pendingConsensus")?,
     })

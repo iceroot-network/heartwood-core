@@ -1074,6 +1074,19 @@ of its own user. `heartwood doctor` run as that user therefore cannot list a run
 and reports the checks that need them as unknown (only root can read them). It matches the relay's
 listening sockets by address, port and owner instead, so the relay's checks still run.
 
+### Replacing key files
+
+When you intentionally replace an encrypted key file, use the key registered for that role on the network. Stop the forger before replacing its keys, and keep its data directory and signing record. Use the configuration commands to rewrite `node-key.json` or `validators.json`. Never edit those files by hand.
+
+```text
+heartwood config node-key --network <net> --keystore <file> --force
+heartwood config forger --network <net> --address <addr> --consensus-keystore <file> --force
+```
+
+Use the filename within that role's configuration directory. Add `--token <token>` if you run the node with a custom token. The forger command rewrites the validator list. Include an `--address` and `--consensus-keystore` pair for every validator you intend to keep, and re-add any pending keys with `heartwood config forger --network <net> --address <addr> --next-consensus-keystore <file>` before starting the forger.
+
+Stop a hand-started forger with `heartwood forger stop --network <net>` before starting the installed service. A relay stop or restart leaves a hand-started forger running with the keys it opened at startup.
+
 ### The indexer
 
 `heartwood indexer run` (foreground) or `heartwood indexer start` (under the supervisor; `--daemon` is on

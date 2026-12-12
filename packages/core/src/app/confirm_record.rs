@@ -68,6 +68,7 @@ pub fn run(args: &ForgerConfirmRecord) -> Result<(), ForgerError> {
     check_keys_in_dir(
         &base.paths.config,
         &base.network,
+        &base.token,
         forger.passphrase_file.as_deref(),
     )?;
     let relays = Options::from_json(&forger.forger).map_err(config)?;

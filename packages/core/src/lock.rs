@@ -14,6 +14,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use heartwood_cli::instance_index;
+use heartwood_cli::process::RunningForger;
 use heartwood_cli::supervisor::RunDir;
 use heartwood_cli::supervisor::manager::ManagerRecord;
 use heartwood_cli::supervisor::signals::{record_manager, take_lock_in};
@@ -52,7 +53,14 @@ impl ProcessLock {
         let dir = RunDir::open(instance).map_err(|e| io(&e))?;
         let (path, role) = (instance.lock_path(), instance.role.name());
         let file = take_lock_in(&dir, &path).map_err(|e| io(&e))?;
-        let file = file.ok_or(LockError::Held { role, path })?;
+        let file = file.ok_or_else(|| {
+            if instance.role == Role::Forger
+                && let Ok(Some(running)) = RunningForger::find(instance)
+            {
+                return io(&running.refusal(instance));
+            }
+            LockError::Held { role, path }
+        })?;
         // A node a service manager starts records it, beside the lock, for `status` and `stop`,
         // and lists itself in the token's index for `top`, as a supervisor lists the nodes it
         // starts. A node that cannot be listed still runs.

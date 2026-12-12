@@ -61,6 +61,15 @@ pub struct InstanceFlags {
     pub network: Option<String>,
 }
 
+/// A command-line suffix selecting a nondefault token.
+pub fn token_option(token: &str) -> String {
+    if token == DEFAULT_TOKEN {
+        String::new()
+    } else {
+        format!(" --token {token}")
+    }
+}
+
 /// The places `config.json` is read from, in order, for `token` and `network` as the flags give
 /// them, with `env` giving the environment, `home` the home directory and `cwd` the working one.
 pub fn config_paths(

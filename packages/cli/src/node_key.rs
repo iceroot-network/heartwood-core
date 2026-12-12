@@ -15,14 +15,15 @@ use std::fs;
 use std::path::Path;
 
 use heartwood_crypto::utils::js;
-use heartwood_keystore::{KeyKind, Passphrase};
-use heartwood_primitives::keyid::KeyId;
+use heartwood_keystore::{KeyKind, Keystore, Passphrase};
 use heartwood_primitives::mldsa::{AnyPublicKey, MlDsaSeed};
+use heartwood_primitives::{hex, keyid::KeyId};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::config::{ConfigError, io, write_key_file};
 use crate::config_forger::{Wiped, consensus_entry, random32};
+use crate::instance::{DEFAULT_TOKEN, token_option};
 use crate::key::KeyError;
 
 /// The name of the node key file in a relay's configuration directory.
@@ -100,6 +101,22 @@ pub fn open_sealed(
     named: &KeyId,
     passphrase: &Passphrase,
 ) -> Result<Zeroizing<[u8; 32]>, KeyError> {
+    let store = read_sealed(config_dir, name, named, "<net>", DEFAULT_TOKEN)?;
+    let opened = store
+        .open(passphrase)
+        .map_err(|error| KeyError::Input(format!("the key file {name}: {error}")))?;
+    Ok(opened.secret_bytes())
+}
+
+/// Read the checked, encrypted node key and report a stale reference before requesting a
+/// passphrase. Opening the returned store authenticates those same bytes.
+pub fn read_sealed(
+    config_dir: &Path,
+    name: &str,
+    named: &KeyId,
+    network: &str,
+    token: &str,
+) -> Result<Keystore, KeyError> {
     let wrong = |message: String| KeyError::Input(message);
     if !heartwood_keystore::file::plain_name(name) {
         return Err(wrong(format!(
@@ -116,12 +133,21 @@ pub fn open_sealed(
         )));
     }
     if info.key_id != *named {
+        let file = config_dir.join(name);
+        let option = keystore_option("--keystore", name);
         return Err(wrong(format!(
-            "the key file {name} holds another key than the node key file names"
+            "the key file {} holds key id {}, but {FILE_NAME} expects {}. If this replacement is intentional, run `heartwood config node-key --network {network} {option} --force{}`",
+            file.display(),
+            hex::encode(&info.key_id.0),
+            hex::encode(&named.0),
+            token_option(token),
         )));
     }
-    let opened = store
-        .open(passphrase)
-        .map_err(|error| wrong(format!("the key file {name}: {error}")))?;
-    Ok(opened.secret_bytes())
+    Ok(store)
+}
+
+/// The option for a verified plain keystore name. A leading dash needs the equals spelling.
+pub(crate) fn keystore_option(flag: &str, name: &str) -> String {
+    let separator = if name.starts_with('-') { "=" } else { " " };
+    format!("{flag}{separator}{name}")
 }
