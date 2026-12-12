@@ -2386,7 +2386,8 @@
         "required": [
           "blockchain",
           "network"
-        ]
+        ],
+        "additionalProperties": false
       },
       "Currency": {
         "type": "object",
@@ -2455,13 +2456,15 @@
         "properties": {
           "index": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 4294967295
           },
           "hash": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TransactionIdentifier": {
         "type": "object",
@@ -2473,7 +2476,8 @@
         },
         "required": [
           "hash"
-        ]
+        ],
+        "additionalProperties": false
       },
       "OperationIdentifier": {
         "type": "object",
@@ -2497,7 +2501,8 @@
         },
         "required": [
           "address"
-        ]
+        ],
+        "additionalProperties": false
       },
       "ValidatorIdentifier": {
         "type": "object",
@@ -2919,11 +2924,14 @@
           },
           "size": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "The active network transaction size limit also applies."
           },
           "signatures": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 5
           },
           "units": {
             "type": "integer",
@@ -2935,7 +2943,8 @@
           "operation",
           "size",
           "signatures"
-        ]
+        ],
+        "additionalProperties": false
       },
       "Submission": {
         "type": "object",
@@ -4946,7 +4955,8 @@
           },
           "symbol": {
             "type": "string",
-            "description": "Exact asset symbol. Requires the asset layer in the committed state."
+            "description": "Exact asset symbol. Requires the asset layer in the committed state.",
+            "pattern": "^[A-Z0-9]{1,12}$"
           }
         },
         "required": [

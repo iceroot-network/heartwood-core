@@ -85,3 +85,40 @@ fn all_methods_paths_and_request_fields_match_the_dispatchers() {
     }
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn nested_request_objects_and_filter_bounds_match_the_readers() {
+    use heartwood_crypto::transactions::codec::MAX_WITNESS_ENTRIES;
+    let document: Value =
+        serde_json::from_str(include_str!("../../api/assets/api.json")).expect("OpenAPI");
+    let schemas = &document["components"]["schemas"];
+    for (name, allowed) in [
+        ("AccountIdentifier", &["address"][..]),
+        ("NetworkIdentifier", &["blockchain", "network"]),
+        ("ValidatorIdentifier", &["name", "address"]),
+        ("TransactionIdentifier", &["hash"]),
+        ("PartialBlockIdentifier", &["index", "hash"]),
+        (
+            "FeeEstimateRequest",
+            &["operation", "size", "signatures", "units"],
+        ),
+    ] {
+        assert_eq!(schemas[name]["additionalProperties"], false, "{name}");
+        let properties = schemas[name]["properties"].as_object().expect("properties");
+        assert_eq!(
+            properties
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            allowed.iter().copied().collect(),
+            "{name}"
+        );
+    }
+    let estimate = &schemas["FeeEstimateRequest"]["properties"];
+    assert_eq!(estimate["signatures"]["maximum"], MAX_WITNESS_ENTRIES);
+    assert_eq!(estimate["size"]["maximum"], u32::MAX);
+    assert_eq!(
+        schemas["AssetListRequest"]["properties"]["symbol"]["pattern"],
+        "^[A-Z0-9]{1,12}$"
+    );
+}
