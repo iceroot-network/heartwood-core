@@ -185,7 +185,7 @@ fn the_process_table_reads_proc_on_linux() {
 }
 
 #[test]
-fn status_uses_the_version_of_the_process_in_the_row() {
+fn status_uses_the_version_and_restart_count_of_the_process_in_the_row() {
     use heartwood_cli::process::status;
     use heartwood_cli::supervisor::manager::{ManagerRecord, Scope, ServiceManager};
 
@@ -204,6 +204,7 @@ fn status_uses_the_version_of_the_process_in_the_row() {
     let baseline = status(&relay).unwrap();
     assert_eq!(baseline.status, SupervisedStatus::OnlineSystemd);
     assert_eq!(baseline.pid, Some(pid));
+    assert_eq!(baseline.restarts, 0);
     let mut state = SupervisorState {
         name: relay.name(),
         status: SupervisedStatus::Stopped,
@@ -211,7 +212,7 @@ fn status_uses_the_version_of_the_process_in_the_row() {
         pid: None,
         argv: Vec::new(),
         started_at_ms: None,
-        restarts: 0,
+        restarts: 19,
         unstable: 0,
         last_exit: None,
         version: "4.3.1-heartwood.0.1.0".into(),
@@ -223,18 +224,21 @@ fn status_uses_the_version_of_the_process_in_the_row() {
         assert_eq!(row.status, baseline.status);
         assert_eq!(row.pid, baseline.pid);
         assert_eq!(row.version, baseline.version);
+        assert_eq!(row.restarts, 0);
     }
 
     ManagerRecord::remove(&relay.manager_path()).unwrap();
     let row = status(&relay).unwrap();
     assert_eq!(row.status, SupervisedStatus::OnlineUnsupervised);
     assert_eq!(row.version, baseline.version);
-    drop(node_lock);
+    assert_eq!(row.restarts, 0);
+    node_lock.unlock().unwrap();
 
     let row = status(&relay).unwrap();
     assert_eq!(row.status, SupervisedStatus::Errored);
     assert_eq!(row.pid, None);
     assert_eq!(row.version, state.version);
+    assert_eq!(row.restarts, state.restarts);
 
     let lock_path = relay.supervisor_lock_path();
     let supervisor_lock = take_lock(&lock_path).unwrap().unwrap();
@@ -246,6 +250,7 @@ fn status_uses_the_version_of_the_process_in_the_row() {
     let row = status(&relay).unwrap();
     assert_eq!(row.status, SupervisedStatus::Launching);
     assert_eq!(row.version, "unknown");
+    assert_eq!(row.restarts, 0);
 
     state.supervisor_pid = pid;
     state.write(&relay.state_path()).unwrap();
@@ -253,6 +258,7 @@ fn status_uses_the_version_of_the_process_in_the_row() {
     assert_eq!(row.status, SupervisedStatus::Online);
     assert_eq!(row.pid, Some(pid));
     assert_eq!(row.version, state.version);
+    assert_eq!(row.restarts, state.restarts);
 }
 
 #[test]

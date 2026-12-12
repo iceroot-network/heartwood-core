@@ -294,3 +294,31 @@ async fn the_calls_of_a_client_that_connects_are_served_by_the_router() {
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["details"]["served_by"], "relay");
 }
+
+#[test]
+fn restarting_at_the_same_height_waits_for_a_fresh_relay_answer() {
+    let chain = example_chain("relay-restart", false);
+    let check = |online: bool| {
+        let status = chain.ask("/indexer/status", json!({}));
+        let status = answered(&status);
+        assert_eq!(status.get("relay").is_some(), online);
+        assert_eq!(
+            status["state"],
+            if online { "following" } else { "catching_up" }
+        );
+        let network = chain.ask("/network/status", json!({}));
+        let network = answered(&network);
+        assert_eq!(network["sync_status"]["current_index"], 2);
+        assert_eq!(network["sync_status"]["synced"], online);
+        assert_eq!(network["sync_status"].get("target_index").is_some(), online);
+        assert_eq!(network["metadata"].get("indexed_lag").is_some(), online);
+    };
+    check(true);
+    let pin = chain.index.pinned().unwrap().unwrap();
+    let reopened = heartwood_indexer::follower::open(&chain.path, &pin).unwrap();
+    check(false);
+    reopened.lock().unwrap().set_relay(2, true).unwrap();
+    check(true);
+    reopened.lock().unwrap().clear_relay().unwrap();
+    check(false);
+}

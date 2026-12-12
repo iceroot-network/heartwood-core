@@ -5,7 +5,7 @@
 //!
 //! These are the relay's controllers written again for the indexer (it has no edge to the API
 //! crate), with the differences of the table of `indexer.md` section 1: the tip is the indexed tip,
-//! `sync_status.target_index` is the relay's tip as last seen, and `metadata` gains `indexed_lag`.
+//! `sync_status.target_index` is the relay's recently verified tip, and `metadata` gains `indexed_lag`.
 
 use heartwood_crypto::Params;
 use heartwood_crypto::transactions::codec::{WITNESS_KEY_LEN, WITNESS_SIGNATURE_LEN};
@@ -47,7 +47,7 @@ pub fn list(context: &Context, fields: &Fields) -> Answer {
     Ok(answer)
 }
 
-/// `/network/status` (section 4.2): the indexed tip as the tip, the relay's tip as last seen as
+/// `/network/status` (section 4.2): the indexed tip as the tip, the relay's recent tip as
 /// the target, and `indexed_lag` in the metadata.
 pub fn status(context: &Context, fields: &Fields) -> Answer {
     check_metadata(fields)?;
@@ -65,8 +65,7 @@ pub fn status(context: &Context, fields: &Fields) -> Answer {
             .at(tip.height)
             .active_validators
             .ok_or_else(ApiError::internal)?;
-        // The relay's tip as last seen: none while the relay was never reached, and then there is
-        // no target and no lag to state.
+        // Without a recent reply in this run there is no target or lag to report.
         let target = stored.relay.map(|relay| relay.tip_index);
         // `following` is the only state that is current with the relay: behind it, or with the
         // relay not heard yet, the indexer is catching up; halted or on the wrong chain it is

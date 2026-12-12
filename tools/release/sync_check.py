@@ -25,7 +25,7 @@ last at the end of the window) it reads both nodes' status and compares:
   lag        at the last sample, the reference's tip less the relay's tip, above --max-lag (default 2) is behind;
              the same for the finalized heights above --max-finalized-lag (default 4); a relay that reports
              `sync_status.synced` false is behind; a relay whose tip did not move while the reference's did is
-             reported as not advancing
+             reported as not advancing even within tolerance
 
 A node on a network that does not enforce finality has no finalized height; the finalized comparison is then skipped
 and the line says so.
@@ -229,13 +229,16 @@ def run(relay, reference, window, interval, max_lag, max_finalized_lag, sleep=ti
         if flag > max_finalized_lag:
             behind.append("relay finalized height %d is %d below the reference's %d (limit %d)" % (
                 a["finalized"], flag, b["finalized"], max_finalized_lag))
-    else:
+    elif a["finalized"] is None and b["finalized"] is None:
         notes.append("finalized height not compared")
+    else:
+        missing = "relay" if a["finalized"] is None else "reference"
+        notes.append(f"finality unverified ({missing} did not report a finalized height)")
+    if a["tip"] == first[0]["tip"] and b["tip"] > first[1]["tip"]:
+        notes.append("relay not advancing (stayed at %d while the reference moved %d to %d)" % (
+            a["tip"], first[1]["tip"], b["tip"]))
     if behind:
-        if a["tip"] == first[0]["tip"] and b["tip"] > first[1]["tip"]:
-            behind.append("relay not advancing (stayed at %d while the reference moved %d to %d)" % (
-                a["tip"], first[1]["tip"], b["tip"]))
-        return "behind", "; ".join(behind)
+        return "behind", "; ".join(behind + notes)
     detail = "relay tip %d, reference %d (lag %d)" % (a["tip"], b["tip"], lag)
     if a["finalized"] is not None and b["finalized"] is not None:
         detail += ", finalized %d, reference %d" % (a["finalized"], b["finalized"])

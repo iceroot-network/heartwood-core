@@ -310,3 +310,66 @@ fn no_flag_takes_the_passphrase_and_the_environment_is_not_read() {
         assert!(!key.exists());
     }
 }
+
+#[test]
+fn inspect_identifies_the_surviving_passphrase_before_and_after_replacement() {
+    let dir = Dir::new("replacement");
+    let old = dir.file("old", PASSPHRASE);
+    let new = dir.file("new", "a different long passphrase");
+    let key = dir.path("consensus.key");
+    let (old, new, path) = (
+        old.to_str().unwrap(),
+        new.to_str().unwrap(),
+        key.to_str().unwrap(),
+    );
+    let made = heartwood(&args(
+        &["key", "new", path, "--passphrase-file", old],
+        &CHEAP,
+    ));
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let id = field(&text(&made.stdout), "key id: ");
+    let change = |current| {
+        heartwood(&args(
+            &[
+                "key",
+                "change-passphrase",
+                path,
+                "--passphrase-file",
+                current,
+                "--new-passphrase-file",
+                new,
+            ],
+            &CHEAP,
+        ))
+    };
+    let inspect = |pass| {
+        heartwood(&[
+            "key",
+            "inspect",
+            path,
+            "--unlock",
+            "--passphrase-file",
+            pass,
+        ])
+    };
+    assert!(!change(new).status.success());
+    assert_eq!(field(&text(&inspect(old).stdout), "key id: "), id);
+    assert!(!inspect(new).status.success());
+
+    // Permit the rename, then deny opening the parent for the directory sync.
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o300)).unwrap();
+    let privileged = fs::File::open(&dir.0).is_ok();
+    let changed = change(old);
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        changed.status.success(),
+        privileged,
+        "{}",
+        text(&changed.stderr)
+    );
+    if !privileged {
+        assert!(text(&changed.stderr).contains("was written but could not be made durable"));
+    }
+    assert_eq!(field(&text(&inspect(new).stdout), "key id: "), id);
+    assert!(!inspect(old).status.success());
+}

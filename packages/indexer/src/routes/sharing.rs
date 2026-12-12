@@ -392,12 +392,19 @@ pub fn reliability(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let rounds = source::rounds(connection, at.height)?;
-        let places = source::places(connection, &validator.address, at.height)?;
-        let periods = source::seat_periods(&rounds, &places, i64::from(at.timestamp));
+        let history = source::seat_history(
+            connection,
+            at,
+            context.milestones.enforces_finality_rules_at(2),
+            asked.iter().copied().max().unwrap_or_default(),
+            Some(&validator.address),
+        )?
+        .remove(&validator.address)
+        .unwrap_or_default();
         let mut windows = Vec::new();
         for days in asked {
-            let figure = reliability_of(connection, &validator.address, at, days, &periods)?;
+            let figure =
+                reliability_of(connection, &validator.address, at, days, &history.periods)?;
             windows.push(figure_json(&figure));
         }
         let mut answer = stamp(context, at);

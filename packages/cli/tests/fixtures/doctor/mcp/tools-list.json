@@ -76,6 +76,8 @@
             "enum": [
               "relay",
               "forger",
+              "core",
+              "indexer",
               "all"
             ],
             "description": "The roles examined; all by default."

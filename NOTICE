@@ -21,6 +21,12 @@ legal@mono-labs.org
 
 The names and logos of IceRoot and Heartwood are not licensed. See TRADEMARK.md.
 
+For the supplemental documents matching a binary archive, replace <commit>
+in both links with the full commit value in that archive's BUILD-INFO.txt.
+
+  https://github.com/iceroot-network/heartwood-core/blob/<commit>/ADDITIONAL_TERMS.md
+  https://github.com/iceroot-network/heartwood-core/blob/<commit>/TRADEMARK.md
+
 Heartwood Core is a new implementation in Rust. Its protocol design is inherited
 from ARK Core and Solar Core. Heartwood Core is a fresh chain: it is not
 compared with Solar Core, and docs/compatibility.md states what it is compatible

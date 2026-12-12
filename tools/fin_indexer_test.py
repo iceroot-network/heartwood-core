@@ -160,8 +160,17 @@ class IndexerStep(unittest.TestCase):
         self.addCleanup(self.stop)
         self.up()
         F.down(self.devnet, system=self.fake, out=lambda line: None)
-        # the same chain again: the tree is its own and is reused
-        self.up()
+        key = os.path.join(self.run_dir, "indexer", "config", "node-key.json")
+        store = os.path.join(self.run_dir, "indexer", "data", "chain.sqlite")
+        g.write_private(key, "original identity")
+        g.write_private(store, "indexed blocks")
+        calls = len(self.fake.calls)
+        self.up(port=self.state()["port"])
+        self.assertEqual(len(self.fake.calls) - calls, 1, "only start the indexer")
+        self.assertEqual(self.fake.calls[-1][0], "spawn")
+        for path, expected in [(key, "original identity"), (store, "indexed blocks")]:
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), expected)
         F.down(self.devnet, system=self.fake, out=lambda line: None)
         # a devnet made again over the same directory (another chain): the old tree would be read by its indexer
         again = gt.Fake()

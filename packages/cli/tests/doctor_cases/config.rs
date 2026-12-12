@@ -123,6 +123,7 @@ fn both() -> FakeView {
     let mut view = FakeView::new();
     view.own_uid = Ok(UID);
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: true,
     });
@@ -133,6 +134,7 @@ fn both() -> FakeView {
 fn relay_only() -> FakeView {
     let mut view = both();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: false,
     });
@@ -527,6 +529,7 @@ fn stray_cases() -> Vec<Case> {
         let present = forger.as_ref().map(|facts| {
             let ran = facts.state != RoleState::Stopped || facts.supervisor.is_some();
             RolePresence {
+                indexer: false,
                 relay: true,
                 forger: ran,
             }
@@ -541,6 +544,7 @@ fn stray_cases() -> Vec<Case> {
     let key = || Some(file(KEY, 0o600));
     let mut forger_only = both();
     forger_only.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });

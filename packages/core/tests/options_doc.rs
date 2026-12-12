@@ -327,3 +327,47 @@ fn the_fixed_bounds_of_the_indexer_in_the_document_are_the_constants() {
         format!("0 to {} and 1 to {limit}", grouped(request::OFFSET_MAX))
     );
 }
+
+#[test]
+fn upgrade_guide_peer_floor_order_matches_the_loaded_options() {
+    use heartwood_crypto::{Hrp, Milestones};
+    use heartwood_kernel::config::Env;
+    use heartwood_p2p::utils::is_valid_version::is_valid_version;
+
+    let guide = include_str!("../../../docs/operating.md");
+    let paragraph = guide
+        .split_once("**Peer software versions.**")
+        .unwrap()
+        .1
+        .split("\n- ")
+        .next()
+        .unwrap();
+    for required in [
+        "`p2p.minimumVersions` takes precedence",
+        "`minimumVersions` option of `heartwood-p2p`",
+        "`app.json`",
+        "`>=MAJOR.MINOR.0`",
+    ] {
+        assert!(paragraph.contains(required), "{required}");
+    }
+    let accepts = |ranges: Option<Value>, entry: Value| {
+        let mut first = json!({"height":1, "activeValidators":53, "blockTime":8});
+        if let Some(ranges) = ranges {
+            first["p2p.minimumVersions"] = ranges;
+        }
+        let text = json!({"milestones":[first]});
+        let milestones = Milestones::load(&text.to_string(), Hrp::Tice).unwrap();
+        let options = options::p2p(&entry, &Env::default()).unwrap();
+        is_valid_version(
+            Some(heartwood_core::VERSION),
+            milestones.at(1),
+            &options.minimum_versions,
+            "devnet",
+        )
+    };
+    let strict = json!({"minimumVersions":[">=99.0.0"]});
+    assert!(accepts(Some(json!([">=0.1.0"])), strict.clone()));
+    assert!(!accepts(None, strict));
+    assert!(!accepts(None, json!({"minimumVersions":[]})));
+    assert!(accepts(None, json!({})));
+}

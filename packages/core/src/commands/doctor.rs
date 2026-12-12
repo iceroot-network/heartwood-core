@@ -2,7 +2,7 @@
 //! documentation, and the read-only MCP server.
 //!
 //! ```text
-//! heartwood doctor [--token T] [--network N] [--role relay|forger|all] [--check ID]...
+//! heartwood doctor [--token T] [--network N] [--role relay|forger|core|indexer|all] [--check ID]...
 //!                  [--profile default|onboarding] [--window 60m] [--validator NAME]... [--json]
 //!                  [--show-addresses] [--hide-identity] [--fail-on warn|fail]
 //! heartwood doctor checks [--json]

@@ -10,8 +10,8 @@ use heartwood_cli::Role;
 /// The flags of `top`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct Top {
-    /// The token.
-    #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
+    /// The token (default: heartwood, independent of config.json).
+    #[arg(long)]
     pub token: Option<String>,
     /// Only the instances of this network.
     #[arg(long)]
@@ -26,7 +26,9 @@ pub struct Top {
 
 /// Run `top`.
 pub fn run(top: Top) -> ExitCode {
-    let token = top.token.unwrap_or_else(|| "heartwood".to_owned());
+    let token = top
+        .token
+        .unwrap_or_else(|| heartwood_cli::instance::DEFAULT_TOKEN.to_owned());
     let root = heartwood_cli::instance_index::process_data_root(&token);
     let keep = |i: &heartwood_cli::Instance| {
         top.network.as_ref().is_none_or(|n| *n == i.network) && top.role.is_none_or(|r| r == i.role)

@@ -35,15 +35,26 @@ fn path_mode(path: PathBuf, mode: u32) -> Vec<(&'static str, Fact)> {
 /// One finding for each role the check is about: `skipped` when the role is not on this host.
 fn per_role(input: &CheckInput<'_>, judge: impl Fn(Role, Subject) -> Finding) -> Vec<Finding> {
     let presence = input.view.roles_present();
-    let about = |role: &Role| input.entry.subjects.contains(&subject_of(*role));
+    let explicit = input.options.roles == crate::doctor::RoleSelection::Indexer;
+    let about = |role: &Role| {
+        let subject = subject_of(*role);
+        input.entry.subjects.contains(&subject)
+            && input.options.roles.wants(subject)
+            && (*role != Role::Indexer || explicit || presence.is_ok_and(|p| p.indexer))
+    };
     let one = |role: Role| match presence {
+        _ if explicit && role == Role::Indexer => judge(role, subject_of(role)),
         Err(unknown) => Finding::unknown(input.id(), subject_of(role), &unknown),
         Ok(present) if !present.has(role) => {
             Finding::skipped(input.id(), subject_of(role), keys::SKIPPED_ABSENT)
         }
         Ok(_) => judge(role, subject_of(role)),
     };
-    Role::SPLIT.into_iter().filter(about).map(one).collect()
+    crate::doctor::view::RolePresence::ROLES
+        .into_iter()
+        .filter(about)
+        .map(one)
+        .collect()
 }
 
 /// The metadata that counts: a link's target's, when it has one.
@@ -79,11 +90,12 @@ fn path(input: &CheckInput<'_>, file: NodeFile) -> (&'static str, Fact) {
 
 /// `config.load`.
 pub fn load(input: &CheckInput<'_>) -> Vec<Finding> {
-    per_role(input, |role, subject| {
+    per_role(input, |_, subject| {
         let view = input.view;
-        let loaded = match role == Role::Relay {
-            true => view.relay_config().map(|f| f.warnings.clone()),
-            false => view.forger_config().map(|_| Vec::new()),
+        let loaded = match subject {
+            Subject::Indexer => view.indexer_config().map(<[String]>::to_vec),
+            Subject::Relay => view.relay_config().map(|f| f.warnings.clone()),
+            _ => view.forger_config().map(|_| Vec::new()),
         };
         let role = ("role", Fact::Word(subject.name()));
         let config = |status| (status, Basis::Config);

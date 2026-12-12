@@ -81,6 +81,7 @@ pub fn cases() -> Vec<Case> {
     odd_tip.api_last_block = Ok(block(100, "{tip_id}"));
     let mut not_here = FakeView::new();
     not_here.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });

@@ -69,6 +69,7 @@ pub fn cases() -> Vec<Case> {
     };
     let mut not_here = FakeView::new();
     not_here.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -80,6 +81,7 @@ pub fn cases() -> Vec<Case> {
         .insert(Role::Relay, Ok(log(vec![LineKind::StateCorrupted])));
     let mut corrupt_unread = FakeView::new();
     corrupt_unread.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: false,
     });
@@ -266,6 +268,7 @@ pub fn cases() -> Vec<Case> {
             {
                 let mut view = FakeView::new();
                 view.roles_present = Ok(RolePresence {
+                    indexer: false,
                     relay: false,
                     forger: true,
                 });

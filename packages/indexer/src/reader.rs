@@ -80,18 +80,33 @@ pub struct Snapshot<'a> {
     pub tip: Option<Tip>,
 }
 
-/// A read-only connection to the index file at `path`, with the busy time of the readers and no
-/// writes allowed: a file that is not an index of this version is refused.
-pub(crate) fn open_read_only(path: &Path) -> Result<Connection, IndexError> {
+/// Refuse an incompatible history before opening the node's writable chain store.
+/// A missing or empty index will be initialized later under the writer lock.
+pub fn check_existing(path: &Path) -> Result<(), IndexError> {
+    if path.try_exists().map_err(|error| IndexError::Directory {
+        path: path.to_path_buf(),
+        detail: error.to_string(),
+    })? {
+        crate::writer::empty_index(&read_only(path)?, path)?;
+    }
+    Ok(())
+}
+
+fn read_only(path: &Path) -> Result<Connection, IndexError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_millis(5000))?;
     connection.pragma_update(None, "query_only", true)?;
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != i64::from(SCHEMA_VERSION) {
+    Ok(connection)
+}
+
+/// A read-only connection to an existing index of this version.
+pub(crate) fn open_read_only(path: &Path) -> Result<Connection, IndexError> {
+    let connection = read_only(path)?;
+    if crate::writer::empty_index(&connection, path)? {
         return Err(IndexError::SchemaVersion {
             file: path.to_path_buf(),
-            found: version.to_string(),
+            found: "0".to_owned(),
             expected: SCHEMA_VERSION,
         });
     }

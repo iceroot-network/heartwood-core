@@ -73,11 +73,15 @@ impl CoreNodeView {
         let dir = &instance.paths.config;
         let env = config::env::load(dir, &self.home, &instance.token, self.vars(instance));
         let peers = || {
-            let peers = config::peers::load_for(&instance.network, dir).map_err(drop)?;
+            let peers = match role {
+                config::Role::Indexer => config::peers::load(dir),
+                _ => config::peers::load_for(&instance.network, dir),
+            }
+            .map_err(drop)?;
             heartwood_p2p::seeds::check_sources(&peers.sources).map_err(drop)
         };
         let (relay, app) = (
-            role == config::Role::Relay,
+            role != config::Role::Forger,
             config::app::load(dir, role).is_err(),
         );
         let crypto = crate::config::load_node_crypto(&instance.network, dir).is_err();
@@ -94,11 +98,15 @@ impl CoreNodeView {
     }
 
     /// The relay's configuration and its peer-to-peer options, as its start reads them.
-    fn load_relay(&self, relay: &Instance) -> Result<(RelayConfig, P2pOptions), NodeViewError> {
+    fn load_relay(
+        &self,
+        relay: &Instance,
+        role: config::Role,
+    ) -> Result<(RelayConfig, P2pOptions), NodeViewError> {
         let mut run = RelayRun::default();
         (run.token, run.network) = (Some(relay.token.clone()), Some(relay.network.clone()));
-        let loaded = RelayConfig::load(&run, &self.vars(relay), self.home()?, &self.cwd);
-        let config = loaded.map_err(|_| self.refusal(relay, config::Role::Relay))?;
+        let loaded = RelayConfig::load_as(role, &run, &self.vars(relay), self.home()?, &self.cwd);
+        let config = loaded.map_err(|_| self.refusal(relay, role))?;
         let p2p = options::p2p(&config.entry(Package::P2p), &config.env);
         let p2p = p2p.map_err(|_| options_refused(&config.paths.config))?;
         Ok((config, p2p))
@@ -160,7 +168,7 @@ impl NodeView for CoreNodeView {
     }
 
     fn relay(&self, relay: &Instance) -> Result<RelayFacts, NodeViewError> {
-        let (config, p2p) = self.load_relay(relay)?;
+        let (config, p2p) = self.load_relay(relay, config::Role::Relay)?;
         let refused = || options_refused(&config.paths.config);
         let logger = options::logger(&config.entry(Package::Logger), &config.env);
         let logger = logger.map_err(|_| refused())?;
@@ -183,6 +191,24 @@ impl NodeView for CoreNodeView {
             chain: chain(&config.crypto),
             store_file: Settings::in_data_dir(&config.paths.data).path,
         })
+    }
+
+    fn indexer(&self, instance: &Instance) -> Result<Vec<String>, NodeViewError> {
+        let (config, _) = self.load_relay(instance, config::Role::Indexer)?;
+        crate::app::indexer::check_one_relay(&config).map_err(|_| NodeViewError::Refused {
+            kind: LoadRefusal::Peers,
+            file: Some(instance.paths.config.join("peers.json")),
+        })?;
+        let refused = |_| options_refused(&instance.paths.config);
+        options::logger(&config.entry(Package::Logger), &config.env).map_err(refused)?;
+        let port = config
+            .crypto
+            .network
+            .ports
+            .as_ref()
+            .map(|ports| ports.indexer);
+        options::indexer(&config.entry(Package::Indexer), port).map_err(refused)?;
+        Ok(config.warnings)
     }
 
     fn forger(&self, forger: &Instance) -> Result<ForgerFacts, NodeViewError> {
@@ -248,7 +274,7 @@ impl NodeView for CoreNodeView {
         version: &str,
         height: u32,
     ) -> Result<FloorFacts, NodeViewError> {
-        let (config, p2p) = self.load_relay(relay)?;
+        let (config, p2p) = self.load_relay(relay, config::Role::Relay)?;
         let (milestones, network) = (&config.crypto.milestones, &config.crypto.network.name);
         let gate = |version: &str, params: &Params, network: &str| {
             is_valid_version(Some(version), params, &p2p.minimum_versions, network)

@@ -149,3 +149,109 @@ fn env_set_accepts_negative_words_and_reports_missing_arguments() {
         "A=1\nB=-5\n-5=-5"
     );
 }
+
+#[test]
+fn checkpoint_show_uses_the_published_profile_under_xdg_config_home() {
+    let home = scratch("checkpoint");
+    let run = |words: &[&str]| heartwood(&home, None, words);
+    let show = [
+        "checkpoint",
+        "show",
+        "--token",
+        "history",
+        "--network",
+        "testnet",
+    ];
+    let help = run(&["checkpoint", "show", "--help"]);
+    assert!(text(&help.stdout).contains("config publish"));
+    let missing = run(&show);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(text(&missing.stderr).contains(".env"));
+
+    let misplaced = run(&[
+        "config",
+        "--token",
+        "history",
+        "publish",
+        "--network",
+        "testnet",
+    ]);
+    assert_eq!(misplaced.status.code(), Some(2));
+    for (prefix, token) in [
+        (&["config", "publish"][..], "history"),
+        (&["config:publish"], "other"),
+    ] {
+        let written = run(&[prefix, &["--token", token, "--network", "testnet"]].concat());
+        assert!(written.status.success(), "{}", text(&written.stderr));
+        assert!(
+            home.join("config")
+                .join(token)
+                .join("testnet/.env")
+                .is_file()
+        );
+    }
+    let explicit = run(&show);
+    assert!(explicit.status.success(), "{}", text(&explicit.stderr));
+    let defaults = home.join("config/heartwood");
+    fs::create_dir_all(&defaults).unwrap();
+    fs::copy(
+        home.join("config/history/testnet/config.json"),
+        defaults.join("config.json"),
+    )
+    .unwrap();
+    let implicit = run(&["checkpoint", "show"]);
+    assert!(implicit.status.success(), "{}", text(&implicit.stderr));
+    assert_eq!(implicit.stdout, explicit.stdout);
+}
+
+#[test]
+fn top_uses_the_default_token_unless_given_an_explicit_one() {
+    use heartwood_cli::instance::{InstanceFlags, resolve};
+    use heartwood_cli::supervisor::manager::{ManagerRecord, Scope, ServiceManager};
+
+    let home = scratch("top-token");
+    let defaults = home.join("config/heartwood");
+    fs::create_dir_all(&defaults).unwrap();
+    fs::write(
+        defaults.join("config.json"),
+        r#"{"token":"history","network":"devnet"}"#,
+    )
+    .unwrap();
+    let dirs = |name: &str| match name {
+        "XDG_DATA_HOME" => Some(home.join("data").display().to_string()),
+        "XDG_CONFIG_HOME" => Some(home.join("config").display().to_string()),
+        _ => None,
+    };
+    let relay = resolve(
+        heartwood_cli::Role::Relay,
+        &InstanceFlags::default(),
+        &dirs,
+        &home,
+        &home,
+    )
+    .unwrap();
+    assert_eq!(relay.name(), "history-devnet-relay");
+    heartwood_cli::instance_index::write(&home.join("data/history"), &relay).unwrap();
+    let run = relay.lock_path().parent().unwrap().to_owned();
+    fs::create_dir_all(&run).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(run, fs::Permissions::from_mode(0o700)).unwrap();
+    let lock = fs::File::create(relay.lock_path()).unwrap();
+    lock.lock().unwrap();
+    fs::write(relay.pid_path(), std::process::id().to_string()).unwrap();
+    ManagerRecord {
+        manager: ServiceManager::Systemd,
+        unit: format!("{}.service", relay.name()),
+        scope: Some(Scope::User),
+    }
+    .write(&relay.manager_path())
+    .unwrap();
+
+    let run = |words: &[&str]| heartwood(&home, None, words);
+    let help = text(&run(&["top", "--help"]).stdout);
+    assert!(help.contains("heartwood") && !help.contains("nor config.json"));
+    assert_eq!(run(&["top"]).status.code(), Some(1));
+    let shown = run(&["top", "--token", "history"]);
+    assert!(shown.status.success(), "{}", text(&shown.stderr));
+    assert!(text(&shown.stdout).contains(&relay.name()));
+}

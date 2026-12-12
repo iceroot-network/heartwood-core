@@ -43,6 +43,7 @@ pub fn facts(status: SupervisedStatus, restarts: u32, uptime_s: u64) -> ProcessF
 pub fn view(relay: SupervisedStatus, forger: Option<SupervisedStatus>) -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: forger.is_some(),
     });
@@ -106,6 +107,7 @@ pub fn log(kinds: Vec<LineKind>) -> LogWindow {
 pub fn no_relay() -> FakeView {
     let mut view = FakeView::new();
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -190,6 +192,7 @@ pub fn cases() -> Vec<Case> {
     let none_present = {
         let mut view = FakeView::new();
         view.roles_present = Ok(RolePresence {
+            indexer: false,
             relay: false,
             forger: false,
         });
@@ -227,11 +230,13 @@ pub fn cases() -> Vec<Case> {
     let both_unread = view(SupervisedStatus::Stopped, None);
     let mut no_process = FakeView::new();
     no_process.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: true,
         forger: false,
     });
     let mut forger_only = FakeView::new();
     forger_only.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });
@@ -420,6 +425,7 @@ pub fn cases() -> Vec<Case> {
             {
                 let mut view = FakeView::new();
                 view.roles_present = Ok(RolePresence {
+                    indexer: false,
                     relay: false,
                     forger: true,
                 });

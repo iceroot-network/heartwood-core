@@ -15,7 +15,7 @@
       "rules": {
         "pass": "The host has the CPUs and 90% of the memory of the planning estimate for the roles it runs.",
         "warn": "The host has fewer CPUs, or less memory, than the planning estimate. The estimates are for planning, not requirements, so this never fails.",
-        "unknown": "The CPUs, the memory or the roles could not be read."
+        "unknown": "The CPUs, the memory or the roles could not be read, or no estimate exists for an indexer."
       },
       "advice": {
         "enough": "The host has {cpus} CPUs and {memory_bytes} of memory, enough for {roles}.",

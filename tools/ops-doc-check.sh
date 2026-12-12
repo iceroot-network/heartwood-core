@@ -32,10 +32,10 @@
 #                   then fail the check unless OPS_DOC_ALLOW_SKIP=1
 #   expect="TEXT"   the block's output must contain TEXT (repeat the word for more than one)
 #
-# Where the blocks run. The check makes a private network of two machines without root: one user
-# and network namespace for the first machine (its own loopback, so the default addresses of a
-# node, 127.0.0.1, are free), and a second network namespace inside it for the second machine,
-# joined by a veth pair: 10.90.0.1 (first) and 10.90.0.2 (second). Nothing is published on the
+# Where the blocks run. The check makes a private network of two machines, each in its own
+# network namespace with its own loopback. Locally both share one unprivileged user namespace.
+# On a hosted runner the namespace setup uses sudo and drops privileges for every block.
+# A veth pair links 10.90.0.1 (first) and 10.90.0.2 (second). Nothing is published on the
 # host and no host address, route or sysctl is touched. Each machine has its own scratch home
 # directory under OPS_DOC_ROOT, so a block reads and writes nothing of this machine's own
 # instances, its own temporary directory, and its own runtime directory (XDG_RUNTIME_DIR, mode
@@ -152,16 +152,38 @@ spawn_holder() { # spawn_holder PIDFILE COMMAND...: a detached sleeper in the na
     local pidfile=$1 i
     shift
     rm -f -- "$pidfile"
-    setsid bash -c 'echo $$ >"$1"; shift; exec "$@" sleep infinity' _ "$pidfile" "$@" >/dev/null 2>&1 </dev/null &
-    for i in $(seq 1 50); do [ -s "$pidfile" ] && break; sleep 0.1; done
-    [ -s "$pidfile" ] || return 1
-    sleep 0.2
-    cat "$pidfile"
+    # Publish the PID only after namespace creation succeeds, from inside the new network.
+    setsid "$@" bash -c 'echo $$ >"$1"; exec sleep infinity' _ "$pidfile" </dev/null >/dev/null &
+    for i in $(seq 1 50); do
+        if [ -s "$pidfile" ]; then cat "$pidfile"; return; fi
+        sleep 0.1
+    done
+    return 1
 }
-enter() { # enter PID COMMAND...: as the namespaces' root, in the network namespace of process PID
+# Hosted Ubuntu runners can restrict unprivileged user namespaces. Create only
+# network namespaces there. Use the runner's uid and gid for the sleepers and
+# all guide commands. Only the fixed network setup below needs elevated access.
+admin=()
+drop=()
+join=(-U -n --preserve-credentials)
+first=(unshare -r -n)
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+    [ "$(id -u)" != 0 ] || refuse "the guide must run as the runner user"
+    admin=(sudo -n)
+    drop=(/usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs --)
+    join=(-n)
+    first=("${admin[@]}" /usr/bin/unshare -n -- "${drop[@]}")
+fi
+enter() { # enter PID ip ...: configure links only inside a private network
     local pid=$1
     shift
-    nsenter -t "$pid" -U -n --preserve-credentials -- "$@"
+    "${admin[@]}" /usr/bin/nsenter -t "$pid" "${join[@]}" -- "$@"
+}
+private_net() {
+    local net
+    net=$(readlink "/proc/$1/ns/net") || return 1
+    [ -n "$net" ] && [ "$net" != "$host_net" ] || return 1
+    nets+=("$net")
 }
 members() { # the pids in the two machines' network namespaces, the holders aside
     local p ns n
@@ -204,10 +226,12 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-holder_a=$(spawn_holder "$run/holder-1" unshare -r -n) || refuse "cannot make a user and network namespace (is kernel.apparmor_restrict_unprivileged_userns 0?)"
-nets+=("$(readlink "/proc/$holder_a/ns/net")")
-holder_b=$(spawn_holder "$run/holder-2" nsenter -t "$holder_a" -U -n --preserve-credentials -- unshare -n) || refuse "cannot make the second machine's network namespace"
-nets+=("$(readlink "/proc/$holder_b/ns/net")")
+host_net=$(readlink /proc/self/ns/net) || refuse "cannot identify the host network"
+holder_a=$(spawn_holder "$run/holder-1" "${first[@]}") || refuse "cannot create the first private network"
+private_net "$holder_a" || refuse "cannot verify the first private network"
+holder_b=$(spawn_holder "$run/holder-2" "${admin[@]}" /usr/bin/nsenter -t "$holder_a" "${join[@]}" -- \
+    /usr/bin/unshare -n -- "${drop[@]}") || refuse "cannot create the second private network"
+private_net "$holder_b" || refuse "cannot verify the second private network"
 [ "${nets[0]}" != "${nets[1]}" ] || refuse "the two machines share a network namespace"
 {
     enter "$holder_a" ip link set lo up &&
@@ -256,8 +280,8 @@ ln -s "$binary" "$run/bin/heartwood"
 # ---- the blocks ----
 
 block_env() { # block_env MACHINE: the clean environment of a machine's commands
-    echo "HOME=$run/m$1/home" "USER=operator" "LANG=C" "TERM=dumb" "TMPDIR=$run/m$1/tmp" "XDG_RUNTIME_DIR=$run/m$1/rt" \
-        "PATH=$run/bin:/usr/local/bin:/usr/bin:/bin" "OPS_HOME_1=$run/m1/home" "OPS_HOME_2=$run/m2/home"
+    block_vars=("HOME=$run/m$1/home" "USER=operator" "LANG=C" "TERM=dumb" "TMPDIR=$run/m$1/tmp" "XDG_RUNTIME_DIR=$run/m$1/rt" \
+        "PATH=$run/bin:/usr/local/bin:/usr/bin:/bin" "OPS_HOME_1=$run/m1/home" "OPS_HOME_2=$run/m2/home")
 }
 
 # A word of a fence, with an optional value: expect="some text", timeout=60, optional=tool.
@@ -305,9 +329,9 @@ for number in $(seq -f '%03g' 1 "$count"); do
     if [ "$follows" = 1 ]; then
         limit=8
     fi
-    # shellcheck disable=SC2046
-    timeout --signal=TERM --kill-after=15 "$limit" nsenter -t "$holder" -U -n --preserve-credentials -- \
-        env -i $(block_env "$machine") "${cmd[@]}" >"$log" 2>&1 </dev/null
+    block_env "$machine"
+    timeout --signal=TERM --kill-after=15 "$limit" "${admin[@]}" /usr/bin/nsenter -t "$holder" "${join[@]}" -- \
+        "${drop[@]}" env -i "${block_vars[@]}" "${cmd[@]}" >"$log" 2>&1 </dev/null
     status=$?
     ok=1
     if [ "$follows" = 1 ]; then

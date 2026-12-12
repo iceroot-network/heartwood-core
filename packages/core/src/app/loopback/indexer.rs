@@ -421,7 +421,25 @@ async fn an_indexer_follows_a_relay_from_genesis_restarts_to_the_same_state_and_
         assert_eq!(status.halt.unwrap().code, "behind_store");
     }
     assert!(indexing.health.failure().is_some());
-    indexing.stop(Ok(())).await.expect("a clean stop");
+    // Follow the same path as a live process that stops fetching after a halt.
+    // The status service stays up until explicitly asked to exit.
+    let mut status = indexing.serving.follower.subscribe();
+    indexing.serving.follower.stop();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while status.changed().await.is_ok() {}
+    })
+    .await
+    .expect("the follower stopped");
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            indexing.serving.wait(std::future::pending())
+        )
+        .await
+        .is_err()
+    );
+    let ended = indexing.serving.wait(async {}).await;
+    indexing.stop(ended).await.expect("a clean stop");
     forger.stop().await;
     a.stop(Ok(())).await.expect("a clean stop");
 }
@@ -554,4 +572,167 @@ fn the_indexers_start_honours_the_marker_of_state_clear() {
     assert_eq!(prepared.restored.reason, Some(ReplayReason::NoState));
     assert_eq!(prepared.restored.state, *tree.genesis.state);
     assert!(!marker.exists(), "the marker is removed");
+}
+
+/// The child of the startup test. The process has its own signals and logger.
+#[test]
+fn indexer_child() {
+    use crate::app::indexer::{IndexerError, run_indexer};
+    use crate::commands::indexer::IndexerRun;
+    let Ok(mode) = std::env::var("HEARTWOOD_TEST_INDEXER_CHILD") else {
+        return;
+    };
+    let result = run_indexer(&IndexerRun {
+        token: Some("t".into()),
+        network: Some("devnet".into()),
+        ..IndexerRun::default()
+    });
+    if mode == "refuse" {
+        assert!(
+            matches!(
+                &result,
+                Err(IndexerError::Index(heartwood_indexer::IndexError::SchemaVersion { found, .. })) if found == "5"
+            ),
+            "{result:?}"
+        );
+    } else {
+        result.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_indexer_refuses_an_old_history_before_upgrade_and_stops_during_start_and_after_readiness()
+ {
+    use rusqlite::Connection;
+    use std::fs;
+    use std::process::{Child, Command};
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    impl Process {
+        fn stop(&self) {
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &self.0.id().to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        async fn joined(mut self) {
+            until("the indexer to exit cleanly", 15, || {
+                self.0.try_wait().unwrap().is_some()
+            })
+            .await;
+            assert!(self.0.wait().unwrap().success());
+        }
+    }
+    let (tree, config) = indexer_tree(
+        "indexer-start-stop",
+        &iso(now_seconds() - 1),
+        &Shape::default(),
+        (Ipv4Addr::new(127, 0, 0, 31), 1, &"ab".repeat(32)),
+    );
+    let data = &config.paths.data;
+    let pid = data.join("run/indexer.pid");
+    let history = index_path(data);
+    let primary = heartwood_database::Settings::in_data_dir(data).path;
+    let http = crate::options::indexer(&config.entry(crate::config::Package::Indexer), None)
+        .unwrap()
+        .unwrap()
+        .address;
+    let start = |mode: &str| {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .env_clear()
+            .current_dir(tree.root.path())
+            .args([
+                "--exact",
+                "app::loopback::indexer::indexer_child",
+                "--nocapture",
+            ])
+            .env("HEARTWOOD_TEST_INDEXER_CHILD", mode)
+            .env("HOME", tree.root.path())
+            .env("TMPDIR", tree.root.path())
+            .env("HEARTWOOD_P2P_HOST", "127.0.0.1")
+            .env(
+                "HEARTWOOD_P2P_PORT",
+                free_port(Ipv4Addr::LOCALHOST).to_string(),
+            )
+            .env("TOKIO_WORKER_THREADS", "2");
+        for kind in ["CONFIG", "DATA", "CACHE", "LOG", "TEMP"] {
+            child.env(
+                format!("HEARTWOOD_PATH_{kind}"),
+                tree.root.path().join(kind.to_lowercase()),
+            );
+        }
+        Process(child.spawn().unwrap())
+    };
+    fs::create_dir_all(primary.parent().unwrap()).unwrap();
+    fs::create_dir_all(history.parent().unwrap()).unwrap();
+    let db = Connection::open(&primary).unwrap();
+    let (old, _) = heartwood_database::connection::SCHEMA
+        .split_once("-- @@ version 4 @@")
+        .unwrap();
+    db.execute_batch(old).unwrap();
+    db.execute_batch("PRAGMA user_version=3").unwrap();
+    drop(db);
+    let chain = fs::read(&primary).unwrap();
+    Connection::open(&history)
+        .unwrap()
+        .execute_batch("PRAGMA user_version=5")
+        .unwrap();
+    let previous = fs::read(&history).unwrap();
+    start("refuse").joined().await;
+    assert_eq!(fs::read(&history).unwrap(), previous);
+    assert_eq!(fs::read(&primary).unwrap(), chain);
+    fs::remove_file(&history).unwrap();
+
+    // Keep the startup between the signal handler and the primary writer until SIGTERM.
+    let blocker = Connection::open(&history).unwrap();
+    blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let early = start("run");
+    until("the startup lock", 15, || pid.is_file()).await;
+    early.stop();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(blocker);
+    early.joined().await;
+    assert!(!pid.exists());
+    assert_eq!(fs::read(&primary).unwrap(), chain);
+
+    // The very same directories now start, stop after readiness and start cleanly again.
+    for attempt in 0..2 {
+        if attempt == 1 {
+            // The last run might have stopped with an up-to-date relay at this very height.
+            let index = Index::open(&history).unwrap();
+            index.set_relay(1, true).unwrap();
+            assert_eq!(
+                index.status().unwrap().state,
+                heartwood_indexer::IndexState::Following
+            );
+        }
+        let running = start("run");
+        until("the indexer's HTTP listener", 30, || {
+            std::net::TcpStream::connect(http).is_ok()
+        })
+        .await;
+        let request = serde_json::json!({
+            "network_identifier": {"blockchain":"iceroot", "network": config.crypto.network.name},
+        });
+        let (code, status) = super::api_post(http, "/api/indexer/status", &request).await;
+        assert_eq!(code, 200, "{status}");
+        assert!(status.get("relay").is_none(), "{status}");
+        assert_eq!(status["state"], "catching_up");
+        let (code, network) = super::api_post(http, "/api/network/status", &request).await;
+        assert_eq!(code, 200, "{network}");
+        assert_eq!(network["sync_status"]["synced"], false);
+        assert!(network["sync_status"].get("target_index").is_none());
+        running.stop();
+        running.joined().await;
+        assert!(!pid.exists());
+    }
 }

@@ -136,8 +136,8 @@ enum Command {
         #[arg(long, value_enum)]
         phase: PhaseArg,
     },
-    /// A voter and a candidate funded, the candidate registered; a vote for the candidate (no
-    /// node attests it), refused as validator_offline; a vote for genesis validators, confirmed.
+    /// Fund a voter and a candidate, register the candidate and confirm two votes. First
+    /// include the waiting candidate, then vote for attested genesis validators only.
     OfflineVote,
     /// Offline: derive the two seatless validators' consensus keys from the seed and append them to
     /// the key file of node `--to-node`, before its forger starts.

@@ -71,6 +71,14 @@ fn the_fees_are_the_example_read_at_the_indexed_tip() {
         json!({ "estimates": [{ "operation": "TRANSFER", "size": 5426, "signatures": 1 }] }),
     );
     assert_same(answered(&reply), &expected);
+    let burn = chain.ask(
+        "/network/fees",
+        json!({
+            "estimates": [{"operation": "BURN", "size": 3428, "signatures": 1}]
+        }),
+    );
+    assert_eq!(answered(&burn)["estimates"][0]["fee_units"], 0);
+    assert_eq!(answered(&burn)["estimates"][0]["fee"], "0");
     // Without estimates the answer has none.
     let reply = chain.ask("/network/fees", json!({}));
     let mut without = expected.clone();

@@ -7,7 +7,8 @@
       "area": "process",
       "subjects": [
         "relay",
-        "forger"
+        "forger",
+        "indexer"
       ],
       "sources": [
         "the process table",

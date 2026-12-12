@@ -47,6 +47,10 @@ use heartwood_primitives::Address;
 /// A relay's node on the scratch store of `scratch`: it keeps the anchor file of its data
 /// directory.
 fn start(net: &Arc<Net>, scratch: &Scratch) -> Node {
+    try_start(net, scratch).expect("the node starts")
+}
+
+fn try_start(net: &Arc<Net>, scratch: &Scratch) -> Result<Node, StartError> {
     let config = NodeConfig {
         rules: Rules(Arc::clone(net)),
         pinned: net.pinned.clone(),
@@ -58,7 +62,7 @@ fn start(net: &Arc<Net>, scratch: &Scratch) -> Node {
     };
     let mut parts = NodeParts::new(Arc::new(ManualClock::new(10_000_000)));
     parts.anchor_path = Some(finality_anchor::path_in(&scratch.dir));
-    Node::spawn(config, parts, BlockProcessor).expect("the node starts")
+    Node::spawn(config, parts, BlockProcessor)
 }
 
 /// Hand each of `blocks` to the node through the core's link, one job each, and wait for it.
@@ -536,4 +540,97 @@ fn after_a_demotion_the_marker_the_anchor_file_and_the_kept_entries_each_guard_t
     );
     node.stop().expect("a clean stop");
     assert_eq!(std::fs::read(&file).expect("the file"), before);
+}
+
+#[test]
+fn refused_starts_and_rollbacks_leave_a_version_three_chain_unchanged() {
+    use rusqlite::Connection;
+    let scratch = Scratch::new("refused-upgrade");
+    let net = Arc::new(Net::with_milestones(4, 2, milestones(true)));
+    start(&net, &scratch).stop().expect("a clean stop");
+    let path = scratch.settings().path;
+    // The current schema is the previous one with six empty tables appended.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=DELETE;
+         DROP TABLE asset_records; DROP TABLE asset_layer; DROP TABLE asset_index;
+         DROP TABLE asset_exits; DROP TABLE escrow_entries; DROP TABLE escrow_index;
+         PRAGMA user_version=3;
+         UPDATE meta SET value='3' WHERE key='schema_version';",
+    )
+    .unwrap();
+    let chain_id = net.chain_scope.chain.chain_id;
+    db.execute(
+        "UPDATE meta SET value=?1 WHERE key='chain_id'",
+        [chain_id.wrapping_add(1).to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let bytes = || std::fs::read(&path).unwrap();
+    let before = bytes();
+    assert!(matches!(
+        try_start(&net, &scratch),
+        Err(StartError::Identity(_))
+    ));
+    assert_eq!(bytes(), before);
+    let rollback = || {
+        snapshot::roll_back_in(
+            &scratch.dir,
+            (chain_id, Some(net.pinned.genesis_hash)),
+            &net.milestones,
+            (Some(1), None),
+            &mut |_, _| {},
+        )
+    };
+    assert!(rollback().unwrap_err().contains("not this network"));
+    assert_eq!(bytes(), before);
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE meta SET value=?1 WHERE key='chain_id'",
+        [chain_id.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let before = bytes();
+    assert!(!rollback().unwrap(), "nothing to remove from genesis");
+    assert_eq!(bytes(), before);
+    start(&net, &scratch)
+        .stop()
+        .expect("an accepted start upgrades");
+    assert_eq!(
+        heartwood_database::Reader::store_version(&scratch.settings()).unwrap(),
+        4
+    );
+}
+
+#[test]
+fn snapshot_rollback_refuses_a_missing_or_unbound_store_without_initializing_it() {
+    let net = Net::with_milestones(4, 2, milestones(true));
+    let scratch = Scratch::new("unbound-upgrade");
+    let path = scratch.settings().path;
+    let rollback = || {
+        snapshot::roll_back_in(
+            &scratch.dir,
+            (
+                net.chain_scope.chain.chain_id,
+                Some(net.pinned.genesis_hash),
+            ),
+            &net.milestones,
+            (Some(1), None),
+            &mut |_, _| {},
+        )
+    };
+    assert!(rollback().is_err());
+    assert!(!path.exists());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let (old, _) = heartwood_database::connection::SCHEMA
+        .split_once("-- @@ version 4 @@")
+        .unwrap();
+    db.execute_batch(old).unwrap();
+    db.execute_batch("PRAGMA user_version=3").unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    assert!(rollback().unwrap_err().contains("not this network"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }

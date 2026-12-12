@@ -88,10 +88,7 @@ pub enum Body {
 impl Reply {
     /// An HTTP 200 answer holding the JSON object `answer`.
     pub fn ok(answer: Map<String, Value>) -> Reply {
-        Reply {
-            status: 200,
-            body: Body::Json(Value::Object(answer)),
-        }
+        Reply::with_status(200, answer)
     }
 
     /// An answer of `status` holding the JSON object `answer`.

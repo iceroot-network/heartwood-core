@@ -85,14 +85,18 @@ heartwood doctor mcp [--token T] [--network N]
 ```
 
 - The instance is found as every role command finds it, from the same flags, `config.json` and
-  `CORE_PATH_*` variables. An instance whose directories come from `CORE_PATH_*` needs the same
+  `HEARTWOOD_PATH_*` variables. An instance whose directories come from `HEARTWOOD_PATH_*` needs the same
   variables when the doctor runs.
 - `--role all`, the default, examines every role found on this host: a role that runs, or whose
   run files (its lock, pid or supervisor state) are there. A key file alone is not a forger: on a
   host where no forger runs or ran, `keys.stray` reports it and the forger's checks are skipped.
-  `--role relay` or `--role forger` limits the run to one; the other role's checks are listed as
-  skipped. `--role core` examines the core role (a relay and its forger in one process): the
-  relay's, the forger's and the host's checks; `--role indexer` the indexer's and the host's.
+  `--role relay` and `--role forger` limit the run to one role and the host. `--role core` examines
+  both roles and the host. `--role indexer` checks the host and the indexer. Its `process.roles`
+  finding reports on the indexer's run files. Its `config.load` finding checks the indexer options
+  and the single pinned relay in `peers.json`, even before the first start. The JSON report's
+  `scope.roles` lists selected roles with run files. The indexer's relay lock does not count
+  as a second running role. `host.memory` checks the indexer for swap. There is no indexer
+  sizing estimate for `host.resources`. Checks left out by the selector are skipped.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default

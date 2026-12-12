@@ -80,8 +80,8 @@ impl RoleSelection {
     pub fn wants(self, subject: Subject) -> bool {
         match self {
             RoleSelection::All => true,
-            RoleSelection::Relay => subject != Subject::Forger,
-            RoleSelection::Forger => subject != Subject::Relay,
+            RoleSelection::Relay => matches!(subject, Subject::Host | Subject::Relay),
+            RoleSelection::Forger => matches!(subject, Subject::Host | Subject::Forger),
             RoleSelection::Core => subject != Subject::Indexer,
             RoleSelection::Indexer => matches!(subject, Subject::Host | Subject::Indexer),
         }
@@ -229,7 +229,9 @@ pub fn run(world: &dyn World, scope: &DoctorScope, options: &DoctorOptions) -> R
         findings.extend(found.into_iter().filter(|f| options.roles.wants(f.subject)));
     }
     let presence = view.roles_present().unwrap_or_default();
-    let roles = Role::SPLIT.into_iter().filter(|role| presence.has(*role));
+    let roles = view::RolePresence::ROLES
+        .into_iter()
+        .filter(|role| options.roles.wants(seams::subject_of(*role)) && presence.has(*role));
     let window_minutes = options.window.as_secs() / 60;
     Report {
         created_at_ms: view.now_ms(),

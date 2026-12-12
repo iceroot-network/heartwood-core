@@ -1,4 +1,4 @@
-//! One update at a time: an exclusive advisory lock on `<data-root>/update/lock`, held for the whole
+//! One update at a time: an exclusive advisory lock on `<binary>.d/update/lock`, held for the whole
 //! run. The holder writes its process id into the file, so that a second update can name it.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};

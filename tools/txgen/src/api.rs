@@ -254,10 +254,8 @@ pub fn block_transactions(api: &dyn Api, network: &str, height: u32) -> Result<V
 /// How many validators one page of `/validator/list` is asked for.
 const LIST_PAGE: u64 = 100;
 
-/// The names, among `names`, of the active validators that the node's validator list shows with no
-/// attestation: the node's own record of who is online, which the pool reads for `validator_offline`
-/// (`api.md`, `/validator/list`). A name the list does not show active is not in the answer: the
-/// rules of the state judge such a vote, not the online record.
+/// Active validators among `names` that hold a seat and lack an attestation. The pool
+/// accepts votes for registered waiting validators without an attestation.
 pub fn unattested(api: &dyn Api, network: &str, names: &[String]) -> Result<Vec<String>> {
     let mut missing = Vec::new();
     let mut offset = 0_u64;
@@ -281,9 +279,23 @@ pub fn unattested(api: &dyn Api, network: &str, names: &[String]) -> Result<Vec<
         offset += page.len() as u64;
         let total = number(answer.get("total_count"), "the validator count")?;
         if page.is_empty() || offset >= total {
-            missing.sort();
+            if !missing.is_empty() {
+                let roster = round_validators(api, network)?;
+                missing.retain(|name| roster.iter().any(|row| row["name"].as_str() == Some(name)));
+                missing.sort();
+            }
             return Ok(missing);
         }
+    }
+}
+
+fn round_validators(api: &dyn Api, network: &str) -> Result<Vec<Value>> {
+    let request = json!({ "network_identifier": network_identifier(network) });
+    let reply = api.post("/round/validators", &request.to_string())?;
+    let mut answer = ok(&reply, "/round/validators")?;
+    match answer["validators"].take() {
+        Value::Array(rows) if !rows.is_empty() => Ok(rows),
+        _ => Err(Error("/round/validators has no seats".to_owned())),
     }
 }
 
@@ -293,13 +305,7 @@ pub fn unattested(api: &dyn Api, network: &str, names: &[String]) -> Result<Vec<
 /// weight, and then every genesis validator's weight is read as 0 (`votes.md`, 1.2 rule 6: the
 /// genesis block carries no vote); an answer that seats nobody is an error.
 pub fn lowest_seated_weight(api: &dyn Api, network: &str) -> Result<u128> {
-    let request = json!({ "network_identifier": network_identifier(network) });
-    let reply = api.post("/round/validators", &request.to_string())?;
-    let answer = ok(&reply, "/round/validators")?;
-    let seated = answer
-        .get("validators")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error("/round/validators' answer has no validators".to_owned()))?;
+    let seated = round_validators(api, network)?;
     let lowest = seated
         .last()
         .ok_or_else(|| Error("/round/validators seats nobody".to_owned()))?;
@@ -592,6 +598,13 @@ mod tests {
 
     impl Api for Listing {
         fn post(&self, route: &str, body: &str) -> Result<Reply> {
+            if route == "/round/validators" {
+                // v003 is registered but still waiting, despite its high list position.
+                return Ok(Reply {
+                    status: 200,
+                    body: json!({"validators":[{"name":"v001"},{"name":"v099"},{"name":"v101"},{"name":"v129"}]}).to_string(),
+                });
+            }
             assert_eq!(route, "/validator/list");
             let request: Value = serde_json::from_str(body).unwrap();
             assert_eq!(request["status"], json!(["active"]));
@@ -617,10 +630,12 @@ mod tests {
 
     #[test]
     fn the_validators_without_an_attestation_are_read_over_every_page_among_the_names_asked() {
-        let names: Vec<String> = ["v001", "v002", "v099", "v100", "v101", "v129", "nobody"]
-            .iter()
-            .map(|n| (*n).to_owned())
-            .collect();
+        let names: Vec<String> = [
+            "v001", "v002", "v003", "v099", "v100", "v101", "v129", "nobody",
+        ]
+        .iter()
+        .map(|n| (*n).to_owned())
+        .collect();
         // v002 and v100 are attested; "nobody" is not a validator the node lists.
         assert_eq!(
             unattested(&Listing, "devnet", &names).unwrap(),

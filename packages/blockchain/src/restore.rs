@@ -40,7 +40,7 @@ use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_database::{
-    ChainMeta, ChainRead, Database, SCHEMA_VERSION, StoredBlock, StoredState,
+    ChainMeta, ChainRead, Database, Reader, SCHEMA_VERSION, Settings, StoredBlock, StoredState,
 };
 use heartwood_state::State;
 use heartwood_state::finality::PenaltyBook;
@@ -97,6 +97,74 @@ pub struct Restored {
     pub reason: Option<ReplayReason>,
 }
 
+/// Check the identity before a writer can upgrade a version 3 store. The normal restore
+/// repeats these checks on the opened writer, including the store's integrity checks.
+pub fn open_for_restore(
+    settings: &Settings,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+) -> Result<ChainStore, StartError> {
+    if settings.path.is_file() && db(Reader::store_version(settings))? == 3 {
+        check_pin(rules, pinned, genesis_bytes)?;
+        let mut reader = db(Reader::for_recovery(settings))?;
+        let snapshot = db(reader.snapshot())?;
+        let (_, tip) = check_identity(&snapshot, rules, pinned, 3)?;
+        if tip.is_some() {
+            if db(snapshot.block_id_at(1))? != Some(pinned.genesis_hash) {
+                return Err(StartError::Identity(
+                    "block 1 of the store is not the pinned genesis block".to_owned(),
+                ));
+            }
+            check_first(
+                &db(snapshot.milestone_entries())?,
+                &entry_rows(rules.milestones()),
+            )?;
+        }
+    }
+    Ok(ChainStore::open(settings)?)
+}
+
+fn check_identity(
+    database: &impl ChainRead,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    schema_version: u32,
+) -> Result<(ChainMeta, Option<u32>), StartError> {
+    let meta = ChainMeta {
+        schema_version,
+        chain_id: rules.genesis_context().scope.chain.chain_id,
+        genesis_id: pinned.genesis_hash,
+        state_format: u32::from(RECORD_FORMAT),
+    };
+    let tip = db(database.tip_height())?;
+    match (db(database.meta())?, tip) {
+        (Some(stored), _) if stored != meta => {
+            return Err(StartError::Identity(format!(
+                "the store holds chain {} with state format {}, this node runs chain {} with format {}",
+                stored.chain_id, stored.state_format, meta.chain_id, meta.state_format
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(StartError::Identity(
+                "the store holds blocks but no chain identity".to_owned(),
+            ));
+        }
+        _ => {}
+    }
+    Ok((meta, tip))
+}
+
+fn check_first(
+    stored: &[heartwood_database::MilestoneEntryRow],
+    configured: &[heartwood_database::MilestoneEntryRow],
+) -> Result<(), StartError> {
+    first_entry(stored, configured).map_err(|refused| match refused {
+        FirstEntry::Changed => StartError::Milestones { height: 1 },
+        FirstEntry::Missing => StartError::NoFirstEntry,
+    })
+}
+
 /// Start from `store`: check the genesis bytes, the store and the chain's identity against
 /// `pinned` and `rules`, then restore the state. The recovery records of the release are compared
 /// with the decided ones before the state is read back or replayed, and the ones still to come are
@@ -133,27 +201,7 @@ fn restore_state(
     if !report.is_ok() {
         return Err(StartError::Integrity(report.problems));
     }
-    let meta = ChainMeta {
-        schema_version: SCHEMA_VERSION,
-        chain_id: rules.genesis_context().scope.chain.chain_id,
-        genesis_id: pinned.genesis_hash,
-        state_format: u32::from(RECORD_FORMAT),
-    };
-    let tip = db(store.database().tip_height())?;
-    match (db(store.database().meta())?, tip) {
-        (Some(stored), _) if stored != meta => {
-            return Err(StartError::Identity(format!(
-                "the store holds chain {} with state format {}, this node runs chain {} with format {}",
-                stored.chain_id, stored.state_format, meta.chain_id, meta.state_format
-            )));
-        }
-        (None, Some(_)) => {
-            return Err(StartError::Identity(
-                "the store holds blocks but no chain identity".to_owned(),
-            ));
-        }
-        _ => {}
-    }
+    let (meta, tip) = check_identity(store.database(), rules, pinned, SCHEMA_VERSION)?;
     let Some(tip) = tip else {
         return first_start(store, rules, pinned, genesis_bytes, &meta);
     };
@@ -164,10 +212,7 @@ fn restore_state(
     // and no entry at height 1 cannot show what they were applied under: it is refused on every
     // chain, before any replay could adopt the configured entry.
     let stored = db(store.database().milestone_entries())?;
-    first_entry(&stored, &configured).map_err(|refused| match refused {
-        FirstEntry::Changed => StartError::Milestones { height: 1 },
-        FirstEntry::Missing => StartError::NoFirstEntry,
-    })?;
+    check_first(&stored, &configured)?;
     let forms = StoreForms::of(rules.milestones())
         .map_err(|error| StartError::Genesis(error.to_string()))?;
     if db(store.database().block_id_at(1))? != Some(pinned.genesis_hash) {

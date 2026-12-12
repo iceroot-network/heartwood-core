@@ -1,6 +1,5 @@
 //! The last three stages the live runs call: `wide`, `weight` and `offline-vote`. Like the edge
-//! stages they are made from the seed alone, as phases of an [`Edge`], and every refused
-//! transaction is a valid, correctly signed transaction that the node's policy turns away.
+//! stages they are made from the seed alone, as phases of an [`Edge`].
 //!
 //! - `wide` (S-ID-L02): a transfer to one recipient and a transfer to the most recipients a
 //!   transfer holds, each with a memo, from the first payer. Confirmed.
@@ -9,15 +8,15 @@
 //!   genesis validators; `--phase below` sends the same amount away again. Both are confirmed.
 //! - `offline-vote` (S-ID-L13): the stage funds its own voter and candidate (the scenario has no
 //!   `fund` step), registers the candidate as a validator that no node attests, then votes for
-//!   the candidate (the pool refuses it, `validator_offline`) and for the first genesis
-//!   validators (admitted).
+//!   the registered candidate while it waits for a seat. The voter then switches to the
+//!   attested genesis validators. Both votes must confirm.
 
 use heartwood_crypto::transactions::UnsignedTransaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_primitives::{Address, Amount};
 
 use crate::devnet::Devnet;
-use crate::edge::{Edge, confirmed, refused, registration};
+use crate::edge::{Edge, confirmed, registration};
 use crate::keys::Wallet;
 use crate::make::{Maker, built};
 use crate::plan::{Cast, FUND_ROOT, Plan, alone, root, vote_entries};
@@ -189,14 +188,9 @@ pub fn weight(
     }
 }
 
-/// The refusal the node answers a vote for a validator no attestation shows online: the pool's
-/// reason for `ERR_OFFLINE`.
-pub const OFFLINE_REFUSAL: &str = "validator_offline";
-
 /// `offline-vote`: the first genesis account funds the first payer (the voter) and the first
 /// candidate; the candidate registers; the voter votes for the candidate and the first genesis
-/// validators after it (refused, `validator_offline`); the voter votes for the first genesis
-/// validators (admitted). `source_nonce` is the pool nonce of the first genesis account.
+/// validators after it. The next vote names only genesis validators. `source_nonce` is the pool nonce of the first genesis account.
 pub fn offline_vote(
     dev: &Devnet,
     cast: &Cast,
@@ -220,8 +214,8 @@ pub fn offline_vote(
         .ok_or_else(|| Error("the cast has three validator candidates".to_owned()))?;
     let from = source(dev)?;
     let genesis = first_validators(dev, count)?;
-    // The refused vote names the candidate and the first genesis validators but the last; the
-    // admitted vote names the first genesis validators only.
+    // The first vote names the candidate and the first genesis validators but the last; the
+    // second vote names the first genesis validators only.
     let mut with_candidate: Vec<String> = genesis.iter().take(count - 1).cloned().collect();
     with_candidate.push(candidate.name.clone());
     let mut rng = Rng::new(seed, "offline-vote");
@@ -240,9 +234,7 @@ pub fn offline_vote(
             registration(b, &candidate.name, &candidate.consensus, &candidate.node)
         })?,
     ];
-    let refusals = vec![plan.refused(voter, &alone(voter), OFFLINE_REFUSAL, &|b| {
-        vote(b, &unattested_refs)
-    })?];
+    let waiting = vec![plan.item(voter, &alone(voter), &|b| vote(b, &unattested_refs))?];
     let admitted = vec![plan.item(voter, &alone(voter), &|b| vote(b, &attested_refs))?];
     Ok(Edge {
         name: "offline-vote",
@@ -250,7 +242,7 @@ pub fn offline_vote(
         phases: vec![
             confirmed("offline-vote-fund", funding),
             confirmed("offline-vote-register", registered),
-            refused("offline-vote-refused", refusals),
+            confirmed("offline-vote-waiting", waiting),
             confirmed("offline-vote", admitted),
         ],
     })

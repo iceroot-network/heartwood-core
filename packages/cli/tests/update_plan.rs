@@ -20,8 +20,8 @@ use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::manager::Scope;
 use heartwood_cli::systemctl::UnitNode;
 use heartwood_cli::update_run::{
-    Mark, Restart, UpdateOps, check_program, chosen, exec_start, execute, forger_start_command,
-    plan, started_after, users_of,
+    Mark, Restart, UpdateOps, check_program, chosen, chosen_by, exec_start, execute,
+    forger_start_command, plan, started_after, users_of,
 };
 
 fn instance(token: &str, role: Role) -> Instance {
@@ -228,6 +228,37 @@ fn the_restart_stops_the_forger_first_replaces_then_starts_the_relay_waits_and_s
     );
     assert!(lines.contains(&"synced: heartwood-devnet-relay".to_owned()));
     assert!(lines.contains(&"started heartwood-devnet-forger (pid 42, supervisor)".to_owned()));
+}
+
+#[test]
+fn an_interactive_yes_only_restarts_the_named_instance_of_a_role() {
+    let roles = [
+        known("east", Role::Relay, true),
+        known("west", Role::Relay, true),
+        known("idle", Role::Relay, false),
+    ];
+    for answer in ["east", "west"] {
+        let mut questions = Vec::new();
+        let picked = chosen_by(&roles, |i| {
+            questions.push(i.name());
+            i.token == answer
+        });
+        assert_eq!(questions, ["east-devnet-relay", "west-devnet-relay"]);
+        let name = format!("{answer}-devnet-relay");
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].instance.name(), name);
+        let fake = Fake::default();
+        assert_eq!(run(&plan(&roles, &picked), &fake).0, Ok(()));
+        assert_eq!(
+            fake.acts(),
+            [
+                format!("stop {name}"),
+                "swap".to_owned(),
+                format!("start {name}"),
+                format!("exe? {name}"),
+            ]
+        );
+    }
 }
 
 #[test]
@@ -678,12 +709,19 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("cli-update-plan")
-            .join(name);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Scratch(fs::canonicalize(dir).unwrap())
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-update-plan");
+        fs::create_dir_all(&root).unwrap();
+        // Concurrent invocations can even share a pid across namespaces. Claim a fresh
+        // directory before copying an executable, and only clean up our own files.
+        for n in 0..1024 {
+            let dir = root.join(format!("{name}-{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Scratch(fs::canonicalize(dir).unwrap()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{}: {e}", dir.display()),
+            }
+        }
+        panic!("no free scratch directory for {name}")
     }
 }
 
@@ -693,12 +731,28 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn concurrent_invocations_never_replace_another_fixtures_executable() {
+    let first = Scratch::new("same-name");
+    let file = first.0.join("heartwood");
+    fs::write(&file, b"first executable").unwrap();
+    let second = Scratch::new("same-name");
+    assert_ne!(first.0, second.0);
+    assert!(!second.0.join("heartwood").exists());
+    drop(second);
+    assert_eq!(fs::read(file).unwrap(), b"first executable");
+}
+
 /// A copy of `sleep` at `path`, run; killed and reaped by the caller.
 fn sleeper(path: &Path) -> Child {
     let sleep = ["/usr/bin/sleep", "/bin/sleep"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
         .unwrap();
+    // During a concurrent spawn, the child could briefly inherit the other fixture's
+    // writable descriptor before exec closes it. Keep copy and spawn together.
+    static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LAUNCH.lock().unwrap();
     fs::copy(sleep, path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     Command::new(path).arg("30").spawn().unwrap()

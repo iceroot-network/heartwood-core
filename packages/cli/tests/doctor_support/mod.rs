@@ -227,6 +227,9 @@ impl View for FakeView {
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown> {
         keyed(&self.role_inodes, &role, Source::Sockets).map(Vec::as_slice)
     }
+    fn indexer_config(&self) -> Result<&[String], Unknown> {
+        unset(Source::Config)
+    }
     fn relay_config(&self) -> Result<&RelayFacts, Unknown> {
         get(&self.relay_config)
     }

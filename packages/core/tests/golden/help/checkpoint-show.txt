@@ -1,4 +1,4 @@
-Print the release checkpoint of the instance's network
+Print the network's release checkpoint (requires a relay profile from `config publish`)
 
 Usage: heartwood checkpoint show [OPTIONS]
 

@@ -192,7 +192,7 @@ const ONBOARDING: &[DoctorProfile] = &[DoctorProfile::Onboarding];
 #[rustfmt::skip]
 pub static ENTRIES: [CheckEntry; 47] = [
     // Processes.
-    CheckEntry { id: "process.roles", area: Area::Process, subjects: &[RELAY, FORGER], sources: &[S::Process, S::Files], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::process::roles },
+    CheckEntry { id: "process.roles", area: Area::Process, subjects: &[RELAY, FORGER, Subject::Indexer], sources: &[S::Process, S::Files], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::process::roles },
     CheckEntry { id: "process.core-role", area: Area::Process, subjects: &[HOST], sources: &[S::Process], statuses: &[K], profiles: DEFAULT, run: checks::process::core_role },
     CheckEntry { id: "relay.start-errors", area: Area::Process, subjects: &[RELAY], sources: &[S::ErrorCapture, S::RelayLog, S::Process], statuses: &[P, F, U, K], profiles: DEFAULT, run: checks::process::relay_start_errors },
     // Peers and sync.
@@ -233,7 +233,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "disk.type", area: Area::Disk, subjects: &[HOST], sources: &[S::Proc, S::Sys], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::disk::disk_type },
     CheckEntry { id: "disk.slow-writes", area: Area::Disk, subjects: &[FORGER], sources: &[S::ForgerLog], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::disk::slow_writes },
     // Configuration and key files.
-    CheckEntry { id: "config.load", area: Area::Config, subjects: &[RELAY, FORGER], sources: &[S::Config], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::config::load },
+    CheckEntry { id: "config.load", area: Area::Config, subjects: &[RELAY, FORGER, Subject::Indexer], sources: &[S::Config], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::config::load },
     CheckEntry { id: "config.log-level", area: Area::Config, subjects: &[RELAY, FORGER], sources: &[S::Config], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::config::log_level },
     CheckEntry { id: "config.run-dir", area: Area::Config, subjects: &[HOST], sources: &[S::Files, S::Proc], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::config::run_dir },
     CheckEntry { id: "keys.file", area: Area::Config, subjects: &[FORGER], sources: &[S::KeyFiles, S::Proc], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::config::keys_file },

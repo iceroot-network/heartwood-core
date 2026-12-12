@@ -253,6 +253,7 @@ fn remote_view() -> FakeView {
 /// The view with only a forger on this host: no relay runs here, so it has no relay log.
 fn forger_only(mut view: FakeView) -> FakeView {
     view.roles_present = Ok(RolePresence {
+        indexer: false,
         relay: false,
         forger: true,
     });

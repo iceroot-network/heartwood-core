@@ -598,7 +598,12 @@ impl Node {
         R: ChainRules + Send + 'static,
         P: BlockProcess + Send + 'static,
     {
-        let mut store = ChainStore::open(&config.settings)?;
+        let mut store = crate::restore::open_for_restore(
+            &config.settings,
+            &config.rules,
+            &config.pinned,
+            &config.genesis_bytes,
+        )?;
         let restored = restore(
             &mut store,
             &config.rules,

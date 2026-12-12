@@ -641,3 +641,345 @@ esac
         fs::read_to_string(node.root.join("installed.log")).unwrap()
     );
 }
+
+#[test]
+fn guide_unit_paths_and_uninstall_preserve_other_files() {
+    let node = Node::new("unit-paths");
+    let xdg = node.root.join("custom config");
+    let local = node.root.join(".config/systemd/user");
+    let name = "heartwood-testnet-relay.service";
+    let sentinels = ["data/example", "config/app.json"];
+    for file in sentinels {
+        let path = node.root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "keep").unwrap();
+    }
+    for (custom, dir) in [(false, local), (true, xdg.join("systemd/user"))] {
+        let service = |action: &str, more: &[&str]| {
+            let args = ["service", action, "--role", "relay", "--network", "testnet"];
+            let mut command = node.command(&[&args[..], more].concat());
+            if custom {
+                command.env("XDG_CONFIG_HOME", &xdg);
+            }
+            let out = command.output().unwrap();
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            text(&out.stdout)
+        };
+        let unit = dir.join(name);
+        let staged = node.root.join("units").join(name);
+        let dest = ["--out", "units"];
+        assert!(service("install", &[]).contains(&unit.display().to_string()));
+        service("install", &dest);
+        assert_eq!(fs::read(&unit).unwrap(), fs::read(&staged).unwrap());
+        let other = dir.join("keep.service");
+        fs::write(&other, "keep").unwrap();
+        service("uninstall", &dest);
+        assert!(!staged.exists() && unit.is_file());
+        service("uninstall", &[]);
+        assert!(!unit.exists() && other.is_file());
+        for file in sentinels {
+            assert_eq!(fs::read_to_string(node.root.join(file)).unwrap(), "keep");
+        }
+    }
+}
+
+#[test]
+fn guide_sealed_forger_files_are_created_in_the_published_profile() {
+    use heartwood_primitives::{Address, Hrp};
+    let node = Node::new("sealed-forger");
+    let profile = node.root.join("config");
+    let published = node.run(&["config", "publish", "--network", "testnet"]);
+    assert!(published.status.success(), "{}", text(&published.stderr));
+    let pass = node.root.join("pass");
+    fs::write(&pass, "a scratch passphrase").unwrap();
+    fs::set_permissions(&pass, fs::Permissions::from_mode(0o600)).unwrap();
+    let run = |args: &[&str]| {
+        let output = node.command(args).current_dir(&profile).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let address = Address::ZERO.to_text(Hrp::Tice);
+    let key = "consensus-1.key";
+    let made = run(&[
+        "key",
+        "new",
+        key,
+        "--passphrase-file",
+        pass.to_str().unwrap(),
+        "--memory-mib",
+        "19",
+        "--iterations",
+        "2",
+    ]);
+    let field = |label| {
+        made.lines()
+            .find_map(|s| s.trim().strip_prefix(label))
+            .unwrap()
+    };
+    let (id, public) = (field("key id: "), field("public key: "));
+    let shown = run(&[
+        "config",
+        "forger",
+        "--network",
+        "testnet",
+        "--address",
+        &address,
+        "--consensus-keystore",
+        key,
+    ]);
+    assert!(shown.contains(id) && shown.contains("(sealed in consensus-1.key: not shown)"));
+    assert!(!shown.contains(public));
+    let validators: serde_json::Value =
+        serde_json::from_slice(&fs::read(profile.join("validators.json")).unwrap()).unwrap();
+    assert_eq!(
+        validators["validators"][0]["consensus"],
+        serde_json::json!({"keyId":id,"keystore":key})
+    );
+    let unlocked = run(&[
+        "key",
+        "inspect",
+        key,
+        "--unlock",
+        "--passphrase-file",
+        pass.to_str().unwrap(),
+    ]);
+    assert!(unlocked.contains(id) && unlocked.contains(public));
+}
+
+#[test]
+fn guide_network_generation_and_doctor_role_selection() {
+    use heartwood_cli::doctor::mcp::REVISIONS;
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let node = Node::new("doctor-role");
+    fs::set_permissions(&node.root, fs::Permissions::from_mode(0o700)).unwrap();
+    let help = text(&node.run(&["network", "generate", "--help"]).stdout);
+    assert!(help.contains("requires a devnet build") && help.contains("Required"));
+    let generate = |more: &[&str]| {
+        node.run(&line_of(
+            &["network", "generate"],
+            &[
+                "--seed",
+                "example",
+                "--network",
+                "devnet",
+                "--out",
+                "config",
+            ],
+            more,
+        ))
+    };
+    let default = generate(&[]);
+    assert!(!default.status.success() && text(&default.stderr).contains("chain"));
+    for flag in ["--profile", "--token", "--symbol", "--explorer"] {
+        assert!(!help.contains(flag));
+        let refused = generate(&["--chain-only", flag, "example"]);
+        assert!(!refused.status.success(), "{flag}");
+    }
+    let generated = generate(&["--chain-only"]);
+    assert!(generated.status.success(), "{}", text(&generated.stderr));
+    let published = node.run(&[
+        "config",
+        "publish",
+        "--token",
+        "verify",
+        "--network",
+        "devnet",
+        "--force",
+    ]);
+    assert!(published.status.success(), "{}", text(&published.stderr));
+    let config = node.root.join("config");
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+    let pinned = json!({"list":[{"ip":"192.0.2.1","port":27668,"nodeId":"ab".repeat(32)}]});
+    fs::write(config.join("peers.json"), pinned.to_string()).unwrap();
+    let run = node.root.join("data/run");
+    fs::create_dir_all(&run).unwrap();
+    fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
+    for role in ["relay", "forger", "indexer"] {
+        fs::write(run.join(format!("{role}.lock")), []).unwrap();
+    }
+
+    let both = |role: &str| {
+        let cli = node.run(&[
+            "doctor",
+            "--json",
+            "--role",
+            role,
+            "--check",
+            "process.roles",
+            "--check",
+            "config.load",
+        ]);
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "_meta":{"io.modelcontextprotocol/protocolVersion":REVISIONS[0],"io.modelcontextprotocol/clientCapabilities":{}},
+            "name":"run_checks","arguments":{"roles":role,"checks":["process.roles","config.load"]}}});
+        let mut server = node
+            .command(&["doctor", "mcp"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(server.stdin.take().unwrap(), "{request}").unwrap();
+        let out = server.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let mcp: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let result = &mcp["result"];
+        if role == "bogus" {
+            assert_eq!(cli.status.code(), Some(3));
+            assert_eq!(result["isError"], true);
+            let values = "[possible values: relay, forger, core, indexer, all]";
+            assert!(text(&cli.stderr).contains(values));
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(values)
+            );
+            return Value::Null;
+        }
+        let report: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        let other = &result["structuredContent"]["report"];
+        assert_eq!(other["scope"], report["scope"], "{mcp}");
+        assert_eq!(other["findings"], report["findings"], "{role}");
+        assert_eq!(report["scope"]["instance"], "verify-devnet");
+        report
+    };
+    both("bogus");
+    for (role, roles) in [
+        ("relay", json!(["relay"])),
+        ("forger", json!(["forger"])),
+        ("core", json!(["relay", "forger"])),
+        ("indexer", json!(["indexer"])),
+        ("all", json!(["relay", "forger", "indexer"])),
+    ] {
+        let report = both(role);
+        assert_eq!(report["scope"]["roles"], roles, "{role}");
+        let findings = report["findings"].as_array().unwrap();
+        for finding in findings {
+            assert!(roles.as_array().unwrap().contains(&finding["subject"]));
+        }
+        if role == "indexer" {
+            assert_eq!(findings.len(), 2);
+            assert_eq!(findings[0]["status"], "fail");
+            assert_eq!(findings[1]["status"], "pass", "{report}");
+        }
+    }
+    fs::remove_file(run.join("indexer.lock")).unwrap();
+    let configured = both("indexer");
+    assert_eq!(configured["findings"][0]["status"], "unknown");
+    assert_eq!(configured["findings"][1]["status"], "pass");
+    fs::write(config.join("peers.json"), r#"{"list":[]}"#).unwrap();
+    assert_eq!(both("indexer")["findings"][1]["status"], "fail");
+    fs::remove_file(config.join("app.json")).unwrap();
+    let absent = both("indexer");
+    assert_eq!(absent["scope"]["roles"], json!([]));
+    assert_eq!(absent["findings"][1]["status"], "fail");
+}
+
+#[test]
+fn guide_log_follow_reads_each_replacement_from_its_first_byte() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+    use std::time::Duration;
+
+    struct Follower(Child);
+    impl Drop for Follower {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let node = Node::new("log-follow");
+    let dir = node.root.join("log");
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("heartwood-devnet-relay-out.log");
+    fs::write(&file, "original\n").unwrap();
+    let mut follower = Follower(
+        node.command(&["relay", "log", "--network", "devnet"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = follower.0.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if send.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let read = || receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(read().contains("Tailing last"));
+    assert_eq!(read(), "original");
+    let append = |line: &str| {
+        writeln!(
+            fs::OpenOptions::new().append(true).open(&file).unwrap(),
+            "{line}"
+        )
+        .unwrap();
+        assert_eq!(read(), line);
+    };
+    append("appended");
+    for line in ["short", "equal", "a longer replacement"] {
+        let next = dir.join("replacement");
+        fs::write(&next, format!("{line}\n")).unwrap();
+        fs::rename(next, &file).unwrap();
+        assert_eq!(read(), line);
+    }
+    append("end");
+}
+
+#[test]
+fn guide_role_aliases_and_log_errors_only_suggest_working_forms() {
+    let node = Node::new("guide-aliases");
+    let help = |words: &[&str]| {
+        let out = node.run(&[words, &["--help"]].concat());
+        assert!(out.status.success(), "{words:?}: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let root = help(&[]);
+    assert!(root.contains("forger:confirm-record") && root.contains("with the role first"));
+    assert_eq!(
+        help(&["forger", "confirm-record"]),
+        help(&["forger:confirm-record"])
+    );
+    assert_eq!(
+        node.run(&["confirm-record", "forger", "--help"])
+            .status
+            .code(),
+        Some(2)
+    );
+
+    let logs = node.root.join("log");
+    fs::create_dir(&logs).unwrap();
+    for role in ["relay", "forger", "core", "indexer"] {
+        for verb in ["run", "start", "stop", "restart", "status", "log"] {
+            let expected = help(&[role, verb]);
+            assert_eq!(expected, help(&[verb, role]));
+            assert_eq!(expected, help(&[&format!("{role}:{verb}")]));
+        }
+        fs::write(
+            logs.join(format!("heartwood-devnet-{role}-out.log")),
+            format!("line from {role}\n"),
+        )
+        .unwrap();
+    }
+    for verb in ["log", "logs"] {
+        let unknown = node.run(&[verb, "bogus"]);
+        assert_eq!(unknown.status.code(), Some(2));
+        let error = text(&unknown.stderr);
+        assert!(
+            error.contains("(relay, forger, core, indexer)") && !error.contains("all"),
+            "{error}"
+        );
+        for role in ["relay", "forger", "core", "indexer"] {
+            let out = node.run(&[verb, role, "--network", "devnet", "--no-follow"]);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            assert!(text(&out.stdout).contains(&format!("line from {role}")));
+        }
+    }
+}

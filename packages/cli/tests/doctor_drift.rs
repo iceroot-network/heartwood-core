@@ -598,6 +598,9 @@ const FORGER_NOT_READ: &[&str] = &[
     "Validator will not send its block",
     "Forging failed",
     "The offered transactions are cut",
+    // A first signature deferred until sync is neither a signing-record refusal nor
+    // a disagreement between the two reported heights.
+    "Validator {address} skips slot {slot}: the relay does not report itself synced ({:?}); --never-signed requires a synced relay for the first signature",
     "The relay's round names no id for its last block",
     "The relay's round is for slot",
     "showed its latest block at height",
@@ -1096,6 +1099,11 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     ("core/src/app/forger.rs", "{error}", Class::Untyped),
+    (
+        "core/src/app/indexer.rs",
+        "Cannot update the indexer's relay status: {error}",
+        Class::Untyped,
+    ),
     ("core/src/app/relay.rs", "{warning}", Class::Untyped),
     // The start-up self-test's refusal: the name of a refused variable or the id of a failed
     // vector, both the node's own.
