@@ -2,13 +2,13 @@
 //! as `solar update` did, with Solar's flags in kebab case. It never runs by itself: the operator
 //! runs it, and `--yes --restart` makes it run without questions.
 //!
-//! 1. One update at a time (`<data-root>/update/lock`).
+//! 1. One update at a time (`<binary>.d/update/lock`).
 //! 2. The network's signed channel file names the newest release ([`heartwood_update::channel`]);
 //!    the release to install is decided from it and from this binary's stamp
 //!    ([`crate::RELEASE`], [`heartwood_update::decide`]). `--check` stops here.
 //! 3. The release's `SHA256SUMS`, its ML-DSA-65 signature and its archive are fetched over HTTPS
 //!    ([`crate::update_fetch`]), or read from `--release-dir`, checked and unpacked under
-//!    `<data-root>/update/<tag>/`. The unpacked binary is asked what it is (`version --verbose`:
+//!    `<binary>.d/update/<tag>/`. The unpacked binary is asked what it is (`version --verbose`:
 //!    its release, no features, its store schema).
 //! 4. Before anything stops: each role to restart must run this file and pass its start checks,
 //!    the new binary must parse its command line (`internal parse-argv`), the version floor in
@@ -20,7 +20,8 @@
 //! `--rollback` puts `heartwood.prev` back with the same restart.
 
 use std::ffi::OsString;
-use std::io::{IsTerminal, Read};
+use std::io::IsTerminal;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -33,6 +34,7 @@ use heartwood_cli::process::Stopped;
 use heartwood_cli::recovery::Confirm;
 use heartwood_cli::seams::{Instance, Role, StatusRow};
 use heartwood_cli::update_run::{self, Mark, Restart, UpdateOps};
+use heartwood_database::{Reader, Settings};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
 use heartwood_update::decide::{self, Installed, Step};
@@ -151,6 +153,7 @@ struct Run {
     update: Update,
     known: Vec<Known>,
     network: String,
+    profiles: Vec<Instance>,
     data_root: PathBuf,
     target: PathBuf,
     keys: TrustedKeys,
@@ -162,8 +165,13 @@ impl Run {
         let instances = instances.map_err(|e| e.to_string())?;
         let first = instances.first().ok_or("no instance")?;
         let network = first.network.clone();
-        let data_root = heartwood_cli::instance_index::process_data_root(&first.token);
         let known = lifecycle::known_of(&instances).map_err(|e| e.to_string())?;
+        // Relay, core and indexer share a chain store within a profile. Check the path once
+        // even when the profile is stopped and has no supervisor history.
+        let profiles = instances
+            .into_iter()
+            .filter(|i| i.role == Role::Relay)
+            .collect();
         let exe = super::program()?;
         // Test seam: the file a test build replaces, when it is not the running one.
         #[cfg(feature = "test-program")]
@@ -181,7 +189,8 @@ impl Run {
             update,
             known,
             network,
-            data_root,
+            profiles,
+            data_root: target.with_added_extension("d"),
             target,
             keys,
         })
@@ -209,6 +218,17 @@ impl Run {
     fn go(self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         if self.update.check {
             return self.check(say);
+        }
+        // Keep the lock and record beside the resolved executable, just like its .prev.
+        // Refuse a pre-existing directory that others can redirect or write to.
+        let uid = self.target.metadata().map_err(|e| e.to_string())?.uid();
+        for path in [&self.data_root, &self.update_dir()] {
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+                if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
+                    return Err(format!("{}: expected a private directory", path.display()));
+                }
+            }
         }
         let _lock =
             heartwood_update::lock::acquire(&self.update_dir()).map_err(|e| e.to_string())?;
@@ -285,7 +305,7 @@ impl Run {
         let facts = facts::check_staged(&text, &staged.tag).map_err(|e| e.to_string())?;
         let version = text.lines().next().unwrap_or_default();
         self.floor(version)?;
-        self.schema(facts.store_schema)?;
+        self.schema(Some(facts.store_schema))?;
         let tag = &staged.tag;
         let installed = from.map_or("an unstamped binary".to_owned(), ToString::to_string);
         say(format!(
@@ -318,11 +338,39 @@ impl Run {
         Ok(())
     }
 
+    /// On the first rollback after an older updater installed this binary, accept a selected
+    /// profile's record only if both the installed and previous files match it.
+    fn legacy_record(&self) -> Result<Option<InstalledRecord>, String> {
+        let current = hex(&sha256_file(&self.target).map_err(|e| e.to_string())?);
+        let previous = sha256_file(&swap::prev_path(&self.target))
+            .ok()
+            .map(|sha| hex(&sha));
+        for profile in &self.profiles {
+            let root = heartwood_cli::instance_index::process_data_root(&profile.token);
+            let record =
+                InstalledRecord::read(&staging::update_dir(&root)).map_err(|e| e.to_string())?;
+            if let Some(r) = record
+                && r.sha256 == current
+                && previous.is_some()
+                && r.prev_sha256 == previous
+            {
+                return Ok(Some(r));
+            }
+        }
+        Ok(None)
+    }
+
     /// `--rollback`: `heartwood.prev`, checked against `installed.json`, put back with a restart.
     fn rollback(&self, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let refuse = |why: &str| format!("cannot roll back: {why}");
-        let record = InstalledRecord::read(&self.update_dir()).map_err(|e| e.to_string())?;
-        let record = record.ok_or_else(|| refuse("update has installed nothing here"))?;
+        let shared = InstalledRecord::read(&self.update_dir()).map_err(|e| e.to_string())?;
+        let legacy = shared.is_none();
+        let record = match shared {
+            Some(record) => record,
+            None => self
+                .legacy_record()?
+                .ok_or_else(|| refuse("update has installed nothing here"))?,
+        };
         let prev = swap::prev_path(&self.target);
         let wanted = record.prev_sha256.as_deref();
         let hash = sha256_file(&prev).map(|h| hex(&h));
@@ -337,7 +385,7 @@ impl Run {
         self.floor(text.lines().next().unwrap_or_default())?;
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
-        schema.map_or(Ok(()), |schema| self.schema(schema))?;
+        self.schema(schema)?;
         let back = record
             .previous_tag
             .as_deref()
@@ -349,6 +397,11 @@ impl Run {
         // The binary the rollback replaces is kept, so that a rollback whose restart fails is undone.
         let kept = std::cell::RefCell::new(None);
         let swap_in = || {
+            if legacy {
+                record
+                    .write(&self.update_dir())
+                    .map_err(|e| e.to_string())?;
+            }
             let done = swap::rollback_keeping(&self.target, &self.update_dir(), now());
             done.map(|k| *kept.borrow_mut() = Some(k))
                 .map_err(|e| e.to_string())
@@ -377,7 +430,7 @@ impl Run {
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
     ) -> Result<Vec<String>, String> {
-        let chosen = update_run::chosen(&self.known, &self.choice()?);
+        let chosen = self.choice();
         let ops = Ops {
             passphrases: self.update.passphrases.clone(),
             quiet: self.update.quiet || self.update.json,
@@ -466,9 +519,8 @@ impl Run {
         Ok(names)
     }
 
-    /// The roles chosen by the restart flags, or by a question per running role (in restart order)
-    /// on a terminal; nothing with `--no-restart` or without a terminal.
-    fn choice(&self) -> Result<Restart, String> {
+    /// The instances chosen by restart flags or individually at the terminal.
+    fn choice(&self) -> Vec<Known> {
         let u = &self.update;
         let flags = [
             (u.restart_relay, Role::Relay),
@@ -482,21 +534,18 @@ impl Run {
             .map(|(_, r)| *r)
             .collect();
         if u.restart || !roles.is_empty() || u.no_restart || !std::io::stdin().is_terminal() {
-            return Ok(Restart {
-                all: u.restart,
-                roles,
-            });
+            return update_run::chosen(
+                &self.known,
+                &Restart {
+                    all: u.restart,
+                    roles,
+                },
+            );
         }
-        let mut running: Vec<&Known> = self.known.iter().filter(|k| k.running).collect();
-        running.sort_by_key(|k| k.instance.role != Role::Forger);
-        let mut roles = Vec::new();
-        for k in running {
-            let question = format!("restart {} on the new binary?", k.instance.name());
-            if std::io::stdin().confirm(&question) == Some(true) {
-                roles.push(k.instance.role);
-            }
-        }
-        Ok(Restart { all: false, roles })
+        update_run::chosen_by(&self.known, |instance| {
+            let question = format!("restart {} on the new binary?", instance.name());
+            std::io::stdin().confirm(&question) == Some(true)
+        })
     }
 
     /// Refuse a release whose version the version floor in force on this network refuses; without
@@ -533,19 +582,33 @@ impl Run {
     }
 
     /// Warn about, and refuse without `--yes`, a store whose schema is not the new binary's.
-    fn schema(&self, new: u32) -> Result<(), String> {
-        use heartwood_cli::doctor::seams::NodeView;
-        let view = crate::doctor_view::CoreNodeView::from_process();
-        let store = self.relay().and_then(|relay| view.relay(&relay).ok());
-        let Some(old) = store.and_then(|facts| store_schema(&facts.store_file)) else {
-            return Ok(());
-        };
-        match old == new {
-            true => Ok(()),
-            false => self.unless_yes(&format!(
-                "the store has schema {old} and the new binary reads schema {new}: back up the database first"
-            )),
+    fn schema(&self, new: Option<u32>) -> Result<(), String> {
+        let mut warnings = Vec::new();
+        let stores: std::collections::BTreeSet<_> = self
+            .profiles
+            .iter()
+            .map(|i| Settings::in_data_dir(&i.paths.data).path)
+            .collect();
+        for path in stores {
+            let name = path.display();
+            if !path.try_exists().map_err(|e| format!("{name}: {e}"))? {
+                continue;
+            }
+            let old = Reader::store_version(&Settings { path: path.clone() })
+                .map_err(|e| format!("{name}: cannot check the store schema: {e}"))?;
+            let compatibility = match new {
+                Some(version) if old == i64::from(version) => continue,
+                Some(version) => format!("the new binary reads schema {version}"),
+                None => "the previous binary has no usable store_schema".to_owned(),
+            };
+            warnings.push(format!(
+                "{name}: the store has schema {old} and {compatibility}: back up the database first"
+            ));
         }
+        if warnings.is_empty() {
+            return Ok(());
+        }
+        self.unless_yes(&warnings.join("\n"))
     }
 
     /// The relay instance of the first token.
@@ -634,18 +697,6 @@ fn node_argv(ops: &Ops, instance: &Instance) -> Result<Vec<OsString>, ProcessErr
 /// The pid of the running `instance`.
 fn pid_of(instance: &Instance) -> Option<u32> {
     heartwood_cli::process::status(instance).ok()?.pid
-}
-
-/// The schema number of the SQLite store at `path` (its header's user version), when it has one.
-fn store_schema(path: &Path) -> Option<u32> {
-    let mut header = [0_u8; 64];
-    std::fs::File::open(path)
-        .ok()?
-        .read_exact(&mut header)
-        .ok()?;
-    let magic = header.starts_with(b"SQLite format 3\0");
-    let version = header.get(60..64)?.try_into().ok().map(u32::from_be_bytes);
-    version.filter(|_| magic)
 }
 
 /// The operations of the restart: this binary's role operations, the replacement, and the check
@@ -757,18 +808,85 @@ mod tests {
     }
 
     #[test]
-    fn the_store_schema_is_the_sqlite_header_user_version() {
+    fn supervisor_preflight_keeps_or_overrides_the_recorded_path_by_role() {
+        use heartwood_cli::instance::{InstanceFlags, resolve};
+
+        let guide = include_str!("../../../../docs/operating.md");
+        let row = guide
+            .lines()
+            .find(|line| {
+                line.starts_with("| `--passphrase-file PATH`, `--relay-passphrase-file PATH`")
+            })
+            .unwrap();
+        assert!(row.contains("`--passphrase-file` overrides the saved path for forgers and cores"));
+        assert!(row.contains("`--relay-passphrase-file` overrides it for relays and indexers"));
+        assert!(row.contains("Systemd uses the path in the unit"));
+        let dir = std::env::temp_dir().join(format!("hw-update-files-{}", std::process::id()));
+        let flags = InstanceFlags {
+            token: Some("update-files".into()),
+            network: Some("devnet".into()),
+        };
+        for role in Role::ALL {
+            let instance = resolve(role, &flags, &|_| None, &dir, &dir).unwrap();
+            std::fs::create_dir_all(instance.run_dir()).unwrap();
+            let state = serde_json::json!({
+                "name": instance.name(), "status": "stopped", "supervisorPid": 1,
+                "argv": [std::env::current_exe().unwrap(), role.name(), "run", "--passphrase-file=/saved"],
+                "restarts": 0, "unstable": 0, "version": "0.1.0",
+            });
+            std::fs::write(instance.state_path(), state.to_string()).unwrap();
+            for (forger, relay) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut words = vec!["heartwood", "update"];
+                if forger {
+                    words.extend(["--passphrase-file", "/explicit-forger"]);
+                }
+                if relay {
+                    words.extend(["--relay-passphrase-file", "/explicit-relay"]);
+                }
+                let command =
+                    crate::commands::parse(words.into_iter().map(Into::into).collect()).unwrap();
+                let crate::commands::Command::Update(update) = command else {
+                    panic!()
+                };
+                let ops = Ops {
+                    passphrases: update.passphrases,
+                    quiet: true,
+                };
+                let argv = node_argv(&ops, &instance).unwrap();
+                let expected = match role {
+                    Role::Forger | Role::Core if forger => "/explicit-forger",
+                    Role::Relay | Role::Indexer if relay => "/explicit-relay",
+                    _ => "/saved",
+                };
+                assert_eq!(
+                    lifecycle::flag_value(&argv, "--passphrase-file"),
+                    Some(expected.into())
+                );
+                assert_eq!(
+                    argv.iter()
+                        .filter(|v| v.to_string_lossy().starts_with("--passphrase-file"))
+                        .count(),
+                    1
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn store_preflight_reads_sqlite_and_does_not_create_or_repair_a_file() {
         let dir = std::env::temp_dir().join(format!("hw-update-schema-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut header = b"SQLite format 3\0".to_vec();
-        header.resize(60, 0);
-        header.extend(4_u32.to_be_bytes());
-        header.resize(100, 0);
-        std::fs::write(dir.join("store.db"), &header).unwrap();
-        assert_eq!(store_schema(&dir.join("store.db")), Some(4));
-        std::fs::write(dir.join("other"), [0_u8; 100]).unwrap();
-        assert_eq!(store_schema(&dir.join("other")), None);
-        assert_eq!(store_schema(&dir.join("missing")), None);
+        let settings = Settings::in_data_dir(&dir);
+        assert!(Reader::store_version(&settings).is_err());
+        assert!(!settings.path.exists());
+        drop(heartwood_database::Database::open(&settings).unwrap());
+        assert_eq!(
+            Reader::store_version(&settings).unwrap(),
+            i64::from(heartwood_database::SCHEMA_VERSION)
+        );
+        std::fs::write(&settings.path, [0_u8; 100]).unwrap();
+        assert!(Reader::store_version(&settings).is_err());
+        assert_eq!(std::fs::read(&settings.path).unwrap(), [0_u8; 100]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

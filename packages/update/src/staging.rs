@@ -1,6 +1,6 @@
 //! The download directory of a release and the checked staging of its files.
 //!
-//! Files of a release go to `<data-root>/update/<tag>/`, a directory only this user can enter, never
+//! Files of a release go to `<binary>.d/update/<tag>/`, a directory only this user can enter, never
 //! to `/tmp`. Each file is written as `<name>.part` and renamed to `<name>` only once its size and,
 //! where one is known, its SHA-256 are checked. Nothing found in the directory is ever trusted: it
 //! is emptied when staging starts. Any failure removes the whole `<tag>` directory, before anything
@@ -91,7 +91,7 @@ pub struct Staging {
 }
 
 impl Staging {
-    /// Create `<data-root>/update/<tag>/` empty: whatever was there is removed first.
+    /// Create `<binary>.d/update/<tag>/` empty: whatever was there is removed first.
     pub fn create(data_root: &Path, tag: &ReleaseTag) -> Result<Staging, UpdateError> {
         let parent = update_dir(data_root);
         DirBuilder::new()

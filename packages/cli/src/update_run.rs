@@ -39,7 +39,7 @@ use crate::seams::{Instance, Role};
 pub struct Restart {
     /// `--restart`: every running role.
     pub all: bool,
-    /// `--restart-<role>` (or a yes to the question for it): these roles.
+    /// `--restart-<role>` selects these roles across tokens.
     pub roles: Vec<Role>,
 }
 
@@ -62,7 +62,13 @@ fn serves_chain(role: Role) -> bool {
 /// The running roles among `known` that `restart` chooses, and the running forger of each chosen
 /// relay or core: a relay never stops under its running forger.
 pub fn chosen(known: &[Known], restart: &Restart) -> Vec<Known> {
-    let picked = |k: &&Known| k.running && restart.takes(k.instance.role);
+    chosen_by(known, |i| restart.takes(i.role))
+}
+
+/// Ask about each running instance separately. The same forger dependency applies as for
+/// [`chosen`], but agreeing to one instance never selects a different node.
+pub fn chosen_by(known: &[Known], mut select: impl FnMut(&Instance) -> bool) -> Vec<Known> {
+    let picked = |k: &&Known| k.running && select(&k.instance);
     let picked: Vec<Known> = known.iter().filter(picked).cloned().collect();
     let chain_of = |k: &Known| {
         let chain =

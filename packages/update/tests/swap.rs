@@ -147,6 +147,36 @@ fn the_old_binary_is_copied_where_it_cannot_be_linked() {
 }
 
 #[test]
+fn a_failed_later_install_preserves_the_previous_rollback_and_record() {
+    for keep in [KeepOld::LinkOrCopy, KeepOld::Copy] {
+        let setup = setup();
+        let installed = setup.install(keep).unwrap();
+        let prev = prev_path(&setup.target);
+        let record = setup.update_dir.join("installed.json");
+        let bytes = fs::read(&record).unwrap();
+        fs::write(&setup.staged, b"another release").unwrap();
+        // Refuse the record's temporary file after the next backup is prepared.
+        let blocked = setup
+            .update_dir
+            .join(format!(".installed.json.{}", std::process::id()));
+        fs::create_dir(&blocked).unwrap();
+        assert!(matches!(setup.install(keep), Err(UpdateError::Io { .. })));
+        fs::remove_dir(&blocked).unwrap();
+        assert_eq!(fs::read(&record).unwrap(), bytes);
+        assert_eq!(
+            InstalledRecord::read(&setup.update_dir).unwrap(),
+            Some(installed)
+        );
+        assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+        assert_eq!(fs::read(&prev).unwrap(), OLD);
+        assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+        rollback(&setup.target, &setup.update_dir, 2).unwrap();
+        assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+        assert!(!prev.exists());
+    }
+}
+
+#[test]
 fn rollback_restores_the_old_binary_once() {
     let setup = setup();
     setup.install(KeepOld::LinkOrCopy).unwrap();
@@ -256,6 +286,18 @@ fn the_dry_check_refuses_an_unwritable_directory_and_leaves_nothing_behind() {
         "{error:?}"
     );
     assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+}
+
+#[test]
+fn a_directory_that_allows_replacement_but_cannot_be_synced_fails_preflight() {
+    let setup = setup();
+    let bin = setup.dir.join("bin");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o300)).unwrap();
+    let result = check_writable(&setup.target);
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.is_err());
+    assert!(setup.leftovers().is_empty());
     assert_eq!(fs::read(&setup.target).unwrap(), OLD);
 }
 

@@ -51,14 +51,11 @@ pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
         ));
     }
     let path = fs::canonicalize(exe).at(exe)?;
-    let meta = fs::metadata(&path).at(&path)?;
-    if !meta.is_file() {
+    if !fs::metadata(&path).at(&path)?.is_file() {
         return Err(UpdateError::unsafe_path(&path, "not a regular file"));
     }
-    if SYSTEM_DIRS
-        .iter()
-        .any(|dir| path.parent() == Some(Path::new(dir)))
-    {
+    let dir = parent(&path)?;
+    if SYSTEM_DIRS.iter().any(|name| dir == Path::new(name)) {
         return Err(UpdateError::unsafe_path(
             &path,
             "installed by the system's package manager: update it with that, not heartwood update",
@@ -69,9 +66,7 @@ pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
 
 /// Where the old binary of `target` is kept: `<name>.prev` beside it.
 pub fn prev_path(target: &Path) -> PathBuf {
-    let mut name = target.file_name().unwrap_or_default().to_os_string();
-    name.push(".prev");
-    target.with_file_name(name)
+    target.with_added_extension("prev")
 }
 
 /// A sibling of `target` named `.<name>.<what>.<pid>`.
@@ -114,7 +109,8 @@ pub fn check_writable(target: &Path) -> Result<(), UpdateError> {
     if mine? != fs::metadata(target).at(target)?.uid() {
         return Err(UpdateError::unsafe_path(target, "owned by another user"));
     }
-    Ok(())
+    // The final rename must be followed by a directory sync. Check access before stopping roles.
+    sync_dir(dir).at(dir)
 }
 
 /// Write the staged binary to the temporary file `temp` (`O_EXCL`, mode 0755) and sync it. An
@@ -127,14 +123,13 @@ fn write_new(staged: &Path, temp: &Path, dir: &Path) -> Result<(), UpdateError> 
         .mode(0o755)
         .open(temp)
         .map_err(|error| unwritable(dir, temp, &error))?;
-    let outcome = io::copy(&mut source, &mut out)
+    io::copy(&mut source, &mut out)
         .and_then(|_| out.set_permissions(fs::Permissions::from_mode(0o755)))
-        .and_then(|()| out.sync_all());
-    if let Err(error) = outcome {
-        let _ = fs::remove_file(temp);
-        return Err(unwritable(dir, temp, &error));
-    }
-    Ok(())
+        .and_then(|()| out.sync_all())
+        .map_err(|error| {
+            let _ = fs::remove_file(temp);
+            unwritable(dir, temp, &error)
+        })
 }
 
 /// Keep `target` as `prev`: a hard link where `keep` allows and it works, else a copy; then
@@ -142,17 +137,16 @@ fn write_new(staged: &Path, temp: &Path, dir: &Path) -> Result<(), UpdateError> 
 fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
     let temp = sibling(target, "prev");
     let _ = fs::remove_file(&temp);
-    let linked = keep == KeepOld::LinkOrCopy && fs::hard_link(target, &temp).is_ok();
-    let outcome = if linked {
-        Ok(())
-    } else {
-        fs::copy(target, &temp).and_then(|_| fs::File::open(&temp)?.sync_all())
-    }
-    .and_then(|()| fs::rename(&temp, prev));
-    if outcome.is_err() {
+    let prepare = || {
+        if keep == KeepOld::Copy || fs::hard_link(target, &temp).is_err() {
+            fs::copy(target, &temp)?;
+            fs::File::open(&temp)?.sync_all()?;
+        }
+        fs::rename(&temp, prev)
+    };
+    prepare().inspect_err(|_| {
         let _ = fs::remove_file(&temp);
-    }
-    outcome
+    })
 }
 
 /// What is to be recorded about an install.
@@ -179,14 +173,11 @@ pub fn install(
     keep: KeepOld,
 ) -> Result<InstalledRecord, UpdateError> {
     let target = request.target;
-    let dir = parent(target)?;
     let temp = sibling(target, "new");
-    write_new(request.staged, &temp, dir)?;
-    let outcome = swap(request, keep, &temp);
-    if outcome.is_err() {
+    write_new(request.staged, &temp, parent(target)?)?;
+    swap(request, keep, &temp).inspect_err(|_| {
         let _ = fs::remove_file(&temp);
-    }
-    outcome
+    })
 }
 
 fn swap(
@@ -200,14 +191,6 @@ fn swap(
         return Err(UpdateError::unsafe_path(target, "owned by another user"));
     }
     let old_sha = sha256_file(target)?;
-    let prev = prev_path(target);
-    keep_old(target, &prev, keep).at(&prev)?;
-    if sha256_file(&prev)? != old_sha {
-        return Err(UpdateError::unsafe_path(
-            &prev,
-            "the kept copy differs from the binary",
-        ));
-    }
     let record = InstalledRecord {
         tag: Some(request.tag.to_string()),
         sha256: hex(&sha256_file(temp)?),
@@ -215,31 +198,58 @@ fn swap(
         prev_sha256: Some(hex(&old_sha)),
         time: request.now,
     };
-    replace_with_record(request.update_dir, &record, temp, target)?;
-    Ok(record)
+    let prev = prev_path(target);
+    let saved = sibling(target, "saved");
+    let had_prev = prev.is_file();
+    if had_prev {
+        keep_old(&prev, &saved, KeepOld::LinkOrCopy).at(&saved)?;
+    }
+    let result = (|| {
+        keep_old(target, &prev, keep).at(&prev)?;
+        if sha256_file(&prev)? != old_sha {
+            return Err(UpdateError::unsafe_path(
+                &prev,
+                "the kept copy differs from the binary",
+            ));
+        }
+        replace_with_record(request.update_dir, &record, temp, target)
+    })();
+    if had_prev {
+        if result.is_err() {
+            fs::rename(&saved, &prev).at(&prev)?;
+        }
+        let _ = fs::remove_file(saved);
+    }
+    // A failed sync after a successful rename must not rewind the backup.
+    sync_parent(target)?;
+    result.map(|()| record)
 }
 
-/// Write `record`, then rename `from` over `target` and sync `dir`; if the rename fails, the old
-/// record is put back.
+fn sync_parent(target: &Path) -> Result<(), UpdateError> {
+    let dir = parent(target)?;
+    sync_dir(dir).at(dir)
+}
+
+/// Write `record`, then rename `from` over `target`. On failure put the old record back.
+/// The caller syncs the directory after handling the backup.
 fn replace_with_record(
     update_dir: &Path,
     record: &InstalledRecord,
     from: &Path,
     target: &Path,
 ) -> Result<(), UpdateError> {
-    let dir = parent(target)?;
     let old = InstalledRecord::read(update_dir)?;
-    record.write(update_dir)?;
-    if let Err(error) = fs::rename(from, target) {
-        match old {
-            Some(old) => old.write(update_dir)?,
-            None => {
-                let _ = fs::remove_file(crate::record::record_path(update_dir));
-            }
+    let replacement = record
+        .write(update_dir)
+        .and_then(|()| fs::rename(from, target).at(target));
+    if replacement.is_err() {
+        if let Some(old) = old {
+            old.write(update_dir)?;
+        } else {
+            let _ = fs::remove_file(crate::record::record_path(update_dir));
         }
-        return Err(UpdateError::io(target, &error));
     }
-    sync_dir(dir).at(dir)
+    replacement
 }
 
 /// The binary a [`rollback_keeping`] replaced, kept beside the target (a hard link, or a copy) so
@@ -269,7 +279,8 @@ impl Kept {
                 "the binary now in place is not the one rolled back to",
             ));
         }
-        replace_with_record(update_dir, &self.before, &self.file, &self.target)
+        replace_with_record(update_dir, &self.before, &self.file, &self.target)?;
+        sync_parent(&self.target)
     }
 }
 
@@ -325,5 +336,6 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
         after: back,
     };
     replace_with_record(update_dir, &kept.after, &prev, target)?;
+    sync_parent(target)?;
     Ok(kept)
 }

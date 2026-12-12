@@ -15,7 +15,7 @@
 //!   floor, a downgrade without `--to` and `--yes`, an unstamped install without `--yes`).
 //! - [`archive`]: a small ustar reader over gzip that accepts exactly the four files of a release,
 //!   with size caps.
-//! - [`staging`]: the download directory `<data-root>/update/<tag>/`, files written as `.part` and
+//! - [`staging`]: the download directory `<binary>.d/update/<tag>/`, files written as `.part` and
 //!   renamed only once their size and hash are checked.
 //! - [`swap`]: the atomic replacement of the binary, `heartwood.prev`, and the rollback.
 //! - [`record`]: `installed.json`, and [`lock`]: the lock that lets one update run at a time.

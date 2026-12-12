@@ -1,4 +1,4 @@
-//! `<data-root>/update/installed.json`: what update installed last, and the binary it kept.
+//! `<binary>.d/update/installed.json`: what update installed last, and the binary it kept.
 //!
 //! The record holds the installed tag, the SHA-256 of the installed binary, the tag before it, the
 //! SHA-256 of `heartwood.prev` (the binary a rollback brings back) and the time of the change. It

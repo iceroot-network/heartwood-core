@@ -19,7 +19,7 @@
 //! started again on the old one.
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
@@ -133,7 +133,7 @@ impl Home {
     }
 
     fn update_dir(&self) -> PathBuf {
-        self.dir.join("data/heartwood/update")
+        self.dir.join("bin/heartwood.d/update")
     }
 
     /// The linked binary with `args`, in this home.
@@ -618,7 +618,11 @@ fn a_staged_binary_that_is_another_release_or_has_features_is_refused() {
 fn a_second_update_while_one_runs_is_refused() {
     let home = Home::new("lock");
     home.good_release();
-    fs::create_dir_all(home.update_dir()).unwrap();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home.update_dir())
+        .unwrap();
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -629,6 +633,170 @@ fn a_second_update_while_one_runs_is_refused() {
     let out = home.update(&["--yes"]);
     refused(&out, 1, "another update is running");
     drop(lock);
+}
+
+#[test]
+fn an_update_refuses_an_aliased_or_shared_directory_for_its_private_files() {
+    let home = Home::new("update-private");
+    home.good_release();
+    let root = home.bin().with_added_extension("d");
+    let other = home.dir.join("other");
+    fs::create_dir(&other).unwrap();
+    std::os::unix::fs::symlink(&other, &root).unwrap();
+    refused(&home.update(&["--yes"]), 1, "expected a private directory");
+    assert!(fs::read_dir(&other).unwrap().next().is_none());
+    fs::remove_file(&root).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+    refused(&home.update(&["--yes"]), 1, "expected a private directory");
+    assert!(!home.update_dir().exists());
+}
+
+#[test]
+fn different_profiles_share_one_lock_record_and_rollback_across_binary_aliases() {
+    let home = Home::new("shared-installation");
+    home.good_release();
+    let old = home.inode(&home.bin());
+    let link = home.dir.join("alias");
+    std::os::unix::fs::symlink(home.bin(), &link).unwrap();
+    let held = heartwood_update::lock::acquire(&home.update_dir()).unwrap();
+    for token in ["east", "west"] {
+        refused(
+            &home.update(&["--token", token, "--yes"]),
+            1,
+            "another update is running",
+        );
+    }
+    drop(held);
+    ok(&home.update(&["--token", "east", "--yes"]));
+    let record = home.update_dir().join("installed.json");
+    let installed = fs::read(&record).unwrap();
+    assert_eq!(home.inode(&home.dir.join("bin/heartwood.prev")), old);
+    let mut undo = rollback_command(&home, &["--token", "west"]);
+    undo.env("HEARTWOOD_TEST_UPDATE_TARGET", &link);
+    let held = heartwood_update::lock::acquire(&home.update_dir()).unwrap();
+    refused(&undo.output().unwrap(), 1, "another update is running");
+    assert_eq!(fs::read(&record).unwrap(), installed);
+    drop(held);
+    ok(&undo.output().unwrap());
+    assert!(link.is_symlink());
+    assert_eq!(home.inode(&link), old);
+    assert_ne!(fs::read(&record).unwrap(), installed);
+    for token in ["east", "west"] {
+        assert!(!home.dir.join("data").join(token).join("update").exists());
+    }
+}
+
+#[test]
+fn rollback_accepts_a_matching_earlier_profile_record_only_until_a_shared_record_exists() {
+    let home = Home::new("legacy-rollback");
+    home.good_release();
+    let old = home.inode(&home.bin());
+    ok(&home.update(&["--yes"]));
+    let shared = home.update_dir().join("installed.json");
+    let profile = home.dir.join("data/other/update");
+    fs::create_dir_all(&profile).unwrap();
+    let legacy = profile.join("installed.json");
+    fs::rename(&shared, &legacy).unwrap();
+    let original = fs::read(&legacy).unwrap();
+    let mut stale: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    stale["sha256"] = "00".repeat(32).into();
+    fs::write(&legacy, stale.to_string()).unwrap();
+    let args = ["--token", "heartwood", "--token", "other"];
+    refused(&rollback_with(&home, &args), 1, "cannot roll back");
+    assert!(!shared.exists());
+    fs::write(&legacy, &original).unwrap();
+    ok(&rollback_with(&home, &args));
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(shared.is_file());
+    assert_eq!(fs::read(&legacy).unwrap(), original);
+    refused(&rollback_with(&home, &args), 1, "cannot roll back");
+}
+
+#[test]
+fn each_selected_store_is_checked_in_either_order_including_uncheckpointed_versions() {
+    let home = Home::new("profile-schemas");
+    home.good_release();
+    let mut writers = Vec::new();
+    for (token, version) in [("east", 3), ("west", 7), ("middle", 4)] {
+        let dir = home.dir.join("data").join(token).join("testnet/database");
+        fs::create_dir_all(&dir).unwrap();
+        let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 4; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        writers.push(db);
+    }
+    let forward = ["--token", "middle", "--token", "east", "--token", "west"];
+    let reverse = ["--token", "west", "--token", "east", "--token", "middle"];
+    let out = home.update(&[&forward[..], &["--yes", "--no-restart"]].concat());
+    ok(&out);
+    let warnings = |out: &Output| {
+        let mut found = Vec::new();
+        for line in text(&out.stderr)
+            .lines()
+            .filter(|s| s.contains("the store has schema"))
+        {
+            let path = line.split("/data/").nth(1).unwrap();
+            found.push(path.to_owned());
+        }
+        found
+    };
+    let before = warnings(&out);
+    assert_eq!(before.len(), 2, "{before:?}");
+    assert!(before[0].contains("east/testnet/database/blockchain.db: the store has schema 3"));
+    assert!(before[1].contains("west/testnet/database/blockchain.db: the store has schema 7"));
+    for db in &writers {
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+    let out = rollback_with(&home, &reverse);
+    ok(&out);
+    assert_eq!(warnings(&out), before);
+    let out = home.update(&[&reverse[..], &["--yes", "--no-restart"]].concat());
+    ok(&out);
+    assert_eq!(warnings(&out), before);
+}
+
+#[test]
+fn an_unknown_rollback_schema_still_checks_every_store() {
+    let home = Home::new("unknown-schema");
+    home.good_release();
+    let old = script("v0.1.0-testnet.1", "none").replace("store_schema: 4", "");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes", "--no-restart"]));
+    let args = ["--token", "east", "--token", "west", "--no-restart"];
+    for token in ["east", "west"] {
+        let dir = home.dir.join("data").join(token).join("testnet/database");
+        fs::create_dir_all(&dir).unwrap();
+        rusqlite::Connection::open(dir.join("blockchain.db"))
+            .unwrap()
+            .pragma_update(None, "user_version", 4)
+            .unwrap();
+    }
+    let out = rollback_with(&home, &args);
+    ok(&out);
+    let warnings = text(&out.stderr);
+    assert_eq!(
+        warnings.matches("no usable store_schema").count(),
+        2,
+        "{warnings}"
+    );
+}
+
+#[test]
+fn a_store_that_cannot_be_checked_stops_installation_even_after_a_valid_profile() {
+    let home = Home::new("invalid-store");
+    home.good_release();
+    let old = home.inode(&home.bin());
+    let dir = home.dir.join("data/west/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("blockchain.db"), b"not SQLite").unwrap();
+    let out = home.update(&["--yes", "--token", "east", "--token", "west"]);
+    refused(&out, 1, "cannot check the store schema");
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(!home.update_dir().join("installed.json").exists());
 }
 
 #[test]
@@ -827,6 +995,8 @@ fn a_rollback_whose_restart_fails_puts_the_replaced_binary_back_and_the_roles_ru
     let prev = home.dir.join("bin/heartwood.prev");
     let before = fs::read(&prev).unwrap();
     assert_eq!(before, script(TAG, "none").into_bytes());
+    let installed = home.update_dir().join("installed.json");
+    let previous_record = fs::read(&installed).unwrap();
     let pid = home.pid("relay").unwrap();
     let out = rollback_with(&home, &["--restart-relay"]);
     refused(&out, 1, "rolled back to the previous binary");
@@ -839,8 +1009,10 @@ fn a_rollback_whose_restart_fails_puts_the_replaced_binary_back_and_the_roles_ru
     let record = fs::read_to_string(home.update_dir().join("installed.json")).unwrap();
     assert!(record.contains("prev_sha256"), "{record}");
     let leftover = fs::read_dir(home.dir.join("bin")).unwrap();
-    let names: Vec<_> = leftover.map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(fs::read(installed).unwrap(), previous_record);
+    let mut names: Vec<_> = leftover.map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["heartwood", "heartwood.d", "heartwood.prev"]);
     // The relay that ran before runs again, on the restored binary.
     for _ in 0..100 {
         if home.status("relay") == "online" {
