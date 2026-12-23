@@ -42,10 +42,11 @@ use heartwood_finality::evidence::SignedHeader;
 use heartwood_finality::fork_choice::TipView;
 
 use crate::branch::{chain_block, stored_bytes};
+use crate::chain_state::{params_of_block, round_of_timestamp, rounds_needed};
 use crate::errors::{NodeFatal, StoreError};
 use crate::fork_choice::{MAX_BRANCH_DEPTH, mode_at};
 use crate::fork_round::{Records, copy_back_to};
-use crate::processor::{BlockProcess, IncomingBlock, ProcessContext, Verdict};
+use crate::processor::{BlockProcess, IncomingBlock, ProcessContext, ProcessError, Twin, Verdict};
 use crate::queue::QueuedBlock;
 use crate::rules::ChainRules;
 use crate::runtime::{Runtime, now_secs};
@@ -283,7 +284,9 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
     /// is the node's block at the height below, at or above the floor and within the switch depth,
     /// it is judged by the processor on a copy of the state taken back to its parent and, when it
     /// passes, kept as a pair member and offered once for broadcast. A refusal on the copy is told
-    /// to the sink.
+    /// to the sink. Before the copy, the rows the node's block at the same height on the same
+    /// parent settles are judged without it ([`BlockProcess::refusal_before_copy`]): a refusal found
+    /// there is the one the copy would give, told the same way, and costs no copy.
     pub(crate) fn take_in(&mut self, queued: &QueuedBlock) -> Result<bool, NodeFatal> {
         let milestones = self.rules.milestones();
         let Some((id, header)) = peek(milestones, &queued.block.bytes) else {
@@ -318,6 +321,15 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         if database.block_id_at(parent).map_err(store)? != Some(header.previous_block) {
             return Ok(false);
         }
+        let below = |at: u32| chain_block(database.producer_at(at));
+        // Rows 0 to 7 first where the node's block at the height, on the same parent, settles them
+        // (a witness that does not verify among them): such a refusal costs no copy of the state.
+        let now = now_secs(self.clock.as_ref(), self.epoch_seconds);
+        let early = ProcessContext::new(&self.rules, header.height, now).with_chain(&below);
+        if let Some(refusal) = self.refusal_before_copy(&early, queued)? {
+            self.tell_refused(queued, &refusal);
+            return Ok(false);
+        }
         let forms =
             crate::milestones::store_forms(milestones, database).map_err(NodeFatal::Store)?;
         let copy = copy_back_to(&self.state, parent, |at, round| {
@@ -330,19 +342,11 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             return Ok(false);
         }
         let now = now_secs(self.clock.as_ref(), self.epoch_seconds);
-        let below = |at: u32| chain_block(database.producer_at(at));
         let ctx = ProcessContext::new(&self.rules, header.height, now).with_chain(&below);
         let processed = match self.processor.process(&mut copy, &ctx, &queued.block) {
             Ok(processed) => processed,
             Err(refusal) => {
-                if matches!(refusal.verdict(), Verdict::InvalidBlock | Verdict::BadBody) {
-                    self.sink.refused(Refused {
-                        block: &queued.block,
-                        from_forger: queued.from_forger,
-                        verdict: refusal.verdict(),
-                        code: refusal.code(),
-                    });
-                }
+                self.tell_refused(queued, &refusal);
                 return Ok(false);
             }
         };
@@ -356,6 +360,67 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         let in_slot = crate::runtime::received_in_own_slot(self.rules.milestones(), &block, queued);
         self.pairs.hold_second(block, in_slot);
         Ok(true)
+    }
+
+    /// The refusal of rows 0 to 7 on `queued` without a copy of the state, from the node's block
+    /// at its height ([`BlockProcess::refusal_before_copy`]); `None` where the copy must judge.
+    fn refusal_before_copy(
+        &self,
+        ctx: &ProcessContext<'_>,
+        queued: &QueuedBlock,
+    ) -> Result<Option<ProcessError>, NodeFatal> {
+        let height = ctx.apply.height;
+        let database = self.store.database();
+        let stored = |at: u32| -> Result<Option<StoredBlock>, NodeFatal> {
+            (database.block_at(at).map_err(StoreError::from)).map_err(NodeFatal::Store)
+        };
+        let kept = self.committed.last_blocks.iter();
+        let other = match kept.clone().find(|block| block.block.height == height) {
+            Some(block) => Arc::clone(block),
+            None => match stored(height)? {
+                Some(block) => Arc::new(block),
+                None => return Ok(None),
+            },
+        };
+        // The values of the block's round, as a reader of the chain finds them for the node's
+        // block: the rounds of the blocks below it are read from the chain of the parent.
+        let milestones = self.rules.milestones();
+        let mut rounds = BTreeMap::new();
+        for at in rounds_needed(milestones, height) {
+            let time = match at == height {
+                true => Some(other.block.timestamp),
+                false => stored(at)?.map(|block| block.block.timestamp),
+            };
+            rounds.insert(
+                at,
+                time.and_then(|time| round_of_timestamp(milestones, time)),
+            );
+        }
+        let round_at = |at: u32| rounds.get(&at).copied().flatten();
+        let Some(params) = params_of_block(milestones, height, round_at) else {
+            return Ok(None);
+        };
+        let twin = Twin {
+            block: &other.block,
+            params,
+            tip: &self.state,
+        };
+        Ok(self
+            .processor
+            .refusal_before_copy(ctx, &queued.block, &twin))
+    }
+
+    /// Tell the sink of `refusal` of `queued`, a block taken in, when it is held against the block
+    /// or its body.
+    fn tell_refused(&self, queued: &QueuedBlock, refusal: &ProcessError) {
+        if matches!(refusal.verdict(), Verdict::InvalidBlock | Verdict::BadBody) {
+            self.sink.refused(Refused {
+                block: &queued.block,
+                from_forger: queued.from_forger,
+                verdict: refusal.verdict(),
+                code: refusal.code(),
+            });
+        }
     }
 
     /// The held tree of the re-selection: the newest blocks of the chain at or above the floor,

@@ -52,7 +52,7 @@ impl State {
 
 /// The verdict of `witness` as the signature of the block `id` under `key`; no key (no
 /// validator) and the genesis witness are rejected.
-fn verify_with(
+pub fn verify_with(
     key: Option<&AnyPublicKey>,
     scope: &SigningScope,
     policy: &CrossCheckPolicy,
