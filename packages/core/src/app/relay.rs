@@ -385,7 +385,8 @@ pub fn prepare_with(
         })
         .collect();
     p2p.sources.clone_from(&relay.peers.sources);
-    // One number is the post limit of the pool and the batch the node broadcasts in.
+    // The pool's post limit is what the server takes from a peer when it is above the batch of
+    // 40 that every relay posts in (`heartwood_p2p::options::POST_BATCH`).
     p2p.max_transactions_per_request = pool_options.max_transactions_per_request;
     options::blockchain(&relay.entry(Package::Blockchain)).map_err(config)?;
     let api = match relay.components.contains(&Package::Api) {
@@ -930,7 +931,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         clock: Arc::clone(&clock),
         announce: Arc::new(Announcements::new(
             Arc::clone(&clock),
-            options.max_transactions_per_request,
+            heartwood_p2p::options::POST_BATCH,
         )),
         activations: Arc::clone(&activations),
     });

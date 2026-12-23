@@ -399,7 +399,8 @@ impl Pool {
     }
 
     /// Admit a batch against the next block's rules. A batch longer than the pool's per-request
-    /// count ([`Options::max_transactions_per_request`]) is refused as a whole.
+    /// count ([`Options::max_transactions_per_request`]) is refused as a whole; a peer's batch may
+    /// hold [`crate::options::PEER_BATCH`] when that count is lower.
     pub fn add_batch(
         &mut self,
         entries: &[Entry],
@@ -418,6 +419,10 @@ impl Pool {
         ctx: &mut PoolContext<'_>,
     ) -> Result<BatchResult, AddError> {
         let max = self.options.max_transactions_per_request;
+        let max = match source {
+            Source::Peer(_) => max.max(crate::options::PEER_BATCH),
+            Source::Local => max,
+        };
         if entries.len() > max {
             return Err(AddError::TooManyEntries {
                 count: entries.len(),

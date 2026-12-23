@@ -150,7 +150,7 @@ timeout. A node does not use the WebSocket protocol's own ping and pong frames; 
 | `p2p.blocks.getBlocks` | any peer | a height and a block count of 1 to 400 | blocks after that height |
 | `p2p.blocks.postBlock` | any peer | one block | an acknowledgement |
 | `p2p.transactions.getUnconfirmedTransactions` | any peer | an exclusion list of up to 15,000 transaction ids | up to 1,000 transactions of the pool |
-| `p2p.transactions.postTransactions` | any peer | up to the pool's per-request count of transactions (40 by default) | an acknowledgement |
+| `p2p.transactions.postTransactions` | any peer | up to 40 transactions, or up to the pool's per-request count (`maxTransactionsPerRequest`) when that is higher; a relay posts at most 40 at once | an acknowledgement |
 | `p2p.internal.getCurrentRound` | forger link | none | the round and its forging order |
 | `p2p.internal.getSlotNumber` | forger link | a time | the slot at that time |
 | `p2p.internal.getNetworkState` | forger link | none | the network's view of the chain |

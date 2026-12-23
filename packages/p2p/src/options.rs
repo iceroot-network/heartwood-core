@@ -178,8 +178,8 @@ pub struct P2pOptions {
     /// `HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES` set to any non-empty value: private, link-local and
     /// unique-local addresses are valid peers.
     pub allow_private_ip_ranges: bool,
-    /// The pool's `maxTransactionsPerRequest`: the size of the batches transactions are
-    /// broadcast in; 40.
+    /// The pool's `maxTransactionsPerRequest`, which the server takes from a peer when it is above
+    /// [`POST_BATCH`]; 40. Transactions are broadcast in batches of [`POST_BATCH`].
     pub max_transactions_per_request: usize,
     /// The seeds of `peers.json`'s `list`.
     pub seeds: Vec<PeerAddress>,
@@ -435,6 +435,12 @@ impl P2pOptions {
 
 /// The longest `finalityConflictDisconnectSeconds` and `idleAfterHelloSeconds`: a day.
 const MAX_SECONDS: u64 = 86_400;
+
+/// The most transactions one post between relays holds, whatever the pool's
+/// `maxTransactionsPerRequest`, and the fewest a relay takes in one post from a peer (the pool's
+/// `PEER_BATCH` is the same number), so relays with different values of the option take each
+/// other's posts.
+pub const POST_BATCH: usize = 40;
 
 /// The entries of `whitelist` or `blacklist` (`key`) in the text a peer's address is compared in:
 /// an address in any spelling as the address rules write it (an IPv4-mapped address as IPv4, an

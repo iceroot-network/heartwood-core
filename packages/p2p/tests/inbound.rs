@@ -453,3 +453,63 @@ async fn a_post_holds_at_most_the_pools_count_per_request_through_the_server() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_post_of_forty_is_taken_whatever_the_pools_count_and_a_higher_count_is_taken_too() {
+    use heartwood_p2p_wire::codecs::transactions::{
+        PostTransactionsInput, post_transactions_encode_request,
+    };
+    let post = |count: u32| {
+        post_transactions_encode_request(&PostTransactionsInput {
+            transactions: (0..count)
+                .map(|n| {
+                    let mut bytes = vec![0x11; 40];
+                    bytes[..4].copy_from_slice(&n.to_be_bytes());
+                    bytes
+                })
+                .collect(),
+            headers: Some(heartwood_p2p_wire::messages::shared::Headers {
+                version: Some(VERSION.to_owned()),
+                port: Some(4002),
+                ..Default::default()
+            }),
+        })
+    };
+    // A relay whose pool takes 10 per request still takes a peer's post of 40, the batch every
+    // relay posts in; one whose pool takes 100 takes 100 from a peer.
+    for (count_of_pool, count, refused) in [
+        (10, 40_u32, false),
+        (10, 41, true),
+        (100, 100, false),
+        (100, 101, true),
+    ] {
+        let fakes = Fakes::new();
+        let bans = Arc::new(BanHammer::new(10, vec![FORGER]));
+        let options = ServerOptions {
+            max_transactions_per_request: count_of_pool,
+            ..options()
+        };
+        let plugins = fakes.plugins(options, bans);
+        let answer = plugins
+            .handle(
+                Some(RouteId::PostTransactions),
+                post(count),
+                peer(2),
+                SessionId(1),
+                SocketClosed::never(),
+            )
+            .await;
+        let what = format!("{count} under {count_of_pool}");
+        assert_eq!(
+            answer.result.is_err(),
+            refused,
+            "{what}: {:?}",
+            answer.result
+        );
+        assert_eq!(
+            fakes.handlers.requests().len(),
+            usize::from(!refused),
+            "{what}"
+        );
+    }
+}

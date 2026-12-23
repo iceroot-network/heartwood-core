@@ -2835,6 +2835,32 @@ async fn transactions_are_broadcast_in_batches_of_forty_through_each_peer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_broadcast_batch_is_forty_whatever_the_pools_count_per_request() {
+    // A relay whose pool takes 100 or 10 per request still posts its peers 40 at most at once,
+    // which every relay takes.
+    for count_of_pool in [100, 10] {
+        let options = P2pOptions {
+            minimum_network_reach: 1,
+            max_transactions_per_request: count_of_pool,
+            ..P2pOptions::default()
+        };
+        let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+        net.add(1, None);
+        let transactions: Vec<ChainTransaction> = (1..=85).map(|n| filler(n, 30)).collect();
+        net.monitor.broadcast_transactions(&transactions);
+        assert_eq!(
+            net.client.calls(),
+            [
+                Call::PostTransactions(ip(1), 40),
+                Call::PostTransactions(ip(1), 40),
+                Call::PostTransactions(ip(1), 5),
+            ],
+            "under {count_of_pool}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_batch_is_queued_on_one_known_peer_and_on_no_other() {
     let net = new_net();
     net.add(1, None);

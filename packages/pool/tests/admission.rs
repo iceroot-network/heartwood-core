@@ -223,6 +223,32 @@ fn a_post_is_limited_to_the_per_request_count() {
 }
 
 #[test]
+fn a_peers_batch_of_forty_is_taken_under_a_lower_per_request_count() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-peer-batch");
+    let mut pool = pool_in(&dir, |options| options.max_transactions_per_request = 10);
+    let one = entry(&world.transfer(&a, 2, b.address, ONE_ROOT));
+    // The node's own submissions keep the count of 10.
+    match pool.add_batch(&vec![one.clone(); 11], &mut world.pool_ctx()) {
+        Err(AddError::TooManyEntries { count: 11, max: 10 }) => {}
+        other => panic!("{other:?}"),
+    }
+    // A peer's post holds up to 40, the batch every relay posts in, and no more.
+    let peer = heartwood_pool::Source::Peer(std::net::IpAddr::from([198, 51, 100, 9]));
+    match pool.add_batch_from(peer, &vec![one.clone(); 41], &mut world.pool_ctx()) {
+        Err(AddError::TooManyEntries { count: 41, max: 40 }) => {}
+        other => panic!("{other:?}"),
+    }
+    let result = pool
+        .add_batch_from(peer, &vec![one; 40], &mut world.pool_ctx())
+        .expect("a peer's 40 entries");
+    assert_eq!(result.accepted.len(), 1);
+    assert_eq!(result.refused.len(), 39);
+}
+
+#[test]
 fn a_sender_has_a_share_and_the_pool_a_size() {
     let mut world = World::new();
     let (a, b, c) = (Actor::new(), Actor::new(), Actor::new());

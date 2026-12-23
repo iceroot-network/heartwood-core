@@ -1640,9 +1640,10 @@ where
         join_all(peers.iter().map(|peer| client.post_block(peer, block))).await;
     }
 
-    /// Broadcast `transactions` to every peer, in batches of `maxTransactionsPerRequest`.
+    /// Broadcast `transactions` to every peer, in batches of [`crate::options::POST_BATCH`],
+    /// whatever `maxTransactionsPerRequest` is.
     pub fn broadcast_transactions(&self, transactions: &[ChainTransaction]) {
-        let (peers, batch) = (self.all(), self.p.options.max_transactions_per_request);
+        let (peers, batch) = (self.all(), crate::options::POST_BATCH);
         broadcaster::broadcast_transactions(self.p.client.as_ref(), &peers, transactions, batch);
     }
 
