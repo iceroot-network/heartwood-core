@@ -1323,7 +1323,9 @@ signing record in the same data directory must stay.
 
 An index that is behind the indexer's own store (a halt left blocks the index never saved, or the file is an older
 copy) is caught up at the start: the store goes back to the last block of the round before the index's tip, read
-by slot on a chain whose rounds are counted by slot, and the blocks come again from the relay. The indexer keeps no
+by slot on a chain whose rounds are counted by slot, and the blocks come again from the relay. An index and a store
+that stand on different branches (the indexer ended hard while its chain switched to another branch) are caught up
+the same way, from the last block the two hold alike, by id; the index then goes back to the store. The indexer keeps no
 finality anchor file; when that rollback goes below the finalized height of its store it says so in a warning and
 goes on.
 
