@@ -299,22 +299,23 @@ struct HeavyShare {
 impl HeavyShare {
     /// The place of `key`'s one heavy request, or `unavailable` when it has one in flight already.
     /// Nothing waits.
-    fn take(&self, key: ClientKey) -> Result<HeavyPlace<'_>, ApiError> {
+    fn take(self: &Arc<Self>, key: ClientKey) -> Result<HeavyPlace, ApiError> {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         if !busy.insert(key) {
             return Err(ApiError::unavailable());
         }
-        Ok(HeavyPlace { share: self, key })
+        let share = Arc::clone(self);
+        Ok(HeavyPlace { share, key })
     }
 }
 
 /// The heavy request of a client in flight; released on drop.
-struct HeavyPlace<'a> {
-    share: &'a HeavyShare,
+struct HeavyPlace {
+    share: Arc<HeavyShare>,
     key: ClientKey,
 }
 
-impl Drop for HeavyPlace<'_> {
+impl Drop for HeavyPlace {
     fn drop(&mut self) {
         let mut busy = self
             .share
@@ -349,7 +350,7 @@ impl WorkPlaces {
 
     /// A place for `key`, or `unavailable` when the relay is at its cap or the client holds its
     /// share. Nothing waits.
-    fn take(&self, key: ClientKey) -> Result<WorkPlace<'_>, ApiError> {
+    fn take(self: &Arc<Self>, key: ClientKey) -> Result<WorkPlace, ApiError> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let have = held.get(&key).copied().unwrap_or(0);
         if have >= self.share {
@@ -361,17 +362,18 @@ impl WorkPlaces {
             .map_err(|_| ApiError::unavailable())?;
         permit.forget();
         held.insert(key, have + 1);
-        Ok(WorkPlace { places: self, key })
+        let places = Arc::clone(self);
+        Ok(WorkPlace { places, key })
     }
 }
 
 /// A place to do work; released on drop.
-struct WorkPlace<'a> {
-    places: &'a WorkPlaces,
+struct WorkPlace {
+    places: Arc<WorkPlaces>,
     key: ClientKey,
 }
 
-impl Drop for WorkPlace<'_> {
+impl Drop for WorkPlace {
     fn drop(&mut self) {
         let mut held = self
             .places
@@ -393,11 +395,11 @@ struct Shared {
     context: Arc<ApiContext>,
     limiter: RateLimit,
     /// The places to do work, over all clients and per client.
-    work: WorkPlaces,
+    work: Arc<WorkPlaces>,
     /// The request body the relay may buffer at once, over all clients and per client.
     body: BodyBudget,
     /// The heavy requests in flight, one per client.
-    heavy: HeavyShare,
+    heavy: Arc<HeavyShare>,
 }
 
 /// The connection address the server reports for a request (`ConnectInfo<Remote>`), and the mark
@@ -433,9 +435,9 @@ pub fn router(context: Arc<ApiContext>) -> Router {
     let base = base_of(&context.config.base_path);
     let shared = Arc::new(Shared {
         limiter: RateLimit::new(context.config.rate_limit, Arc::clone(&context.clock)),
-        work: WorkPlaces::new(context.config.limits.max_in_flight),
+        work: Arc::new(WorkPlaces::new(context.config.limits.max_in_flight)),
         body: BodyBudget::new(context.config.limits.body_budget),
-        heavy: HeavyShare::default(),
+        heavy: Arc::default(),
         context,
     });
     let mut router = Router::new();
@@ -508,39 +510,44 @@ async fn handle(shared: &Shared, spec: Option<&'static RouteSpec>, request: Requ
 
 /// A place to do the work of one request, or `unavailable` when the relay is at its cap or the
 /// client holds its share of the places.
-fn work_permit(shared: &Shared, client: ClientKey) -> Result<WorkPlace<'_>, ApiError> {
+fn work_permit(shared: &Shared, client: ClientKey) -> Result<WorkPlace, ApiError> {
     shared.work.take(client)
 }
 
 /// The work of a request that was read in full: the connection is not idle while it runs, and
 /// the request time of the edge bounds it; a request over that time is answered `unavailable`.
-async fn serve(
-    context: &ApiContext,
+/// The work runs in a task of its own that holds the request's `places` until it ends: a read
+/// that has begun runs on when the client breaks the request off or its time passes, and its
+/// places are not given back before it ends.
+async fn serve<P: Send + 'static>(
+    context: &Arc<ApiContext>,
     busy: &Busy,
-    spec: &RouteSpec,
-    fields: &Fields,
+    spec: &'static RouteSpec,
+    fields: Fields,
     client: ClientKey,
+    places: P,
 ) -> Result<crate::response::Reply, ApiError> {
-    let _serving = busy.enter();
-    match tokio::time::timeout(
-        context.config.limits.request_timeout,
-        dispatch(context, spec, fields, client),
-    )
-    .await
-    {
-        Ok(answer) => answer,
-        Err(_) => Err(ApiError::unavailable()),
+    let (_serving, limit) = (busy.enter(), context.config.limits.request_timeout);
+    let context = Arc::clone(context);
+    let work = tokio::spawn(async move {
+        let _places = places;
+        dispatch(&context, spec, &fields, client).await
+    });
+    match tokio::time::timeout(limit, work).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(error)) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Ok(Err(_)) | Err(_) => Err(ApiError::unavailable()),
     }
 }
 
 async fn run(
     shared: &Shared,
-    spec: &RouteSpec,
+    spec: &'static RouteSpec,
     request: Request,
     busy: &Busy,
     client: ClientKey,
 ) -> Result<crate::response::Reply, ApiError> {
-    let context = &*shared.context;
+    let context = &shared.context;
     // A route of the asset release is no route at all where no feature of the release is in force.
     if !crate::routes::served_now(context, spec.route) {
         return Err(ApiError::new(ApiCode::RouteNotFound));
@@ -561,8 +568,8 @@ async fn run(
         return Err(not_supported(served));
     }
     if spec.method == Method::Get {
-        let _permit = work_permit(shared, client)?;
-        return serve(context, busy, spec, &Fields::empty(), client).await;
+        let permit = work_permit(shared, client)?;
+        return serve(context, busy, spec, Fields::empty(), client, permit).await;
     }
     let (parts, body) = request.into_parts();
     let json = parts
@@ -609,11 +616,11 @@ async fn run(
     let fields = Fields::from_body(&bytes)?;
     // A client's second heavy request is answered `unavailable` at once, before it takes a place
     // among the requests that do work.
-    let _heavy = is_heavy(spec.route)
+    let heavy = is_heavy(spec.route)
         .then(|| shared.heavy.take(client))
         .transpose()?;
-    let _permit = work_permit(shared, client)?;
-    serve(context, busy, spec, &fields, client).await
+    let permit = work_permit(shared, client)?;
+    serve(context, busy, spec, fields, client, (heavy, permit)).await
 }
 
 /// Serve `context` on a listener that is already bound until `shutdown` completes, then finish
@@ -1015,6 +1022,99 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _, _) = answer(router, from(b"\xfe\xff")).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    /// A pool whose every page is read until the test gives `gate` a permit, a read that nothing
+    /// stops; `entered` says when one has begun.
+    struct HeldRead {
+        entered: tokio::sync::mpsc::UnboundedSender<()>,
+        gate: Arc<Semaphore>,
+    }
+
+    impl crate::views::PoolView for HeldRead {
+        fn by_arrival(
+            &self,
+            _offset: usize,
+            _limit: usize,
+        ) -> crate::views::BoxFuture<'_, crate::views::Read<(Vec<[u8; 32]>, usize)>> {
+            let (entered, gate) = (self.entered.clone(), Arc::clone(&self.gate));
+            Box::pin(async move {
+                let _ = entered.send(());
+                gate.acquire().await.map(|permit| permit.forget()).ok();
+                Ok((Vec::new(), 0))
+            })
+        }
+        fn get(
+            &self,
+            _id: [u8; 32],
+        ) -> crate::views::BoxFuture<'_, crate::views::Read<Option<Vec<u8>>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn highest_nonce(
+            &self,
+            _sender: heartwood_primitives::Address,
+        ) -> crate::views::BoxFuture<'_, crate::views::Read<Option<u64>>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_broken_off_or_out_of_time_keeps_its_place_until_its_read_ends() {
+        let mut config = ApiConfig::new(([127, 0, 0, 1], 0).into());
+        // Eight places: one client holds one at a time.
+        config.limits.max_in_flight = 8;
+        config.limits.request_timeout = std::time::Duration::from_millis(500);
+        let base = Arc::try_unwrap(context_with(config)).unwrap_or_else(|_| unreachable!());
+        let (entered, mut reads) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(Semaphore::new(0));
+        let pool = HeldRead {
+            entered,
+            gate: Arc::clone(&gate),
+        };
+        let context = Arc::new(ApiContext {
+            pool: Arc::new(pool),
+            ..base
+        });
+        let router = router(context);
+        let page = || post("/api/mempool", &json!({ "network_identifier": network() }));
+        let settle = || tokio::time::sleep(std::time::Duration::from_millis(100));
+        // The client breaks its request off while the read runs: the read keeps the place, and
+        // the client's next request is refused before it reads anything.
+        let first = tokio::spawn(answer(router.clone(), page()));
+        within("the first read", reads.recv()).await;
+        first.abort();
+        let _ = first.await;
+        let (status, _, _) = within("the retry", answer(router.clone(), page())).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(reads.try_recv().is_err(), "a second read began");
+        // The old read ends: the place is the client's again, and it is served.
+        gate.add_permits(2);
+        settle().await;
+        let (status, _, body) = within("the served retry", answer(router.clone(), page())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        within("its read", reads.recv()).await;
+        // A request that passes its time is `unavailable`, and its read keeps the place.
+        let (status, _, _) = within("one out of time", answer(router.clone(), page())).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        within("its read", reads.recv()).await;
+        let (status, _, _) = within("the next", answer(router.clone(), page())).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            reads.try_recv().is_err(),
+            "a read began beside one out of time"
+        );
+        // Once that read has ended too, the client is served.
+        gate.add_permits(2);
+        settle().await;
+        let (status, _, body) = within("the last", answer(router, page())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// `work`, or a failure of the test named `what` when it has not ended in 5 s.
+    async fn within<T>(what: &str, work: impl std::future::Future<Output = T>) -> T {
+        let limit = std::time::Duration::from_secs(5);
+        (tokio::time::timeout(limit, work).await)
+            .unwrap_or_else(|_| panic!("{what}: not within 5 s"))
     }
 
     #[tokio::test]

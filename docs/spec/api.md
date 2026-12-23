@@ -116,13 +116,16 @@ The last three rows are the relay's own per-client shares; the indexer has its o
 heartwood-indexer). The client is the one of the rate limit (section 8): the connection's address, or
 the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
 waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
-the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
+the client's earlier request has been answered and the work it began has ended. A heavy request reads far more than a page of rows (a
 walk over many accounts, the scan of the locks of an asset or an account, the walk over the stored
 evidence, the build of a proof). A
 client's second heavy request is refused while its first is in flight, after its body is read and
 before it takes a place among the requests that read the node, so a client sends these routes one
 after another, never side by side. Every request that is served, heavy or not and the cheap routes
-included, holds one of the client's places that read the node or the pool until it is answered. A submission
+included, holds one of the client's places that read the node or the pool until it is answered, and
+a heavy request its heavy place too. A request that the client breaks off, or that is answered
+`unavailable` for passing its time, keeps its places until the work it began ends: a read that has begun runs on, and the
+client's next request is answered `unavailable` until then. A submission
 (`/transaction/submit`) holds one of the node's submission places from the time it is queued until
 the node has answered it, also when the request has stopped waiting for the answer. The relay's
 buffer of request bodies has a per-client share as well (`config.md`, heartwood-api), over which a
