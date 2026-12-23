@@ -127,3 +127,27 @@ fn the_configuration_has_the_seedbed_member_only_where_a_feature_is_in_force() {
     let reply = off.ask("/network/configuration", json!({}));
     assert!(answered(&reply).get("seedbed").is_none());
 }
+
+#[test]
+fn a_swap_estimate_takes_the_offer_signatures_too_where_swaps_are_in_force() {
+    let estimate = |operation: &str, signatures: u8| {
+        let item = json!({ "operation": operation, "size": 30_042, "signatures": signatures });
+        json!({ "estimates": [item] })
+    };
+    let on = one_block("fees-swap-on", true);
+    // Five signatures on one side and four on the other: the largest swap that fits.
+    for signatures in [8, 9] {
+        let reply = on.ask("/network/fees", estimate("SWAP", signatures));
+        let answer = &answered(&reply)["estimates"][0];
+        assert_eq!(answer["signatures"], signatures);
+        assert!(answer["fee"].is_string());
+    }
+    for (operation, signatures) in [("SWAP", 10), ("TRANSFER", 8)] {
+        let reply = on.ask("/network/fees", estimate(operation, signatures));
+        refused_with(&reply, 400, "invalid_request", "bad_number");
+    }
+    // The example chain of the specification has no feature of the asset release in force.
+    let off = example_chain("fees-swap-off", true);
+    let reply = off.ask("/network/fees", estimate("SWAP", 8));
+    refused_with(&reply, 400, "invalid_request", "unknown_type");
+}

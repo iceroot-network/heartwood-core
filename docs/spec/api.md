@@ -681,7 +681,9 @@ Served by relay and indexer. Request: `network_identifier` and optional `estimat
 `"units": number`, where `operation` is an operation
 name, `size` the length of the whole transaction in bytes (witness included) and `signatures` the
 number of ML-DSA-65 signatures in it (`fees.md`; in a swap the offer's signatures count too, `assets.md`
-section 8). `units` is the number of fee units of the operation (`assets.md` section 8): the number of
+section 8). `signatures` is at most 7, and at most 9 for a `SWAP` (five signatures on one side and four on the
+other, the largest swap that fits, `assets.md` section 4.9), which is an operation name only where swaps are in
+force for the next block; a larger number is `invalid_request` with refusal `bad_number`. `units` is the number of fee units of the operation (`assets.md` section 8): the number of
 entries of a `TIME_LOCK_TRANSFER`, 1 for every other type. It defaults to 1, and a value other than 1 for a
 type that has one unit is `invalid_request` with refusal `bad_number` (as is 0, or a value above
 `timeLocks.maxEntries`). The member is accepted only where a feature of the asset release is in force for the
