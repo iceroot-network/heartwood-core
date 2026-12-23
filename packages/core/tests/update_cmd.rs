@@ -253,17 +253,19 @@ impl Home {
         fs::write(&pass, "a long enough passphrase").unwrap();
         fs::set_permissions(&pass, fs::Permissions::from_mode(0o600)).unwrap();
         let config = self.dir.join("config").join(token).join("testnet");
-        let (plain, sealed) = (config.join("node-key.json"), config.join("node.key"));
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&config)
+            .unwrap();
+        let sealed = config.join("node.key");
         let pass = pass.to_str().unwrap().to_owned();
         let at = ["--token", token, "--network", "testnet"];
-        ok(&self.run(&[&["config", "node-key"][..], &at].concat()));
-        let (plain, sealed) = (plain.to_str().unwrap(), sealed.to_str().unwrap());
+        // The testnet takes no plaintext node key: the key is made sealed.
         ok(&self.run(&[
             "key",
-            "encrypt",
-            plain,
-            "--out",
-            sealed,
+            "new",
+            sealed.to_str().unwrap(),
             "--passphrase-file",
             &pass,
             "--memory-mib",

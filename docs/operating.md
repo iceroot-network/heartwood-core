@@ -677,7 +677,8 @@ of them registered on the chain, and refuses to start with another; a relay that
 check, and neither does one whose hosted validators have not registered a node key on the chain yet (it
 warns that the key is not checked). Several hosted validators share the relay's one node key.
 
-On a network that is not a development network the node key must be sealed (next subsection), so the
+On a network that is not a development network the node key must be sealed (next subsection):
+`config node-key` without `--keystore` refuses there and writes nothing, and names these steps. So the
 steps for a real relay are: make the key file, name it in `node-key.json`, give the relay its peers and
 the network's `crypto` files (section 4 says which of them the directory supplies), and start it. These steps run on a release build:
 
@@ -1100,7 +1101,8 @@ heartwood key new consensus-2.key
 heartwood config forger --network testnet --address ADDRESS --next-consensus-keystore consensus-2.key
 ```
 
-**`config node-key`** makes the relay's node key (section 8).
+**`config node-key`** makes the relay's node key (section 8); outside a development network it only
+names an encrypted key file (`--keystore`).
 
 ### The encrypted key file
 

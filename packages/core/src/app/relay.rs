@@ -600,10 +600,16 @@ pub(crate) fn open_node_key(
 ) -> Result<Arc<NodeKey>, RelayError> {
     let refused_on = (!plaintext_allowed(network)).then_some(network);
     match node_key::load_stored(config_dir, refused_on) {
-        Err(NodeKeyError::Missing(path)) => Err(config(format!(
-            "{} is missing: the relay's wire is authenticated by its node key; make one with `heartwood config node-key`",
-            path.display()
-        ))),
+        Err(NodeKeyError::Missing(path)) => {
+            let make = match refused_on {
+                Some(network) => sealed_node_key_steps(config_dir, network, token),
+                None => "make one with `heartwood config node-key`".to_owned(),
+            };
+            Err(config(format!(
+                "{} is missing: the relay's wire is authenticated by its node key; {make}",
+                path.display()
+            )))
+        }
         Err(error) => Err(config(error)),
         Ok(Stored::Plain(key)) => {
             if refused_on.is_some() {
@@ -644,6 +650,16 @@ pub(crate) fn open_node_key(
             Ok(Arc::new(key))
         }
     }
+}
+
+/// The steps that make the node key of `config_dir` on `network`, where a node key must be
+/// sealed: an encrypted key file, named in `node-key.json`.
+pub(crate) fn sealed_node_key_steps(config_dir: &Path, network: &str, token: &str) -> String {
+    let token = heartwood_cli::instance::token_option(token);
+    format!(
+        "on {network} the node key is sealed: make an encrypted key file in {dir} (`heartwood key new {dir}/node.key`, or `heartwood key encrypt` for an existing seed) and name it with `heartwood config node-key --network {network} --keystore node.key{token}`",
+        dir = config_dir.display()
+    )
 }
 
 pub(super) fn warn_weak_key(path: &Path, weak: bool) {
@@ -2193,6 +2209,35 @@ mod tests {
             .expect("refused");
         assert!(error.to_string().contains("node-key"), "{error}");
         assert!(error.to_string().contains("config node-key"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_node_key_names_the_sealed_key_steps_where_plaintext_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("heartwood-no-node-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let unlock = Unlocker::new(None);
+        for network in ["testnet", "mainnet"] {
+            let error = open_node_key(&dir, network, "heartwood", &unlock)
+                .err()
+                .expect("refused")
+                .to_string();
+            assert!(error.contains("is missing"), "{error}");
+            assert!(error.contains("heartwood key new"), "{error}");
+            assert!(
+                error.contains(&format!(
+                    "heartwood config node-key --network {network} --keystore node.key`"
+                )),
+                "{error}"
+            );
+        }
+        let error = open_node_key(&dir, "devnet", "t", &unlock)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(error.contains("`heartwood config node-key`"), "{error}");
+        assert!(!error.contains("--keystore"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
