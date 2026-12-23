@@ -28,6 +28,8 @@ use heartwood_kernel::{Clock, SystemClock};
 
 use heartwood_primitives::mldsa::{self, MlDsaSeed};
 
+mod hidepid_support;
+
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 const TAG: &str = "v0.2.0-testnet.1";
 
@@ -1718,6 +1720,44 @@ fn an_update_restarts_a_node_that_its_user_cannot_inspect() {
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
     assert_eq!(home.status("relay"), "online");
     assert_ne!(home.pid("relay").unwrap(), pid);
+}
+
+/// With `/proc` mounted `hidepid=2` the node, which holds keys, is hidden from its own user
+/// ([`hidepid_support`]): the update still restarts it and keeps the new binary, judging the
+/// restart from the node's supervisor, which holds no keys and started after the replacement. A
+/// host that allows no such mount without root says that it skipped the run, and why.
+#[test]
+fn an_update_restarts_a_node_hidden_where_proc_is_mounted_hidepid() {
+    let home = Home::new("hidepid");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    let start = ["relay", "start", "-q", "--network", "testnet"];
+    let pid_file = home.dir.join("data/heartwood/testnet/run/relay.pid");
+    let commands = [
+        home.command(&[&start[..], &["--passphrase-file", &pass]].concat()),
+        hidepid_support::hidden(&pid_file),
+        home.updater(&["--yes", "--restart"]),
+    ];
+    let steps = match hidepid_support::run(&home.dir, &commands) {
+        Ok(steps) => steps,
+        Err(why) => {
+            eprintln!("skipped, /proc mounted hidepid=2: {why}");
+            return;
+        }
+    };
+    assert_eq!(steps[0].code, Some(0), "{}", steps[0].stderr);
+    assert_eq!(steps[1].code, Some(0), "the stub node is not hidden");
+    let update = &steps[2];
+    assert!(
+        update.code == Some(0) && update.stdout.contains("started heartwood-testnet-relay"),
+        "exit {:?}\nstdout: {}\nstderr: {}",
+        update.code,
+        update.stdout,
+        update.stderr
+    );
+    assert!(!update.stdout.contains("rolling back"), "{}", update.stdout);
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
 }
 
 #[test]

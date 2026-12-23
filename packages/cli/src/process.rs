@@ -497,8 +497,11 @@ fn stayed_up(state: &SupervisorState) -> bool {
             .is_some_and(|pid| child_runs(pid, state.supervisor_pid))
 }
 
-/// Whether `pid` runs, not a zombie, as a child of `parent`; where `/proc` is missing, whether it
-/// exists at all. The supervisor's record names a node that has exited until it records the exit.
+/// Whether `pid` runs, not a zombie, as a child of `parent`; where its `/proc` files cannot be
+/// read, whether it exists at all (`kill(pid, 0)`, which a process that has exited answers with
+/// ESRCH). Those files are missing where `/proc` is, and hidden where `/proc` is mounted with
+/// `hidepid`: there a node that holds keys, and so is not dumpable, is shown to root only. The
+/// supervisor's record names a node that has exited until it records the exit.
 fn child_runs(pid: u32, parent: u32) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         // After the command name, in parentheses: the process's state, then its parent's pid.
@@ -506,10 +509,14 @@ fn child_runs(pid: u32, parent: u32) -> bool {
             let mut fields = rest.split(' ');
             !matches!(fields.next(), Some("Z" | "X")) && fields.next() == Some(&parent.to_string())
         }),
-        Err(_) if cfg!(target_os = "linux") => false,
-        Err(_) => i32::try_from(pid)
-            .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()),
+        Err(_) => exists(pid),
     }
+}
+
+/// Whether the process `pid` exists, as `kill(pid, 0)` says without sending a signal.
+pub(crate) fn exists(pid: u32) -> bool {
+    i32::try_from(pid)
+        .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok())
 }
 
 /// The error of a start whose node exited at its start, as the supervisor's last `state` tells

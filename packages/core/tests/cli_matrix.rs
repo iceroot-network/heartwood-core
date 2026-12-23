@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
+mod hidepid_support;
+
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 
 /// The fake `systemctl` and `journalctl`: each call is logged; `show` gives the main pid 4242, a
@@ -1482,4 +1484,46 @@ fn a_core_whose_profile_lists_no_forger_starts_without_the_forgers_files() {
     home.online("core");
     home.forger_keys();
     refused(&home.run(&["core", "restart"]), 1, "its mode is 644");
+}
+
+/// With `/proc` mounted `hidepid=2` a node that holds keys (the stub node) is hidden from its own
+/// user ([`hidepid_support`]): a start, a restart and `restart all` are confirmed there as on any
+/// other host, from the node's supervisor and the process itself, not from its `/proc` files. A
+/// host that allows no such mount without root says that it skipped the run, and why.
+#[test]
+fn a_start_is_confirmed_where_proc_is_mounted_hidepid() {
+    let home = Home::new("hidepid", "m27");
+    let relay = home.name("relay");
+    let commands = [
+        home.command(&["relay", "start"]),
+        hidepid_support::hidden(&home.run_dir().join("relay.pid")),
+        home.command(&["relay", "restart"]),
+        home.command(&["restart", "all"]),
+        home.command(&["relay", "status", "--json"]),
+        home.command(&["stop", "all"]),
+    ];
+    let steps = match hidepid_support::run(&home.dir, &commands) {
+        Ok(steps) => steps,
+        Err(why) => {
+            eprintln!("skipped, /proc mounted hidepid=2: {why}");
+            return;
+        }
+    };
+    let said = |n: usize, part: &str| {
+        let step = &steps[n];
+        assert!(
+            step.code == Some(0) && step.stdout.contains(part),
+            "step {n}: wanted exit 0 and {part:?}; exit {:?}\nstdout: {}\nstderr: {}",
+            step.code,
+            step.stdout,
+            step.stderr
+        );
+    };
+    said(0, &format!("started {relay} (pid "));
+    assert_eq!(steps[1].code, Some(0), "the stub node is not hidden");
+    said(2, &format!("restarted {relay} (pid "));
+    said(3, &format!("started {relay} (pid "));
+    let rows: serde_json::Value = serde_json::from_str(&steps[4].stdout).unwrap();
+    assert_eq!(rows[0]["status"], "online", "{}", steps[4].stderr);
+    said(5, &format!("stopped {relay}"));
 }
