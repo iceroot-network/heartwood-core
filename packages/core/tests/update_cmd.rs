@@ -618,6 +618,46 @@ fn a_rollback_puts_the_previous_binary_back_once_and_only_when_it_matches_the_re
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
 }
 
+/// A rollback broken off between its record and its rename (a power cut, a kill) left the record
+/// naming the earlier release as installed and no previous binary, with the new binary still in
+/// place: the next rollback finishes it, as `heartwood.prev` is the binary the record names.
+#[test]
+fn a_rollback_broken_off_between_its_record_and_its_rename_is_finished_by_the_next_one() {
+    let home = Home::new("rollback-broken-off");
+    home.good_release();
+    let old = home.inode(&home.bin());
+    let prev = home.dir.join("bin/heartwood.prev");
+    ok(&home.update(&["--yes"]));
+    let path = home.update_dir().join("installed.json");
+    let record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let back = serde_json::json!({
+        "tag": record["previous_tag"],
+        "sha256": record["prev_sha256"],
+        "previous_tag": null,
+        "prev_sha256": null,
+        "time": record["time"],
+    });
+    fs::write(&path, back.to_string()).unwrap();
+    let stdout = ok(&rollback(&home));
+    assert!(
+        stdout.contains("finish the rollback to an unstamped binary"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("rolled back to an unstamped binary"),
+        "{stdout}"
+    );
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(!prev.exists());
+    let kept: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(kept["sha256"], back["sha256"]);
+    assert_eq!(kept["prev_sha256"], serde_json::Value::Null);
+    // Finished: a further rollback is refused.
+    refused(&rollback(&home), 1, "cannot roll back");
+}
+
 #[test]
 fn a_rollback_refuses_a_binary_put_in_place_after_the_update_and_keeps_it() {
     let home = Home::new("rollback-hand-installed");
