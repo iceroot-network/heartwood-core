@@ -1661,3 +1661,34 @@ fn a_role_started_by_a_program_that_ignores_sigchld_is_started_again_after_a_cra
     let again = again.expect("the node was not started again");
     assert_eq!(again["restarts"], 1, "{again}");
 }
+
+/// `start --no-daemon` under another manager (supervisord, runit, a script, a container): a
+/// SIGTERM or SIGINT sent to the command alone is passed on to its supervisor, which stops the
+/// node, and the command returns, with exit status 0, only once both have ended. Before, the
+/// signal ended the command at once and the role ran on without it, and the next start was
+/// refused as already running.
+#[test]
+fn start_no_daemon_passes_a_signal_on_to_its_supervisor_and_waits_for_it() {
+    let home = Home::new("no-daemon-signals", "m31");
+    for signal in ["TERM", "INT"] {
+        let mut foreground = home.command(&["relay", "start", "--no-daemon"]);
+        let mut child = foreground.stdout(Stdio::null()).spawn().unwrap();
+        home.online("relay");
+        let pid = child.id().to_string();
+        let sent = Command::new("kill")
+            .args([&format!("-{signal}"), &pid])
+            .status();
+        assert!(sent.unwrap().success());
+        let mut exit = None;
+        for _ in 0..800 {
+            exit = child.try_wait().unwrap();
+            if exit.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let exit = exit.unwrap_or_else(|| panic!("SIG{signal}: the command did not end"));
+        assert!(exit.success(), "SIG{signal}: {exit}");
+        assert_eq!(home.status("relay"), "stopped", "SIG{signal}");
+    }
+}

@@ -5,7 +5,8 @@
 //!   `HEARTWOOD_PATH_*`, and `/dev/null` as its input. As a daemon the supervisor leaves the caller's
 //!   session and `start` returns once it holds its lock and has written its state file (a
 //!   supervisor that cannot write it gives a timeout after 10 s); otherwise `start` waits for it.
-//!   A daemon supervisor starts with SIGHUP, SIGINT and SIGTERM blocked (`spawn_daemon`).
+//!   A daemon supervisor starts with SIGHUP, SIGINT and SIGTERM blocked (`spawn_daemon`); a
+//!   supervisor in the foreground gets each of them that `start` gets (`foreground`).
 //! - `stop` refuses a role that does not run ([`stop_if_running`] says so instead); it sends
 //!   SIGTERM to the supervisor and returns when the supervisor, and so the node, has exited. A node
 //!   without a supervisor gets SIGINT, then SIGKILL after 30 s.
@@ -153,9 +154,7 @@ pub fn start(
     let args = SuperviseArgs::command_line(instance, argv, daemon);
     let env: Env = env.iter().cloned().chain(path_env(instance)).collect();
     if !daemon {
-        let mut command = Command::new(program);
-        command.args(args).envs(env).stdin(Stdio::null());
-        let exit = command.status().map_err(|e| failed(e.to_string()))?;
+        let exit = foreground(program, &args, &env).map_err(|e| failed(e.to_string()))?;
         return match exit.success() {
             true => Ok(()),
             false => Err(failed(format!("the supervisor exited: {exit}"))),
@@ -203,6 +202,48 @@ pub fn start(
             None => thread::sleep(POLL),
         }
     }
+}
+
+/// Run the supervisor `program args` in the foreground with the caller's environment and `env`, its
+/// input `/dev/null`, and wait for it to end, passing on to it each SIGHUP, SIGINT and SIGTERM this
+/// command gets: they are blocked here before it starts (it starts with none blocked) and taken by
+/// a thread, so that a stop sent to this command alone by the manager that runs it in the
+/// foreground (also as process 1 of a container, which drops a signal it has no handler for) ends
+/// the role, and the command returns only once its supervisor, and so the node, has ended. A
+/// Ctrl-C reaches both at once; the supervisor takes the first stop and no more. The supervisor is
+/// waited for without being reaped first, so that its pid is never another process's while the
+/// thread may signal it.
+fn foreground(
+    program: &OsString,
+    args: &[OsString],
+    env: &Env,
+) -> Result<std::process::ExitStatus, Box<dyn std::error::Error>> {
+    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGTERM};
+    use nix::sys::wait::{Id, WaitPidFlag, waitid};
+    use std::sync::{Arc, Mutex, PoisonError};
+    let held: nix::sys::signal::SigSet = [SIGHUP, SIGINT, SIGTERM].into_iter().collect();
+    held.thread_block()?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(env.iter().cloned())
+        .stdin(Stdio::null());
+    let mut child = command.spawn()?;
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
+    let reaped = Arc::new(Mutex::new(false));
+    let passed = Arc::clone(&reaped);
+    thread::spawn(move || {
+        while let Ok(signal) = held.wait() {
+            let reaped = passed.lock().unwrap_or_else(PoisonError::into_inner);
+            if !*reaped {
+                let _ = nix::sys::signal::kill(pid, signal);
+            }
+        }
+    });
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
+    while let Err(nix::errno::Errno::EINTR) = waitid(Id::Pid(pid), flags) {}
+    *reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    Ok(child.wait()?)
 }
 
 /// Spawn the daemon supervisor `program args` with the caller's environment and `env`, its input
