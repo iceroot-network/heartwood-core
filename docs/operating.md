@@ -274,7 +274,9 @@ network files is published with the
   `192.168.x.x`, or a link-local or unique-local one) is accepted only when
   `HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES` is set to a non-empty value in `.env`. A loopback address and
   any address of the machine itself are never accepted as a peer (a devnet node's own addressing is
-  separate).
+  separate). Nor is an address whose handshake proves the node's own id, such as the outside address
+  of a NAT that leads back to the node: the node forgets that peer and does not take the address
+  again until it restarts.
 - An entry of `peers.json` with a `nodeId` is dialled pinned to that node id: a server that presents
   another key is refused before the client signs anything. Give a `nodeId` for every seed you
   choose yourself.

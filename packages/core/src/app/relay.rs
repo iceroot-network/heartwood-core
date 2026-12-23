@@ -910,11 +910,14 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     })
     .with_discovery_ids(known);
     // One node id is one peer: each acceptance binds the id the address's handshake proved.
-    let acceptor = Arc::new(IdentifyingAcceptor::new(
-        Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
-        Arc::clone(&repository),
-        Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
-    ));
+    let acceptor = Arc::new(
+        IdentifyingAcceptor::new(
+            Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
+            Arc::clone(&repository),
+            Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
+        )
+        .with_own_id(node_id),
+    );
 
     // The services and the forger's attestation links.
     let services = Arc::new(RelayServices {
