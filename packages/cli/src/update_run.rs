@@ -250,18 +250,17 @@ pub fn execute(
     say: &mut dyn FnMut(String),
 ) -> Result<(), RunError> {
     let roles = ops.roles();
-    let fail = |reason: String, left: &[String]| RunError {
-        reason,
-        left_stopped: left.to_vec(),
-        forger_recovery: steps
-            .iter()
-            .filter_map(|step| match step {
-                Step::Start(i) if i.role == Role::Forger && left.contains(&i.name()) => {
-                    Some(ops.forger_start_command(i))
-                }
-                _ => None,
-            })
-            .collect(),
+    let fail = |reason: String, left: &[String]| {
+        let mut error = RunError::new(reason, left, steps, roles);
+        let left = &error.left_stopped;
+        let recovery = steps.iter().filter_map(|step| match step {
+            Step::Start(i) if i.role == Role::Forger && left.contains(&i.name()) => {
+                Some(ops.forger_start_command(i))
+            }
+            _ => None,
+        });
+        error.forger_recovery = recovery.collect();
+        error
     };
     for step in steps {
         if let Step::Start(i) = step {

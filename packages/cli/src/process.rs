@@ -442,17 +442,27 @@ pub const UNCONFIRMED: u8 = 3;
 /// Wait until the supervisor of `instance`, just started as a daemon, confirms the start in its own
 /// record (its state file), and give the role's row. The start is confirmed once the node the
 /// record names has stayed up for [`MIN_UPTIME`], the supervisor's own measure of a run that is not
-/// a quick exit, counted from that node's start. It failed when the supervisor has given up (or
+/// a quick exit, counted on this command's own monotonic clock from the moment it first saw that
+/// node online, never from the start time in the record: the wall clock may be set back or forward
+/// meanwhile (a time service soon after a boot). It failed when the supervisor has given up (or
 /// exited), or when after [`CONFIRM_WAIT`] it keeps restarting its node (it has restarted it, and
 /// no node stayed up that long); the error says why from the node's last words in its error
 /// capture. A first node that is not confirmed after [`CONFIRM_WAIT`] is not confirmed yet.
 pub fn confirm_start(instance: &Instance) -> Result<StatusRow, ProcessError> {
     let deadline = Instant::now() + CONFIRM_WAIT;
+    // The node seen online (its pid and the supervisor's count of restarts) and when it was first.
+    let mut seen: Option<((u32, u32), Instant)> = None;
     loop {
         let state = SupervisorState::read(&instance.state_path()).ok().flatten();
         let gone = !is_locked(&instance.supervisor_lock_path())?;
         let given_up = gone || state.as_ref().is_some_and(|s| !s.status.is_running());
-        if !given_up && state.as_ref().is_some_and(stayed_up) {
+        let node = state.as_ref().and_then(online_node);
+        seen = match (node, seen) {
+            (Some(node), Some((was, at))) if node == was => Some((node, at)),
+            (Some(node), _) => Some((node, Instant::now())),
+            (None, _) => None,
+        };
+        if !given_up && seen.is_some_and(|(_, at)| at.elapsed() >= MIN_UPTIME) {
             return status(instance);
         }
         let late = Instant::now() >= deadline;
@@ -486,15 +496,13 @@ pub fn given_up(instance: &Instance) -> Option<ProcessError> {
         .then(|| exited_at_start(instance, Some(state), true))
 }
 
-/// Whether the node that `state` names is `online` and has run for [`MIN_UPTIME`] since the start
-/// the state records, and still runs as its supervisor's child.
-fn stayed_up(state: &SupervisorState) -> bool {
-    let up = |at: i64| SystemClock.now_ms().saturating_sub(at) >= MIN_UPTIME.as_millis() as i64;
-    state.status == SupervisedStatus::Online
-        && state.started_at_ms.is_some_and(up)
-        && state
-            .pid
-            .is_some_and(|pid| child_runs(pid, state.supervisor_pid))
+/// The node that `state` names, as its pid and the supervisor's count of restarts, while it is
+/// `online` and runs as its supervisor's child.
+fn online_node(state: &SupervisorState) -> Option<(u32, u32)> {
+    let pid = state
+        .pid
+        .filter(|_| state.status == SupervisedStatus::Online)?;
+    child_runs(pid, state.supervisor_pid).then_some((pid, state.restarts))
 }
 
 /// Whether `pid` runs, not a zombie, as a child of `parent`; where its `/proc` files cannot be

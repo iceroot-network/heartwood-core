@@ -135,13 +135,49 @@ pub struct RunError {
     pub reason: String,
     /// The roles this run stopped and did not start again.
     pub left_stopped: Vec<String>,
+    /// The roles whose start failed while their supervisor still starts them again, each with the
+    /// command that ends it ([`Lifecycle::still_starting`]): not stopped, so not left stopped.
+    pub still_starting: Vec<String>,
     /// Commands to recover forgers left stopped after their relays are synced.
     pub forger_recovery: Vec<String>,
+}
+
+impl RunError {
+    /// The run that stopped for `reason`, having left the roles named `left` stopped, but for
+    /// those of `steps` whose supervisor still starts them ([`Lifecycle::still_starting`]).
+    pub fn new(reason: String, left: &[String], steps: &[Step], ops: &dyn Lifecycle) -> RunError {
+        let of = |name: &String| {
+            steps.iter().find_map(|step| match step {
+                Step::Start(i) | Step::Stop(i) if i.name() == *name => Some(i),
+                _ => None,
+            })
+        };
+        let starting = |name: &String| of(name).filter(|i| ops.still_starting(i));
+        let still_starting = left.iter().filter_map(starting).map(|i| {
+            let (role, token, network) = (i.role, &i.token, &i.network);
+            let stop = format!("heartwood {role} stop --token {token} --network {network}");
+            format!("{} (`{stop}` ends it)", i.name())
+        });
+        RunError {
+            reason,
+            still_starting: still_starting.collect(),
+            left_stopped: left
+                .iter()
+                .filter(|n| starting(n).is_none())
+                .cloned()
+                .collect(),
+            forger_recovery: Vec::new(),
+        }
+    }
 }
 
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.reason)?;
+        if !self.still_starting.is_empty() {
+            let starting = self.still_starting.join(", ");
+            write!(f, "\nstill being started by its supervisor: {starting}")?;
+        }
         if !self.left_stopped.is_empty() {
             write!(f, "\nleft stopped: {}", self.left_stopped.join(", "))?;
         }
@@ -192,6 +228,13 @@ pub trait Lifecycle {
     /// ends at once, with that reason. `None` otherwise and by default.
     fn given_up(&self, _instance: &Instance) -> Option<String> {
         None
+    }
+
+    /// Whether the supervisor of `instance` still runs, starting its node again and again, after a
+    /// start that was not confirmed: such a role is not stopped, and a failed run does not name it
+    /// as left stopped ([`RunError::new`]). `false` by default.
+    fn still_starting(&self, _instance: &Instance) -> bool {
+        false
     }
 
     /// How `instance` is started: `supervisor`, or `systemd` for a node its unit runs.
@@ -708,11 +751,7 @@ pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), St
 /// The checks of `steps` made before any role is stopped, started or waited for: every start
 /// ([`Lifecycle::check_start`]), [`check_wants`] and [`check_sync_readable`].
 pub fn check_plan(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), RunError> {
-    let fail = |reason: String| RunError {
-        reason,
-        left_stopped: Vec::new(),
-        forger_recovery: Vec::new(),
-    };
+    let fail = |reason: String| RunError::new(reason, &[], steps, ops);
     for step in steps {
         if let Step::Start(instance) = step {
             ops.check_start(instance)
@@ -742,11 +781,7 @@ pub fn execute_checked(
     sync_timeout: Duration,
     say: &mut dyn FnMut(String),
 ) -> Result<(), RunError> {
-    let fail = |reason: String, left: &[String]| RunError {
-        reason,
-        left_stopped: left.to_vec(),
-        forger_recovery: Vec::new(),
-    };
+    let fail = |reason: String, left: &[String]| RunError::new(reason, left, steps, ops);
     // Held from the first stop to the last start; a plan that stops nothing holds nothing.
     let _held = (steps.iter().any(|s| matches!(s, Step::Stop(_)))).then(Held::new);
     let mut left: Vec<String> = Vec::new();

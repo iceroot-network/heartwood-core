@@ -1527,3 +1527,76 @@ fn a_start_is_confirmed_where_proc_is_mounted_hidepid() {
     assert_eq!(rows[0]["status"], "online", "{}", steps[4].stderr);
     said(5, &format!("stopped {relay}"));
 }
+
+/// A supervisor's record whose start lies in the future, as after the clock was set back within
+/// the node's first second (a time service soon after a boot): the start is confirmed all the
+/// same, counted on the command's own monotonic clock from the moment it first saw the node.
+#[test]
+fn a_start_is_confirmed_when_the_supervisors_record_starts_in_the_future() {
+    let home = Home::new("future-start", "m28");
+    let mut start = home.command(&["relay", "start"]);
+    start.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = start.spawn().unwrap();
+    // As soon as the supervisor records its node online, that start is moved a minute ahead.
+    let path = home.run_dir().join("relay.state.json");
+    let mut moved = false;
+    for _ in 0..2000 {
+        let read = fs::read_to_string(&path).ok();
+        let state = read.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        if let Some(mut state) = state
+            && state["status"] == "online"
+        {
+            let at = state["startedAt"].as_i64().unwrap();
+            state["startedAt"] = (at + 60_000).into();
+            let temp = home.run_dir().join("relay.state.json.moved");
+            fs::write(&temp, state.to_string()).unwrap();
+            fs::rename(&temp, &path).unwrap();
+            moved = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(moved, "the supervisor never recorded its node online");
+    let out = child.wait_with_output().unwrap();
+    said(
+        &out,
+        &format!(
+            "started {} (pid {}, supervisor)",
+            home.name("relay"),
+            home.pid("relay")
+        ),
+    );
+}
+
+/// A relay whose start `restart all` gives up on while its supervisor still starts it again and
+/// again is not stopped: it is named as still being started by its supervisor, with the command
+/// that ends it, and only the forger after it is named as left stopped.
+#[test]
+fn restart_all_names_a_relay_its_supervisor_still_starts_apart_from_the_roles_left_stopped() {
+    let mut home = Home::new("still-starting", "m29");
+    home.forger_keys();
+    ok(&home.run(&["relay", "start", "-q"]));
+    ok(&home.run(&["forger", "start", "-q"]));
+    let (relay, forger) = (home.name("relay"), home.name("forger"));
+    home.env = vec![
+        ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
+        ("HEARTWOOD_TEST_EXIT_HOLD_MS", "1200".into()),
+    ];
+    let out = home.run(&["restart", "all"]);
+    refused(&out, 1, "it keeps restarting");
+    refused(
+        &out,
+        1,
+        &format!(
+            "still being started by its supervisor: {relay} (`heartwood relay stop --token m29 --network devnet` ends it)"
+        ),
+    );
+    let stderr = text(&out.stderr);
+    let left = stderr
+        .lines()
+        .find(|line| line.starts_with("left stopped:"));
+    assert_eq!(left, Some(&*format!("left stopped: {forger}")), "{stderr}");
+    assert_eq!(home.status("forger"), "stopped");
+    home.env = vec![];
+    ok(&home.run(&["relay", "stop", "-q"]));
+}
