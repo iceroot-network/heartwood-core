@@ -2331,6 +2331,50 @@ fn a_block_committed_while_the_follower_was_not_idle_is_broadcast_when_it_is_idl
     node.stop().unwrap();
 }
 
+/// A block the node commits before its follower is first idle (a validator's own block while the
+/// first download runs, as after a start of the whole network) is broadcast once the follower is
+/// idle; the blocks the node held when the follower started are not.
+#[test]
+fn a_block_committed_during_the_first_download_is_broadcast_when_the_follower_is_idle() {
+    let fixture = Fixture::new("first-download");
+    let (blocks, _) = fixture.chain(8);
+    fixture.clock_after(&blocks[4]);
+    let node = holding(&fixture, &blocks[..5]);
+    let peers = Peers::new(100, blocks[..5].to_vec());
+    // The first download waits, so the follower is not idle yet.
+    peers.hold_downloads.store(true, Ordering::SeqCst);
+    runtime().block_on(async {
+        until("the node's blocks", || {
+            node.handle().status().unwrap().height == 6
+        })
+        .await;
+        let (task, handle, _hands) = follow(&fixture, &node, &peers, Vec::new());
+        until("the first download", || !peers.asked().is_empty()).await;
+        fixture.clock_after(&blocks[5]);
+        node.handle()
+            .handle_incoming_block(
+                IncomingBlock {
+                    bytes: blocks[5].clone(),
+                },
+                false,
+            )
+            .unwrap();
+        until("height 7", || node.handle().status().unwrap().height == 7).await;
+        assert!(!status(&handle).synced, "the follower was not idle yet");
+        peers.hold_downloads.store(false, Ordering::SeqCst);
+        let committed = peer_block(&blocks[5], ip(1)).id;
+        until("the broadcast", || {
+            !peers.broadcasts.lock().unwrap().is_empty()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(*peers.broadcasts.lock().unwrap(), vec![committed], "once");
+        handle.stop();
+        task.await.unwrap().unwrap();
+    });
+    node.stop().unwrap();
+}
+
 /// A node that committed `count` blocks while its follower was not idle: the follower is brought
 /// to Syncing with a held download, the blocks are posted to the node, and the follower is let
 /// idle again. Answers the blocks.
