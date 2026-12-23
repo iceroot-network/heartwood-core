@@ -3,6 +3,7 @@
 //! Every file is JSON with a `format` member. None carries a seed, a key phrase or a passphrase,
 //! except the seed files `genesis request` writes, which are 64 hexadecimal digits, mode 0600.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -97,8 +98,58 @@ pub(crate) fn json_text(value: &Value) -> Result<String, GenesisCliError> {
     Ok(text)
 }
 
+/// A ceremony file's JSON. A name given twice in one object is refused: the parser would keep the
+/// last, and the file would be read as other values than a reader from the top sees.
 pub(crate) fn parse_json(text: &str, file: &str) -> Result<Value, GenesisCliError> {
-    serde_json::from_str(text).map_err(|error| GenesisCliError::input(file, error.to_string()))
+    let value = serde_json::from_str(text)
+        .map_err(|error| GenesisCliError::input(file, error.to_string()))?;
+    match name_given_twice(text) {
+        Some(name) => Err(bad(file, format!("the name {name:?} is given twice in one object"))),
+        None => Ok(value),
+    }
+}
+
+/// The first name that one object of `text`, a JSON text that parses, gives twice.
+fn name_given_twice(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    // The names of each open object and `None` for each open list, the innermost last.
+    let mut open: Vec<Option<BTreeSet<String>>> = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'{' => open.push(Some(BTreeSet::new())),
+            b'[' => open.push(None),
+            b'}' | b']' => {
+                open.pop();
+            }
+            b'"' => {
+                let start = at;
+                at += 1;
+                while let Some(&inner) = bytes.get(at) {
+                    match inner {
+                        b'"' => break,
+                        b'\\' => at += 2,
+                        _ => at += 1,
+                    }
+                }
+                let token = text.get(start..=at)?;
+                let is_name = text
+                    .get(at + 1..)
+                    .is_some_and(|rest| rest.trim_start().starts_with(':'));
+                if is_name && let Some(Some(names)) = open.last_mut() {
+                    // Compared as text, after the escapes: `"a"` and `"\u0061"` are one name.
+                    let name = serde_json::from_str::<String>(token)
+                        .unwrap_or_else(|_| token.to_owned());
+                    if !names.insert(name.clone()) {
+                        return Some(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 fn bad(file: &str, reason: impl Into<String>) -> GenesisCliError {
@@ -487,7 +538,30 @@ pub(crate) fn parse_exclusion(
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_amount;
+    use super::{canonical_amount, parse_json};
+
+    #[test]
+    fn a_name_given_twice_in_one_object_is_refused() {
+        for text in [
+            r#"{"a": 1, "a": 2}"#,
+            r#"{"pools": {"developer": "x", "security": "y", "developer": "z"}}"#,
+            r#"{"lines": [{"pool": "p", "amount": "1"}], "lines": []}"#,
+            r#"{"lines": [{"amount": "1", "pool": "p", "amount": "2"}]}"#,
+            "{\"a\": 1, \"\\u0061\" : 2}",
+        ] {
+            let error = parse_json(text, "f.json").expect_err(text);
+            assert_eq!(error.code(), "bad_input", "{text}");
+            assert!(error.to_string().contains("twice"), "{error}");
+        }
+        // The same name in other objects, a name as a value or inside a text is not given twice.
+        for text in [
+            r#"{"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": "a"}"#,
+            r#"{"a": "\"a\": 1, \"a\": 2", "b": ["a", "a"], "c": {}}"#,
+            r#"[{"a": 1}, {"a": 1}]"#,
+        ] {
+            parse_json(text, "f.json").expect(text);
+        }
+    }
 
     #[test]
     fn an_amount_is_plain_digits_without_sign_space_separator_or_leading_zero() {

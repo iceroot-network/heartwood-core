@@ -438,6 +438,41 @@ fn both_refuse_the_distribution(name: &str, expected: &str, change: impl FnOnce(
     assert_eq!(answer["refusal"], expected, "{name}");
 }
 
+/// The rehearsal with the text of the input `file` changed: `assemble` and the reference refuse it
+/// as `bad_input`.
+fn both_refuse_the_text(name: &str, file: &str, change: impl FnOnce(&str) -> String) {
+    let inputs = copy_inputs(name);
+    let text = fs::read_to_string(inputs.join(file)).expect("an input");
+    let changed = change(&text);
+    assert_ne!(changed, text, "{name}: the change applies");
+    write(&inputs.join(file), &changed, 0o644);
+    let out = scratch(&format!("out-{name}"));
+    assert_eq!(code(assemble(&inputs, &out, "t")), "bad_input", "{name}");
+    let (answer, status) = reference_answer(&inputs);
+    assert_eq!(status, Some(1), "{name}: {answer}");
+    assert_eq!(answer["refusal"], "bad_input", "{name}");
+}
+
+#[test]
+fn a_name_given_twice_in_a_ceremony_file_is_refused_by_both_sides() {
+    // A JSON parser keeps the last of a name given twice in one object, so such a file would be
+    // built from other values than a reader from the top sees: both sides refuse it.
+    let other = pool_account("other");
+    both_refuse_the_text("twice-pool", "distribution.json", |text| {
+        text.replacen("\"pools\":{", &format!("\"pools\":{{\"developer\":{other},"), 1)
+    });
+    both_refuse_the_text("twice-lines", "distribution.json", |text| {
+        let body = text.trim_end().strip_suffix('}').expect("an object");
+        format!("{body},\"lines\":[]}}")
+    });
+    both_refuse_the_text("twice-amount", "distribution.json", |text| {
+        text.replacen("\"amount\":", "\"amount\":\"1\",\"amount\":", 1)
+    });
+    both_refuse_the_text("twice-epoch", "ceremony.json", |text| {
+        text.replacen('{', "{\"epoch\": 1,", 1)
+    });
+}
+
 fn pool_account(key: &str) -> Value {
     json!(hex::encode(&address(&format!("pool/{key}/account"))))
 }
