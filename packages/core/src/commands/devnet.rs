@@ -465,7 +465,7 @@ fn devnet_command(dir: &Path, command: DevnetCommand, tools: &Tools) -> Result<(
             );
             for node in &status.nodes {
                 let height = node.api.as_ref().map(|api| api.last_block.height);
-                println!("node{}: height {height:?}", node.node);
+                println!("{}", height_line(node.node, height));
             }
             println!("{status}");
             if resources {
@@ -488,7 +488,7 @@ fn devnet_command(dir: &Path, command: DevnetCommand, tools: &Tools) -> Result<(
         }
         DevnetCommand::StopNode(n) => devnet::stop_node(dir, n.node, n.role, n.kill, tools)?,
         DevnetCommand::StartNode(n) => devnet::start_node(dir, n.node, n.role, tools)?,
-        DevnetCommand::RestartNode(n) => devnet::restart_node(dir, n.node, n.role, tools)?,
+        DevnetCommand::RestartNode(n) => devnet::restart_node(dir, n.node, n.role, n.kill, tools)?,
         DevnetCommand::Reset(r) => reset(dir, &r, tools)?,
         DevnetCommand::Wait(w) => {
             let timeout = Duration::from_secs(w.timeout);
@@ -504,14 +504,19 @@ fn devnet_command(dir: &Path, command: DevnetCommand, tools: &Tools) -> Result<(
         }
         DevnetCommand::Run(r) => return run_scenario(dir, &r).map(|_| ()),
         DevnetCommand::MilestoneAppend(a) => {
-            devnet::milestone_append(dir, &a.nodes, &a.entry)?;
-            println!(
-                "Added the entry to the milestones of {} nodes",
-                a.nodes.len()
-            );
+            let reached = devnet::milestone_append(dir, &a.nodes, &a.entry)?;
+            println!("Added the entry to the milestones of {reached} nodes");
         }
     }
     Ok(())
+}
+
+/// Node `node`'s line in `status`: its relay's height, or `unknown` when its API did not answer.
+fn height_line(node: u32, height: Option<u32>) -> String {
+    match height {
+        Some(height) => format!("node{node}: height {height}"),
+        None => format!("node{node}: height unknown"),
+    }
 }
 
 #[cfg(test)]
@@ -694,5 +699,11 @@ mod tests {
         assert!(append(&["--nodes", "1"]).is_err());
         assert!(append(&["--nodes", "a", "--entry", "entry.json"]).is_err());
         assert!(append(&["--nodes", "1,,2", "--entry", "entry.json"]).is_err());
+    }
+
+    #[test]
+    fn the_status_prints_each_height_as_a_number() {
+        assert_eq!(height_line(3, Some(3)), "node3: height 3");
+        assert_eq!(height_line(2, None), "node2: height unknown");
     }
 }

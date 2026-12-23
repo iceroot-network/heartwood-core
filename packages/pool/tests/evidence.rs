@@ -12,13 +12,13 @@ mod common;
 
 use std::sync::OnceLock;
 
-use common::{Actor, Enforced, ONE_ROOT, TempDir, World, entry, pool_in, post, reason};
+use common::{Actor, Enforced, ONE_ROOT, TempDir, World, entry, pool_in, post, post_from, reason};
 use heartwood_crypto::Milestones;
 use heartwood_crypto::blocks::{BlockHeader, BlockWitness, HEADER_VERSION_1, header_id};
 use heartwood_crypto::transactions::builders::evidence_transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, public_key_of};
-use heartwood_pool::{Options, Pool};
+use heartwood_pool::{EVIDENCE_CHECK_BUDGET, Options, Pool, PoolCode, Source};
 use heartwood_primitives::mldsa::MlDsaSeed;
 use heartwood_primitives::{Address, AnySecretKey, Hrp, Name, SigningTag, sign};
 use heartwood_state::finality::penalties::{
@@ -324,4 +324,134 @@ fn a_refused_evidence_is_not_verified_again() {
     let good = double_sign(&world, &validators[0], 8, 2, 2);
     post(&mut pool, &mut world, &good).expect("admitted");
     assert_eq!(pool.evidence_verifications(), 3);
+}
+
+/// A peer whose verifications failed at a block has no more of them at it, another peer's and the
+/// node's own evidence are verified as ever, and the next block starts the count again.
+#[test]
+fn a_peer_has_a_budget_of_failed_evidence_verifications_at_each_block() {
+    let (mut world, validators) = enforcing(2);
+    let dir = TempDir::new("evidence-peer-budget");
+    let mut pool = pool(&dir);
+    let forger = (
+        validators[0].0,
+        AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed")),
+    );
+    let peer = |last: u8| Source::Peer(std::net::IpAddr::from([192, 0, 2, last]));
+    let budget = EVIDENCE_CHECK_BUDGET as u8;
+    let mut first = None;
+    for n in 0..budget {
+        let bad = double_sign(&world, &forger, 8, 2, 2 + n);
+        let refused = post_from(&mut pool, &mut world, peer(1), &bad);
+        assert_eq!(reason(&refused), Some("evidence_signature"), "{n}");
+        assert_eq!(pool.evidence_verifications(), u64::from(n) + 1);
+        first.get_or_insert(bad);
+    }
+    // Another object of the same peer, or the genuine one, is not verified now.
+    let verified = pool.evidence_verifications();
+    let good = double_sign(&world, &validators[0], 8, 2, 2);
+    for transaction in [double_sign(&world, &forger, 8, 2, 100), good.clone()] {
+        let refused =
+            post_from(&mut pool, &mut world, peer(1), &transaction).expect_err("over the budget");
+        assert_eq!(refused.refusal.code, PoolCode::Retry);
+        assert_eq!(refused.refusal.reason, "view_unavailable");
+    }
+    assert_eq!(pool.evidence_verifications(), verified);
+    // A repeat of a refused object is still answered from what the pool kept.
+    let repeat = first.expect("a refused object");
+    assert_eq!(
+        reason(&post_from(&mut pool, &mut world, peer(1), &repeat)),
+        Some("evidence_signature")
+    );
+    assert_eq!(pool.evidence_verifications(), verified);
+    // The node's own evidence is not limited, however many fail, and another peer's is judged.
+    for n in 0..=budget {
+        let bad = double_sign(&world, &forger, 8, 2, 120 + n);
+        assert_eq!(
+            reason(&post_from(&mut pool, &mut world, Source::Local, &bad)),
+            Some("evidence_signature")
+        );
+    }
+    post_from(&mut pool, &mut world, peer(2), &good).expect("another peer's evidence");
+    assert_eq!(
+        pool.evidence_verifications(),
+        verified + u64::from(budget) + 2
+    );
+
+    // The next block starts the count again, for evidence against another validator.
+    let second = double_sign(&world, &validators[1], 8, 2, 2);
+    post_from(&mut pool, &mut world, peer(1), &second).expect_err("over the budget");
+    world.advance(1);
+    post_from(&mut pool, &mut world, peer(1), &second).expect("a new block");
+}
+
+/// One peer's full batch of forged evidence objects, each against a registered validator and each
+/// distinct: only the peer's budget of them is verified, the rest are answered `view_unavailable`
+/// without a verification, and none is admitted.
+#[test]
+fn a_peers_batch_of_forged_evidence_costs_at_most_its_budget_of_verifications() {
+    let (mut world, validators) = enforcing(2);
+    let dir = TempDir::new("evidence-peer-batch");
+    let mut pool = pool(&dir);
+    let forger = (
+        validators[0].0,
+        AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed")),
+    );
+    let max = pool.options().max_transactions_per_request;
+    let entries: Vec<_> = (0..max)
+        .map(|n| entry(&double_sign(&world, &forger, 8, 2, 2 + n as u8)))
+        .collect();
+    let peer = Source::Peer(std::net::IpAddr::from([198, 51, 100, 9]));
+    let result = pool
+        .add_batch_from(peer, &entries, &mut world.pool_ctx())
+        .expect("a batch");
+    assert!(result.accepted.is_empty());
+    assert_eq!(result.refused.len(), max);
+    let unverified = (result.refused.iter())
+        .filter(|refused| refused.refusal.code == PoolCode::Retry)
+        .count();
+    assert_eq!(unverified, max - EVIDENCE_CHECK_BUDGET);
+    assert_eq!(pool.evidence_verifications(), EVIDENCE_CHECK_BUDGET as u64);
+    assert!(
+        result
+            .refused
+            .iter()
+            .all(|refused| !refused.refusal.attributable)
+    );
+}
+
+/// The addresses of one IPv6 /64 are one source for the budget, as they are for the rate limiter
+/// and the scores: rotating addresses within a /64 buys no further verifications, and another /64
+/// has its own.
+#[test]
+fn the_addresses_of_one_ipv6_64_share_the_budget_of_failed_evidence_verifications() {
+    let (mut world, validators) = enforcing(2);
+    let dir = TempDir::new("evidence-peer-budget-v6");
+    let mut pool = pool(&dir);
+    let forger = (
+        validators[0].0,
+        AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed")),
+    );
+    let v6 = |block: u16, host: u16| {
+        Source::Peer(std::net::IpAddr::from([
+            0x2001, 0xdb8, 0, block, 0, 0, 0, host,
+        ]))
+    };
+    let budget = EVIDENCE_CHECK_BUDGET as u16;
+    // One address of the /64 per failure: the budget is spent by the block as a whole.
+    for n in 0..budget {
+        let bad = double_sign(&world, &forger, 8, 2, 2 + n as u8);
+        let refused = post_from(&mut pool, &mut world, v6(1, n), &bad);
+        assert_eq!(reason(&refused), Some("evidence_signature"), "{n}");
+    }
+    let verified = pool.evidence_verifications();
+    let bad = double_sign(&world, &forger, 8, 2, 100);
+    let refused = post_from(&mut pool, &mut world, v6(1, 999), &bad).expect_err("over the budget");
+    assert_eq!(refused.refusal.code, PoolCode::Retry);
+    assert_eq!(refused.refusal.reason, "view_unavailable");
+    assert_eq!(pool.evidence_verifications(), verified);
+    // Another /64 has a budget of its own.
+    let refused = post_from(&mut pool, &mut world, v6(2, 1), &bad);
+    assert_eq!(reason(&refused), Some("evidence_signature"));
+    assert_eq!(pool.evidence_verifications(), verified + 1);
 }

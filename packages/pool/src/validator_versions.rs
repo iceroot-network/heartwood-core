@@ -1,6 +1,7 @@
 //! The node-local record of the software versions the validators announce, which feeds the
 //! offline rule (`ERR_OFFLINE`, attestation v2). Never consensus.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use heartwood_transactions::pool_query::{OnlineValidators, VoteProduction};
@@ -22,6 +23,11 @@ pub struct VersionEntry {
 /// The build metadata prefix reserved for the signed release in attestation v2.
 const RELEASE_MARKER: &str = "+hw.";
 
+/// The build metadata prefix of the activation a forger announces in attestation v2
+/// (`docs/spec/wire.md`, "Announced activations"): `+at.<height>.<protocol version>`, then
+/// `.r` and the release's prerelease when the release fits in compact form.
+const ACTIVATION_MARKER: &str = "+at.";
+
 fn triple(text: &str) -> bool {
     let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     text.split('.').count() == 3 && text.split('.').all(number)
@@ -40,11 +46,45 @@ fn release_pair(software: &str, release: &str) -> bool {
         })
 }
 
+/// The compact release after an activation: `.r` for `v<base>`, `.r.<pre>` for `v<base>-<pre>`;
+/// none for any other release, which cannot be rebuilt from the software version.
+fn compact_release(base: &str, release: &str) -> Option<String> {
+    let rest = release.strip_prefix('v')?.strip_prefix(base)?;
+    if !release_pair(base, release) {
+        return None;
+    }
+    match rest {
+        "" => Some(".r".to_owned()),
+        _ => rest.strip_prefix('-').map(|pre| format!(".r.{pre}")),
+    }
+}
+
 /// The signed version text and the exact stamp it carries for status, within the wire limit.
-/// An absent, malformed or oversized stamp leaves the software version alone.
-pub fn announcement<'a>(base: &str, tag: Option<&'a str>, max: usize) -> (String, Option<&'a str>) {
+/// An absent, malformed or oversized stamp leaves the software version alone. With `activation`,
+/// the activation comes first and the release follows in compact form only when it fits; when the
+/// activation itself does not fit, the text is the one without it.
+pub fn announcement<'a>(
+    base: &str,
+    release: Option<&'a str>,
+    activation: Option<(u32, u16)>,
+    max: usize,
+) -> (String, Option<&'a str>) {
+    let valid = |&(height, version): &(u32, u16)| height > 0 && version > 0 && triple(base);
+    if let Some((height, version)) = activation.filter(valid) {
+        let tagged = format!("{base}{ACTIVATION_MARKER}{height}.{version}");
+        if tagged.len() <= max {
+            let room = max.saturating_sub(tagged.len());
+            let compact = release
+                .and_then(|stamp| Some((stamp, compact_release(base, stamp)?)))
+                .filter(|(_, rest)| rest.len() <= room);
+            return match compact {
+                Some((stamp, rest)) => (format!("{tagged}{rest}"), Some(stamp)),
+                None => (tagged, None),
+            };
+        }
+    }
     let prefix = base.len().saturating_add(RELEASE_MARKER.len());
-    match tag {
+    match release {
         Some(tag) if tag.len() <= max.saturating_sub(prefix) && release_pair(base, tag) => {
             (format!("{base}{RELEASE_MARKER}{tag}"), Some(tag))
         }
@@ -52,13 +92,55 @@ pub fn announcement<'a>(base: &str, tag: Option<&'a str>, max: usize) -> (String
     }
 }
 
+/// A number of the activation tag: decimal, written as the number is, never zero.
+fn tag_number<T: std::str::FromStr + ToString>(text: &str) -> Option<T> {
+    let value: T = text.parse().ok()?;
+    (text != "0" && value.to_string() == text).then_some(value)
+}
+
+/// The software version, the rebuilt release and the activation of a text that carries an
+/// activation tag; none for any other text.
+fn tagged(text: &str) -> Option<(&str, Option<String>, (u32, u16))> {
+    let (base, tag) = text.split_once(ACTIVATION_MARKER)?;
+    let mut parts = tag.splitn(4, '.');
+    let height = tag_number(parts.next()?)?;
+    let version = tag_number(parts.next()?)?;
+    let release = match (parts.next(), parts.next()) {
+        (None, _) => None,
+        (Some("r"), None) => Some(format!("v{base}")),
+        (Some("r"), Some(pre)) => Some(format!("v{base}-{pre}")),
+        _ => return None,
+    };
+    let release_ok = release
+        .as_deref()
+        .is_none_or(|stamp| release_pair(base, stamp));
+    (triple(base) && release_ok).then_some((base, release, (height, version)))
+}
+
+/// The activation `(height, protocol version)` a signed version text announces, if it carries
+/// the tag.
+pub fn activation_of(text: &str) -> Option<(u32, u16)> {
+    tagged(text).map(|(_, _, activation)| activation)
+}
+
 impl VersionEntry {
     /// Interpret the verified, length-bounded text for display only. Preserve unknown formats.
-    pub fn announced_version(&self) -> (&str, Option<&str>) {
+    /// The release of a text with an activation tag is rebuilt from its compact form.
+    pub fn announced_version(&self) -> (&str, Option<Cow<'_, str>>) {
+        if let Some((version, release, _)) = tagged(&self.version) {
+            return (version, release.map(Cow::Owned));
+        }
         match self.version.split_once(RELEASE_MARKER) {
-            Some((version, tag)) if release_pair(version, tag) => (version, Some(tag)),
+            Some((version, tag)) if release_pair(version, tag) => {
+                (version, Some(Cow::Borrowed(tag)))
+            }
             _ => (&self.version, None),
         }
+    }
+
+    /// The activation the text announces, if it carries the tag.
+    pub fn activation(&self) -> Option<(u32, u16)> {
+        activation_of(&self.version)
     }
 }
 
@@ -166,6 +248,117 @@ mod tests {
         record.expire(7);
         assert_eq!(record.version(&[2; 32]), None);
         assert_eq!(record.version(&[1; 32]), Some("1.0.0"));
+    }
+
+    /// The reading of the version text before the activation tag: a `+hw.` release or opaque.
+    fn earlier_reading(text: &str) -> (&str, Option<&str>) {
+        match text.split_once(RELEASE_MARKER) {
+            Some((version, tag)) if release_pair(version, tag) => (version, Some(tag)),
+            _ => (text, None),
+        }
+    }
+
+    fn entry(version: &str) -> VersionEntry {
+        VersionEntry {
+            validator: [1; 32],
+            round: 7,
+            version: version.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_activation_comes_first_and_the_release_follows_in_compact_form_when_it_fits() {
+        let at = Some((36_000, 3));
+        for (release, text) in [
+            ("v0.3.0-testnet.1", "0.3.0+at.36000.3.r.testnet.1"),
+            ("v0.3.0", "0.3.0+at.36000.3.r"),
+        ] {
+            let (signed, label) = announcement("0.3.0", Some(release), at, 32);
+            assert_eq!((signed.as_str(), label), (text, Some(release)));
+            assert_eq!(signed.len(), text.len());
+            let entry = entry(&signed);
+            let (version, rebuilt) = entry.announced_version();
+            assert_eq!((version, rebuilt.as_deref()), ("0.3.0", Some(release)));
+            assert_eq!(entry.activation(), at);
+            // A reader from before the tag shows the whole text, with no release.
+            assert_eq!(earlier_reading(&signed), (signed.as_str(), None));
+        }
+        // A release the compact form cannot rebuild, or one that leaves no room, is dropped.
+        for release in [
+            "v0.2.9-testnet.1",
+            "0.3.0-testnet.1",
+            "v0.3.0-abcdefghijklmnop",
+        ] {
+            let (signed, label) = announcement("0.3.0", Some(release), at, 32);
+            assert_eq!((signed.as_str(), label), ("0.3.0+at.36000.3", None));
+            let entry = entry(&signed);
+            assert_eq!(entry.announced_version(), ("0.3.0", None));
+            assert_eq!(entry.activation(), at);
+        }
+        assert_eq!(
+            announcement("0.3.0", None, at, 32),
+            ("0.3.0+at.36000.3".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn an_activation_that_does_not_fit_or_is_zero_is_not_signed() {
+        let release = Some("v0.3.0-testnet.1");
+        // The activation alone is longer than the limit: the text is the one without it.
+        assert_eq!(
+            announcement("0.3.0", release, Some((36_000, 3)), 15),
+            ("0.3.0".to_owned(), None)
+        );
+        assert_eq!(
+            announcement("0.3.0", release, Some((36_000, 3)), 16),
+            ("0.3.0+at.36000.3".to_owned(), None)
+        );
+        let widest = announcement("100.100.100", None, Some((u32::MAX, u16::MAX)), 32);
+        assert_eq!(widest.0, "100.100.100+at.4294967295.65535");
+        assert_eq!(activation_of(&widest.0), Some((u32::MAX, u16::MAX)));
+        for zero in [(0, 3), (36_000, 0)] {
+            assert_eq!(
+                announcement("0.3.0", release, Some(zero), 32),
+                ("0.3.0+hw.v0.3.0-testnet.1".to_owned(), release)
+            );
+        }
+        assert_eq!(
+            announcement("0.3", None, Some((36_000, 3)), 32),
+            ("0.3".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_malformed_activation_tag_is_opaque_text_and_announces_nothing() {
+        for text in [
+            "0.3.0+at.36000",
+            "0.3.0+at.0.3",
+            "0.3.0+at.36000.0",
+            "0.3.0+at.036000.3",
+            "0.3.0+at.36000.03",
+            "0.3.0+at.+36000.3",
+            "0.3.0+at.36000.70000",
+            "0.3.0+at.4294967296.3",
+            "0.3.0+at.36000.3.x",
+            "0.3.0+at.36000.3.r.",
+            "0.3.0+at.36000.3.r.a_b",
+            "0.3.0+at.36000.3.r.a..b",
+            "0.3+at.36000.3",
+            "v0.3.0+at.36000.3",
+            "0.3.0+hw.v0.3.0+at.36000.3",
+        ] {
+            let entry = entry(text);
+            assert_eq!(entry.activation(), None, "{text}");
+            assert_eq!(entry.announced_version(), (text, None), "{text}");
+        }
+        // The release form is read as before.
+        let entry = entry("0.2.0+hw.v0.2.0-testnet.1");
+        let (version, release) = entry.announced_version();
+        assert_eq!(
+            (version, release.as_deref()),
+            ("0.2.0", Some("v0.2.0-testnet.1"))
+        );
+        assert_eq!(entry.activation(), None);
     }
 
     #[test]

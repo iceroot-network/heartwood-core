@@ -49,6 +49,20 @@ impl Unlocker {
         drop(released);
     }
 
+    /// An unlocker that holds `text` as if it had been typed at the terminal (tests only).
+    #[cfg(test)]
+    pub(crate) fn typed(text: &str) -> Arc<Unlocker> {
+        let unlock = Unlocker::new(None);
+        *unlock.held.lock().unwrap() = Some(Passphrase::from_text(text));
+        unlock
+    }
+
+    /// Whether a copy of a passphrase typed at the terminal is kept (tests only).
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        self.held.lock().unwrap().is_some()
+    }
+
     /// [`Unlocker::passphrase`], asking for it with `ask` (given the file, if any); the tests count
     /// the questions.
     fn passphrase_from(

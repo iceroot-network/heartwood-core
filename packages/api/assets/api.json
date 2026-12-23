@@ -3,7 +3,7 @@
   "info": {
     "title": "IceRoot node API",
     "version": "2",
-    "description": "The relay and indexer HTTP API. Paths are relative to /api. Conditional operations depend on the network features in force for the next block. Check /network/configuration for the active features."
+    "description": "The relay and indexer HTTP API. Paths are relative to /api. Conditional operations depend on the network features in force for the next block. Check /network/configuration for the active features. Sealed transaction history v1 is not active on any network. Check /network/options separately on each relay and indexer before sending history_version."
   },
   "servers": [
     {
@@ -131,7 +131,7 @@
         "tags": [
           "Network"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Only a node configured with a sealing height advertises history_versions at the top level. Omit history_version unless this node advertises 1.",
         "requestBody": {
           "required": true,
           "content": {
@@ -162,6 +162,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -254,7 +257,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. Without history_version, one sealed transaction prevents the entire block read, even if the transaction would only appear in other_transactions. With history_version 1 a block can contain both sealed and full rows.",
         "requestBody": {
           "required": true,
           "content": {
@@ -276,6 +279,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
+          },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
             "content": {
@@ -285,6 +291,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -295,7 +304,7 @@
         "tags": [
           "Blocks"
         ],
-        "description": "Served by the relay and indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the relay and indexer. A sealed transaction requires history_version 1. A retained transaction or a block credit in the same block can still be read without it.",
         "requestBody": {
           "required": true,
           "content": {
@@ -317,6 +326,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
+          },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
             "content": {
@@ -326,6 +338,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -1084,7 +1099,7 @@
         "tags": [
           "Assets"
         ],
-        "description": "Served by the relay. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "The relay returns assets in asset ID order. All supplied filters must match. Page separately by holder and pending to discover current authority and proposals.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1217,7 +1232,7 @@
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the indexer. Without history_version, one sealed transaction on the requested page prevents the entire page read. With history_version 1 a page can contain both sealed and full rows. Search never returns raw bytes and does not accept include_raw.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1234,10 +1249,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/IndexerSearchTransactionsResponse"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/HistoryBadRequest"
           },
           "default": {
             "description": "The error (Mesh `Error`; the HTTP status follows the code)",
@@ -1258,6 +1276,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -1874,13 +1895,64 @@
         }
       }
     },
+    "/name/list": {
+      "post": {
+        "summary": "List registered names",
+        "tags": [
+          "Indexer"
+        ],
+        "description": "Served by the indexer. Names in ascending order at the indexed tip or a specified block. Omit prefix for all names. Reuse the returned block_identifier to keep subsequent pages at the same block.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerNameListRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of names and the number matching the prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerNameListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error (Mesh `Error`; the HTTP status follows the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "On the relay: `not_supported` with `details.served_by` `indexer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/indexer/status": {
       "post": {
         "summary": "Served by the indexer",
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer. Every route is an HTTP POST of a JSON object (`docs/spec/api.md`).",
+        "description": "Served by the indexer. A configured indexer reports sealing progress separately from synchronization with the relay. During cleanup the indexer can serve a matching snapshot with positive lag, masking witnesses the primary has discarded.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1904,6 +1976,32 @@
                     },
                     "release": {
                       "$ref": "#/components/schemas/ReleaseLabel"
+                    },
+                    "sealing": {
+                      "type": "object",
+                      "description": "Omitted without a configured sealing height. Each cursor is the last height sealed in that store. Lag is the number of heights the index still has to process.",
+                      "properties": {
+                        "primary_cursor": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "index_cursor": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "lag": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        }
+                      },
+                      "required": [
+                        "primary_cursor",
+                        "index_cursor",
+                        "lag"
+                      ]
                     }
                   }
                 }
@@ -1929,6 +2027,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -2041,7 +2142,7 @@
         "tags": [
           "Indexer"
         ],
-        "description": "Served by the indexer; a server-sent event stream (`docs/spec/indexer.md`).",
+        "description": "Served by the indexer as a server-sent event stream (docs/spec/indexer.md). In-place sealing preserves the stream epoch and emits no event. A fresh index has a new epoch. When resuming with a different epoch, handle the reset and refresh history.",
         "responses": {
           "200": {
             "description": "A stream of events",
@@ -2062,6 +2163,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/IndexUnavailable"
           }
         }
       }
@@ -2551,7 +2655,7 @@
           },
           "type": {
             "type": "string",
-            "description": "One of the operation types of `/network/options`; `EVIDENCE` only on a network that enforces finality.",
+            "description": "One of the operation types of `/network/options`; `EVIDENCE` only on a network that enforces finality. The asset types (ASSET_CREATE to ASSET_EXIT) only from the block at which their feature of the asset release is in force.",
             "enum": [
               "GENESIS_ISSUE",
               "EVIDENCE",
@@ -2569,7 +2673,20 @@
               "SHARE_DECLARE",
               "FEE",
               "REWARD",
-              "DONATION"
+              "DONATION",
+              "ASSET_CREATE",
+              "ASSET_METADATA_UPDATE",
+              "AUTHORITY_PROPOSE",
+              "AUTHORITY_ACCEPT",
+              "AUTHORITY_CANCEL",
+              "AUTHORITY_RENOUNCE",
+              "TIME_LOCK_TRANSFER",
+              "TIME_LOCK_CLAIM",
+              "HTLC_LOCK",
+              "HTLC_CLAIM",
+              "HTLC_REFUND",
+              "SWAP",
+              "ASSET_EXIT"
             ]
           },
           "status": {
@@ -2607,7 +2724,184 @@
             }
           },
           "metadata": {
-            "type": "object"
+            "type": "object",
+            "description": "History v1 adds witness_status, unsigned, witness_digest and any carried_key to transaction rows only. The id, operations, body, sender, fee, nonce, memo, confirmations and finality keep their meanings. Block credits keep only kind and position. Sealing is not active on any network.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transaction",
+                  "block"
+                ]
+              },
+              "position": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "witness_status": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "sealed"
+                ],
+                "description": "Present only with history_version 1. Full rows retain the original witness. Genesis, second-key registration, validator registration, updates and resignation, key rotation and multisig registration stay full. Sealed rows omit witness and raw even with include_raw. Never verify or submit a sealed row as a signed transaction."
+              },
+              "unsigned": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$",
+                "description": "Exact unsigned transaction bytes in lowercase hexadecimal."
+              },
+              "witness_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The 32-byte witness leaf of the original witness. The digest cannot prove the signature."
+              },
+              "carried_key": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{3904}$",
+                "description": "Account public key in lowercase hexadecimal, only when carried by the first send."
+              },
+              "witness": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "Witness entries in view form."
+              },
+              "raw": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$",
+                "description": "Original transaction bytes in lowercase hexadecimal, only when include_raw is true and the witness is available."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Original length in bytes including the witness. Omitted if the signed length is ambiguous."
+              },
+              "finalized": {
+                "type": "boolean",
+                "description": "Present for confirmed transactions where finality is enforced. Only true confirms finality."
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "block"
+                    ]
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "position"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness",
+                  "size"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "witness_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "unsigned"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "witness_digest"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "carried_key"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  },
+                  "witness_status": {
+                    "type": "string",
+                    "enum": [
+                      "full"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness_status",
+                  "unsigned",
+                  "witness_digest",
+                  "witness",
+                  "size"
+                ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "transaction"
+                    ]
+                  },
+                  "witness_status": {
+                    "type": "string",
+                    "enum": [
+                      "sealed"
+                    ]
+                  }
+                },
+                "required": [
+                  "witness_status",
+                  "unsigned",
+                  "witness_digest"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "witness"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "raw"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
           }
         },
         "required": [
@@ -2687,7 +2981,8 @@
             "type": "string",
             "enum": [
               "idle",
-              "syncing"
+              "syncing",
+              "upgrade_required"
             ]
           },
           "synced": {
@@ -2721,6 +3016,7 @@
               2003,
               2004,
               2005,
+              2006,
               3000,
               4000,
               4001,
@@ -2750,6 +3046,7 @@
               "name_not_found",
               "asset_not_found",
               "round_not_found",
+              "lock_not_found",
               "transaction_refused",
               "node_syncing",
               "indexer_behind",
@@ -2768,7 +3065,17 @@
             "type": "boolean"
           },
           "details": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "refusal": {
+                "type": "string",
+                "description": "Specific reason for a refused request."
+              },
+              "field": {
+                "type": "string",
+                "description": "Field name or dotted path when a field caused the refusal."
+              }
+            }
           }
         },
         "required": [
@@ -2868,6 +3175,12 @@
             "retriable": false
           },
           {
+            "code": 2006,
+            "message": "lock_not_found",
+            "status": 404,
+            "retriable": false
+          },
+          {
             "code": 3000,
             "message": "transaction_refused",
             "status": 422,
@@ -2939,7 +3252,7 @@
           "signatures": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 5
+            "maximum": 7
           },
           "units": {
             "type": "integer",
@@ -3025,6 +3338,105 @@
               "burned_fees",
               "donations"
             ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Where the asset layer is in force: the asset's name (ROOT: Root)."
+          },
+          "supply_policy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "protocol"
+            ],
+            "description": "Where the asset layer is in force: fixed for a native asset, protocol for ROOT."
+          },
+          "metadata": {
+            "type": "object",
+            "nullable": true,
+            "description": "Where the asset layer is in force: the asset's metadata pointer, or null (always null for ROOT).",
+            "properties": {
+              "uri": {
+                "type": "string"
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "uri",
+              "content_hash"
+            ],
+            "additionalProperties": false
+          },
+          "authorities": {
+            "type": "object",
+            "description": "Where the asset layer is in force: the asset authority, an object with the holder and the pending holder, the text renounced, or the text protocol (ROOT).",
+            "properties": {
+              "asset": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "holder": {
+                        "type": "string",
+                        "description": "Bech32m text with the network's prefix."
+                      },
+                      "pending": {
+                        "type": "string",
+                        "description": "Bech32m text with the network's prefix.",
+                        "nullable": true
+                      }
+                    },
+                    "required": [
+                      "holder",
+                      "pending"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "renounced",
+                      "protocol"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "asset"
+            ],
+            "additionalProperties": false
+          },
+          "locked": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Where the asset layer is in force: the units in open locks (0 when no lock feature is in force)."
+          },
+          "created": {
+            "type": "object",
+            "description": "Where the asset layer is in force: the creation of a native asset, from the store's asset index; absent for ROOT.",
+            "properties": {
+              "transaction_identifier": {
+                "$ref": "#/components/schemas/TransactionIdentifier"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "creator": {
+                "type": "string",
+                "description": "Bech32m text with the network's prefix."
+              }
+            },
+            "required": [
+              "transaction_identifier",
+              "height",
+              "creator"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -3143,6 +3555,43 @@
               },
               "release": {
                 "$ref": "#/components/schemas/ReleaseLabel"
+              },
+              "unknown_activation": {
+                "type": "object",
+                "description": "On a relay: the activation seated validators announce in their hellos that the relay's software does not know: the one the relay holds for, else the one the most seats announce; absent when there is none. With `upgrade_required` the relay holds: at least `quorum` seats (the finality supermajority) announce it and the relay's next block is at or above `height`, so it applies no block and its forgers sign nothing until it runs software that knows the activation.",
+                "properties": {
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "protocol_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "of": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "quorum": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "upgrade_required": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "height",
+                  "protocol_version",
+                  "seats",
+                  "of",
+                  "quorum",
+                  "upgrade_required"
+                ]
               }
             },
             "required": [
@@ -3161,6 +3610,13 @@
           "sync_status",
           "metadata"
         ]
+      },
+      "HistoryVersion": {
+        "type": "integer",
+        "enum": [
+          1
+        ],
+        "description": "Sealed transaction history v1 is not active on any network. Send the integer 1 only if this endpoint lists 1 in /network/options history_versions. Omit the field otherwise."
       },
       "NetworkOptionsResponse": {
         "type": "object",
@@ -3185,6 +3641,16 @@
           },
           "metadata": {
             "type": "object"
+          },
+          "history_versions": {
+            "type": "array",
+            "description": "Supported history versions. A node configured with a sealing height returns [1]. Other nodes omit this field.",
+            "items": {
+              "$ref": "#/components/schemas/HistoryVersion"
+            },
+            "example": [
+              1
+            ]
           }
         },
         "required": [
@@ -4557,7 +5023,12 @@
             "$ref": "#/components/schemas/PartialBlockIdentifier"
           },
           "include_raw": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Request the original transaction bytes where available. Sealed rows always omit raw.",
+            "default": false
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -4579,7 +5050,12 @@
             "$ref": "#/components/schemas/TransactionIdentifier"
           },
           "include_raw": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Request the original transaction bytes where available. Sealed rows always omit raw.",
+            "default": false
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -4644,6 +5120,7 @@
           },
           "currencies": {
             "type": "array",
+            "maxItems": 100,
             "items": {
               "$ref": "#/components/schemas/Currency"
             }
@@ -4669,6 +5146,7 @@
           },
           "currencies": {
             "type": "array",
+            "maxItems": 100,
             "items": {
               "$ref": "#/components/schemas/Currency"
             }
@@ -4977,7 +5455,15 @@
           },
           "creator": {
             "type": "string",
-            "description": "Creator address. Requires the asset layer in the committed state."
+            "description": "Original creator address. Requires the asset layer in the committed state."
+          },
+          "holder": {
+            "type": "string",
+            "description": "Current asset authority address, independent of balance. Requires the asset layer in the committed state."
+          },
+          "pending": {
+            "type": "string",
+            "description": "Proposed asset authority address awaiting acceptance. Requires the asset layer in the committed state."
           },
           "symbol": {
             "type": "string",
@@ -5026,6 +5512,50 @@
         },
         "required": [
           "network_identifier"
+        ]
+      },
+      "IndexerSearchTransactionsResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "block_identifier": {
+                  "$ref": "#/components/schemas/BlockIdentifier"
+                },
+                "transaction": {
+                  "$ref": "#/components/schemas/Transaction"
+                }
+              },
+              "required": [
+                "block_identifier",
+                "transaction"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "transactions",
+          "total_count"
         ]
       },
       "IndexerSearchTransactionsRequest": {
@@ -5091,6 +5621,9 @@
           },
           "memo": {
             "type": "string"
+          },
+          "history_version": {
+            "$ref": "#/components/schemas/HistoryVersion"
           }
         },
         "required": [
@@ -5517,6 +6050,96 @@
         },
         "required": [
           "network_identifier"
+        ]
+      },
+      "IndexerNameListRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network_identifier": {
+            "$ref": "#/components/schemas/NetworkIdentifier"
+          },
+          "block_identifier": {
+            "$ref": "#/components/schemas/PartialBlockIdentifier"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 100
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[a-z]{1,20}$"
+          }
+        },
+        "required": [
+          "network_identifier"
+        ]
+      },
+      "IndexerNameListResponse": {
+        "type": "object",
+        "properties": {
+          "block_identifier": {
+            "$ref": "#/components/schemas/BlockIdentifier"
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Block time in milliseconds since the Unix epoch."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z]{1,20}$"
+                },
+                "holder": {
+                  "type": "string",
+                  "description": "Holder address at the selected block."
+                },
+                "registration_height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Original registration height, preserved through claims."
+                },
+                "validator": {
+                  "type": "boolean",
+                  "description": "The holder is a registered validator, including resigned validators."
+                }
+              },
+              "required": [
+                "name",
+                "holder",
+                "registration_height",
+                "validator"
+              ]
+            }
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Present only when more matches remain."
+          }
+        },
+        "required": [
+          "block_identifier",
+          "timestamp",
+          "names",
+          "total_count"
         ]
       },
       "IndexerIndexerStatusRequest": {
@@ -6248,6 +6871,52 @@
           "last_inactive_round",
           "earliest_revoke_height"
         ]
+      }
+    },
+    "responses": {
+      "HistoryBadRequest": {
+        "description": "For history negotiation, code 1000 (invalid_request) names history_version in details.field. Sending the field to an unconfigured node gives unknown_field. Omitting it when reading a sealed row gives history_version_required.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "history_version_required": {
+                "value": {
+                  "code": 1000,
+                  "message": "invalid_request",
+                  "retriable": false,
+                  "details": {
+                    "refusal": "history_version_required",
+                    "field": "history_version"
+                  }
+                }
+              },
+              "unknown_field": {
+                "value": {
+                  "code": 1000,
+                  "message": "invalid_request",
+                  "retriable": false,
+                  "details": {
+                    "refusal": "unknown_field",
+                    "field": "history_version"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "IndexUnavailable": {
+        "description": "An index read or stream subscription returns 6001 (unavailable) during a rebuild or when the snapshot does not match the primary. Other temporary failures also use this status.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     }
   },

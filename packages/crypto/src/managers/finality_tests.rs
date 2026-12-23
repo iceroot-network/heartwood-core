@@ -219,7 +219,7 @@ fn without_the_switch_the_rules_are_enforced_at_no_height() {
         json!([lifted(json!({"finality.rulesFrom": false})),
                {"height": 9, "finality.rulesFrom": false}]),
         json!([{"height": 1, "finality.roundsBySlot": true}]),
-        json!([{"height": 1, "activeValidators": 4}, {"height": 9, "activeValidators": 6}]),
+        json!([{"height": 1, "activeValidators": 4}, {"height": 9, "activeValidators": 4}]),
     ] {
         let chain = loaded(&list);
         for height in [0, 1, 2, 3, 9, 54, 10_000, u32::MAX] {

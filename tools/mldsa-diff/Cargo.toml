@@ -14,9 +14,9 @@ publish = false
 # input.
 heartwood-primitives = { path = "../../packages/primitives", features = ["difftest"] }
 # The cross-check library, called directly.
-aws-lc-rs = "=1.18.1"
+aws-lc-rs = "=1.18.2"
 # A third implementation.
-fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-65"] }
 # A fourth, in two code paths (portable, and 256-bit SIMD chosen at run time), for ML-DSA-65 only.
 # 0.0.10 is the newest release at least two weeks old (0.0.11 is of 2026-10-07) and the oldest
 # with every advisory against the crate fixed (GHSA-fhvh-vw7h-9xf3, fixed in 0.0.9).

@@ -55,9 +55,9 @@ The report is the same as `heartwood doctor --json` gives (see [the doctor](doct
   that time `run_checks` called with the same arguments returns that report as it is, and with other
   arguments it runs the checks again, so a report always covers what was asked; `cachedForSeconds`
   says how old it is, and `get_report` gives the last report made. A run takes at most 5 seconds and
-  12 requests to the relay's API, so a client that keeps its arguments the same stays near a quarter
-  of the API's limit of 100 requests a minute for a loopback client; one that varies them runs more
-  often.
+  12 requests to the relay's API, so a client that keeps its arguments the same stays near 24
+  requests a minute, under a tenth of the API's default limit of 300 requests a minute for a client;
+  one that varies them runs more often.
 - A fresh read of a role's log also happens at most once every 30 seconds for the same role and
   arguments. Within that time `read_log_summary` called with the same arguments returns that summary
   as it is, and another window runs a new read; the summary's `windowMinutes` says which window it

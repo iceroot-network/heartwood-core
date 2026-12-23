@@ -2,13 +2,15 @@
 
 use heartwood_kernel::log::Level;
 
-use crate::doctor::checks::process::{ints, relay};
+use crate::doctor::checks::process::{fin, ints, on_relay, relay};
 use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::{Chain, Log, Process};
 use crate::doctor::report::Finding;
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::seams::RoleState;
+use crate::doctor::seams::Subject::Relay;
 use crate::doctor::sources::logs::LineKind;
+use crate::doctor::sources::patterns::written;
 use crate::doctor::view::{Reason, Source, Unknown, View};
 use crate::seams::Role;
 
@@ -34,20 +36,42 @@ pub(crate) fn synced_once(view: &dyn View) -> Result<bool, Unknown> {
     }
 }
 
-/// `sync.state`.
+/// `sync.state`: the lag is judged first. Seated validators that announce an activation the
+/// relay's software does not know are a finding of their own; it comes after a `fell-behind` and
+/// stands alone where the lag is no failure, and a relay that holds below the activation is the
+/// failure that says it.
 pub fn state(input: &CheckInput<'_>) -> Vec<Finding> {
-    relay(input, |view| {
+    on_relay(input, || {
+        let view = input.view;
         let (status, syncing) = (view.api_status()?, view.api_syncing()?);
         let (height, blocks) = (status.now, status.blocks_count.max(syncing.blocks).max(0));
         // Only a relay far behind needs the log to tell a first sync from a fall.
-        let verdict = match (status.synced, blocks > ROUND, synced_once(view)) {
-            (true, ..) => (Pass, "synced"),
-            (_, _, Ok(false)) => (Warn, "first-sync"),
-            (_, true, Ok(true)) => (Fail, "fell-behind"),
-            (_, true, Err(cause)) => return Err(cause),
-            _ => (Warn, "catching-up"),
+        let lag = match (status.synced, blocks > ROUND, synced_once(view)) {
+            (true, ..) => Ok((Pass, "synced")),
+            (_, _, Ok(false)) => Ok((Warn, "first-sync")),
+            (_, true, Ok(true)) => Ok((Fail, "fell-behind")),
+            (_, true, Err(cause)) => Err(cause),
+            _ => Ok((Warn, "catching-up")),
         };
-        Ok((Chain, verdict, ints!(height, blocks)))
+        let behind = |verdict| fin(input, Relay, (Chain, verdict, ints!(height, blocks)));
+        let Some(announced) = status.activation else {
+            return Ok(vec![behind(lag?)]);
+        };
+        let (at, protocol) = (announced.height, announced.protocol_version);
+        let (seats, of) = (announced.seats, announced.of);
+        let facts = ints!(height, at, protocol, seats, of);
+        // Enough seats announce it, and the relay holds below it: whatever its sync, it needs the
+        // release that knows it.
+        let verdict = if announced.held {
+            (Fail, "upgrade-required")
+        } else {
+            (Warn, "activation-announced")
+        };
+        let announcement = fin(input, Relay, (Chain, verdict, facts));
+        Ok(match lag {
+            Ok(fell @ (Fail, _)) if !announced.held => vec![behind(fell), announcement],
+            _ => vec![announcement],
+        })
     })
 }
 
@@ -57,9 +81,17 @@ pub fn forks(input: &CheckInput<'_>) -> Vec<Finding> {
         let log = view.log(Role::Relay)?;
         log.shows(Level::Info)?;
         let (mut forks, mut failures, mut corrupt) = (0u32, 0u32, 0u32);
+        let mut recovering = false;
         for event in &log.events {
             match &event.kind {
-                LineKind::ForkRecoveryStarted => forks += 1,
+                // A fork recovery of an earlier release also logged its removal: one fork.
+                LineKind::BlocksRemoved { .. } if recovering => recovering = false,
+                LineKind::ForkRecoveryStarted
+                | LineKind::BranchSwitched
+                | LineKind::BlocksRemoved { .. } => {
+                    forks += 1;
+                    recovering = event.kind == LineKind::ForkRecoveryStarted;
+                }
                 LineKind::DownloadedBlockNotAccepted
                 | LineKind::NoBlocksFromAnyPeer { .. }
                 | LineKind::NoPeersToDownload
@@ -87,7 +119,11 @@ pub fn forks(input: &CheckInput<'_>) -> Vec<Finding> {
             _ if forks >= FORKS_FAIL => (Log, (Fail, "many")),
             _ if corrupt > 0 => (Log, (Warn, "corruption-logged")),
             _ if forks > 0 || failures > 0 => (Log, (Warn, "some")),
-            _ => (Log, (Pass, "none")),
+            _ => {
+                let kinds = ["ForkRecoveryStarted", "BranchSwitched", "BlocksRemoved"];
+                written(&kinds, Source::RelayLog)?;
+                (Log, (Pass, "none"))
+            }
         };
         Ok((basis, verdict, ints!(forks, failures, minutes)))
     })

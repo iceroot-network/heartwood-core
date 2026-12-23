@@ -43,11 +43,11 @@ INDEXER_ROUTES_SOURCE = os.path.join(REPO, "packages", "indexer", "src", "routes
 def indexer_routes():
     """The paths the indexer serves under its base path, read from the table in its own source.
 
-    Each `post!("/path", ...)` of the table `ROUTES` is a route; the event stream (`GET /events`) is served beside it.
+    The table declares network-scoped requests with `post!` and `paged!`. The stream uses GET.
     Nothing here is a guess of the launcher's: if the source changes, this changes with it."""
     text = read(INDEXER_ROUTES_SOURCE)
     table = text[text.index("pub const ROUTES"):text.index("pub const RELAY_ONLY")]
-    paths = re.findall(r'post!\(\s*"(/[a-z0-9/_-]+)"', table)
+    paths = re.findall(r'(?:post|paged)!\(\s*"(/[a-z0-9/_-]+)"', table)
     assert len(paths) >= 15 and "/indexer/status" in paths, paths
     return set(paths)
 
@@ -593,6 +593,13 @@ class Units(unittest.TestCase):
         self.assertIn("pub const P2P_PORT: u16 = 27668;", read(os.path.join(REPO, "packages/cli/src/devnet/mod.rs")))
         self.assertEqual(peers["list"][0], {"ip": nodes[1]["address"], "port": g.P2P_PORT, "nodeId": nodes[1]["nodeId"]})
         self.assertEqual(env["HEARTWOOD_P2P_PORT"], str(g.P2P_PORT))
+
+    def test_the_indexer_table_includes_plain_and_paged_requests(self):
+        served = indexer_routes()
+        self.assertIn("/indexer/status", served)
+        self.assertIn("/search/transactions", served)
+        self.assertIn("/name/list", served)
+        self.assertNotIn("/name", served)
 
     def test_the_readiness_check_asks_only_routes_the_indexer_serves(self):
         served = indexer_routes()

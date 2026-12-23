@@ -198,6 +198,13 @@ fn the_template_is_one_for_any_network_and_the_node_loads_it() {
             .filter_map(|p| p["package"].as_str())
             .collect();
         assert!(indexer.contains(&"heartwood-indexer"), "{indexer:?}");
+        // Its P2P listener has a port of its own, the number after the indexer's: the `.env`
+        // names the relay's.
+        let entry = (file["indexer"]["plugins"].as_array().unwrap().iter())
+            .find(|p| p["package"] == "heartwood-p2p")
+            .unwrap();
+        let own = entry["options"]["server"]["port"].as_u64().unwrap();
+        assert_eq!(own, p2p.parse::<u64>().unwrap() + 3, "{network}");
         let peers = heartwood_kernel::config::peers::load(config).unwrap();
         assert!(peers.list.is_empty() && peers.sources.is_empty());
     }

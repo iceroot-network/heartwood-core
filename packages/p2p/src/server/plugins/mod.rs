@@ -106,7 +106,7 @@ impl Plugins {
                 404 => "Not a websocket connection",
                 _ => refusal.message.as_str(),
             };
-            let now = self.parts.clock.now_ms();
+            let now = self.parts.clock.monotonic_ms();
             let bans = &self.parts.ban_hammer;
             bans.refused(session);
             let source = Source {

@@ -4,9 +4,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use crate::doctor::DoctorProfile;
+pub(super) use super::process::int;
 use crate::doctor::registry::CheckInput;
-use crate::doctor::report::{Advice, Basis, Fact, Finding, Status, keys};
+use crate::doctor::report::{Basis, Fact, Finding, Status, keys};
 use crate::doctor::seams::{AccessEntry, RelayFacts, Subject, subject_of};
 use crate::doctor::sources::probes::ServiceState;
 use crate::doctor::sources::procfs::{SocketRow, TcpState};
@@ -34,9 +34,7 @@ pub(super) fn run(
     }
     vec![match body() {
         Ok((status, key, values)) => {
-            let mut finding = Finding::new(input.id(), subject, status, basis, Advice::key(key));
-            (finding.facts, finding.advice.values) = (values.clone(), values);
-            finding
+            super::process::fin(input, subject, (basis, (status, key), values))
         }
         Err(unknown) if matches!(unknown.reason, Reason::NotRunning | Reason::NotConfigured) => {
             skipped()
@@ -54,13 +52,8 @@ pub(super) fn graded(fail: bool, warn: bool) -> (Status, &'static str) {
     }
 }
 
-/// An integer fact, clamped.
-pub(super) fn int<T: TryInto<i64>>(n: T) -> Fact {
-    Fact::Int(n.try_into().unwrap_or(i64::MAX))
-}
-
 /// The listening sockets of `role` ([`View::role_listeners`]).
-fn listeners(view: &dyn View, role: Role) -> Result<Vec<SocketRow>, Unknown> {
+pub(super) fn listeners(view: &dyn View, role: Role) -> Result<Vec<SocketRow>, Unknown> {
     let owner = view.role_listeners(role)?;
     let own = |row: &&SocketRow| owner.listens(row);
     Ok(view.sockets()?.iter().filter(own).copied().collect())
@@ -152,8 +145,7 @@ pub fn p2p_listen(input: &CheckInput<'_>) -> Vec<Finding> {
     })
 }
 
-/// The API's exposure: public on a relay a forger uses is a warn (a fact under the onboarding
-/// profile, which asks the operator to open it).
+/// A public API on a relay used by a forger warrants a warning in every profile.
 pub fn api_exposure(input: &CheckInput<'_>) -> Vec<Finding> {
     run(input, (Some(Role::Relay), Basis::Socket), || {
         let config = input.view.relay_config()?;
@@ -167,8 +159,6 @@ pub fn api_exposure(input: &CheckInput<'_>) -> Vec<Finding> {
         let values = vec![("port", Fact::Port(api.port()))];
         let (status, key) = if ips.iter().all(|ip| ip.to_canonical().is_loopback()) {
             (Status::Pass, "loopback")
-        } else if input.options.profile == DoctorProfile::Onboarding {
-            (Status::Pass, "exposed-onboarding")
         } else if forger_of(input.view, config)?.is_none() {
             (Status::Pass, "no-forger")
         } else {
@@ -246,14 +236,15 @@ pub fn firewall(input: &CheckInput<'_>) -> Vec<Finding> {
     })
 }
 
-/// Reachability from outside cannot be seen from inside: `unknown`, with where not to test from.
+/// Reachability from outside cannot be seen from inside: `unknown`, with where not to test from;
+/// a warning when the relay's newest status line says that no peer asks it for its status.
 pub fn reachable(input: &CheckInput<'_>) -> Vec<Finding> {
     run(input, (Some(Role::Relay), Basis::System), || {
         let port = input.view.relay_config()?.p2p.port();
-        Ok((
-            Status::Unknown,
-            "unverifiable",
-            vec![("port", Fact::Port(port))],
-        ))
+        let values = vec![("port", Fact::Port(port))];
+        if (input.view.log(Role::Relay)).is_ok_and(super::quorum::unreached) {
+            return Ok((Status::Warn, "unreached", values));
+        }
+        Ok((Status::Unknown, "unverifiable", values))
     })
 }

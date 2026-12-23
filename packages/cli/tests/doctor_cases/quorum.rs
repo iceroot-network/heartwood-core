@@ -45,6 +45,14 @@ fn ip(text: &str) -> IpAddr {
     text.parse().unwrap()
 }
 
+/// A forger linked on loopback whose relay's log holds its status lines ([`super::reach`]).
+fn reached(warned: bool, cleared: bool) -> FakeView {
+    let mut view = linked(with_log(Vec::new()), &["127.0.0.1:6002"]);
+    let lines = super::reach(at(100), warned, cleared);
+    view.logs.insert(Role::Relay, Ok(log(Role::Relay, lines)));
+    view
+}
+
 /// "A new attestation session from A replaces the session from B", for each pair.
 fn sessions(pairs: &[(&str, &str)], starts: usize) -> FakeView {
     let started = (0..starts).map(|n| (at(300) + n as i64, LineKind::ForgerStarted));
@@ -171,7 +179,7 @@ pub fn cases() -> Vec<Case> {
             "attestation: linked to another host's relay",
             check,
             remote,
-            &[(F, Status::Warn, "remote-relay")],
+            &[(F, Status::Pass, "attested")],
         ),
         case(
             "attestation: no link",
@@ -183,7 +191,17 @@ pub fn cases() -> Vec<Case> {
             "attestation: linked to another host's relay, no relay on this host",
             check,
             forger_only(remote_view()),
-            &[(F, Status::Warn, "remote-relay")],
+            &[(F, Status::Pass, "attested")],
+        ),
+        case(
+            "attestation: the socket table hidden from this user, refusals in the log",
+            check,
+            {
+                let mut hidden = with_log(vec![(at(40), not_attesting.clone())]);
+                hidden.sockets = Err(unknown(Source::Sockets, Reason::Denied));
+                hidden
+            },
+            &[(F, Status::Warn, "not-attesting")],
         ),
         case(
             "attestation: no link, no relay on this host",
@@ -196,6 +214,35 @@ pub fn cases() -> Vec<Case> {
             check,
             linked(with_log(vec![(at(40), not_attesting)]), &["127.0.0.1:6002"]),
             &[(F, Status::Warn, "not-attesting")],
+        ),
+        case(
+            "attestation: an attestation not signed, as the forger writes it",
+            check,
+            {
+                let line = "Attestation for round 120 not signed: round 120 is not the forger's round 118, the one before it or the one after it";
+                let kinds = super::classified(Role::Forger, Level::Warning, &[line]);
+                let events = kinds.into_iter().map(|kind| (at(40), kind)).collect();
+                linked(with_log(events), &["127.0.0.1:6002"])
+            },
+            &[(F, Status::Warn, "not-attesting")],
+        ),
+        case(
+            "attestation: the relay warns that no peer asks for its status",
+            check,
+            reached(true, false),
+            &[(R, Status::Warn, "unreached")],
+        ),
+        case(
+            "attestation: a peer asked again after the warning",
+            check,
+            reached(true, true),
+            &[(F, Status::Pass, "attested")],
+        ),
+        case(
+            "attestation: neither status line",
+            check,
+            reached(false, false),
+            &[(F, Status::Pass, "attested")],
         ),
         case(
             "attestation: one replacement per start",
@@ -271,10 +318,8 @@ fn attestation_keeps_its_link_findings_when_a_log_cannot_be_read() {
             .map(|f| (f.status, f.advice.key.to_string()))
             .collect()
     };
-    let warn = vec![(Status::Warn, "remote-relay".to_string())];
     let fail = vec![(Status::Fail, "no-link".to_string())];
     // No relay on this host: its log is not needed.
-    assert_eq!(statuses(&forger_only(remote_view())), warn);
     assert_eq!(statuses(&forger_only(linked(view(), &[]))), fail);
     // A relay here whose log cannot be read, or a forger log that cannot be read, leaves the
     // findings from the socket table.
@@ -283,9 +328,6 @@ fn attestation_keeps_its_link_findings_when_a_log_cannot_be_read() {
         (Role::Forger, Source::ForgerLog),
     ] {
         let denied = || Err(unknown(source, Reason::Denied));
-        let mut remote = remote_view();
-        remote.logs.insert(role, denied());
-        assert_eq!(statuses(&remote), warn, "{role:?}");
         let mut none = linked(view(), &[]);
         none.logs.insert(role, denied());
         assert_eq!(statuses(&none), fail, "{role:?}");

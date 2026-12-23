@@ -117,12 +117,48 @@ impl KeyIdRecord {
         KeyIdRecord::open_with_limit(path, chain, MAX_KEY_FILES)
     }
 
+    /// [`KeyIdRecord::open`]'s refusals without its writes, for a forger that may be running: a
+    /// temporary file is left where it is (the forger may be writing it), nothing is created or
+    /// synced, and a record not made yet is no refusal.
+    pub fn check(path: &Path, chain: &ChainIdentity) -> Result<(), RecordError> {
+        KeyIdRecord::read(path, chain, MAX_KEY_FILES, false).map(drop)
+    }
+
     /// [`KeyIdRecord::open`] for a directory of at most `limit` key files.
     pub fn open_with_limit(
         path: &Path,
         chain: &ChainIdentity,
         limit: usize,
     ) -> Result<KeyIdRecord, RecordError> {
+        // A temporary file that was never renamed is a write that did not finish: ignored.
+        let _ = fs::remove_file(common::temporary(path));
+        let (record, found) = KeyIdRecord::read(path, chain, limit, true)?;
+        let keys = record.keys();
+        // The directory lasts before a block is signed on what it holds.
+        sync_directory(&keys).map_err(|error| io_error(&keys, error))?;
+        if !found {
+            let mut marker = json!({"format": FORMAT, "keys": KEYS});
+            extend(&mut marker, Bound::of(chain).fields());
+            write_file(path, marker.to_string().as_bytes())
+                .map_err(|error| io_error(path, error))?;
+        }
+        heartwood_kernel::info!(
+            "Key files read from the signing record {}: {}",
+            keys.display(),
+            record.entries.len()
+        );
+        Ok(record)
+    }
+
+    /// The record whose marker is `path`, read with every refusal of a start, and whether its
+    /// marker was there. Only a start (`start`) creates the missing directories and removes the
+    /// temporary files.
+    fn read(
+        path: &Path,
+        chain: &ChainIdentity,
+        limit: usize,
+        start: bool,
+    ) -> Result<(KeyIdRecord, bool), RecordError> {
         let mut record = KeyIdRecord {
             path: path.to_owned(),
             chain: Bound::of(chain),
@@ -130,8 +166,6 @@ impl KeyIdRecord {
             entries: BTreeMap::new(),
             failed: BTreeMap::new(),
         };
-        // A temporary file that was never renamed is a write that did not finish: ignored.
-        let _ = fs::remove_file(common::temporary(path));
         let found = common::read(path, MAX_FILE)?;
         if let Some((_, marker)) = &found {
             if text(marker, "format") != Some(FORMAT) {
@@ -145,28 +179,20 @@ impl KeyIdRecord {
         // The directory that holds the key files is the forger's alone: not a link, and no mode
         // that gives the group or others any access (`docs/finality.md` section 12).
         refuse_link(&keys)?;
-        if found.is_some() && !keys.try_exists().map_err(io)? {
+        let exists = keys.try_exists().map_err(io)?;
+        if found.is_some() && !exists {
             return Err(corrupt(&keys, "the key files' directory is missing"));
         }
-        create_directory(parent(path))
-            .and_then(|()| create_directory(&keys))
-            .map_err(io)?;
-        refuse_open_mode(&keys, 0o700)?;
-        record.load_keys(&keys)?;
-        // The directory lasts before a block is signed on what it holds.
-        sync_directory(&keys).map_err(io)?;
-        if found.is_none() {
-            let mut marker = json!({"format": FORMAT, "keys": KEYS});
-            extend(&mut marker, Bound::of(chain).fields());
-            write_file(path, marker.to_string().as_bytes())
-                .map_err(|error| io_error(path, error))?;
+        if start {
+            create_directory(parent(path))
+                .and_then(|()| create_directory(&keys))
+                .map_err(io)?;
+        } else if !exists {
+            return Ok((record, false));
         }
-        heartwood_kernel::info!(
-            "Key files read from the signing record {}: {}",
-            keys.display(),
-            record.entries.len()
-        );
-        Ok(record)
+        refuse_open_mode(&keys, 0o700)?;
+        record.load_keys(&keys, start)?;
+        Ok((record, found.is_some()))
     }
 
     /// What the record allows for `key` at `slot`, `own_slot` being the slot of the forger's
@@ -338,8 +364,8 @@ impl KeyIdRecord {
         })
     }
 
-    /// Read every key file of `keys`; a temporary file is removed.
-    fn load_keys(&mut self, keys: &Path) -> Result<(), RecordError> {
+    /// Read every key file of `keys`; a temporary file is skipped, and removed at a `start`.
+    fn load_keys(&mut self, keys: &Path, start: bool) -> Result<(), RecordError> {
         let io = |error| io_error(keys, error);
         for (count, entry) in fs::read_dir(keys).map_err(io)?.enumerate() {
             if count == self.limit {
@@ -350,7 +376,9 @@ impl KeyIdRecord {
             }
             let file = entry.map_err(io)?.path();
             if is_temporary(&file) {
-                let _ = fs::remove_file(&file);
+                if start {
+                    let _ = fs::remove_file(&file);
+                }
                 continue;
             }
             let (_, value) =

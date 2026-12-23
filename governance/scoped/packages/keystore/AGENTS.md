@@ -13,6 +13,7 @@ This file applies to `packages/keystore/` and everything below it. While the tes
 - Argon2id costs: new files at least 19 MiB and 2 passes; readers refuse more than 1 GiB, 32 passes or 16 lanes. Do not lower the minimum.
 - No flag, variable or file carries a passphrase's value into a command line. Do not add one.
 - Key and passphrase files are read through a checked descriptor (not a link, regular, owner is the user or root, no group or other permission) and written at mode 0600 beside the target, then renamed. Do not relax any of it.
+- One exception, for a passphrase file only and never a key file: a systemd credential owned by uid 0 and gid 0, with mode & 0o037 == 0 (group read only), directly in the directory $CREDENTIALS_DIRECTORY names (an absolute path, both canonicalised); every other check (regular file, no link, same file before and after the open) still applies. Do not widen it.
 - No secret, and no secret's length, in an error, `Debug` text or log line.
 - Never create a real key file in a test fixture, a commit or a report. Use throwaway seeds in tests only.
 

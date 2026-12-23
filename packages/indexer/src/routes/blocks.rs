@@ -133,14 +133,6 @@ pub(super) fn resolve(
     found.ok_or_else(not_found)
 }
 
-/// `raw` added to the metadata of a rendered transaction.
-fn with_raw(mut value: Value, bytes: &[u8]) -> Value {
-    if let Some(metadata) = value.get_mut("metadata").and_then(Value::as_object_mut) {
-        metadata.insert("raw".into(), Value::from(text::hex_text(bytes)));
-    }
-    value
-}
-
 fn operation_count(value: &Value) -> usize {
     value
         .get("operations")
@@ -220,6 +212,15 @@ pub fn block(context: &Context, fields: &Fields) -> Answer {
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        let mut transactions = render::Transactions::new(
+            context,
+            connection,
+            tip.height,
+            finalized,
+            include_raw,
+            fields,
+        );
+        transactions.check_block(row.height)?;
         let mut shown: Vec<Value> = Vec::new();
         let mut left_out: Vec<Value> = Vec::new();
         let mut operations = 0_usize;
@@ -231,14 +232,7 @@ pub fn block(context: &Context, fields: &Fields) -> Answer {
                 left_out.push(transaction_identifier(&id));
                 continue;
             }
-            let decoded = render::decode(context, connection, row.height, &bytes)?;
-            let position = u32::try_from(position).map_err(|_| corrupt("a position"))?;
-            let mut value = render::transaction(
-                context, connection, &decoded, row.height, position, tip.height, finalized,
-            )?;
-            if include_raw {
-                value = with_raw(value, &bytes);
-            }
+            let value = transactions.item(row.height, position, &bytes)?;
             let count = operation_count(&value);
             if operations.saturating_add(count) <= BLOCK_OPERATION_BOUND {
                 operations = operations.saturating_add(count);
@@ -315,17 +309,16 @@ pub fn transaction(context: &Context, fields: &Fields) -> Answer {
             match stored {
                 None => None,
                 Some((position, bytes)) => {
-                    let decoded = render::decode(context, connection, row.height, &bytes)?;
-                    let position = u32::try_from(position).map_err(|_| corrupt("a position"))?;
                     let finalized = render::finalized_at(connection, tip.height)?;
-                    let value = render::transaction(
-                        context, connection, &decoded, row.height, position, tip.height, finalized,
-                    )?;
-                    Some(if include_raw {
-                        with_raw(value, &bytes)
-                    } else {
-                        value
-                    })
+                    let mut transactions = render::Transactions::new(
+                        context,
+                        connection,
+                        tip.height,
+                        finalized,
+                        include_raw,
+                        fields,
+                    );
+                    Some(transactions.item(row.height, position, &bytes)?)
                 }
             }
         };

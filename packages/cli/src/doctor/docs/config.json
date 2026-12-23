@@ -148,7 +148,7 @@
       "advice": {
         "none": "No forger key file is on this relay's host.",
         "forger": "The key file belongs to this host's forger.",
-        "stray": "This host holds a forger key file ({path}), but no forger of this instance runs here. The relay never reads it. Keep keys only on the forger's host."
+        "stray": "This host holds a forger key file ({path}), but no forger of this instance runs here. A relay reads it only to learn which validators it hosts (a private relay): it needs no seed. Keep the consensus seeds, and the key files the list names, only on the forger's host; a list that holds no seed, with none of its key files beside it, can stay."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#keys-stray"
     }

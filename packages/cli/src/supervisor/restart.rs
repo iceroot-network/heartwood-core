@@ -81,6 +81,17 @@ impl Restarts {
         }
     }
 
+    /// Count a start of the node that failed (its program could not be run), `age` after the
+    /// supervisor started, as a rapid exit, and decide what follows: always after a pause, even in
+    /// the first window, where a rapid exit is started again at once and the tries would be used up
+    /// in a moment.
+    pub fn after_failed_start(&mut self, age: Duration) -> AfterExit {
+        match self.after_exit(Duration::ZERO, age, false) {
+            AfterExit::Restart => AfterExit::RestartAfter(self.pause()),
+            other => other,
+        }
+    }
+
     /// The pause after the latest rapid exit: [`BACKOFF_FIRST`] for the first of a row, doubled for
     /// each next, up to [`BACKOFF_CAP`]. The first window's rapid exits count in the row.
     fn pause(&self) -> Duration {
@@ -184,6 +195,24 @@ mod tests {
         assert_eq!(restarts.rapid, MAX_UNSTABLE_RESTARTS - 1);
         let next = restarts.after_exit(SHORT, LATER, false);
         assert_eq!(next, AfterExit::RestartAfter(Duration::from_secs(16)));
+    }
+
+    #[test]
+    fn a_failed_start_counts_as_a_rapid_exit_and_always_waits() {
+        let mut restarts = Restarts::default();
+        assert_eq!(
+            restarts.after_failed_start(SOON),
+            AfterExit::RestartAfter(BACKOFF_FIRST)
+        );
+        assert_eq!((restarts.rapid, restarts.unstable), (1, 1));
+        assert_eq!(
+            restarts.after_failed_start(LATER),
+            AfterExit::RestartAfter(BACKOFF_FIRST * 2)
+        );
+        for _ in 2..MAX_RAPID_EXITS - 1 {
+            restarts.after_failed_start(LATER);
+        }
+        assert_eq!(restarts.after_failed_start(LATER), AfterExit::GiveUpRapid);
     }
 
     #[test]

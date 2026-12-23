@@ -22,12 +22,22 @@ pub enum CoreCommand {
     Manage(Manage),
 }
 
-/// The flags of `core run`: the relay's, which the core role takes whole.
+/// The flags of `core run`: the relay's, which the core role takes whole, and its forger's
+/// one-time record statements, as `forger run` takes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct CoreRun {
     /// The relay's flags.
     #[command(flatten)]
     pub relay: RelayRun,
+    /// Rebuild the signing record of a validator that has none from its latest block on the
+    /// chain, as `forger run --first-start-without-record` does. Only for `core run`.
+    #[arg(long = "first-start-without-record", default_value_t = false)]
+    pub first_start_without_record: bool,
+    /// Say that validators have never signed on this chain, as `forger run --never-signed` says
+    /// it: those named, or every validator the forger holds when no address is given. Only for
+    /// `core run`, on a chain by slot.
+    #[arg(long = "never-signed", value_name = "ADDRESS", num_args = 0.., value_delimiter = ',')]
+    pub never_signed: Option<Vec<String>>,
     /// Accepted for compatibility with the removed prompt.
     #[arg(
         long = "skip-prompts", alias = "skipPrompts", default_value_t = false,
@@ -62,9 +72,10 @@ pub struct CoreStart {
 }
 
 /// Refuse a start while a process of `roles` of the instance runs, under its supervisor or not,
-/// naming the first that does, as the earlier node's starts aborted on a running role: a
-/// relay's or a forger's start on the core role, the core role's on itself, its forger and its
-/// relay (a running core process holds the relay's and the forger's locks, so it comes first).
+/// naming the first that does, as the earlier node's starts aborted on a running role: a relay's
+/// or a forger's start on the roles that hold its lock, the core role's on itself, its forger, an
+/// indexer and its relay (a running core holds the relay's and the forger's locks, an indexer the
+/// relay's, so they come before the relay).
 pub(crate) fn refuse_running(instance: &Instance, roles: &[Role]) -> Result<(), ProcessError> {
     for &role in roles {
         let other = Instance {
@@ -88,11 +99,19 @@ pub fn run(command: CoreCommand) -> ExitCode {
             stub
         }
         CoreCommand::Run(run) => crate::exit_with_status(crate::app::core::run_core(&run)),
+        CoreCommand::Start(start)
+            if start.run.first_start_without_record || start.run.never_signed.is_some() =>
+        {
+            let why = "--first-start-without-record and --never-signed are for one foreground `core run`: the record it writes makes the flag unnecessary at the next start";
+            crate::exit_with_status(Err::<(), _>(crate::app::core::CoreError::Config(
+                why.into(),
+            )))
+        }
         CoreCommand::Start(start) => on_instance(
             Role::Core,
             &start.run.relay.instance(),
             |i| -> Result<(), super::RoleError> {
-                refuse_running(i, &[Role::Core, Role::Forger, Role::Relay])?;
+                refuse_running(i, &[Role::Core, Role::Forger, Role::Indexer, Role::Relay])?;
                 let args = start.run.relay.args();
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
@@ -102,11 +121,46 @@ pub fn run(command: CoreCommand) -> ExitCode {
                 // The relay's node key is checked by the relay's rules, one passphrase for both.
                 let file = (start.run.relay.passphrase_file.as_deref())
                     .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()));
-                crate::app::forger::check_keys(i, file.as_deref())?;
-                crate::app::relay::check_started_node_key(i, file.as_deref())?;
+                let flag = Some("--passphrase-file");
+                crate::app::forger::check_keys(i, file.as_deref(), flag)?;
+                crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
+                crate::app::relay::check_started_node_key(i, file.as_deref(), flag)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             },
         ),
         CoreCommand::Manage(command) => super::manage(Role::Core, command),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    #[derive(Debug, Parser)]
+    struct Whole {
+        #[command(subcommand)]
+        command: super::CoreCommand,
+    }
+
+    #[test]
+    fn the_record_statements_are_flags_of_core_run_and_off_unless_given() {
+        let run = |words: &[&str]| match Whole::try_parse_from(words).unwrap().command {
+            super::CoreCommand::Run(run) => run,
+            _ => panic!("not a run"),
+        };
+        let plain = run(&["core", "run"]);
+        assert!(!plain.first_start_without_record && plain.never_signed.is_none());
+        let named = run(&["core", "run", "--never-signed", "tice1a,tice1b"]);
+        assert_eq!(
+            named.never_signed,
+            Some(vec!["tice1a".into(), "tice1b".into()])
+        );
+        let every = run(&[
+            "core",
+            "run",
+            "--never-signed",
+            "--first-start-without-record",
+        ]);
+        assert!(every.first_start_without_record && every.never_signed == Some(vec![]));
     }
 }

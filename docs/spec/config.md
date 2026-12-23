@@ -68,7 +68,7 @@ before an unknown name inside this object.
 | `feeBasisPoints` | consensus | 0 to 10,000; 9,000 |
 | `dynamicFees.minFee` | consensus | The base rate (`fees.md`): an amount above 0 (`bad_value` for 0) |
 | `dynamicFees.witnessAllowance` | consensus | `{ "ml-dsa-65": n }`, 0 to 32,768 |
-| `dynamicFees.addonBytes` | consensus | An object over the keys `transfer`, `secondKeyRegister`, `keyRotate`, `multiSignature`, `vote`, `validatorUpdate`, `validatorRegistration`, `nameRegister`, `nameClaim`, `shareDeclare`, each 0 to 2^40 (`fees.md`, section 3.2), and the thirteen names of the asset release, `assetCreate`, `assetMetadataUpdate`, `authorityPropose`, `authorityAccept`, `authorityCancel`, `authorityRenounce`, `timeLockTransfer`, `timeLockClaim`, `htlcLock`, `htlcClaim`, `htlcRefund`, `swap` and `assetExit`, each 0 to 2^40 as well (the operations behind the thirteen names are specified by that release). A `BURN` of ROOT and a `VALIDATOR_RESIGN` have no key: their floor is 0. A `BURN` of another asset (a later release) has no key either: its surcharge is 0 and its floor is the size term alone |
+| `dynamicFees.addonBytes` | consensus | An object over the keys `transfer`, `secondKeyRegister`, `keyRotate`, `multiSignature`, `vote`, `validatorUpdate`, `validatorRegistration`, `nameRegister`, `nameClaim`, `shareDeclare`, each 0 to 2^40 (`fees.md`, section 3.2), and the thirteen names of the asset release, `assetCreate`, `assetMetadataUpdate`, `authorityPropose`, `authorityAccept`, `authorityCancel`, `authorityRenounce`, `timeLockTransfer`, `timeLockClaim`, `htlcLock`, `htlcClaim`, `htlcRefund`, `swap` and `assetExit`, each 0 to 2^40 as well (the operations behind the thirteen names are specified by that release). A name that no entry in force sets has a surcharge of 0, whatever the operation, `transfer` included; the value 85 of `fees.md` is the one the first entry of a network file sets. A `BURN` of ROOT and a `VALIDATOR_RESIGN` have no key: their floor is 0. A `BURN` of another asset (a later release) has no key either: its surcharge is 0 and its floor is the size term alone |
 | `burn.minimumAmount` | consensus | An amount |
 | `validator.revokeDelay` | consensus | Blocks that must pass after a temporary resignation before it can be revoked (`operations.md`, RS-2); an integer from 1 to 2^32 − 1; 106 |
 | `vote` | consensus | `{ "minEntries", "maxEntries", "maxBasisPointsPerValidator", "maxContentBytes" }`, each 0 to 65,535, `minEntries` at most `maxEntries` |
@@ -171,13 +171,13 @@ judged. So a single item of 10,001 basis points is `donations_total`, not `bad_v
 entries: the first entry's height must be 1 (`bad_value`) and heights must be strictly increasing
 (`not_increasing`). Then the three rules of rounds by slot, in this order. The switch goes one way: an entry
 that sets `finality.roundsBySlot` to `false` after an earlier entry set it to `true` is refused
-(`rounds_by_slot_reverted`). In a file whose rounds are by slot (some entry sets the key to `true`) the
-round length is the first entry's `activeValidators` (1 when it sets none), so an entry that sets another
-value is refused (`active_validators_changed`); likewise the block time of a chain by slot is the first
+(`rounds_by_slot_reverted`). In every file, by slot or by height, the round length is the first entry's
+`activeValidators` (1 when it sets none), so an entry that sets another value is refused
+(`active_validators_changed`; `blocks.md`: no milestone changes it); likewise the block time of a chain by slot is the first
 entry's `blockTime`, so an entry that sets another value is refused (`block_time_changed`; when the first
 entry sets none, an entry that sets one is refused), because a change of the block time under rounds by
 slot is a designed activation of its own and not a milestone edit. In a file with no entry that sets the
-key to `true`, a changing `activeValidators` or `blockTime` loads as before. Then the three rules of
+key to `true`, a changing `blockTime` loads as before. Then the three rules of
 `finality.fieldsFrom`, in this order. The switch goes one way: an entry that sets `finality.fieldsFrom` to
 `false` after an earlier entry set it to `true` is refused (`fields_from_reverted`). In a file whose rounds
 are by slot (some entry sets `finality.roundsBySlot` to `true`) only the first entry turns the switch on:
@@ -246,8 +246,8 @@ directory.
 ## Package options of `app.json`
 
 `app.json` lists, for each role profile, the packages a process starts, each with an `options` object.
-This section describes the options of four packages, `heartwood-api`, `heartwood-indexer`, `heartwood-logger`
-and `heartwood-p2p` (the last two: the options named below). Every
+This section describes the options of five packages, `heartwood-api`, `heartwood-indexer`, `heartwood-logger`,
+`heartwood-p2p` and `heartwood-pool` (the logger and the peer-to-peer package: the options named below). Every
 option here is node-local: **none changes what makes a block or a transaction valid**, none enters a
 fingerprint, and two nodes with different values still agree on every block.
 
@@ -258,7 +258,8 @@ reader accepts the names `HEARTWOOD_API_HOST`, `HEARTWOOD_API_PORT`, `HEARTWOOD_
 `HEARTWOOD_API_RATE_LIMIT_WHITELIST`, `HEARTWOOD_API_RATE_LIMIT_BLACKLIST`,
 `HEARTWOOD_API_RATE_LIMIT_USER_LIMIT` and `HEARTWOOD_API_RATE_LIMIT_USER_EXPIRES` without a
 warning, and the API package does not read any of them, so setting one changes nothing (the `.env`
-that `heartwood config publish` writes does not set them). A key is a dotted path inside the
+that `heartwood config publish` writes does not set them). The earlier node's names of these settings
+(`CORE_API_HOST` and the rest) stop the start with the option of this table that replaces them. A key is a dotted path inside the
 object (`server.http.port` is `{ "server": { "http": { "port": n } } }`). A whole number is a JSON
 number or text that reads as one (no fraction); a boolean is `true` or `false`, or that text in any
 case. A value of the wrong type or out of its range stops the start with the
@@ -285,7 +286,7 @@ API.
 | `plugins.trustedProxies` | list of IP address texts | none | The addresses of the proxies in front of the node. A connection from one of them is read as the client address its `X-Forwarded-For` header reports (see `api.md`, section 8): the list is read from the right, each address that is itself a listed proxy is skipped, and the first other address is the client; a list that ends in a text that is not an address leaves the client the nearest address read. Every other connection is the client | none |
 | `options.disclosePeers` | boolean | `false` | Whether `peers` in `/network/status` lists the connected peers (`api.md`, section 8) | none |
 | `options.edge.maxConnections` | whole number, 1 to 1,000,000 | `1024` | The most connections held open at once; a further connection waits in the operating system's queue until one closes | none |
-| `options.edge.maxInFlight` | whole number, 1 to 100,000 | `64` | The most requests that read the node or the pool at once; one more is answered `unavailable` (503) | none |
+| `options.edge.maxInFlight` | whole number, 1 to 100,000 | `64` | The most requests that read the node or the pool at once; one more is answered `unavailable` (503). One client holds at most an eighth of them, rounded down, at least 1 (`api.md`, section 1) | none |
 | `options.edge.idleSeconds` | whole number, 1 to 86,400 | `30` | How long a connection may move no byte in either direction before it is closed | none |
 | `options.edge.bodySeconds` | whole number, 1 to 86,400 | `30` | How long the body of a request may take to arrive once its headers were read | none |
 
@@ -293,10 +294,17 @@ The fixed bounds of the API (the 4,194,304-byte body, the page bounds, the 40 tr
 submission) are not options; they are in `api.md`, section 1. The relay's own edge has three more
 fixed bounds: one client (an IPv4 address or an IPv6 /64 prefix) holds at most 16 connections, a
 connection lives at most 600 seconds (it is closed when it is idle between two requests after
-that), and the request bodies held in memory at once are at most 64 MiB in all (a request reserves
-the length its header declares, or 4,194,304 bytes when it declares none; one that does not fit is
-answered `unavailable`). A request being served is not idle: its time is bounded by the request
-time of 60 seconds, after which it is answered `unavailable`. The list `status` of `/validator/list`
+that), and the relay holds at most 64 MiB of request bodies in memory at once. Its per-client shares
+of the requests in flight, of the heavy routes and of the node's submission places are in `api.md`,
+section 1.
+
+A request first reserves its declared body length up to 64 KiB, or 64 KiB if the length is unknown.
+Reservations use whole KiB, at least one, and grow as bytes arrive. Each client may hold at most
+one eighth of the budget. The relay keeps one eighth available for initial reservations. If a
+reservation cannot fit, the relay answers `unavailable`. The whole body must arrive within
+`bodySeconds`. If no bytes arrive for a quarter of that time, the relay drops the body and frees
+its reservation. A request being served has a separate 60-second limit, after which the relay
+answers `unavailable`. The list `status` of `/validator/list`
 holds at most 16 items.
 
 ### heartwood-indexer
@@ -317,7 +325,7 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
 | `options.clients.maxConnections` | whole number, 1 to 1,000,000 | `64` | The most connections one client (an IPv4 address, or the first 64 bits of an IPv6 one) may hold at once; one more is closed at once | none |
 | `options.clients.maxStreams` | whole number, 1 to 100,000 | `8` | The most event streams one client may have open at once; one more is answered `unavailable` (503) | none |
 | `options.clients.maxInFlight` | whole number, 1 to 100,000 | `3` | The most requests one client may have reading the index at once; one more is answered `unavailable` (503). Keep it below the index's four read connections | none |
-| `options.clients.trustLoopback` | boolean | `false` | Exempts `127.0.0.1` and `::1` from per-client limits. IPv4-mapped addresses count as their IPv4 addresses. With this off, users behind a same-machine proxy share its per-client limits. Enable it only where outside clients cannot reach the indexer through an exempt proxy | none |
+| `options.clients.trustLoopback` | boolean | `false` | Exempts `127.0.0.1` and `::1` from per-client limits. IPv4-mapped addresses count as their IPv4 addresses. With this off, users behind a same-machine proxy share its per-client limits (one client: 3 requests in flight, one heavy read). With it on, a loopback proxy has no per-client bound at all, so the proxy's own limits are the only fairness between its users. Enable it only where outside clients cannot reach the indexer through an exempt proxy | none |
 
 **What the indexer follows and where it stores.** These are not options of the entry.
 
@@ -328,7 +336,8 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
   (`HEARTWOOD_PATH_DATA`, or the directory the instance's token and network name give). The node
   part of the indexer keeps its own copy of the chain and state in the same data directory, as a
   relay does. An index file that belongs to another chain stops the start (the index's `ChainMismatch`
-  refusal); a relay of another chain is shown by `/indexer/status` (`indexer.md`, section 1).
+  refusal); a relay of another chain is refused at the handshake and the indexer stays `catching_up`
+  (`indexer.md`, section 1).
 - The command is `heartwood indexer run` (foreground) or `heartwood indexer start` (under a
   supervisor; `--daemon` is on by default and `--daemon=false` keeps it in the foreground), with the
   flags `--token`, `--network`, `--env` and `--passphrase-file` (the file that holds the passphrase
@@ -340,7 +349,7 @@ not started. The base path is `/api` and is not an option (`indexer.md`, section
 | Bound | Value | Meaning |
 |---|---:|---|
 | Read connections of the index | 4 | The most read-only connections to the index file that serve requests; a request waits up to 5 seconds for one |
-| Heavy read permits | 2 in all, 1 per counted client | Heavy reads use the shared pool of four read connections. After reading the body and before waiting for a reader, the server returns `unavailable` (503) immediately if it cannot get either required permit |
+| Heavy read permits | 2 in all, 1 per counted client | Heavy reads (validator measurements, the name list, asset holders, deep pages and searches not narrowed by a key) use the shared pool of four read connections. After reading the body and before waiting for a reader, the server returns `unavailable` (503) immediately if it cannot get either required permit |
 | Time budget of one read | 10 seconds | A read still running after it is stopped and answered `unavailable` (503) |
 | Request read window | 60 seconds | The clock starts on the first read that supplies bytes. A later read that supplies bytes at or after the deadline fails. Starting the response write clears the clock |
 | Connection life | 600 seconds | The connection closes when idle between requests after this age. A request being served or an open event stream keeps it busy |
@@ -371,3 +380,21 @@ finality specification names; its other options, among them the inbound limits `
 | Option | Type | Default | Meaning | Effect on consensus |
 |---|---|---|---|---|
 | `finalityConflictDisconnectSeconds` | whole number, 1 to 86,400 | `600` | How long a peer whose chain conflicts with the node's finality stays disconnected (`docs/finality.md` section 7, Conflicting peers): its sessions are refused and it is not dialled for that time. The option applies on a network that enforces finality | none |
+
+### heartwood-pool
+
+The package is listed in the `core` and `relay` profiles: the transaction pool. Three of its options also have an
+environment name, read from the process's environment and `.env` as a default; a value in `app.json` wins over it:
+`HEARTWOOD_MAX_TRANSACTIONS_IN_POOL`, `HEARTWOOD_TRANSACTION_POOL_MAX_PER_SENDER` and
+`HEARTWOOD_TRANSACTION_POOL_MAX_PER_REQUEST`.
+
+| Option | Type | Default | Meaning | Effect on consensus |
+|---|---|---|---|---|
+| `enabled` | yes or no | `true` | Whether the pool runs. A pool that is off refuses every transaction with `pool_disabled` and puts back nothing of a reverted block | none |
+| `storage` | path | `<data>/pool/pool.sqlite` | The file the pool keeps its transactions in, so that a restart takes them back | none |
+| `maxTransactionsInPool` | whole number, 1 or more | `15,000` | The most transactions the pool holds | none |
+| `maxTransactionsPerSender` | whole number, 1 or more | `150` | The most transactions one sender may have in the pool, unless it is in `allowedSenders` | none |
+| `maxTransactionsPerRequest` | whole number, 1 or more | `40` | The most transactions one request may carry; a longer batch is refused as a whole. The peer-to-peer package broadcasts in batches of this size | none |
+| `allowedSenders` | list of addresses | none | The senders without a per-sender limit; an entry that is not an address of the network matches no sender | none |
+| `maxTransactionAge` | whole number, 1 or more | `2,700` | How many blocks a transaction may stay in the pool | none |
+| `workerPool.workerCount` | whole number, 1 or more | `min(max(1, ⌊cpus / 2⌋), 3)` | Read and checked; the pool starts no threads of its own and uses no worker count | none |

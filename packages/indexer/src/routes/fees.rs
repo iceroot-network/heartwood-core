@@ -2,7 +2,7 @@
 //! in force for the block after the indexed tip, with the stamp of the indexed tip.
 
 use heartwood_crypto::Params;
-use heartwood_crypto::transactions::codec::MAX_WITNESS_ENTRIES;
+use heartwood_crypto::transactions::codec::MAX_TX_SIGNATURES;
 use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::utils::fee_floor::{addon_key, fee_units_times, floor_by_name, minimum_fee};
 use heartwood_state::finality::enforces;
@@ -42,7 +42,7 @@ fn estimate(
         .ok_or_else(|| ApiError::invalid("unknown_type", Some(&item.path_of("operation"))))?;
     let size = item.number("size", 1, u64::from(u32::MAX))?.unwrap_or(1);
     let signatures = item
-        .number("signatures", 0, u64::from(MAX_WITNESS_ENTRIES))?
+        .number("signatures", 0, u64::from(MAX_TX_SIGNATURES))?
         .unwrap_or(0);
     let limit = params
         .max_transaction_bytes

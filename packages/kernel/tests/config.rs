@@ -735,3 +735,36 @@ fn the_schema_knows_the_members_of_a_recovery_record_and_their_shapes() {
         );
     }
 }
+
+#[test]
+fn mainnet_never_inherits_the_testnet_vote_minimum() {
+    fn meets_floor(file: &Value) -> bool {
+        let milestones = file["milestones"].as_array().expect("milestones");
+        let minimum = |row: &Value| row["vote"]["minEntries"].as_u64();
+        milestones
+            .iter()
+            .any(|row| row["height"] == 1 && minimum(row) == Some(20))
+            && milestones.iter().all(|row| {
+                row.pointer("/vote/minEntries").is_none() || minimum(row).is_some_and(|n| n >= 20)
+            })
+    }
+
+    let mut file = json!({"milestones": [entry(), {"height": 2}]});
+    assert!(meets_floor(&file));
+    file["milestones"][1]["vote"] = json!({"minEntries": 19});
+    assert!(!meets_floor(&file));
+    file["milestones"][1]["vote"]["minEntries"] = json!(20);
+    file["milestones"][0]["vote"]["minEntries"] = json!(0);
+    assert!(!meets_floor(&file));
+
+    // Check the distribution file as soon as a mainnet profile is present.
+    let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("networks/mainnet");
+    if profile.try_exists().unwrap() {
+        let bytes = fs::read(profile.join("milestones.json")).unwrap();
+        let actual = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            meets_floor(&actual),
+            "mainnet vote.minEntries must start at 20 and never fall below it"
+        );
+    }
+}

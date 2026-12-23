@@ -9,7 +9,7 @@ failed, say so. If you could not run a check, say why.
 prerequisites and downloads crates (see below). Its prerequisites, from the `Makefile`:
 `build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest
 partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor`, plus
-`test-memlock test-keystore`.
+`test-memlock test-keystore test-update`.
 
 What it does **not** do:
 

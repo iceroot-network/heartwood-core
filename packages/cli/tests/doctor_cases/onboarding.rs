@@ -44,7 +44,7 @@ fn proof(median: u32, address: &str) -> FakeView {
     let mut view = with_peers(vec![peer("203.0.113.5", Some(median))], 1, 100);
     view.api_syncing = Ok(ApiSyncing {
         syncing: false,
-        blocks: 0,
+        blocks: i64::from(median.saturating_sub(100)),
         height: 100,
     });
     view.api_last_block = Ok(block(100, "a"));
@@ -127,14 +127,14 @@ pub fn cases() -> Vec<Case> {
         sync_proof(
             "proof: the API listens on loopback only",
             proof(100, "127.0.0.1:4003"),
-            Status::Warn,
-            "loopback-only",
+            Status::Pass,
+            "ready",
         ),
         sync_proof(
             "proof: the API listens on loopback twice",
             both,
-            Status::Warn,
-            "loopback-only",
+            Status::Pass,
+            "ready",
         ),
         sync_proof(
             "proof: one listener beyond loopback",
@@ -200,9 +200,12 @@ fn the_proof_prints_the_facts_and_no_text_to_sign() {
 #[test]
 fn the_proof_uses_owned_listeners_and_canonical_loopback() {
     let mapped = proof(100, "[::ffff:127.0.0.1]:4003");
-    assert_eq!(
-        run("onboarding.sync-proof", &mapped)[0].status,
-        Status::Warn
+    let finding = &run("onboarding.sync-proof", &mapped)[0];
+    assert_eq!(finding.status, Status::Pass);
+    assert!(
+        finding
+            .facts
+            .contains(&("api", Fact::Word("loopback-only")))
     );
     let mut unrelated = proof(100, "0.0.0.0:4003");
     unrelated

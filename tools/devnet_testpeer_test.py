@@ -366,7 +366,8 @@ class TestPeer(Tuned):
     def fake_heartwood(self, relay_lines=(), frozen=True):
         """A stand-in for the binary: it notes its arguments, writes a node key file where its environment says, and
         for `relay run` writes the freeze's start line into its own relay log (unless `frozen` is false: a build
-        without the devnet feature), appends `relay_lines` to node 3's relay log and becomes `sleep 600`."""
+        without the devnet feature), appends `relay_lines` to node 3's relay log and becomes `sleep 600`, with no
+        child process of its own before that."""
         path = os.path.join(self.tree.root, "fake-heartwood")
         self.argv_log = os.path.join(self.tree.root, "fake-heartwood.argv")
         lines = os.path.join(self.tree.root, "fake-relay-lines")
@@ -381,7 +382,9 @@ class TestPeer(Tuned):
             '  "relay run")' + (' [ -z "$HEARTWOOD_PATH_LOG" ] ||'
                                 f" echo '[2026-11-17 10:00:00.000] WARNING: {P.FREEZE_LINE}'"
                                 ' >> "$HEARTWOOD_PATH_LOG/node6-devnet-relay-current.log";' if frozen else ""),
-            f"    cat '{lines}' >> '{node3_log}'; exec sleep 600 ;;",
+            # Builtins only before the exec: a shell that waits for a child when the tool's SIGINT comes waits on and
+            # lives, so the relay would outlive the tool for a reason of the stand-in's own.
+            f"    while IFS= read -r line; do printf '%s\\n' \"$line\"; done < '{lines}' >> '{node3_log}'; exec sleep 600 ;;",
             "esac",
             "exit 0",
             "",

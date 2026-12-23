@@ -166,13 +166,15 @@ pub(crate) enum RoleError {
     /// The relay's node key could not be read or opened.
     #[error(transparent)]
     Relay(#[from] crate::app::RelayError),
-    /// A split role belongs to the running core process.
-    #[error("{name} runs inside {core}: use core {verb}")]
-    InsideCore {
-        /// The split process name.
+    /// A role whose lock a running core or indexer of its instance holds ([`Role::held_by`]).
+    #[error("{name} runs inside {holder}: use {role} {verb}")]
+    Inside {
+        /// The held role's process name.
         name: String,
-        /// The enclosing process name.
-        core: String,
+        /// The holding process name.
+        holder: String,
+        /// The holding role.
+        role: Role,
         /// The requested operation.
         verb: &'static str,
     },
@@ -252,11 +254,14 @@ pub fn command() -> clap::Command {
                 })
             })
     });
-    cli.mut_subcommand("forger", |forger| {
-        forger.mut_subcommand("start", |start| {
-            start
-                .mut_arg("first_start_without_record", |arg| arg.hide(true))
-                .mut_arg("never_signed", |arg| arg.hide(true))
+    let hide_record_flags = |start: clap::Command| {
+        start
+            .mut_arg("first_start_without_record", |arg| arg.hide(true))
+            .mut_arg("never_signed", |arg| arg.hide(true))
+    };
+    ["forger", "core"].into_iter().fold(cli, |cli, role| {
+        cli.mut_subcommand(role, |group| {
+            group.mut_subcommand("start", hide_record_flags)
         })
     })
 }
@@ -436,18 +441,38 @@ pub(crate) fn unit_start(
 }
 
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
-/// makes them: the forger's key file, the relay's node key, both for the core role, each opened
-/// with the passphrase file the command line names.
-pub(crate) fn start_checks(instance: &Instance, argv: &[OsString]) -> Result<(), RoleError> {
+/// makes them: the forger's key file and its signing record (only read), the relay's node key, all
+/// three for the core role, each key opened with the passphrase file the command line names.
+/// `flag` is the option of the command that gives that file for this role, for the refusal's
+/// advice (`None`: the command takes none).
+pub(crate) fn start_checks(
+    instance: &Instance,
+    argv: &[OsString],
+    flag: Option<&str>,
+) -> Result<(), RoleError> {
     let file = heartwood_cli::lifecycle::flag_value(argv, "--passphrase-file");
     let file = file.as_deref();
+    use crate::app::{forger::check_keys, relay::check_started_node_key as node_key};
     match instance.role {
-        Role::Forger => crate::app::forger::check_keys(instance, file)?,
-        Role::Relay | Role::Indexer => crate::app::relay::check_started_node_key(instance, file)?,
-        Role::Core => {
-            crate::app::forger::check_keys(instance, file)?;
-            crate::app::relay::check_started_node_key(instance, file)?;
+        Role::Forger => {
+            check_keys(instance, file, flag)?;
+            check_record(instance)?;
         }
+        Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
+        Role::Core => {
+            check_keys(instance, file, flag)?;
+            check_record(instance)?;
+            node_key(instance, file, flag)?;
+        }
+    }
+    Ok(())
+}
+
+/// The signing record of the forger of `instance`, a forger or a core role, only read as
+/// [`start_checks`] reads it; also before a unit's restart, whose own command line runs.
+pub(crate) fn check_record(i: &Instance) -> Result<(), RoleError> {
+    if matches!(i.role, Role::Forger | Role::Core) {
+        crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
     }
     Ok(())
 }
@@ -477,20 +502,22 @@ pub enum Manage {
     Log(LogFlags),
 }
 
-/// Refuse `verb` on a split role (relay or forger) while the core role of its instance runs, which
-/// holds the split roles' locks; an indexer never runs inside a core.
-fn refuse_inside_core(role: Role, i: &Instance, verb: &'static str) -> Result<(), RoleError> {
-    if !matches!(role, Role::Relay | Role::Forger) {
-        return Ok(());
+/// Refuse `verb` on a role whose lock a running role of its instance holds ([`Role::held_by`]):
+/// the relay inside a core or an indexer, the forger inside a core.
+fn refuse_held(role: Role, i: &Instance, verb: &'static str) -> Result<(), RoleError> {
+    for role in role.held_by() {
+        if let Err(ProcessError::AlreadyRunning { name: holder }) = core::refuse_running(i, &[role])
+        {
+            let name = i.name();
+            return Err(RoleError::Inside {
+                name,
+                holder,
+                role,
+                verb,
+            });
+        }
     }
-    match core::refuse_running(i, &[Role::Core]) {
-        Err(ProcessError::AlreadyRunning { name }) => Err(RoleError::InsideCore {
-            name: i.name(),
-            core: name,
-            verb,
-        }),
-        other => Ok(other?),
-    }
+    Ok(())
 }
 
 fn note_manual_forger(instance: &Instance, quiet: bool) {
@@ -521,7 +548,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 role,
                 &flags.process.instance,
                 |i| -> Result<(), RoleError> {
-                    refuse_inside_core(role, i, "stop")?;
+                    refuse_held(role, i, "stop")?;
                     let stopped_how = match systemctl::unit_of(i)? {
                         Some(unit) => unit.stop(i, &mut |line| say(quiet, line))?,
                         None => process::stop_if_running(i)?,
@@ -538,8 +565,12 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
         }
         Manage::Restart(flags) => {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
-                refuse_inside_core(role, i, "restart")?;
+                refuse_held(role, i, "restart")?;
+                if role == Role::Indexer {
+                    update::refuse_unread_index(i)?;
+                }
                 if let Some(unit) = systemctl::unit_of(i)? {
+                    check_record(i)?;
                     let pid = unit.restart(i, &mut |line| say(flags.quiet, line))?;
                     say(flags.quiet, restarted(&i.name(), pid));
                     note_manual_forger(i, flags.quiet);
@@ -553,7 +584,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                     e => e,
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
-                start_checks(i, &argv)?;
+                start_checks(i, &argv, None)?;
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
                 process::settled(i)?;
@@ -564,11 +595,11 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
             })
         }
         Manage::Status(flags) => on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
-            refuse_inside_core(role, i, "status")?;
+            refuse_held(role, i, "status")?;
             Ok(status(i, flags.json)?)
         }),
         Manage::Log(log) => on_instance(role, &log.instance, |i| -> Result<(), RoleError> {
-            refuse_inside_core(role, i, "log")?;
+            refuse_held(role, i, "log")?;
             let follow = !log.no_follow;
             if !log.node {
                 let mut out = |line| println!("{line}");
@@ -617,8 +648,8 @@ pub(crate) fn stub_node(role: Role, flags: &InstanceFlags) -> Option<ExitCode> {
 }
 
 /// The version, with the release stamp, the platform this build runs on, the features it was built
-/// with (a test seam is named only in a build that has it) and the store schema it expects: the
-/// facts `update` asks a staged binary for.
+/// with (a test seam is named only in a build that has it), the store schema it expects and the
+/// index schema its indexer reads and writes: the facts `update` asks a staged binary for.
 pub(crate) fn verbose_version() -> String {
     let features = [
         ("devnet", cfg!(feature = "devnet")),
@@ -633,9 +664,14 @@ pub(crate) fn verbose_version() -> String {
     );
     let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
     let release = crate::RELEASE.unwrap_or("none (built without a release stamp)");
-    let schema = heartwood_database::connection::SCHEMA_VERSION;
+    let sealing = heartwood_crypto::managers::config::SEALING_HEIGHT;
+    let schema = heartwood_database::sealing::version(sealing);
+    let index = match sealing {
+        Some(_) => heartwood_database::sealing::SEALED_INDEX_VERSION,
+        None => heartwood_database::sealing::INDEX_VERSION,
+    };
     format!(
-        "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}",
+        "{}\nrelease: {release}\ntarget: {arch}-{os}\nfeatures: {listed}\nstore_schema: {schema}\nindex_schema: {index}",
         crate::VERSION
     )
 }
@@ -665,12 +701,11 @@ pub fn run(command: Command) -> ExitCode {
         Command::Supervise(command) => supervise::run(command),
         Command::Update(command) => update::run(*command),
         Command::Internal(command) => update::run_internal(command),
-        Command::Version { verbose: false } => {
-            println!("{}", crate::VERSION);
-            ExitCode::SUCCESS
-        }
-        Command::Version { verbose: true } => {
-            println!("{}", verbose_version());
+        Command::Version { verbose } => {
+            use std::io::Write;
+            let details = verbose.then(verbose_version);
+            let version = details.as_deref().unwrap_or(crate::VERSION);
+            let _ = writeln!(std::io::stdout().lock(), "{version}");
             ExitCode::SUCCESS
         }
     }
@@ -708,9 +743,16 @@ mod tests {
         let features = lines[3].strip_prefix("features: ").unwrap();
         assert_eq!(features.contains("devnet"), cfg!(feature = "devnet"));
         assert_eq!(features.contains("difftest"), cfg!(feature = "difftest"));
-        let schema = heartwood_database::connection::SCHEMA_VERSION;
+        let schema = heartwood_database::sealing::version(
+            heartwood_crypto::managers::config::SEALING_HEIGHT,
+        );
         assert_eq!(lines[4], format!("store_schema: {schema}"));
-        assert_eq!(lines.len(), 5);
+        let index = match heartwood_crypto::managers::config::SEALING_HEIGHT {
+            Some(_) => heartwood_database::sealing::SEALED_INDEX_VERSION,
+            None => heartwood_database::sealing::INDEX_VERSION,
+        };
+        assert_eq!(lines[5], format!("index_schema: {index}"));
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

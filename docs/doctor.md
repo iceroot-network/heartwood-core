@@ -47,10 +47,14 @@ What the doctor reads of this node, and what it says it cannot:
   forger forge is a debug line: `quorum.forging-allowed` answers `unknown` on a log kept at info.
 - `forger.one-key-one-forger` always answers `unknown`: the node writes no line when a key signs
   on another node.
+- `net.reachable` cannot see this host from outside and answers `unknown`, except when the
+  relay's newest line about its status is its warning that no peer has asked for it: then it, and
+  `quorum.attestation`, warn that no other node holds the relay as a peer (see
+  [operating.md](operating.md), section 15, "A relay that no other node holds as a peer").
 - The doctor reads the sync state, the tip and the peers from `/network/status`. The peers are
   there only when the operator has switched peer disclosure on (`options.disclosePeers`); without
   it `peers.count`, `peers.height` and `version.peers` answer `unknown` and say so. The API gives
-  no address for a peer, so `peers.diversity` answers `unknown` and says so. The node's version
+  no address for a peer, so `peers.diversity` answers `unknown` and says so. The relay's version
   comes from `/network/options` and the block time in force from `/network/configuration`
   (`version.installed`, `version.floor`); if a route cannot be read those checks fall back on the
   local process record and the configured block time. `version.peers` compares software
@@ -66,7 +70,7 @@ What the doctor reads of this node, and what it says it cannot:
 Run the doctor from the announced release on each host, with the same network and token as the
 running processes. For the default testnet instance, use
 `heartwood doctor --network testnet --check version.floor --check version.installed`.
-Check the results for **each relay and forger before height H**. The forger must already use
+Check the results for **each relay, forger and indexer before height H**. The forger must already use
 the relay's release when it asks for the round that will produce block H.
 
 - `version.floor` checks the running relay against the local schedule. With the election entry
@@ -74,8 +78,13 @@ the relay's release when it asks for the round that will produce block H.
   A passing relay still needs the announced schedule. Add `--json` to read the deadline and
   minimum under `facts.election_height` and `facts.minimum`. The `days` and `hours` estimates
   use the local tip and block time. A lagging relay can overestimate how long you have.
-- `version.installed` compares each running role with the local executable. A warning after an
-  upgrade can mean the process still runs the old binary. Follow the
+- `version.installed` compares the running relay, forger and indexer with the local executable.
+  To check just the indexer, run `heartwood doctor --role indexer --check version.installed`.
+  The doctor uses the local process record for the indexer. If the result is `unknown`, check
+  `software_version` and, when present, `release` on `/indexer/status`. A warning after an
+  upgrade can mean the process still runs the old binary; it can also mean only that the binary's
+  owner or mode changed after the start (a `chmod`, a `chown` or a new hard link moves the file's
+  change time, which is what the doctor compares). Follow the
   [upgrade order](operating.md#19-upgrades-and-the-version-floor).
 - A build without the scheduled entry cannot tell you its deadline. Check the announcement and
   `heartwood version --verbose` even when the version check passes. A release tag such as
@@ -110,9 +119,12 @@ heartwood doctor mcp [--token T] [--network N]
   both roles and the host. `--role indexer` checks the host and the indexer. Its `process.roles`
   finding reports on the indexer's run files. Its `config.load` finding checks the indexer options
   and the single pinned relay in `peers.json`, even before the first start. The JSON report's
-  `scope.roles` lists selected roles with run files. The indexer's relay lock does not count
-  as a second running role. `host.memory` checks the indexer for swap. There is no indexer
-  sizing estimate for `host.resources`. Checks left out by the selector are skipped.
+  `scope.roles` lists selected roles with run files. A lock that an indexer or a core holds for
+  the relay or the forger is no role of its own, while that process runs or after it stopped:
+  only a process, pid file or supervisor state of the relay or the forger itself counts (a core's
+  own check, `process.core-role`, comes with a later release). `host.memory` checks the indexer
+  for swap. There is no indexer sizing estimate for `host.resources`. Checks left out by the
+  selector are skipped.
 - `--check ID` runs only the named checks (repeat it for several); `heartwood doctor checks`
   lists the ids.
 - `--window` sets how far back the log and store checks look, from `5m` to `24h` (default
@@ -167,7 +179,7 @@ the window. Then each finding is one line, with more lines under it when its adv
 - **Check.** The check's id; `heartwood doctor explain <id>` says what it measures and why.
 - **Advice.** What is wrong, why it matters, and the one command or setting that fixes it. The
   doctor never runs that command: you do.
-- **The brackets** name what the finding is about (`host`, `relay` or `forger`) and what it rests
+- **The brackets** name what the finding is about (`host`, `relay`, `forger` or `indexer`) and what it rests
   on, its basis:
 
   | Basis | The finding rests on |
@@ -199,7 +211,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "0.2.0", "features": ["devnet"]},
+  "tool": {"version": "0.2.1", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},
@@ -238,7 +250,8 @@ example below is shortened.
   No text from a log or a peer is ever a fact, a status or advice.
 - `untrusted` lists each excerpt once; a finding names its excerpts by `id`.
   `redaction.untrustedOmitted` counts the excerpts left out beyond the first 20.
-- The same inputs give the same bytes. A change of meaning changes the format's `/1`.
+- The same inputs give the same bytes. A change of meaning changes the format's version, the `/2` of
+  `heartwood-doctor-report/2`.
 
 ## Exit codes
 
@@ -269,7 +282,9 @@ By default the report is safe to paste where others can read it:
   prints the home as `~` and the user's name as `user` too. The home and the user's name are the
   `HOME` and `USER` variables: a path outside `HOME` is printed whole, and without `USER` a user
   name in such a path stays, so set both where the doctor runs with a cleared environment (see
-  [doctor-mcp.md](doctor-mcp.md)).
+  [doctor-mcp.md](doctor-mcp.md)). Below the home nothing else in a path is replaced, and
+  outside it the instance's token, its network and the role names stay, so a user or a host named
+  like one of them (an account named `heartwood`) still gets paths that exist.
 - **Long hex runs.** In untrusted text, any run of 64 hexadecimal characters or more becomes
   `[hex, N characters]`. Block ids in the typed facts stay: they are public chain data.
 - **Validator names, addresses and public keys** stay by default, since they are public on the

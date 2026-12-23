@@ -13,8 +13,8 @@ use heartwood_primitives::{Address, AssetId, Name};
 
 use super::ranking::rank_by_weight;
 use super::snapshot::take_snapshot;
-use crate::accounts::VoteWeightRules;
 use crate::accounts::vote_weights::is_validator_account;
+use crate::accounts::{VoteWeightRules, split_shares};
 use crate::errors::StateError;
 use crate::ledger::Ledger;
 
@@ -29,7 +29,7 @@ pub struct RankRow {
     pub seated: bool,
     /// The weight at the snapshot, in base units.
     pub weight: u128,
-    /// The accounts that carried weight for the validator.
+    /// The accounts that carried weight for the validator: a share of their balance above 0.
     pub voters: u32,
 }
 
@@ -56,17 +56,25 @@ pub fn rank_table(ledger: &Ledger, round: u32, params: &Params) -> Result<RankTa
     let snapshot = take_snapshot(ledger, &rules)?;
     let ranked = rank_by_weight(ledger.validators(), &snapshot.weights);
     let over = ledger.vote_weights().voters_above(snapshot.threshold);
-    // The voters of each name, in one pass: an account counts for the names its vote lists when
-    // it holds ROOT, is not over the threshold and is not a validator account.
+    // The voters of each name, in one pass: an account counts for a name its vote lists when it
+    // holds ROOT, is not over the threshold, is not a validator account and its share toward the
+    // name is above 0 (an account of a few base units can leave a name a share of 0).
     let mut voters: BTreeMap<&Name, u32> = BTreeMap::new();
     for (address, account) in ledger.accounts().iter() {
+        let balance = account.balance(AssetId::ROOT);
         if over.contains(address)
             || is_validator_account(ledger.validators(), address)
-            || account.balance(AssetId::ROOT).units() == 0
+            || balance.units() == 0
         {
             continue;
         }
-        for entry in account.vote().unwrap_or_default() {
+        let Some(vote) = account.vote() else {
+            continue;
+        };
+        for (entry, share) in vote.iter().zip(split_shares(balance, vote)?) {
+            if share.units() == 0 {
+                continue;
+            }
             let count = voters.entry(&entry.validator).or_insert(0);
             *count = count.saturating_add(1);
         }
@@ -88,4 +96,94 @@ pub fn rank_table(ledger: &Ledger, round: u32, params: &Params) -> Result<RankTa
         rows,
         over_threshold: over,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::VoteEntry;
+    use crate::validators::{KeyRecord, ValidatorKeys, ValidatorRecord, ValidatorStatus};
+    use heartwood_crypto::Milestones;
+    use heartwood_primitives::{Amount, AnyPublicKey, Hrp, SchemeId};
+
+    fn params() -> Params {
+        let file = "{\"milestones\":[{\"height\":1,\"activeValidators\":2,\"blockTime\":8,\
+              \"reward.tiers\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"reward.secondary\":\"6\",\
+              \"voteWeight.supplyThresholdBasisPoints\":500}]}";
+        Milestones::load(file, Hrp::Tice).unwrap().at(1).clone()
+    }
+
+    fn key(byte: u8) -> KeyRecord {
+        let mut bytes = vec![byte; 1952];
+        bytes[40] = 1;
+        KeyRecord {
+            key: AnyPublicKey::from_bytes(SchemeId::MlDsa65, &bytes).unwrap(),
+            since: 1,
+        }
+    }
+
+    fn validator(byte: u8, label: &str) -> ValidatorRecord {
+        ValidatorRecord {
+            account: Address::from_bytes([byte; 32]),
+            name: Name::new(label).unwrap(),
+            keys: ValidatorKeys {
+                consensus: key(byte),
+                node: key(byte.wrapping_add(100)),
+                pending_consensus: None,
+            },
+            status: ValidatorStatus::Active,
+            resigned: 0,
+            activity: Default::default(),
+            terms: None,
+            registered: 1,
+            production: Default::default(),
+        }
+    }
+
+    fn vote(pairs: &[(&str, u16)]) -> Option<Vec<VoteEntry>> {
+        let entries = pairs.iter().map(|(label, basis_points)| VoteEntry {
+            validator: Name::new(label).unwrap(),
+            basis_points: *basis_points,
+        });
+        Some(entries.collect())
+    }
+
+    /// An account carries weight for a validator only when its share toward it is above 0
+    /// (`api.md` `ranking.voters`, `indexer.md` voter-weight). One base unit split 50/50 goes to
+    /// the first name, so the second name has no voter.
+    #[test]
+    fn an_account_whose_share_toward_a_validator_is_zero_is_not_its_voter() {
+        let mut ledger = Ledger::new();
+        let supply = Amount::new(1_000_000);
+        ledger
+            .parts_mut()
+            .supply
+            .record_issued(AssetId::ROOT, supply)
+            .unwrap();
+        for (byte, label) in [(1, "valpha"), (2, "vbeta")] {
+            ledger.insert_validator(validator(byte, label)).unwrap();
+        }
+        let small = Address::from_bytes([9; 32]);
+        ledger.credit(small, AssetId::ROOT, Amount::new(1)).unwrap();
+        let both = vote(&[("valpha", 5_000), ("vbeta", 5_000)]);
+        ledger
+            .modify_account(small, |account| {
+                account.set_vote(both);
+                Ok(())
+            })
+            .unwrap();
+        // An account that holds ROOT and has no vote is nobody's voter.
+        let silent = Address::from_bytes([8; 32]);
+        ledger
+            .credit(silent, AssetId::ROOT, Amount::new(7))
+            .unwrap();
+        let table = rank_table(&ledger, 1, &params()).unwrap();
+        let row = |label: &str| {
+            let name = Name::new(label).unwrap();
+            let row = table.rows.iter().find(|row| row.name == name).unwrap();
+            (row.weight, row.voters)
+        };
+        assert_eq!(row("valpha"), (1, 1));
+        assert_eq!(row("vbeta"), (0, 0));
+    }
 }

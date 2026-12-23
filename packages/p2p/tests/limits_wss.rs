@@ -419,3 +419,75 @@ async fn a_pinned_peer_connects_while_strangers_hold_the_handshake_total() {
     assert!(session.expect("the trusted peer connects").is_ready());
     drop(waiting);
 }
+
+/// Whether the server has already closed `client`, without waiting.
+fn already_closed(client: &mut tokio::io::DuplexStream) -> bool {
+    use futures_util::FutureExt;
+    use tokio::io::AsyncReadExt;
+    let mut byte = [0u8; 1];
+    matches!(client.read(&mut byte).now_or_never(), Some(Ok(0)))
+}
+
+/// A pool of 31 sockets with one kept for known peers and a handshake limit of three per source:
+/// an address opens `used` connections and closes each, thirty strangers of one /24 fill the part
+/// strangers may use, then the address opens eight more at once. How many of the strangers'
+/// sockets the server closed.
+async fn closed_for_a_burst_after(used: usize) -> usize {
+    use heartwood_p2p::server::handshake_limit::HandshakeLimits;
+    start();
+    let limits = HandshakeLimits {
+        window_ms: 10_000,
+        per_address: 3,
+        per_block: u32::MAX,
+        total: 500,
+    };
+    let wire = Wire::without_hello(server_config(&identity(1))).with_limits(limits);
+    let bench = Bench::with_wire(
+        ServerOptions {
+            max_inbound_connections: 31,
+            reserved_inbound_connections: 1,
+            ..options()
+        },
+        wire,
+    )
+    .await;
+    for _ in 0..used {
+        let (client, served) = tokio::io::duplex(1024);
+        bench.server.accept(Box::new(served), far(9));
+        sleep(ms(10)).await;
+        drop(client);
+    }
+    sleep(ms(10)).await;
+    let mut held = Vec::new();
+    for last in 2..=31 {
+        let (client, served) = tokio::io::duplex(1024);
+        bench.server.accept(Box::new(served), peer(last));
+        held.push(client);
+    }
+    sleep(ms(10)).await;
+    assert!(held.iter_mut().all(|client| !already_closed(client)));
+    let burst: Vec<_> = (0..8)
+        .map(|_| {
+            let (client, served) = tokio::io::duplex(1024);
+            bench.server.accept(Box::new(served), far(9));
+            client
+        })
+        .collect();
+    sleep(ms(1_000)).await;
+    drop(burst);
+    (held.iter_mut())
+        .map(|client| usize::from(already_closed(client)))
+        .sum()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_over_its_handshake_limit_takes_nobodys_place_in_a_full_pool() {
+    // Every one of the eight is over the limit: none may close a socket of anybody else.
+    assert_eq!(closed_for_a_burst_after(3).await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_takes_no_more_places_than_it_has_handshakes_left() {
+    // One handshake is left in the window: one of the eight may take a place, the rest none.
+    assert!(closed_for_a_burst_after(2).await <= 1);
+}

@@ -43,7 +43,7 @@ use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::{blocks, peer as peer_codecs, transactions};
 use heartwood_p2p_wire::errors::{DecodeError, ReplyRefused, RequestError};
 use heartwood_p2p_wire::limits::{self, BlockParams};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate};
 use heartwood_p2p_wire::requests::{BlockLimit, ClientRequest, CommonBlockIds, Headers};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
@@ -124,7 +124,8 @@ pub struct CommunicatorParts<T, S, R> {
     pub events: Arc<dyn PeerEvents>,
     /// The p2p options.
     pub options: Arc<P2pOptions>,
-    /// The wall clock of infractions, pings and slots.
+    /// The clock: its monotonic reading times infractions, violations and pings, its wall time
+    /// slots.
     pub clock: Arc<dyn Clock>,
     /// The runtime the postTransactions queues run on, so a batch can be queued from any thread.
     pub runtime: tokio::runtime::Handle,
@@ -204,6 +205,55 @@ impl<T, S, R> Communicator<T, S, R> {
     }
 }
 
+impl<T, S, R> Communicator<T, S, R>
+where
+    T: PeerTransport + 'static,
+    S: StateCheck + 'static,
+    R: PeerRules + 'static,
+{
+    /// Obtain a provisional page after a known parent. No cache, scoring, publication
+    /// or fork choice input. The caller must verify every transition and the entire
+    /// sealed prefix before adopting anything from this stream.
+    pub async fn history_page(
+        &self,
+        peer: &SharedPeer,
+        parent: (u32, [u8; 32]),
+        limit: u32,
+    ) -> Option<heartwood_p2p_wire::codecs::history::Page> {
+        use heartwood_p2p_wire::codecs::history;
+        let activation = heartwood_crypto::managers::config::SEALING_HEIGHT?;
+        let from = parent.0.checked_add(1)?;
+        let parts = &self.shared.parts;
+        let identity = parts.chain.chain_identity()?;
+        let payload = history::request(from, limit, &self.shared.headers)?;
+        if self.shared.violator(peer) {
+            return None;
+        }
+        let route = RouteId::GetBlocks;
+        while let Some(wait) = parts.rules.throttle(peer.ip(), route, Instant::now()) {
+            sleep(wait).await;
+        }
+        let raw = parts
+            .transport
+            .emit(
+                peer,
+                route,
+                payload,
+                parts.options.get_blocks_timeout,
+                LARGE,
+            )
+            .await
+            .ok()?;
+        let page = history::Page::decode(&raw, &identity, from, limit)?;
+        let first =
+            heartwood_crypto::blocks::decode_block_head(page.blocks.first()?, |v, _| v == 1, true)
+                .ok()?;
+        (first.header.previous_block == parent.1
+            && page.preset == history::preset(parts.chain.milestones(), activation))
+        .then_some(page)
+    }
+}
+
 impl<T, S, R> Shared<T, S, R>
 where
     T: PeerTransport + 'static,
@@ -218,7 +268,7 @@ where
 
     /// Whether `peer` has a protocol violation in its window: it is then no source.
     fn violator(&self, peer: &SharedPeer) -> bool {
-        let now = self.parts.clock.now_ms();
+        let now = self.parts.clock.monotonic_ms();
         peer.with(|peer| peer.has_violation(now))
     }
 
@@ -242,9 +292,7 @@ where
         let payload = parts.rules.encode_request(&request, &self.headers);
         parts.transport.forget_error(ip);
         let started = Instant::now();
-        let reply = parts
-            .transport
-            .emit(peer.address(), route, payload, timeout, limit);
+        let reply = parts.transport.emit(peer, route, payload, timeout, limit);
         let answered = || {
             let latency = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
             peer.with(|peer| {
@@ -257,12 +305,12 @@ where
             Err(error) => {
                 // The code of a reply hello this node refused stays on the peer's record.
                 if let SessionError::Protocol(ProtocolError::Hello(refusal)) = &error {
-                    let now = parts.clock.now_ms();
+                    let now = parts.clock.monotonic_ms();
                     peer.with(|peer| peer.note_hello_refused(refusal.code(), now));
                 }
                 // The code the peer answered our hello with when it refused it.
                 if let SessionError::HelloRefusedByPeer(refusal) = &error {
-                    let now = parts.clock.now_ms();
+                    let now = parts.clock.monotonic_ms();
                     peer.with(|peer| peer.note_hello_refused_by_peer(refusal.code(), now));
                 }
                 (error.js_class(), Violation::of_session(&error), None)
@@ -294,7 +342,7 @@ where
         let ip = peer.ip();
         self.parts.transport.set_error(ip, class);
         if let Some(violation) = violation {
-            scoring::record(peer, violation, self.parts.clock.now_ms());
+            scoring::record(peer, violation, self.parts.clock.monotonic_ms());
         }
         let errors = peer.with(|peer| {
             peer.sequential_errors = peer.sequential_errors.saturating_add(1);
@@ -399,7 +447,7 @@ where
                 "Peer {ip} did not return any blocks via height {from} :see_no_evil:"
             );
         }
-        let now = parts.clock.now_ms();
+        let now = parts.clock.monotonic_ms();
         let violate = |peer: &SharedPeer| scoring::record(peer, Violation::DownloadedBlock, now);
         if listed.len() > usize::try_from(asked).unwrap_or(usize::MAX) {
             violate(peer);
@@ -515,7 +563,7 @@ where
     ) -> Result<Option<PeerState>, PingError> {
         let (shared, parts) = (&self.shared, &self.shared.parts);
         let deadline = Deadline::after(timeout);
-        let now = parts.clock.now_ms();
+        let now = parts.clock.monotonic_ms();
         let skip = peer.with(|peer| {
             peer.version
                 .get_or_insert_with(|| parts.options.version.clone());
@@ -563,7 +611,7 @@ where
         if !peer.with(|peer| peer.is_verified()) {
             return Err(PingError::VerificationFailed);
         }
-        let now = parts.clock.now_ms();
+        let now = parts.clock.monotonic_ms();
         // A quick check reads the header only, and a header above our tip cannot be compared with
         // our chain. One that is also above what the last full verification of the peer saw must
         // not become the peer's tip, which the median, the API's sync status and the sources read:
@@ -603,7 +651,7 @@ where
         Ok(Some(state))
     }
 
-    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<PeerAddress>> {
+    async fn get_peers(&self, peer: &SharedPeer, silent: bool) -> Option<Vec<DiscoveryCandidate>> {
         let shared = &self.shared;
         if shared.violator(peer) {
             return None;
@@ -681,7 +729,11 @@ where
         let largest = BlockParams::largest(parts.chain.milestones()).max_transaction_bytes;
         let oversized = |bytes: &Vec<u8>| bytes.len() > size(largest);
         if transactions.iter().any(oversized) {
-            scoring::record(peer, Violation::OversizedTransaction, parts.clock.now_ms());
+            scoring::record(
+                peer,
+                Violation::OversizedTransaction,
+                parts.clock.monotonic_ms(),
+            );
             return Vec::new();
         }
         transactions

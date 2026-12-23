@@ -16,7 +16,7 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::{Chain, Config, Log, Socket, System};
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding};
-use crate::doctor::seams::{FileFacts, RoleState};
+use crate::doctor::seams::FileFacts;
 use crate::doctor::sources::logs::{LineKind as K, LogEvent, StartError as E};
 use crate::doctor::sources::procfs::TcpState;
 use crate::doctor::view::{NodeFile, Reason, Source, Unknown, View};
@@ -59,24 +59,17 @@ pub fn hosts(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let hosts = &input.view.forger_config()?.hosts;
         let count = vec![("count", int(hosts.len()))];
-        let mut findings = Vec::new();
-        if let Some(first) = hosts.first().filter(|host| !loopback(host.ip())) {
-            findings.push(out.to(Warn, Config, "first-not-loopback", vec![address(first)]));
-        }
-        match hosts.len() {
-            0 | 1 => findings.push(out.to(Warn, Config, "one-relay", count)),
-            4.. => findings.push(out.to(Warn, Config, "too-many", count)),
-            _ if findings.is_empty() => {
-                // A later relay off loopback is a fact on the pass line, not a warn.
-                let later = hosts.iter().position(|host| !loopback(host.ip()));
-                findings.push(match later {
-                    Some(at) => out.to(Pass, Config, "pass-remote", vec![("relay", int(at + 1))]),
-                    None => out.to(Pass, Config, "pass", count),
-                });
-            }
-            _ => {}
-        }
-        Ok(findings)
+        // A relay attests a forger on another machine as one on the same machine: a relay off
+        // loopback, the first one too, is a fact on the pass line, not a warn.
+        let finding = match hosts.len() {
+            0 | 1 => out.to(Warn, Config, "one-relay", count),
+            4.. => out.to(Warn, Config, "too-many", count),
+            _ => match hosts.iter().position(|host| !loopback(host.ip())) {
+                Some(at) => out.to(Pass, Config, "pass-remote", vec![("relay", int(at + 1))]),
+                None => out.to(Pass, Config, "pass", count),
+            },
+        };
+        Ok(vec![finding])
     })
 }
 
@@ -187,6 +180,8 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
         };
         let absent = || {
             if !by_validator {
+                // A configuration that cannot be read leaves the record's kind unknown.
+                view.forger_config()?;
                 return out.one(Pass, System, "absent", Vec::new());
             }
             if !missing.is_empty() {
@@ -249,9 +244,24 @@ pub fn signing_record(input: &CheckInput<'_>) -> Vec<Finding> {
 pub fn start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
     about(input, |out| {
         let view = input.view;
-        let capture = view.error_capture(Role::Forger)?;
-        let state = view.process(Role::Forger)?.state;
-        let down = matches!(state, RoleState::Stopped | RoleState::Errored);
+        // A forger that keeps restarting fails each start as a stopped one does.
+        let facts = view.process(Role::Forger)?;
+        let lines = (K::ForgerStarted, K::ForgerManagerStarted);
+        let down = super::process::failing(view, Role::Forger, facts, lines);
+        // Only the built-in supervisor writes the error capture: a forger that runs passes without
+        // one, and a forger run by a unit or in a terminal writes its errors to the journal.
+        let capture = match view.error_capture(Role::Forger) {
+            _ if !down => return out.one(Pass, Log, "none", Vec::new()),
+            Err(cause) if cause.reason == Reason::Missing => {
+                return out.one(
+                    crate::doctor::report::Status::Unknown,
+                    Log,
+                    "no-capture",
+                    vec![],
+                );
+            }
+            capture => capture?,
+        };
         // A stopped forger whose capture holds only lines the doctor does not read is not a
         // forger with no start error: the node's start errors it does not know are unread lines.
         let unread = down && capture.errors.is_empty() && capture.other_lines > 0;

@@ -44,7 +44,7 @@ use heartwood_state::finality::recovery::Crossing;
 use heartwood_state::finality::{JailView, RulesState, stall::StallStatus};
 use heartwood_state::machine::Tip;
 use heartwood_state::refusal::Refusal;
-use heartwood_state::round_keys::RoundKeyTable;
+use heartwood_state::round_keys::{RoundKeyTable, SeatedKey};
 use heartwood_state::round_state::{RoundState, plan_round, round_of, starts_round};
 use heartwood_state::slot_rounds::RoundRules;
 use heartwood_state::validators::{ValidatorSet, ValidatorStatus};
@@ -131,6 +131,11 @@ pub struct Committed {
     /// state's round last (kept under rounds by slot only; a job of many blocks records the round
     /// it ended in, and a node that just started holds the state's round alone).
     pub key_tables: Vec<(u32, Arc<RoundKeyTable>)>,
+    /// The consensus key id of every registered validator in the rounds of `key_tables`, in the
+    /// shape of a key table, as of the view's last commit in that round (by slot only). A key
+    /// table lists the seated validators; a validator that waited for a seat held a key in the
+    /// round too, and an attestation of the round is verified with it (`docs/spec/wire.md`).
+    pub registered_keys: Vec<(u32, Arc<RoundKeyTable>)>,
     /// The ranking tables of the rounds the state was in at the last commits, oldest first, the
     /// state's round last when a table could be made (the table of a round is the one taken at
     /// its snapshot).
@@ -325,6 +330,7 @@ impl Committed {
             validators,
             orders: from.map_or_else(|| vec![order_of(state.round())], |old| old.orders.clone()),
             key_tables: from.map(|old| old.key_tables.clone()).unwrap_or_default(),
+            registered_keys: (from.map(|old| old.registered_keys.clone())).unwrap_or_default(),
             rankings: from.map(|old| old.rankings.clone()).unwrap_or_default(),
             start_rankings: from
                 .map(|old| old.start_rankings.clone())
@@ -357,11 +363,10 @@ impl Committed {
         let validators = Arc::new(state.ledger().validators().clone());
         let mut committed = Committed::started(state, validators, None);
         committed.plan(state, milestones, ids)?;
-        committed.record_key_table(state, milestones);
-        if let Some(previous) = previous_key_table(state, milestones) {
-            committed
-                .key_tables
-                .insert(0, (previous.0, Arc::new(previous.1)));
+        committed.record_key_table(state, milestones, false);
+        if let Some((round, table, keys)) = previous_key_table(state, milestones) {
+            committed.key_tables.insert(0, (round, Arc::new(table)));
+            committed.registered_keys.insert(0, (round, keys));
         }
         committed.record_ranking(state, milestones);
         committed.push_blocks(blocks);
@@ -422,7 +427,10 @@ impl Committed {
         };
         let mut next = Committed::started(state, validators, Some(self));
         next.record_order(state.round());
-        next.record_key_table(state, milestones);
+        // Blocks that extend the tip, as opposed to a revert or a switch of branch.
+        let extends =
+            (blocks.first()).is_some_and(|b| b.block.previous_block == *self.tip.id.as_bytes());
+        next.record_key_table(state, milestones, extends);
         next.record_rankings(state, milestones, taken);
         next.plan(state, milestones, ids)?;
         next.drop_above(state.tip().height);
@@ -437,6 +445,12 @@ impl Committed {
         let found = (self.withheld).binary_search_by_key(validator, |(account, _)| *account);
         let entry = found.ok().and_then(|index| self.withheld.get(index));
         entry.map_or(0, |(_, bound)| *bound)
+    }
+
+    /// The table of [`Committed::registered_keys`] for `round`, when the view holds one.
+    pub fn registered_keys_in(&self, round: u32) -> Option<&Arc<RoundKeyTable>> {
+        let found = self.registered_keys.iter().find(|(held, _)| *held == round);
+        found.map(|(_, table)| table)
     }
 
     /// The ranking table of the round the state is in, when the view holds one.
@@ -709,8 +723,11 @@ impl Committed {
     }
 
     /// Keep the key table of the state's round under rounds by slot (a revert can bring an earlier
-    /// round back: the tables of later rounds are dropped).
-    fn record_key_table(&mut self, state: &State, milestones: &Milestones) {
+    /// round back: the tables of later rounds are dropped), with the registered keys of the round.
+    /// Blocks that `extends` the last tip inside its round enact no key (keys are enacted at a
+    /// round start) and remove no validator, so the registered keys change only when a
+    /// registration adds one: the table of the last commit is shared while the count is the same.
+    fn record_key_table(&mut self, state: &State, milestones: &Milestones, extends: bool) {
         let by_slot = round_rules(milestones, state.height().saturating_add(1))
             .is_ok_and(|rules| rules.is_by_slot());
         if !by_slot {
@@ -723,6 +740,17 @@ impl Committed {
         }
         let excess = self.key_tables.len().saturating_sub(ROUND_HISTORY);
         self.key_tables.drain(..excess);
+        let validators = state.ledger().validators();
+        let kept = (self.registered_keys.last())
+            .filter(|(held, table)| extends && *held == number && table.len() == validators.len())
+            .map(|(_, table)| Arc::clone(table));
+        self.registered_keys.retain(|(held, _)| *held < number);
+        let table = kept.or_else(|| registered_keys_of(number, validators).map(Arc::new));
+        if let Some(table) = table {
+            self.registered_keys.push((number, table));
+        }
+        let excess = self.registered_keys.len().saturating_sub(ROUND_HISTORY);
+        self.registered_keys.drain(..excess);
     }
 
     fn record_order(&mut self, round: &RoundState) {
@@ -819,11 +847,15 @@ pub(crate) fn snapshot_table(state: &State, milestones: &Milestones) -> Option<S
     .map(|table| (table, None))
 }
 
-/// The key table of the round before the state's under rounds by slot, for a view built from a
-/// state that has just started: the state is copied and taken back through its undo records to
-/// the block before the one that opened its round. `None` by height, in the first round, or when
+/// The key table of the round before the state's under rounds by slot, with the key ids of every
+/// validator registered then, for a view built from a state that has just started: the state is
+/// copied and taken back through its undo records to the block before the one that opened its
+/// round. `None` by height, in the first round, or when
 /// the records do not reach it.
-fn previous_key_table(state: &State, milestones: &Milestones) -> Option<(u32, RoundKeyTable)> {
+fn previous_key_table(
+    state: &State,
+    milestones: &Milestones,
+) -> Option<(u32, RoundKeyTable, Arc<RoundKeyTable>)> {
     let rules = round_rules(milestones, state.height().saturating_add(1)).ok()?;
     let origin = rules.scheme().origin()?;
     let number = state.round().number();
@@ -835,7 +867,19 @@ fn previous_key_table(state: &State, milestones: &Milestones) -> Option<(u32, Ro
         back.newest_undo()?;
         back.revert_last_block().ok()?;
     }
-    Some((back.round().number(), back.round_keys().ok()?))
+    let number = back.round().number();
+    let keys = registered_keys_of(number, back.ledger().validators())?;
+    Some((number, back.round_keys().ok()?, Arc::new(keys)))
+}
+
+/// The consensus key id of every validator of `validators` in round `number`, in the shape of a
+/// key table (a key belongs to one account, so no two entries share one).
+fn registered_keys_of(number: u32, validators: &ValidatorSet) -> Option<RoundKeyTable> {
+    let keys = validators.iter().map(|record| SeatedKey {
+        validator: record.account,
+        consensus_key: record.keys.consensus.key_id(),
+    });
+    RoundKeyTable::from_seats(number, keys.collect()).ok()
 }
 
 /// The ranking table of the round `state` is in under rounds by slot. The block that opens a round

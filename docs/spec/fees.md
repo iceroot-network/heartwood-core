@@ -20,7 +20,7 @@ floor   = ( addonBytes[type] × units + ⌈ size / 2 ⌉ ) × minFee
 | `w` | the number of ML-DSA-65 signatures in `T` (section 2) | count, 1 to 7 above height 1 in this release; a later release counts the signatures of a swap's embedded offer in `w`, so a swap can have up to 9 (5 + 4, the largest that fits `block.maxTransactionBytes`) |
 | `witnessAllowance` | the milestone value `dynamicFees.witnessAllowance["ml-dsa-65"]`: free bytes per signature; 3,000 | bytes per signature |
 | `addonBytes[type]` | the operation's surcharge, in bytes (section 3) | bytes, an integer from 0 |
-| `units` | how many times the surcharge is paid: 1 for every type of this release; a later release's time-locked transfer has one per entry | count, 1 or more |
+| `units` | how many times the surcharge is paid: 1 for every type but `TIME_LOCK_TRANSFER`, which has one per entry (`assets.md` section 2) | count, 1 or more |
 | `minFee` | the base rate, `dynamicFees.minFee` | base units per unit of the formula, an integer above 0 |
 | `⌈ x / 2 ⌉` | rounds up when `x` is odd | |
 
@@ -97,7 +97,7 @@ A surcharge of `S` base units is `addonBytes = S / minFee`, which is exact at th
 | `NAME_CLAIM` | `nameClaim` | 4,000,000 | 125 ROOT |
 | `SHARE_DECLARE` | `shareDeclare` | 800,000 | 25 ROOT |
 | `BURN` (ROOT), `VALIDATOR_RESIGN` | none | the floor is 0 | |
-| `BURN` (another asset, a later release) | none | the surcharge is 0 and the floor is the size term alone | |
+| `BURN` (another asset, where the asset layer is in force, `assets.md` section 2) | none | the surcharge is 0 and the floor is the size term alone | |
 | `GENESIS_ISSUE`, and every genesis transaction | none | the fee is 0 | |
 | `EVIDENCE` | none | the fee is 0 | |
 

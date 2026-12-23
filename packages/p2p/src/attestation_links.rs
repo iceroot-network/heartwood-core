@@ -35,6 +35,10 @@ pub const POLL_HOLD: Duration = Duration::from_secs(10);
 /// How often a held poll looks at the node's round.
 const POLL_TICK: Duration = Duration::from_millis(500);
 
+/// What a relay answers the round to a forger while it holds for an activation its software does
+/// not know ([`crate::activation_record`]).
+pub const HELD_FOR_ACTIVATION: &str = "upgrade_required: seated validators announce an activation at the next block that this relay's software does not know; upgrade the relay";
+
 /// What a relay answers the round to a forger that states another protocol version than its own
 /// for the next block: the wire's code for the difference, then the cause.
 pub const VERSION_DIFFERS: &str = "incompatible_protocol: the forger's protocol version at the next block is not this relay's; restart the forger on the relay's release";
@@ -189,6 +193,9 @@ impl AttestationLinks {
     /// the round about to be served, so that the block judged is the block the forger would sign.
     /// Otherwise the refusal names the reason; the socket stays.
     pub fn serves_round(&self, request: &ServerRequest, tip: u32) -> Result<(), ServerRefusal> {
+        if self.node.holds_after(tip) {
+            return Err(ServerRefusal::new(499, HELD_FOR_ACTIVATION));
+        }
         let (version, next) = crate::handshake::announced(self.node.chain().as_ref(), tip);
         let height = tip.saturating_add(1);
         match (self.links).states(request.session, height, version_at(version, next, height)) {

@@ -48,6 +48,14 @@ pub struct AcceptOptions {
     /// discovery), as opposed to one that only named itself in a request: the peer is trusted
     /// to hold the room the server keeps for known peers.
     pub dialled: bool,
+    /// The optional id from the sampled entry that supplied this address and port.
+    pub discovery_id: Option<[u8; 32]>,
+}
+
+/// Stores hints from discovery only once a new address has won a pending slot.
+pub trait DiscoveryIds: Send + Sync {
+    /// Offer a sampled id for this validated address.
+    fn learn(&self, ip: IpAddr, id: [u8; 32]);
 }
 
 /// What an acceptance is made of.
@@ -71,6 +79,7 @@ pub struct ProcessorParts<C, R> {
 /// The acceptance of candidate peers.
 pub struct PeerProcessor<C, R> {
     parts: ProcessorParts<C, R>,
+    discovery_ids: Option<Arc<dyn DiscoveryIds>>,
     /// Whom the node may dial in a sentry layout.
     sentry: SentryPolicy,
     /// The sanction of a peer whose chain conflicts with local finality, when the node has one.
@@ -86,12 +95,19 @@ where
     pub fn new(parts: ProcessorParts<C, R>) -> PeerProcessor<C, R> {
         let options = &parts.options;
         let sentry = SentryPolicy::new(options.relay_role, options.sentries.iter().cloned());
-        let conflicts = None;
         PeerProcessor {
             parts,
+            discovery_ids: None,
             sentry,
-            conflicts,
+            conflicts: None,
         }
+    }
+
+    /// Record ids from discovery in the node's outbound dial cache.
+    #[must_use]
+    pub fn with_discovery_ids(mut self, ids: Arc<dyn DiscoveryIds>) -> Self {
+        self.discovery_ids = Some(ids);
+        self
     }
 
     /// This acceptance, refusing an address whose node id `conflicts` holds sanctioned: it is not
@@ -105,17 +121,14 @@ where
     /// The ping of acceptance: a full ping with `verifyTimeout`, as a race against a timer of the
     /// same length; whether it succeeded in time. A ping that loses the race runs on in the
     /// background, as the reference's does, and may still change the peer and the attestations.
-    async fn ping(&self, peer: &SharedPeer) -> bool {
-        let (client, peer) = (Arc::clone(&self.parts.client), peer.clone());
+    async fn ping(&self, peer: &SharedPeer, options: AcceptOptions) -> bool {
+        let (client, mut peer) = (Arc::clone(&self.parts.client), peer.clone());
+        // The callback belongs to this ping alone, even when the repository holds the peer.
+        peer.callback = !options.dialled;
         let timeout = self.parts.options.verify_timeout;
         let ping =
             tokio::spawn(async move { client.ping(&peer, timeout, true, false, false).await });
         matches!(tokio::time::timeout(timeout, ping).await, Ok(Ok(Ok(_))))
-    }
-
-    /// A known peer is pinged again.
-    async fn accept_known(&self, known: &SharedPeer) {
-        self.ping(known).await;
     }
 
     /// `acceptNewPeer`: a known peer is pinged again; a
@@ -126,7 +139,7 @@ where
             if options.dialled {
                 known.with(|known| known.dialled = true);
             }
-            self.accept_known(&known).await;
+            self.ping(&known, options).await;
             return;
         }
         let peer = SharedPeer::new(Peer {
@@ -139,12 +152,18 @@ where
         // an acceptance that ran to its end is a known peer's.
         if !parts.repository.try_set_pending(peer.clone()) {
             if let Some(known) = parts.repository.get(ip) {
-                self.accept_known(&known).await;
+                self.ping(&known, options).await;
             }
             return;
         }
+        // A private network may accept non-public addresses. Never learn ids for them.
+        if let (Some(ids), Some(id)) = (&self.discovery_ids, options.discovery_id)
+            && crate::utils::is_valid_peer::is_valid_peer(&mut ip.to_string(), false, &[])
+        {
+            ids.learn(ip, id);
+        }
+        let pinged = self.ping(&peer, options).await;
         // The caps again, with the peers accepted meanwhile.
-        let pinged = self.ping(&peer).await;
         let accepted = pinged
             && match self.room(ip, &parts.repository.peers(), options) {
                 Room::Free => true,
@@ -170,13 +189,7 @@ where
         }
         parts.repository.forget_pending(ip);
     }
-}
 
-impl<C, R> PeerProcessor<C, R>
-where
-    C: PeerClient + 'static,
-    R: PeerRules + 'static,
-{
     /// Whether `known` (the peers, and the candidates being pinged) leave room for `address`, and
     /// if only by taking the place of a stored peer, which: a seed always; another candidate while
     /// fewer than [`MAX_PEERS`] are known and fewer than `maxSameSubnetPeers` and
@@ -281,7 +294,7 @@ where
             && ip::is_whitelisted(&config.whitelist, &peer.ip)
             && !ip::is_blacklisted(&config.blacklist, &peer.ip)
             && self.room(address, &known, options) != Room::None
-            && !repository.has_violation(address, parts.clock.now_ms())
+            && !repository.has_violation(address, parts.clock.monotonic_ms())
             && (self.conflicts.as_ref()).is_none_or(|c| c.takes_from(address))
     }
 

@@ -9,17 +9,19 @@
         "forger"
       ],
       "sources": [
-        "the forger's log"
+        "the forger's log",
+        "the relay's API"
       ],
       "rules": {
         "pass": "A validator of ours forged a block in the window.",
-        "unknown": "The forger's log cannot be read, its file level hides info lines, or no block of ours is in the window (the forger writes no line when a validator enters or leaves the active set).",
+        "unknown": "The log cannot be read, hides info lines or shows no matching block, or a registered name cannot be resolved.",
         "skipped": "No forger runs on this host, or no validator of ours is known (name it with --validator)."
       },
       "advice": {
         "active": "{count} of our validators forged a block in the window.",
         "no-evidence": "No line of the forger's log in the window says whether our validators are active. Run the doctor with a longer --window, or read the forger's log since its start.",
-        "no-validators": "No validator of this forger is known, so its slots are not checked. Name it with --validator <name>."
+        "no-validators": "No validator of this forger is known. Use --validator with the logged address or a registered name.",
+        "name-unresolved": "The local relay could not match the registered name to a validator address. When offline, use --validator with the address in the forger's Loaded or forged block line."
       },
       "words": {
         "unnamed": "a validator"

@@ -109,7 +109,7 @@ def build(name: str) -> tuple:
     R.check_data_model(w)
     st = w.state
     first_validator = min(st.validators)
-    version = "0.2.0+hw.v0.2.0-testnet.1" if name == "donations" else "0.1.1"
+    version = "0.2.1+hw.v0.2.1-testnet.1" if name == "donations" else "0.1.1"
     h = R.Harness(attestations={first_validator: (st.round.number, version)})
     b = Builder(w, h)
     tip = w.tip

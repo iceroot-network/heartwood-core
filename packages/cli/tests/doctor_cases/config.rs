@@ -89,6 +89,7 @@ fn forger(level: Level) -> ForgerFacts {
         key_file: "/nodes/node1/config/validators.json".into(),
         signing_record: "/nodes/node1/data/forger/signing-record.json".into(),
         chain: chain(),
+        warnings: Vec::new(),
     }
 }
 
@@ -177,6 +178,12 @@ fn load_cases() -> Vec<Case> {
     let mut warned = both();
     warned.relay_config = Ok(relay(&["CORE_API_CACHE is not honoured"], Level::Info));
     warned.forger_config = Ok(forger(Level::Info));
+    let mut forger_warned = both();
+    forger_warned.relay_config = Ok(relay(&[], Level::Info));
+    let mut facts = forger(Level::Info);
+    facts.warnings =
+        vec!["the heartwood-forger option localAdress is not known and is not read".into()];
+    forger_warned.forger_config = Ok(facts);
     let mut refused = both();
     refused.relay_config = Err(unknown(Source::Config, Reason::LoaderRefused));
     refused.forger_config = Err(unknown(Source::Config, Reason::LoaderRefused));
@@ -199,6 +206,12 @@ fn load_cases() -> Vec<Case> {
             "config.load",
             warned,
             vec![expect(R, Warn, "warnings"), expect(F, Pass, "loads")],
+        ),
+        case(
+            "the forger warns",
+            "config.load",
+            forger_warned,
+            vec![expect(R, Pass, "loads"), expect(F, Warn, "warnings")],
         ),
         case(
             "refused",

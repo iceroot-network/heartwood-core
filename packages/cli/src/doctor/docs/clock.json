@@ -69,15 +69,16 @@
         "the forger's log"
       ],
       "rules": {
-        "pass": "No block was discarded for its slot, and no slot far from the clock was refused.",
+        "pass": "No block was discarded for its slot, no slot far from the clock was refused, and the relay's round was never more than one slot from the forger's clock.",
         "warn": "One or two such events in the window.",
-        "fail": "Three or more, or any refusal of a slot more than one away from the forger's clock.",
-        "unknown": "The log could not be read, or its level hides the lines needed.",
+        "fail": "Three or more, or any refusal of a slot more than one away from the forger's clock, or a relay's round more than one slot from it.",
+        "unknown": "The log could not be read, or its level hides the lines needed, or the role writes no line for these symptoms (the relay of this release logs no discarded block), so a clean log says nothing.",
         "skipped": "The role does not run on this host."
       },
       "advice": {
         "clean": "No sign of a wrong clock in the log.",
         "discarded": "The relay discarded {count} blocks as coming from a future slot, or as received or processed too late. That usually means this clock is off: behind when blocks seem to come from a future slot, ahead when they seem late. See clock.sync. More: https://docs.iceroot.com/validators/doctor/#clock-symptoms",
+        "round-off": "The relay's round was for a slot more than one away from the forger's clock {count} times. One of the two clocks is off: see clock.sync on this host and on the relay's. More: https://docs.iceroot.com/validators/doctor/#clock-symptoms",
         "refused": "A slot more than one away from this clock was refused {count} times. Fix the clock first: see clock.sync. More: https://docs.iceroot.com/validators/doctor/#clock-symptoms"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#clock-symptoms"

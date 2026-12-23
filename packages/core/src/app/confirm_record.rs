@@ -1,6 +1,5 @@
 //! `heartwood forger confirm-record`: the operator's confirmation of a validator's signing record
-//! after it was lost or is older than the chain (`FIN-PLAN` section 3.9, "Restart", and
-//! `docs/finality.md` section 12).
+//! when it falls behind the chain (see `docs/finality.md` section 12).
 //!
 //! The command reads what the chain shows from the validator's relay: the validator's latest block
 //! on the relay's chain, the tip, and the expected previously prevoted height of the relay's
@@ -24,28 +23,28 @@ use heartwood_forger::chain_read::{
     ASK_WITHIN, ChainRead, ReadError, height_ceiling, read_chain_at,
 };
 use heartwood_forger::client::{Client, ClientOptions, LinkFacts, LinkKey};
+use heartwood_forger::first_start::{first_block_tip, fresh_start};
 use heartwood_forger::options::Options;
-use heartwood_forger::restart::{self, ChainFacts};
+use heartwood_forger::restart::{self, ChainFacts, ConfirmError};
 use heartwood_forger::round_entry::entry_of_round;
 use heartwood_forger::seams::{Deadline, RelayLink};
-use heartwood_forger::signing_record_by_validator::ValidatorRecords;
+use heartwood_forger::signing_record_by_validator::{SigningRecordByValidator, ValidatorRecords};
 use heartwood_p2p::tls::NodeIdentity;
 use heartwood_primitives::{Address, ChainIdentity};
 use tokio::runtime::Builder;
 
-use super::forger::{ForgerError, activations, check_keys_in_dir, held};
+use super::forger::{ForgerError, activations, check_keys_in_dir, component, config, held};
 use crate::VERSION;
 use crate::commands::forger::{ForgerConfirmRecord, ForgerRun, confirmation_text};
 use crate::config::ForgerConfig;
 use crate::lock::{self, ProcessLock};
 use crate::unlock::Unlocker;
 
-fn config(error: impl std::fmt::Display) -> ForgerError {
-    ForgerError::Config(error.to_string())
-}
-
-fn component<E: std::fmt::Display>(error: E) -> ForgerError {
-    ForgerError::Component(error.to_string())
+fn explain(error: ConfirmError, address: &str, facts: ChainFacts, earlier: bool) -> ForgerError {
+    if error == ConfirmError::NothingToConfirm && fresh_start(facts.own_latest, earlier) {
+        return component(first_block_tip(address));
+    }
+    component(error)
 }
 
 /// Run the confirmation with the flags `args`, with the process's environment, home directory and
@@ -97,10 +96,23 @@ pub fn run(args: &ForgerConfirmRecord) -> Result<(), ForgerError> {
         .map_err(component)?;
     let facts = runtime.block_on(read_facts(&forger, relays, &unlock, validator, chain));
     runtime.shutdown_timeout(Duration::from_secs(5));
-    let facts = facts?;
+    let (facts, latest) = facts?;
     let current = records.get(&validator);
-    let confirmed =
-        restart::confirm_record(current, facts, args.height, args.prevoted).map_err(component)?;
+    let earlier = records.earlier_layout_present();
+    let confirmed = restart::confirm_record(current, facts, args.height, args.prevoted)
+        .map_err(|error| explain(error, &args.validator, facts, earlier))?;
+    let confirmed = if let Some(latest) = latest {
+        let bound = merge_bound(confirmed, latest)?;
+        if current.is_some_and(|held| held.last.slot < bound.last.slot) {
+            println!(
+                "A newer authenticated header raises the slot bound to {}. This header cannot be resent.",
+                bound.last.slot
+            );
+        }
+        bound
+    } else {
+        confirmed
+    };
     println!(
         "{}",
         confirmation_text(&args.validator, current, facts, &confirmed)
@@ -114,6 +126,25 @@ pub fn run(args: &ForgerConfirmRecord) -> Result<(), ForgerError> {
     Ok(())
 }
 
+// Preserve the local bytes on an identical slot. Accept a newer slot
+// only as an authenticated non-resend bound and carry all old bounds forward.
+fn merge_bound(
+    mut local: SigningRecordByValidator,
+    latest: SigningRecordByValidator,
+) -> Result<SigningRecordByValidator, ForgerError> {
+    if local.last.slot == latest.last.slot && local.last.id != latest.last.id {
+        return Err(component("conflicting signed headers at one slot"));
+    }
+    local.max_height_previously_forged = local.height_bound().max(latest.height_bound());
+    local.max_height_prevoted = local.max_height_prevoted.max(latest.max_height_prevoted);
+    if latest.last.slot > local.last.slot {
+        local.last = latest.last;
+        local.key_id = latest.key_id;
+    }
+    local.check().map_err(component)?;
+    Ok(local)
+}
+
 /// What the chain shows of `validator`, asked of the relay of `options`: the validator's latest
 /// block, the tip and the expected previously prevoted height. The relay must report that it is
 /// synced: its network state is its own and at the tip of its round.
@@ -123,14 +154,18 @@ async fn read_facts(
     unlock: &Unlocker,
     validator: Address,
     chain: ChainIdentity,
-) -> Result<ChainFacts, ForgerError> {
+) -> Result<(ChainFacts, Option<SigningRecordByValidator>), ForgerError> {
     let base = &forger.base;
     let loaded = config_forger::load(&base.paths.config).map_err(config)?;
     let entry = (loaded.iter().find(|entry| entry.address == validator))
         .ok_or_else(|| config("the key file lists no such validator"))?;
     let mut link_keys = Vec::new();
+    let mut public = Vec::new();
     for key in std::iter::once(&entry.enacted).chain(entry.pending.iter()) {
         let key = held(&base.paths.config, key, unlock)?;
+        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            public.push(key.signer.public_key());
+        }
         link_keys.push(LinkKey {
             validator,
             identity: NodeIdentity::new(Arc::clone(&key.seed)),
@@ -158,10 +193,42 @@ async fn read_facts(
     );
     let read = read_for_next_block(&client, &forger.crypto.milestones, &validator, ceiling).await;
     client.dispose();
-    read.map(|read| read.facts).map_err(|error| match error {
+    let read = read.map_err(|error| match error {
         ReadError::AboveClock(_) => component(format!("{error}; nothing was written")),
         error => component(format!("{error}: run the command again")),
-    })
+    })?;
+    let height = read.facts.own_latest;
+    let latest = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() && height > 0 {
+        let scope = heartwood_primitives::SigningScope {
+            chain,
+            context: heartwood_primitives::SigningContext::Chain,
+        };
+        let bytes = read
+            .block
+            .as_deref()
+            .ok_or_else(|| component("missing historical header"))?;
+        let time = forger
+            .crypto
+            .milestones
+            .at(height)
+            .block_time
+            .filter(|t| *t > 0)
+            .ok_or_else(|| component("missing block time"))?;
+        Some(
+            heartwood_forger::first_start::authenticated_bound(
+                &scope,
+                &validator,
+                height,
+                bytes,
+                u64::from(time),
+                &public,
+            )
+            .map_err(component)?,
+        )
+    } else {
+        None
+    };
+    Ok((read.facts, latest))
 }
 
 /// What the chain shows of `validator`, read for the block after the relay's tip: from the lift of
@@ -190,5 +257,81 @@ pub async fn read_for_next_block<L: RelayLink>(
         false
     };
     let within = |_| Deadline::after(ASK_WITHIN);
-    read_chain_at(link, validator, false, lifted, ceiling, within, None).await
+    let with_block = heartwood_crypto::managers::config::SEALING_HEIGHT.is_some();
+    read_chain_at(link, validator, with_block, lifted, ceiling, within, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_only_suggests_a_first_start_without_a_record_or_block() {
+        let facts = ChainFacts {
+            own_latest: 0,
+            tip: 100,
+            expected_mhp: 80,
+        };
+        let address = Address::from_bytes([1; 32]).to_text(heartwood_primitives::Hrp::Tice);
+        let missing = |facts, earlier| {
+            let error = restart::confirm_record(None, facts, None, None).unwrap_err();
+            explain(error, &address, facts, earlier).to_string()
+        };
+        let tip = missing(facts, false);
+        assert!(tip.contains("no signing record to confirm"));
+        assert!(tip.contains(&format!("--never-signed {address}")));
+        assert_eq!(tip, first_block_tip(&address));
+        let prior = ChainFacts {
+            own_latest: 80,
+            ..facts
+        };
+        for advice in [missing(facts, true), missing(prior, false)] {
+            assert!(!advice.contains("--never-signed"));
+            assert!(advice.contains("recovery procedure"));
+        }
+        let other = ConfirmError::ViewAboveTip {
+            expected_mhp: 101,
+            tip: 100,
+        };
+        assert_eq!(
+            explain(other, &address, facts, false).to_string(),
+            other.to_string()
+        );
+    }
+
+    #[test]
+    fn a_confirmation_keeps_local_bytes_and_never_lowers_a_bound() {
+        let record = |slot, id| SigningRecordByValidator {
+            chain_id: 2,
+            genesis_hash: [1; 32],
+            validator: Address::from_bytes([2; 32]),
+            key_id: heartwood_primitives::KeyId([id; 32]),
+            last: heartwood_forger::seams::Signed {
+                height: 20,
+                slot,
+                id: heartwood_crypto::blocks::BlockId::from_bytes([id; 32]),
+                bytes: vec![id],
+            },
+            max_height_previously_forged: 40,
+            max_height_prevoted: 17,
+            confirmed_at: Some(40),
+        };
+        let local = record(20, 3);
+        let mut same = local.clone();
+        same.last.bytes = vec![7];
+        assert_eq!(merge_bound(local.clone(), same).unwrap(), local);
+        assert!(merge_bound(local.clone(), record(20, 4)).is_err());
+        let mut older = record(19, 5);
+        older.max_height_prevoted = 18;
+        let retained = merge_bound(local.clone(), older).unwrap();
+        assert_eq!(retained.last, local.last);
+        assert_eq!(retained.max_height_prevoted, 18);
+        let mut next = record(21, 6);
+        next.max_height_previously_forged = 19;
+        next.max_height_prevoted = 12;
+        let moved = merge_bound(local, next.clone()).unwrap();
+        assert_eq!(moved.last, next.last);
+        assert_eq!(moved.key_id, next.key_id);
+        assert_eq!((moved.height_bound(), moved.max_height_prevoted), (40, 17));
+    }
 }

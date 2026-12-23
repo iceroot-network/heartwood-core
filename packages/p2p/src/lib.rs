@@ -32,6 +32,8 @@
 //!   requests over the forger links and the validators on this node; [`network_state`]: the
 //!   network state the forger reads.
 //! - [`node_services`]: what the server reads of the node and the peer side, as traits.
+//! - [`activation_record`]: the activations seated validators announce that this node does not
+//!   know, counted in seats.
 //! - [`devnet`]: a devnet node's addressing.
 //!
 //! Both sides reach the node only through traits ([`view`], [`node_services`]), so the crate
@@ -60,6 +62,8 @@
     )
 )]
 
+#[cfg(feature = "node")]
+pub mod activation_record;
 #[cfg(feature = "node")]
 pub mod attestation;
 #[cfg(feature = "node")]

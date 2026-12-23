@@ -21,6 +21,7 @@ use heartwood_blockchain::committed::Committed;
 use heartwood_blockchain::fork_round::{RoundAfterError, round_after, round_after_at};
 use heartwood_blockchain::{ChainStore, Processed, RestorePath, Restored, StartError, restore};
 use heartwood_database::ChainRead;
+use heartwood_kernel::log::__private::tracing;
 use heartwood_primitives::Address;
 use heartwood_state::State;
 use heartwood_state::finality::stall::Pause;
@@ -128,6 +129,91 @@ fn stored(net: &Net, scratch: &Scratch, blocks: &[Vec<u8>]) -> State {
         write(&mut store, &processed, &state);
     }
     state
+}
+
+/// The messages the process logged, each with its thread: one subscriber for the whole test
+/// process, so that the interest of a call site another test reaches first stays on.
+static LINES: std::sync::Mutex<Vec<(std::thread::ThreadId, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+struct Capture;
+
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for Capture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        let thread = std::thread::current().id();
+        LINES.lock().expect("the lines").push((thread, message.0));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A start of the store of `scratch`, with the lines it logged on this thread about recovery
+/// records.
+fn start_logged(
+    net: &Net,
+    scratch: &Scratch,
+) -> (Result<(ChainStore, Restored), StartError>, Vec<String>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(Capture).expect("the process's only subscriber");
+        tracing::callsite::rebuild_interest_cache();
+    });
+    let thread = std::thread::current().id();
+    let from = LINES.lock().expect("the lines").len();
+    let started = start(net, scratch);
+    let lines = (LINES.lock().expect("the lines")[from..].iter())
+        .filter(|(by, line)| *by == thread && line.contains("recovery record"))
+        .map(|(_, line)| line.clone())
+        .collect();
+    (started, lines)
+}
+
+/// The line a start logs for a record whose anchor finality has passed on the node's chain.
+fn overtaken_line(round: u32, set_id: u32, anchor: u32, finalized: u32) -> String {
+    format!(
+        "The recovery record for round {round} (set {set_id}) will change nothing: the finalized height {finalized} is above its anchor at height {anchor}, which is the chain's own block, and finality never goes back, so the record is void at its round"
+    )
+}
+
+/// The node of `net` on the store of `scratch` takes the blocks `chain` builds in `slots`: a start,
+/// then each block through the processor and written. Answers the state after them.
+fn extend(
+    net: &Net,
+    scratch: &Scratch,
+    chain: &mut Lifted<'_>,
+    slots: std::ops::RangeInclusive<u32>,
+) -> (State, Vec<Processed>) {
+    let (mut store, restored) = start(net, scratch).expect("a start");
+    let mut state = restored.state;
+    let mut taken = Vec::new();
+    for slot in slots {
+        let bytes = chain.accept(slot, &[]);
+        let processed = (net.process(&mut state, bytes, LATE))
+            .unwrap_or_else(|error| panic!("the block of slot {slot}: {error}"));
+        write(&mut store, &processed, &state);
+        taken.push(processed);
+    }
+    (state, taken)
 }
 
 /// The ids of `blocks` as a reader of the committed view.
@@ -645,10 +731,11 @@ fn a_start_checks_the_records_still_to_come_for_installation() {
         refused(&entry(FAR, (7, 2), (local, id(local - 1)), &set)),
         Some((7, "conflicting_finalized_block"))
     );
-    // Below the local finalized height, with its own id.
+    // Below the local finalized height, with the id of another block: a conflicting finalized
+    // block too.
     assert_eq!(
-        refused(&entry(FAR, (7, 2), (local - 1, id(local - 1)), &set)),
-        Some((7, "anchor_below_finality"))
+        refused(&entry(FAR, (7, 2), (local - 1, id(local - 2)), &set)),
+        Some((7, "conflicting_finalized_block"))
     );
     // Above the local finalized height, on the stored chain, the id of another block.
     assert_eq!(
@@ -664,6 +751,15 @@ fn a_start_checks_the_records_still_to_come_for_installation() {
     // above the stored tip, whose checks wait for the node to sync to it.
     assert_eq!(refused(&entry(FAR, (7, 2), (local, id(local)), &set)), None);
     assert_eq!(refused(&entry(FAR, (7, 2), (tip + 3, [7; 32]), &set)), None);
+    // Below the local finalized height, with its own id: finality has passed the anchor, so the
+    // record is void at its round. The start installs it and says so.
+    swap(
+        &mut net,
+        &entry(FAR, (7, 2), (local - 1, id(local - 1)), &set),
+    );
+    let (started, lines) = start_logged(&net, &scratch);
+    assert!(started.is_ok(), "{:?}", started.err());
+    assert_eq!(lines, [overtaken_line(7, 2, local - 1, local)]);
 }
 
 #[test]
@@ -909,4 +1005,134 @@ fn a_later_record_with_a_set_of_its_own_is_planned_as_the_processor_judges_it() 
     assert_eq!(judged.round().order(), seven.order());
     assert_eq!(judged.set_sequence(), 2);
     assert_eq!(processed.block.block.max_height_prevoted, anchor);
+}
+
+/// A node installs a record, and finality passes the record's anchor on its chain before the
+/// record's round. A restart then installs the record again, saying that it will change nothing.
+/// Finality never goes back, so the record is void when its round comes, and a restart after that
+/// reads the decision back.
+#[test]
+fn a_restart_after_finality_passed_the_anchor_goes_on_and_the_record_is_void_at_its_round() {
+    let base = net_enforced(CADENCE);
+    let (blocks, before) = to_round_four(&base);
+    let (tip, local) = (before.height(), before.finalized_height().expect("a tally"));
+    assert!(local < tip, "finality lags the tip");
+    let id = id_at(&base, &blocks, tip);
+    let set = genesis_set(&base);
+    let net = release(base, &entry(FAR, (8, 2), (tip, id), &set));
+    let scratch = Scratch::new("fin41-start-overtaken");
+    stored(&net, &scratch, &blocks);
+    let mut chain = holding(&net, &blocks);
+    // The first start installs the record; the node goes on to the last slot of round 7.
+    let (state, _) = extend(&net, &scratch, &mut chain, LAST_OF_ROUND_FOUR + 1..=27);
+    let finalized = state.finalized_height().expect("a tally");
+    assert!(finalized > tip, "finality passed the anchor");
+    assert_eq!(state.round().number(), 7, "before the record's round");
+    let (started, lines) = start_logged(&net, &scratch);
+    let restarted = started
+        .unwrap_or_else(|error| panic!("the restart: {error}"))
+        .1;
+    assert_eq!(restarted.state, state);
+    assert_eq!(lines, [overtaken_line(8, 2, tip, finalized)]);
+    // Round 8 comes: the record is void, the set and its sequence stay.
+    let (state, taken) = extend(&net, &scratch, &mut chain, 28..=29);
+    let decided = &taken[0].applied.recovery;
+    assert_eq!(decided.len(), 1);
+    assert!(!decided[0].applied, "the record is void");
+    assert!(taken[1].applied.recovery.is_empty());
+    assert_eq!(state.set_sequence(), 0);
+    assert_eq!(state.round().seated(), before.round().seated());
+    let (store, again) = start(&net, &scratch).expect("the restart after the record's round");
+    assert_eq!(again.state, state);
+    let rows = store.database().recovery_decisions().expect("read");
+    assert_eq!((rows.len(), rows[0].applied), (1, false));
+}
+
+/// A node that installed a record whose anchor lies above its stored tip (its checks wait for the
+/// anchor) syncs past that height, and finality passes it, with another block there: a restart
+/// refuses the record as a conflicting finalized block.
+#[test]
+fn a_restart_refuses_an_overtaken_anchor_that_is_not_the_chain_s_own_block() {
+    let base = net_enforced(CADENCE);
+    let (blocks, before) = to_round_four(&base);
+    let tip = before.height();
+    let set = genesis_set(&base);
+    let net = release(base, &entry(FAR, (8, 2), (tip + 3, [7; 32]), &set));
+    let scratch = Scratch::new("fin41-start-overtaken-other");
+    stored(&net, &scratch, &blocks);
+    let mut chain = holding(&net, &blocks);
+    let (state, _) = extend(&net, &scratch, &mut chain, LAST_OF_ROUND_FOUR + 1..=27);
+    assert!(state.finalized_height().expect("a tally") > tip + 3);
+    assert_eq!(
+        start(&net, &scratch).err(),
+        Some(StartError::RecoveryInstall {
+            round: 8,
+            set_id: 2,
+            check: "conflicting_finalized_block",
+        })
+    );
+}
+
+/// A set change is pending when the release is cut (elected at height 5, at or below the anchor):
+/// a set id below the sequence plus 2 is refused, and the procedure's plus 2 installs at height 12.
+/// At height 13 the change takes effect while finality is still below the anchor, and the next
+/// change is recorded in the same block (elected at 13, above the anchor). A restart there installs
+/// the record again: the new change takes effect only once finality has passed the anchor, when
+/// the record is void. The record is applied at its round.
+#[test]
+fn a_restart_after_a_change_took_effect_and_the_next_was_elected_above_the_anchor_goes_on() {
+    let mut net = Net::with_milestones(
+        u8::try_from(SEATS).expect("seats"),
+        20,
+        milestones_enforced(1),
+    );
+    let mut chain = Lifted::new(&net);
+    let first = chain.register(0, "spareone");
+    let second = chain.register(1, "sparetwo");
+    chain.accept(1, &[first, second]);
+    let mut votes: Vec<_> = (2..6).map(|voter| chain.vote(voter, "spareone")).collect();
+    votes.extend((6..9).map(|voter| chain.vote(voter, "sparetwo")));
+    chain.accept(2, &votes);
+    for slot in 3..=11 {
+        chain.accept(slot, &[]);
+    }
+    let blocks = chain.blocks.clone();
+    let held = chain.into_held();
+    let election = |state: &State| {
+        (state.rules()).and_then(|rules| rules.set_change().pending.map(|p| p.election_height))
+    };
+    let scratch = Scratch::new("fin41-start-pending-restart");
+    let cut = stored(&net, &scratch, &blocks);
+    assert_eq!(cut.height(), 12);
+    assert_eq!((cut.set_sequence(), election(&cut)), (0, Some(5)));
+    let set: Vec<Address> = cut.round().seated().to_vec();
+    let anchor = (12, *cut.tip().id.as_bytes());
+    let cut_release =
+        |set_id| milestones_enforced_released(1, &entry(FAR, (5, set_id), anchor, &set));
+    net.milestones = cut_release(1);
+    assert_eq!(
+        start(&net, &scratch).err(),
+        Some(StartError::RecoveryInstall {
+            round: 5,
+            set_id: 1,
+            check: "set_id_reached_by_pending_change",
+        })
+    );
+    net.milestones = cut_release(2);
+    let mut chain = Lifted::from_held(&net, held);
+    let (state, _) = extend(&net, &scratch, &mut chain, 12..=12);
+    assert_eq!(state.height(), 13);
+    assert_eq!((state.set_sequence(), election(&state)), (1, Some(13)));
+    assert!(state.finalized_height().expect("a tally") <= 12);
+    let restarted = start(&net, &scratch).unwrap_or_else(|error| panic!("the restart: {error}"));
+    assert_eq!(restarted.1.state, state);
+    drop(restarted);
+    // The record's round comes: the record is applied with its set id.
+    let (state, taken) = extend(&net, &scratch, &mut chain, 13..=16);
+    let decided: Vec<_> = (taken.iter())
+        .flat_map(|p| p.applied.recovery.iter())
+        .collect();
+    assert_eq!(decided.len(), 1);
+    assert!(decided[0].applied, "the record is applied");
+    assert_eq!(state.set_sequence(), 2);
 }

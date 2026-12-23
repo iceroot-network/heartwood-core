@@ -92,9 +92,37 @@ pub enum StartError {
     },
     /// An applied milestone entry differs from the configuration, or is missing from the store:
     /// the configuration changed under a chain that already applied it.
-    #[error("the milestone entry at height {height} differs from the one this chain applied")]
+    #[error("the milestone entry at height {height} differs from the one this chain applied. {}",
+        if *.height == 1 {
+            "Verify the network and genesis. A rollback cannot change the first entry.".to_owned()
+        } else {
+            format!("Stop the node, back up the store and run `heartwood snapshot rollback --network <network> --height {height}` with the correct release. If refused, resync.")
+        }
+    )]
     Milestones {
         /// The lowest height at which the check failed.
+        height: u32,
+    },
+    /// A name list that a milestone entry names does not load from this build: the file the build
+    /// read it from was changed (a checkout that rewrote its line ends does that). The start stops
+    /// here rather than at the first name registration a block brings.
+    #[error(
+        "this build is damaged: the name list of version {version}, which the milestone entry at height {height} names, does not load (its file was changed, for example by a checkout that rewrote its line ends): the start stops. Build the release again from an unchanged checkout, or install a published release"
+    )]
+    DamagedBuild {
+        /// The list version.
+        version: u16,
+        /// The height of the entry that names it.
+        height: u32,
+    },
+    /// A milestone entry names a name list version this release does not know.
+    #[error(
+        "the milestone entry at height {height} names list version {version}, which this release does not know: the start stops. Install a release that knows it"
+    )]
+    UnknownNameList {
+        /// The list version.
+        version: u16,
+        /// The height of the entry that names it.
         height: u32,
     },
     /// The store holds blocks and no applied milestone entry at height 1, on any chain: it cannot
@@ -138,7 +166,7 @@ pub enum StartError {
     AnchorUnrecorded(#[from] crate::finality_anchor::Unrecorded),
     /// The stored block at the finality anchor's height is not the anchored block.
     #[error(
-        "The block at height {height} is not the finality anchor's block {id}: the start stops"
+        "The block at height {height} is not the finality anchor's block {id}: the start stops. The store left the chain this relay finalized, and a rollback below the anchor is refused: stop the relay, move <data>/database aside (keep finality-anchor.json) and start it again to sync from its peers, or put back a copy of the store that holds that block"
     )]
     AnchorBlock {
         /// The anchor's height.
@@ -148,7 +176,7 @@ pub enum StartError {
     },
     /// The stored block at the release checkpoint's height is not the checkpoint's block.
     #[error(
-        "the stored chain differs from the release checkpoint at height {height}: the start stops"
+        "the stored chain differs from the release checkpoint at height {height}: the start stops. Roll back below height {height} (`heartwood snapshot rollback --height {height}`) or resync: move <data>/database aside and start again"
     )]
     CheckpointMismatch {
         /// The checkpoint's height.

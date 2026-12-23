@@ -24,7 +24,10 @@ fn expect_zero(
     Ok(())
 }
 
-pub(crate) fn integrity(connection: &Connection) -> Result<IntegrityReport, DatabaseError> {
+pub(crate) fn integrity(
+    connection: &Connection,
+    activation: Option<u32>,
+) -> Result<IntegrityReport, DatabaseError> {
     let mut report = IntegrityReport::default();
 
     let quick: Vec<String> = connection
@@ -278,7 +281,7 @@ pub(crate) fn integrity(connection: &Connection) -> Result<IntegrityReport, Data
 
     // The chain's identity.
     match read::meta(connection) {
-        Ok(Some(meta)) if meta.schema_version != crate::connection::SCHEMA_VERSION => {
+        Ok(Some(meta)) if meta.schema_version != crate::sealing::version(activation) => {
             report.problems.push(format!(
                 "the meta table names schema version {}",
                 meta.schema_version
@@ -287,6 +290,9 @@ pub(crate) fn integrity(connection: &Connection) -> Result<IntegrityReport, Data
         Ok(_) => {}
         Err(DatabaseError::CorruptRow { detail, .. }) => report.problems.push(detail),
         Err(other) => return Err(other),
+    }
+    if let Some(height) = activation {
+        crate::sealing::validate(connection, height)?;
     }
     Ok(report)
 }

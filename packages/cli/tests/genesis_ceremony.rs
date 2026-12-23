@@ -3,7 +3,7 @@
 //! policy on well-formed requests.
 //!
 //! DRAFT: not approved for a public network. Every address, key and name is a synthetic value
-//! derived from a label by SHA-256. No file is altered after a command wrote it: a refusal comes
+//! derived from a label by SHA-256. The mapping test also edits a disposable decoded view. Other refusals come
 //! from the content of a request that a command made with a valid signature, from a file that is
 //! missing, or from a file with the wrong permissions. Cases that need an altered byte are kept on
 //! a separate list of cases to run by hand.
@@ -1094,4 +1094,87 @@ fn a_missing_input_is_named() {
     let error = assemble(&inputs, &scratch("out-none"), "t").unwrap_err();
     assert_eq!(error.code(), "io");
     assert!(error.to_string().contains("distribution.json"));
+}
+
+#[test]
+fn distinct_pools_share_one_credit_and_the_manifest_binds_its_sources() {
+    let inputs = copy_inputs("shared-recipient");
+    let path = inputs.join("distribution.json");
+    let mut plan: Value = serde_json::from_str(&distribution_text()).unwrap();
+    let shared = plan["lines"][0]["recipient"].clone();
+    plan["lines"][2]["recipient"] = shared.clone();
+    let recipient = Address::from_bytes(raw_address("participant/0")).to_text(Hrp::Tice);
+    let out = scratch("shared-output");
+    write(&path, &plan.to_string(), 0o644);
+    let built = assemble(&inputs, &out, "test").expect("two sources");
+    verify(&inputs, &out).unwrap();
+    let (answer, status) = reference_answer(&inputs);
+    assert_eq!(status, Some(0), "{answer}");
+    assert_eq!(answer["genesisHash"], built.genesis_hash);
+    let block = out.join("genesisBlock.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&block).unwrap()).unwrap();
+    assert_eq!(doc["block"], answer["block"]);
+    let credits: Vec<_> = doc["view"]["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tx| tx["lines"].as_array())
+        .flatten()
+        .collect();
+    let one = 10u128.pow(18);
+    let paid = |address: &str| {
+        let rows: Vec<_> = credits
+            .iter()
+            .filter(|c| c["recipient"] == address)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        rows[0]["amount"].as_str().unwrap().parse::<u128>().unwrap()
+    };
+    let pool =
+        |key: &str| Address::from_bytes(address(&format!("pool/{key}/account"))).to_text(Hrp::Tice);
+    assert_eq!(paid(&recipient), 1_025_000 * one);
+    assert_eq!(paid(&pool("security")), 29_975_000 * one);
+    assert_eq!(paid(&pool("reserve")), 17_000_000 * one);
+    assert_eq!(
+        credits
+            .iter()
+            .map(|c| c["amount"].as_str().unwrap().parse::<u128>().unwrap())
+            .sum::<u128>(),
+        10u128.pow(26)
+    );
+    assert_eq!(
+        doc["view"]["entitlements"][&recipient],
+        json!([
+            {"line": 0, "pool": "participation", "amount": (1_000_000 * one).to_string()},
+            {"line": 2, "pool": "security", "amount": (25_000 * one).to_string()}
+        ])
+    );
+    plan["lines"].as_array_mut().unwrap().reverse();
+    write(&path, &plan.to_string(), 0o644);
+    assert_eq!(
+        assemble(&inputs, &scratch("reversed-output"), "test")
+            .unwrap()
+            .genesis_hash,
+        built.genesis_hash
+    );
+    assert!(verify(&inputs, &out).is_err());
+    plan["lines"].as_array_mut().unwrap().reverse();
+    write(&path, &plan.to_string(), 0o644);
+    doc["view"]["entitlements"][&recipient][0]["amount"] = json!("1");
+    write(
+        &block,
+        &(serde_json::to_string_pretty(&doc).unwrap() + "\n"),
+        0o644,
+    );
+    assert_eq!(
+        verify(&inputs, &out).unwrap_err().code(),
+        "genesis_mismatch"
+    );
+    plan["lines"][2]["pool"] = json!("participation");
+    write(&path, &plan.to_string(), 0o644);
+    assert_eq!(
+        code(assemble(&inputs, &scratch("duplicated-source"), "test")),
+        "not_increasing"
+    );
+    assert_eq!(reference_answer(&inputs).0["refusal"], "not_increasing");
 }

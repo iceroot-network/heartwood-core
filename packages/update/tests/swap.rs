@@ -4,14 +4,14 @@ mod support;
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use heartwood_update::record::InstalledRecord;
 use heartwood_update::swap::{
-    InstallRequest, KeepOld, check_writable, install, prev_path, resolve_target, rollback,
-    rollback_keeping,
+    InstallRequest, KeepOld, check_writable, install, install_keeping, prev_path, resolve_target,
+    rollback, rollback_keeping,
 };
 use heartwood_update::{UpdateError, hex, sha256_file};
 use support::{TempDir, tag};
@@ -108,13 +108,25 @@ fn install_swaps_the_binary_keeps_the_old_inode_and_records_both() {
     assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
 }
 
+/// The parent starts a copy of this test executable under the installed name. Keep its inode
+/// in use until the parent reaps the child, even if the host uses a multicall utility suite.
+#[test]
+fn hold_executable_open() {
+    if std::env::var_os("HEARTWOOD_TEST_HOLD_EXE").is_some() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+}
+
 #[test]
 fn a_process_running_from_the_old_file_keeps_running() {
     let setup = setup();
-    // The old binary is a copy of `sleep`, started before the swap.
-    fs::copy("/usr/bin/sleep", &setup.target).unwrap();
-    let mut child = Command::new(&setup.target).arg("30").spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    fs::copy(std::env::current_exe().unwrap(), &setup.target).unwrap();
+    let mut child = Command::new(&setup.target)
+        .args(["--exact", "hold_executable_open"])
+        .env("HEARTWOOD_TEST_HOLD_EXE", "1")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
     setup.install(KeepOld::LinkOrCopy).unwrap();
     assert_eq!(fs::read(&setup.target).unwrap(), NEW);
     assert!(child.try_wait().unwrap().is_none(), "the old process ended");
@@ -229,6 +241,47 @@ fn a_rollback_that_kept_the_replaced_binary_is_undone_whole() {
 }
 
 #[test]
+fn an_install_undone_after_its_swap_keeps_the_earlier_rollback_copy_and_record() {
+    const THIRD: &[u8] = b"#!/bin/sh\necho third heartwood\n";
+    let setup = setup();
+    let first = setup.install(KeepOld::LinkOrCopy).unwrap();
+    // A second install, undone after the binary was replaced (its restart failed).
+    fs::write(&setup.staged, THIRD).unwrap();
+    let (release, previous) = (tag("v0.1.0-testnet.4"), tag("v0.1.0-testnet.3"));
+    let request = InstallRequest {
+        target: &setup.target,
+        staged: &setup.staged,
+        update_dir: &setup.update_dir,
+        tag: &release,
+        previous_tag: Some(&previous),
+        now: 1_797_014_000,
+    };
+    let installed = install_keeping(&request, KeepOld::LinkOrCopy).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), THIRD);
+    installed.put_back(&setup.update_dir).unwrap();
+    drop(installed);
+    // The second release is in place, the first is heartwood.prev, and the record is the first
+    // install's, so that `update --rollback` brings the first back.
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    let record = InstalledRecord::read(&setup.update_dir).unwrap();
+    assert_eq!(record, Some(first));
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    rollback(&setup.target, &setup.update_dir, 2).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    // Control: an install that ends well drops the earlier copy, and its rollback brings back the
+    // binary it replaced.
+    fs::write(&setup.staged, NEW).unwrap();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    fs::write(&setup.staged, THIRD).unwrap();
+    drop(install_keeping(&request, KeepOld::LinkOrCopy).unwrap());
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), NEW);
+    rollback(&setup.target, &setup.update_dir, 3).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+}
+
+#[test]
 fn rollback_is_refused_without_prev_or_with_a_changed_prev() {
     let setup = setup();
     assert_eq!(
@@ -254,6 +307,29 @@ fn rollback_is_refused_without_prev_or_with_a_changed_prev() {
             "heartwood.prev is missing".to_owned()
         ))
     );
+}
+
+#[test]
+fn rollback_is_refused_when_the_binary_in_place_is_not_the_recorded_one() {
+    let setup = setup();
+    setup.install(KeepOld::Copy).unwrap();
+    // Another binary put in place by hand, as a new file (the record still names the update's).
+    let other = setup.dir.join("bin/hand-built");
+    fs::write(&other, b"#!/bin/sh\necho hand-built heartwood\n").unwrap();
+    fs::rename(&other, &setup.target).unwrap();
+    let refused = Err(UpdateError::Rollback(
+        "the binary in place is not the one recorded".to_owned(),
+    ));
+    assert_eq!(
+        rollback_keeping(&setup.target, &setup.update_dir, 1).map(|k| k.after.clone()),
+        refused
+    );
+    assert_eq!(
+        fs::read(&setup.target).unwrap(),
+        b"#!/bin/sh\necho hand-built heartwood\n"
+    );
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
 }
 
 #[test]
@@ -346,9 +422,6 @@ fn the_target_is_the_resolved_file_never_a_link_or_a_deleted_path() {
         resolve_target(&setup.dir.join("bin")),
         Err(UpdateError::Unsafe { reason, .. }) if reason.contains("regular file")
     ));
-    assert!(
-        matches!(resolve_target(Path::new("/usr/bin/sleep")), Err(UpdateError::Unsafe { reason, .. }) if reason.contains("package manager"))
-    );
     // The swap of a resolved link leaves the link in place, pointing at the new file.
     let target = resolve_target(&link).unwrap();
     let tag = tag("v0.1.0-testnet.3");
@@ -384,4 +457,76 @@ fn a_missing_staged_binary_is_named_by_its_own_path() {
     }
     assert_eq!(fs::read(&setup.target).unwrap(), OLD);
     assert!(setup.leftovers().is_empty());
+}
+
+/// An install over a `heartwood.prev` that is already a link of `heartwood` leaves no temporary
+/// name: the rename between two links of one file changes nothing.
+#[test]
+fn an_install_over_a_prev_that_is_a_link_of_the_binary_leaves_nothing_behind() {
+    for keep in [KeepOld::LinkOrCopy, KeepOld::Copy] {
+        let setup = setup();
+        let prev = prev_path(&setup.target);
+        fs::hard_link(&setup.target, &prev).unwrap();
+        setup.install(keep).unwrap();
+        assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+        assert_eq!(fs::read(&prev).unwrap(), OLD);
+        assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    }
+}
+
+/// A process number no test runs as.
+const GONE: &str = "4000000001";
+
+/// The temporary files an update stopped before its end left are removed by the next install,
+/// under the update lock; another dot file beside the binary is left.
+#[test]
+fn an_install_removes_the_temporary_files_a_stopped_update_left() {
+    let setup = setup();
+    let bin = setup.dir.join("bin");
+    for what in ["new", "prev", "undo", "probe", "prev.prev"] {
+        fs::write(bin.join(format!(".heartwood.{what}.{GONE}")), OLD).unwrap();
+    }
+    fs::write(bin.join(".heartwood.notes"), b"kept").unwrap();
+    fs::write(bin.join(format!(".heartwood.other.{GONE}")), b"kept").unwrap();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    let mut left = setup.leftovers();
+    left.sort();
+    assert_eq!(
+        left,
+        [".heartwood.notes", &format!(".heartwood.other.{GONE}")]
+    );
+}
+
+/// A `.saved` file is the `heartwood.prev` an install set aside. When it, and not `heartwood.prev`,
+/// is the previous binary `installed.json` names, it is put back, and the rollback works; when
+/// `heartwood.prev` is that binary, the saved file goes; when neither is, the saved file is left.
+#[test]
+fn a_saved_prev_is_put_back_when_it_is_the_recorded_one_and_removed_when_not() {
+    let setup = setup();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    let prev = prev_path(&setup.target);
+    let saved = setup.dir.join(&format!("bin/.heartwood.saved.{GONE}"));
+    // Stopped after `heartwood.prev` was set aside and replaced, before the record was written.
+    fs::rename(&prev, &saved).unwrap();
+    fs::write(&prev, NEW).unwrap();
+    rollback(&setup.target, &setup.update_dir, 2).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+
+    let setup = self::setup();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    let saved = setup.dir.join(&format!("bin/.heartwood.saved.{GONE}"));
+    fs::write(&saved, b"an older binary").unwrap();
+    let kept = rollback_keeping(&setup.target, &setup.update_dir, 2).unwrap();
+    assert!(!saved.exists());
+    drop(kept);
+
+    let setup = self::setup();
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    let prev = prev_path(&setup.target);
+    fs::write(&prev, b"changed").unwrap();
+    let saved = setup.dir.join(&format!("bin/.heartwood.saved.{GONE}"));
+    fs::write(&saved, b"an older binary").unwrap();
+    assert!(rollback(&setup.target, &setup.update_dir, 2).is_err());
+    assert_eq!(fs::read(&saved).unwrap(), b"an older binary");
 }

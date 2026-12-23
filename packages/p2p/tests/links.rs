@@ -41,7 +41,7 @@ use heartwood_p2p::server::seams::SessionId;
 use heartwood_p2p::server::seams::{RouteHandlers, ServerRefusal, ServerRequest, SessionEvents};
 use heartwood_p2p::server::wire::Wire;
 use heartwood_p2p::server::{P2pServer, ServerParts};
-use heartwood_p2p::status_server::StatusServer;
+use heartwood_p2p::status_server::{LOOK_EVERY, StatusServer, UNASKED_FOR_MS, WARN_EVERY_MS};
 use heartwood_p2p::testing::server::FakePeers;
 use heartwood_p2p::tls::{self, AnyNode, NodeIdentity, TlsProfile};
 use heartwood_p2p::transport::{Dial, Stream};
@@ -106,6 +106,8 @@ struct LinkNode {
     view_for_others: std::sync::atomic::AtomicBool,
     /// Whether the node holds its forgers back (a relay below its finality anchor).
     held: std::sync::atomic::AtomicBool,
+    /// The first height the node holds below for an activation it does not know; 0 holds nothing.
+    hold_below: std::sync::atomic::AtomicU32,
 }
 
 impl LinkNode {
@@ -117,6 +119,7 @@ impl LinkNode {
             wakeups: std::sync::atomic::AtomicUsize::new(0),
             view_for_others: std::sync::atomic::AtomicBool::new(false),
             held: std::sync::atomic::AtomicBool::new(false),
+            hold_below: std::sync::atomic::AtomicU32::new(0),
         })
     }
 
@@ -269,6 +272,11 @@ impl NodeServices for LinkNode {
     fn forging_held(&self) -> bool {
         self.held.load(std::sync::atomic::Ordering::SeqCst)
     }
+
+    fn holds_after(&self, tip: u32) -> bool {
+        let below = self.hold_below.load(std::sync::atomic::Ordering::SeqCst);
+        below != 0 && tip + 1 >= below
+    }
 }
 
 /// Remembers which validators were recorded online and in which round.
@@ -324,16 +332,14 @@ impl Relay {
         let session = AttestationLinks::new(node.clone(), clock.clone())
             .with_online(online.clone() as Arc<dyn OnlineSink>);
         let session = Arc::new(configure(session));
-        let status = Arc::new(StatusServer::new(
-            node.clone(),
-            session.clone(),
-            clock.clone(),
-        ));
-        let scoring = Arc::new(Scoring::default());
         let peers = Arc::new(FakePeers::default());
+        let side: Arc<dyn PeerSide> = side.unwrap_or_else(|| peers.clone());
+        let status = StatusServer::new(node.clone(), session.clone(), clock.clone());
+        let status = Arc::new(status.with_peers(side.clone()));
+        let scoring = Arc::new(Scoring::default());
         let controllers = Arc::new(Controllers::new(ControllerParts {
             node: node.clone(),
-            peers: side.unwrap_or_else(|| peers.clone()),
+            peers: side,
             attestation: session.clone(),
             status: status.clone(),
             clock: clock.clone(),
@@ -512,6 +518,37 @@ async fn a_forger_that_announces_no_activation_is_refused_from_the_block_before_
     // is served the same routes (the other forging routes have a test each, below).
     relay.open_with(2, &hello_at(50, &ACTIVATING));
     assert_eq!(relay.slot(2, &key(0, 0)).await.unwrap(), b"5");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_holds_for_an_unknown_activation_refuses_the_round_from_its_height() {
+    let relay = Relay::at(2);
+    relay.open_with(1, &hello_at(50, &BEFORE));
+    // The seats announce an activation at 100 that the relay does not know: it holds below 100.
+    relay
+        .node
+        .hold_below
+        .store(100, std::sync::atomic::Ordering::SeqCst);
+    for tip in [50, 98] {
+        relay.tip_at(tip, &BEFORE);
+        assert!(relay.round(1).await.is_ok(), "served at tip {tip}");
+    }
+    for tip in [99, 100, 150] {
+        relay.tip_at(tip, &BEFORE);
+        let (status, message) = refused(relay.round(1).await);
+        assert_eq!(status, 499, "tip {tip}");
+        assert_eq!(
+            message,
+            heartwood_p2p::attestation_links::HELD_FOR_ACTIVATION
+        );
+        assert!(!message.contains(HelloRefusal::IncompatibleProtocol.code()));
+    }
+    // Upgraded: the hold is gone and the round is served again.
+    relay
+        .node
+        .hold_below
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    assert!(relay.round(1).await.is_ok());
 }
 
 /// A relay whose tip is the block before the activation, with socket 1 held by a forger of the
@@ -1078,14 +1115,26 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Warnings {
 impl Warnings {
     /// Collect the warnings and errors this thread logs until the guard is dropped.
     fn collect() -> (Warnings, tracing::subscriber::DefaultGuard) {
+        Warnings::collect_at(tracing::Level::WARN)
+    }
+
+    /// Collect the lines at `level` and above this thread logs until the guard is dropped.
+    fn collect_at(level: tracing::Level) -> (Warnings, tracing::subscriber::DefaultGuard) {
         let lines = Warnings::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(lines.clone())
             .with_ansi(false)
             .without_time()
-            .with_max_level(tracing::Level::WARN)
+            .with_max_level(level)
             .finish();
         (lines, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// How many lines hold `text`.
+    fn count(&self, text: &str) -> usize {
+        let bytes = self.0.lock().unwrap().clone();
+        let lines = String::from_utf8(bytes).expect("the lines are text");
+        lines.lines().filter(|line| line.contains(text)).count()
     }
 
     /// The lines of the refusals of a forger link, one text each.
@@ -1899,7 +1948,9 @@ mod slow_peer {
     use heartwood_p2p_wire::errors::ReplyRefused;
     use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
     use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-    use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+    use heartwood_p2p_wire::replies::{
+        CommonBlock, DiscoveryCandidate, PeerAddress, UnconfirmedReply,
+    };
     use heartwood_p2p_wire::requests::{ClientRequest, Headers};
     use tokio::time::{Instant, sleep};
 
@@ -1927,7 +1978,7 @@ mod slow_peer {
             self.finished.lock().unwrap().push(peer.ip());
             Ok(None)
         }
-        async fn get_peers(&self, _: &SharedPeer, _: bool) -> Option<Vec<PeerAddress>> {
+        async fn get_peers(&self, _: &SharedPeer, _: bool) -> Option<Vec<DiscoveryCandidate>> {
             unreachable!()
         }
         async fn has_common_blocks(
@@ -1982,7 +2033,7 @@ mod slow_peer {
         fn encode_request(&self, _: &ClientRequest, _: &Headers) -> Vec<u8> {
             unreachable!()
         }
-        fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
+        fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
             unreachable!()
         }
         fn check_common_blocks(
@@ -2182,4 +2233,166 @@ async fn a_forger_read_of_the_network_state_waits_for_a_slow_peer_that_carries_a
     // fast ping's 2.5 s.
     assert_eq!(started.elapsed(), Duration::from_millis(2_400));
     assert!(side.client.finished.lock().unwrap().contains(&peer(1)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Attestations that reach no other node
+
+/// The warning of a relay whose status no peer asks for.
+const UNASKED: &str = "No peer has asked this relay for its status for";
+/// The line of the first peer's request after it.
+const ASKED_AGAIN: &str = "A peer asked this relay for its status again";
+
+fn millis(wait: Duration) -> i64 {
+    i64::try_from(wait.as_millis()).unwrap()
+}
+
+/// A relay that holds one peer (`with_peer`) and has validator 2's forger linked (`linked`).
+async fn reach_relay(with_peer: bool, linked: bool) -> Relay {
+    let side = Arc::new(slow_peer::Monitored::new(&[]));
+    if with_peer {
+        side.add(1, true, &[]);
+    }
+    let relay = Relay::with_peers(2, side);
+    if linked {
+        relay.open(1);
+        assert_eq!(
+            relay.ask(1, &key(2, 0)).await.unwrap(),
+            AttestationRequest::Round(2)
+        );
+    }
+    relay
+}
+
+/// The peer at `peer(1)` asks the relay for its status.
+async fn peer_asks(relay: &Relay) {
+    let request = ServerRequest {
+        payload: status_request(VERSION),
+        ip: peer(1),
+        session: SessionId(90),
+        from_forger: false,
+        node_id: None,
+    };
+    let reply = relay.controllers.handle(RouteId::GetStatus, request).await;
+    reply.expect("the status reply");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_linked_relay_no_peer_asks_for_its_status_warns_once_an_hour_until_one_asks() {
+    let (lines, _guard) = Warnings::collect_at(tracing::Level::INFO);
+    let relay = reach_relay(true, true).await;
+    // The forger link's own status read is not a peer's.
+    let (k, body) = (key(2, 0), status_request(VERSION));
+    let forger_read = relay.call(RouteId::GetStatus, 1, &k, &body).await;
+    forger_read.expect("the forger's status reply");
+    relay.clock.advance(UNASKED_FOR_MS - 1);
+    relay.status.look();
+    assert_eq!(
+        lines.count(UNASKED),
+        0,
+        "warned before the silence was long"
+    );
+    relay.clock.advance(1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 1);
+    assert_eq!(
+        lines.count("its 1 linked validators reach no other node"),
+        1
+    );
+    // Looked at every minute, it repeats once an hour.
+    relay.clock.advance(WARN_EVERY_MS - 1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 1);
+    relay.clock.advance(1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 2);
+    // A peer asks: one line says so, and the count starts again.
+    peer_asks(&relay).await;
+    peer_asks(&relay).await;
+    assert_eq!(lines.count(ASKED_AGAIN), 1);
+    relay.clock.advance(UNASKED_FOR_MS - 1);
+    relay.status.look();
+    assert_eq!(lines.count(UNASKED), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_linked_relay_a_peer_asks_for_its_status_every_two_minutes_never_warns() {
+    let (lines, _guard) = Warnings::collect_at(tracing::Level::INFO);
+    let relay = reach_relay(true, true).await;
+    for minute in 1..=180 {
+        relay.clock.advance(millis(LOOK_EVERY));
+        if minute % 2 == 0 {
+            peer_asks(&relay).await;
+        }
+        relay.status.look();
+    }
+    assert_eq!(lines.count(UNASKED), 0);
+    assert_eq!(lines.count(ASKED_AGAIN), 0);
+}
+
+/// The minutes in which the warning came over 50 minutes looked at once a minute, after the wall
+/// clock was stepped by `step_ms` at the start, with a peer asking every two minutes or never.
+async fn warned_in(step_ms: i64, peers_ask: bool) -> Vec<i64> {
+    let (lines, _guard) = Warnings::collect();
+    let relay = reach_relay(true, true).await;
+    relay.clock.step(step_ms);
+    let mut minutes = Vec::new();
+    for minute in 1..=50 {
+        relay.clock.advance(millis(LOOK_EVERY));
+        if peers_ask && minute % 2 == 0 {
+            peer_asks(&relay).await;
+        }
+        let before = lines.count(UNASKED);
+        relay.status.look();
+        if lines.count(UNASKED) > before {
+            minutes.push(minute);
+        }
+    }
+    minutes
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_neither_brings_nor_hides_the_warning_of_no_status_request() {
+    const HOUR: i64 = 3_600_000;
+    for (step, peers_ask, expected) in [
+        (0, true, vec![]),
+        (0, false, vec![20]),
+        (HOUR, true, vec![]),
+        (-HOUR, false, vec![20]),
+    ] {
+        assert_eq!(
+            warned_in(step, peers_ask).await,
+            expected,
+            "clock stepped {step} ms, peers ask: {peers_ask}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_with_no_linked_forger_or_no_peer_of_its_own_does_not_warn() {
+    let (lines, _guard) = Warnings::collect();
+    for (with_peer, linked) in [(true, false), (false, true)] {
+        let relay = reach_relay(with_peer, linked).await;
+        relay.clock.advance(UNASKED_FOR_MS * 10);
+        relay.status.look();
+    }
+    assert_eq!(lines.count(UNASKED), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_task_looks_once_a_minute_until_the_shutdown() {
+    let (lines, _guard) = Warnings::collect();
+    let relay = reach_relay(true, true).await;
+    let (stop, shutdown) = watch::channel(false);
+    let status = relay.status.clone();
+    let task = tokio::spawn(async move { status.run(shutdown).await });
+    let minutes = UNASKED_FOR_MS / millis(LOOK_EVERY);
+    for _ in 0..minutes {
+        relay.clock.advance(millis(LOOK_EVERY));
+        sleep(LOOK_EVERY).await;
+    }
+    sleep(Duration::from_millis(1)).await;
+    stop.send(true).unwrap();
+    task.await.unwrap();
+    assert_eq!(lines.count(UNASKED), 1);
 }

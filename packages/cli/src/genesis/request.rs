@@ -527,7 +527,7 @@ pub fn ceremony_id_text(ceremony: &Ceremony) -> String {
 
 /// Check a 64-digit ceremony nonce given on the command line.
 pub fn parse_nonce(text: &str) -> Result<[u8; 32], GenesisCliError> {
-    hex32(text.trim(), "ceremony nonce", "--nonce")
+    hex32(text.trim(), "ceremony nonce", "--ceremony-nonce")
 }
 
 #[cfg(test)]

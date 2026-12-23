@@ -2,18 +2,22 @@
 //! fake of the process operations: the forger rule, the relay or core tie-break, the order of
 //! several tokens, the sync wait, and a failed step that ends the run.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::Duration;
 
 use heartwood_cli::errors::ProcessError;
 use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::lifecycle::{
-    Known, Lifecycle, PlanError, Step, execute, parse_duration, plan_restart, plan_start,
-    plan_stop, pretty_duration, without_held,
+    HALT_POLLS, Known, Lifecycle, PlanError, Step, execute, parse_duration, plan_restart,
+    plan_start, plan_stop, pretty_duration, without_held,
 };
 use heartwood_cli::process::Stopped;
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
+use heartwood_cli::update_run::{Restart, chosen_noted, plan};
+
+mod roles_on_disk;
+use roles_on_disk::Token;
 
 fn instance(token: &str, role: Role) -> Instance {
     let flags = InstanceFlags {
@@ -30,6 +34,7 @@ fn known(token: &str, role: Role, running: bool, started: Option<i64>) -> Known 
         running,
         started_at_ms: started,
         standing: true,
+        holds: Vec::new(),
     }
 }
 
@@ -55,6 +60,12 @@ struct Fake {
     no_api: bool,
     /// Whether the forger's unit wants a relay that does not run.
     wants_relay: bool,
+    /// The height an unsynced relay stands level with its peers at on an old tip.
+    level: Option<u32>,
+    /// Whether that height climbs by one on each read (a relay that still downloads).
+    climbing: bool,
+    /// The reads of the level so far.
+    level_reads: Cell<u32>,
 }
 
 impl Lifecycle for Fake {
@@ -112,6 +123,13 @@ impl Lifecycle for Fake {
             true => Ok(true),
             false => Err("no API answer".into()),
         }
+    }
+
+    fn level_on_old_tip(&self, _: &Instance) -> Option<u32> {
+        let reads = self.level_reads.get();
+        self.level_reads.set(reads + 1);
+        let climbed = if self.climbing { reads } else { 0 };
+        self.level.map(|height| height + climbed)
     }
 
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
@@ -402,10 +420,10 @@ fn a_core_taken_by_start_all_leaves_the_split_forger_and_says_why_the_relay_is_n
     assert!(notes_of(&steps).contains(&format!(
         "not started: {forger}: it cannot run beside {core}"
     )));
-    // An indexer never starts beside its token's relay.
+    // An indexer never starts beside its token's relay, here the one started last.
     let roles = [
-        known(t, Role::Relay, false, Some(1)),
-        known(t, Role::Indexer, false, Some(2)),
+        known(t, Role::Relay, false, Some(2)),
+        known(t, Role::Indexer, false, Some(1)),
     ];
     let steps = plan_start(&roles, false, false).unwrap();
     assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Relay))]);
@@ -417,6 +435,120 @@ fn a_core_taken_by_start_all_leaves_the_split_forger_and_says_why_the_relay_is_n
             "not started: {indexer}: it cannot run beside {relay}"
         )]
     );
+}
+
+#[test]
+fn start_all_takes_the_indexer_that_ran_after_its_tokens_relay_or_core() {
+    let t = "heartwood";
+    let (relay, core, indexer) = (
+        name(t, Role::Relay),
+        name(t, Role::Core),
+        name(t, Role::Indexer),
+    );
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Indexer, false, Some(2)),
+    ];
+    let steps = plan_start(&roles, false, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
+    let note =
+        format!("not started: {relay}: it cannot run beside {indexer}, started in its place");
+    assert_eq!(notes_of(&steps), [note]);
+    // The relay and the core both left for the indexer started last, with --forger too.
+    let roles = [
+        known(t, Role::Relay, false, Some(1)),
+        known(t, Role::Core, false, Some(2)),
+        known(t, Role::Indexer, false, Some(3)),
+    ];
+    let steps = plan_start(&roles, true, true).unwrap();
+    assert_eq!(acts_of(&steps), [Step::Start(instance(t, Role::Indexer))]);
+    assert_eq!(notes_of(&steps).len(), 2, "{:?}", notes_of(&steps));
+    assert!(
+        notes_of(&steps)
+            .iter()
+            .any(|n| n.starts_with(&format!("not started: {core}: ")))
+    );
+    // The one that stands wins over a later one whose last run errored.
+    let mut errored = known(t, Role::Indexer, false, Some(2));
+    errored.standing = false;
+    let roles = [known(t, Role::Relay, false, Some(1)), errored];
+    let steps = plan_start(&roles, false, true).unwrap();
+    assert_eq!(
+        acts_of(&steps),
+        [
+            Step::Start(instance(t, Role::Relay)),
+            Step::WaitSynced(instance(t, Role::Relay)),
+        ]
+    );
+}
+
+/// `start all --forger` and `update --restart` over the roles of `token` as a command reads them
+/// ([`roles_on_disk::Token::known`]): the acts of the start plan with its notes, and the roles the
+/// restart starts with its notes.
+fn start_and_restart(token: &Token) -> (Vec<Step>, Vec<String>, Vec<Step>, Vec<String>) {
+    let known = token.known();
+    let steps = plan_start(&known, true, true).unwrap();
+    let all = Restart {
+        all: true,
+        roles: vec![],
+    };
+    let (chosen, notes) = chosen_noted(&known, &all).unwrap();
+    let starts = plan(&known, &chosen).into_iter();
+    let starts = starts.filter(|s| matches!(s, Step::Start(_) | Step::WaitSynced(_)));
+    (acts_of(&steps), notes_of(&steps), starts.collect(), notes)
+}
+
+#[test]
+fn a_forger_is_left_while_an_indexer_holds_its_relays_place_and_no_indexer_is_waited_for() {
+    let mut t = Token::new("indexer-holds-relay", "ixheld");
+    let (relay, forger, indexer) = (
+        t.of(Role::Relay).clone(),
+        t.of(Role::Forger).clone(),
+        t.of(Role::Indexer).clone(),
+    );
+    let (r, f, i) = (relay.name(), forger.name(), indexer.name());
+    let left = format!("not started: {f}: its relay {r} stays stopped beside {i}");
+    // All stopped, the indexer started last: the indexer, and the forger left with a note.
+    t.ran(Role::Relay, 1, true);
+    t.ran(Role::Forger, 2, true);
+    t.ran(Role::Indexer, 3, true);
+    let (acts, notes, starts, said) = start_and_restart(&t);
+    assert_eq!(acts, [Step::Start(indexer.clone())]);
+    assert!(notes.contains(&left), "{notes:?}");
+    assert_eq!(starts, [Step::Start(indexer.clone())]);
+    assert!(said.contains(&left), "{said:?}");
+    // The indexer runs and holds its relay's lock, so the relay reads as running and is no role
+    // of its own: still the forger is left, with the note, and no indexer's sync is waited for.
+    t.runs(Role::Indexer);
+    let (acts, notes, starts, said) = start_and_restart(&t);
+    assert_eq!(acts, []);
+    assert!(notes.contains(&left), "{notes:?}");
+    assert_eq!(starts, [Step::Start(indexer.clone())]);
+    assert!(said.contains(&left), "{said:?}");
+    // A token without a relay keeps its forger, which drives a relay elsewhere, with no wait.
+    t.stop_all();
+    t.clear();
+    t.ran(Role::Forger, 2, true);
+    t.ran(Role::Indexer, 3, true);
+    t.runs(Role::Indexer);
+    let (acts, _, starts, _) = start_and_restart(&t);
+    assert_eq!(acts, [Step::Start(forger.clone())]);
+    assert_eq!(
+        starts,
+        [Step::Start(indexer.clone()), Step::Start(forger.clone())]
+    );
+    // Control: the relay started last is started, waited for, then the forger.
+    t.stop_all();
+    t.ran(Role::Relay, 3, true);
+    t.ran(Role::Indexer, 1, true);
+    let started = [
+        Step::Start(relay.clone()),
+        Step::WaitSynced(relay.clone()),
+        Step::Start(forger.clone()),
+    ];
+    let (acts, _, starts, _) = start_and_restart(&t);
+    assert_eq!(acts, started);
+    assert_eq!(starts, started);
 }
 
 #[test]
@@ -623,6 +755,48 @@ fn a_failed_sync_wait_names_the_forger_only_when_one_follows() {
 }
 
 #[test]
+fn after_a_halt_a_relay_level_with_its_peers_on_an_old_tip_for_a_minute_lets_the_forger_start() {
+    let with_forger = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        known("heartwood", Role::Forger, false, Some(11)),
+    ];
+    let steps = plan_start(&with_forger, true, true).unwrap();
+    // Every relay of a halted network stands at its old tip: the wait takes it as caught up after
+    // a minute of reads at one height, and the forger starts.
+    let halted = Fake {
+        level: Some(4_200),
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &halted);
+    assert_eq!(done, Ok(()));
+    let line = lines.iter().find(|l| l.starts_with("halted network: "));
+    let line = line.expect("the halt is said");
+    assert!(line.contains("heartwood-devnet-relay"), "{line}");
+    assert!(line.contains("at height 4200"), "{line}");
+    let done_acts = acts(&halted);
+    let reads = done_acts
+        .iter()
+        .filter(|c| c.starts_with("synced?"))
+        .count();
+    assert_eq!(reads, HALT_POLLS as usize);
+    assert_eq!(done_acts.last().unwrap(), "start heartwood-devnet-forger");
+    // A relay whose height still moves is downloading, not halted: the wait times out as before.
+    let climbing = Fake {
+        level: Some(4_200),
+        climbing: true,
+        ..Fake::default()
+    };
+    let error = run(&steps, &climbing).0.unwrap_err();
+    assert!(error.contains("not synced after 3s"), "{error}");
+    assert!(error.contains("no forger was started"), "{error}");
+    assert!(
+        !acts(&climbing)
+            .iter()
+            .any(|c| c.contains("start heartwood-devnet-forger"))
+    );
+}
+
+#[test]
 fn a_relay_that_serves_no_api_fails_the_wait_at_once_and_without_reading_it() {
     let relay = [known("heartwood", Role::Relay, false, Some(10))];
     let fake = Fake {
@@ -635,15 +809,64 @@ fn a_relay_that_serves_no_api_fails_the_wait_at_once_and_without_reading_it() {
     assert!(error.contains("serves no API"), "{error}");
     assert!(error.contains("--no-wait"), "{error}");
     assert!(!acts(&fake).iter().any(|c| c.starts_with("synced?")));
+    // A plain `start all` still starts the relay: only the wait fails.
+    assert_eq!(acts(&fake), ["start heartwood-devnet-relay"]);
+}
+
+#[test]
+fn start_all_with_the_forger_refuses_before_starting_anything_when_the_relay_serves_no_api() {
     let with_forger = [
         known("heartwood", Role::Relay, false, Some(10)),
         known("heartwood", Role::Forger, false, Some(11)),
     ];
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
     let error = run(&plan_start(&with_forger, true, true).unwrap(), &fake)
         .0
         .unwrap_err();
-    assert!(error.contains("no forger was started"), "{error}");
+    assert!(error.contains("serves no API"), "{error}");
+    assert!(error.contains("nothing was stopped or started"), "{error}");
     assert!(!error.contains("--no-wait"), "{error}");
+    assert!(acts(&fake).is_empty(), "{:?}", acts(&fake));
+}
+
+#[test]
+fn restart_all_on_a_relay_that_serves_no_api_refuses_before_stopping_anything() {
+    let roles = [
+        known("heartwood", Role::Relay, true, Some(10)),
+        known("heartwood", Role::Forger, true, Some(11)),
+    ];
+    let fake = Fake {
+        no_api: true,
+        synced: true,
+        ..Fake::default()
+    };
+    let (done, lines) = run(&plan_restart(&roles), &fake);
+    let error = done.unwrap_err();
+    assert!(error.contains("serves no API"), "{error}");
+    assert!(error.contains("nothing was stopped or started"), "{error}");
+    assert!(acts(&fake).is_empty(), "{:?}", acts(&fake));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn restart_all_of_a_relay_without_a_forger_still_runs_when_it_serves_no_api() {
+    let roles = [known("heartwood", Role::Relay, true, Some(10))];
+    let fake = Fake {
+        no_api: true,
+        ..Fake::default()
+    };
+    let (done, _) = run(&plan_restart(&roles), &fake);
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        acts(&fake),
+        [
+            "stop heartwood-devnet-relay",
+            "start heartwood-devnet-relay"
+        ]
+    );
 }
 
 #[test]

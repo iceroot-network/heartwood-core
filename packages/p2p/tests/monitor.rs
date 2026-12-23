@@ -32,8 +32,9 @@ use heartwood_p2p::monitor::{
     PeerOrder, TipClaim,
 };
 use heartwood_p2p::peer::{Peer, PeerState, SharedPeer, Verification};
-use heartwood_p2p::processor::AcceptOptions;
+use heartwood_p2p::processor::{AcceptOptions, DiscoveryIds};
 use heartwood_p2p::seams::{PeerAcceptor, PeerClient, PeerRules};
+use heartwood_p2p::utils::rules::Rules as AddressRules;
 use heartwood_p2p::view::{BlockPing, ChainView, PeerEvents, ValidatorInfo};
 use heartwood_p2p::{
     BlocksRequest, DownloadedBlock, NetworkMonitor, P2pOptions, PeerProcessor, PeerRepository,
@@ -44,7 +45,7 @@ use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::errors::ReplyRefused;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress, UnconfirmedReply};
 use heartwood_p2p_wire::requests::{ClientRequest, Headers};
 use heartwood_primitives::Address;
 use heartwood_primitives::ChainIdentity;
@@ -261,6 +262,8 @@ enum Call {
 struct Answers {
     pings: HashMap<IpAddr, Ping>,
     peers: HashMap<IpAddr, Vec<PeerAddress>>,
+    /// Timed getPeers replies that pass through the node's reply checks.
+    listed: HashMap<IpAddr, (Duration, Vec<ListedPeer>)>,
     /// Per peer, the height up to which it serves blocks.
     tops: HashMap<IpAddr, u32>,
     /// Peers and chunk starts whose getBlocks fails as the reader of a run of blocks fails.
@@ -339,9 +342,23 @@ impl PeerClient for Client {
         Ok(Some(state(height)))
     }
 
-    async fn get_peers(&self, peer: &SharedPeer, _silent: bool) -> Option<Vec<PeerAddress>> {
+    async fn get_peers(&self, peer: &SharedPeer, _silent: bool) -> Option<Vec<DiscoveryCandidate>> {
         self.log(Call::Peers(peer.ip()));
-        self.answers().peers.get(&peer.ip()).cloned()
+        let listed = self.answers().listed.get(&peer.ip()).cloned();
+        if let Some((delay, reply)) = listed {
+            sleep(delay).await;
+            return AddressRules::new(100, 25).check_peers(&reply).ok();
+        }
+        self.answers().peers.get(&peer.ip()).map(|reply| {
+            reply
+                .iter()
+                .cloned()
+                .map(|address| DiscoveryCandidate {
+                    address,
+                    node_id: None,
+                })
+                .collect()
+        })
     }
 
     async fn has_common_blocks(
@@ -468,7 +485,7 @@ impl PeerRules for Rules {
     fn encode_request(&self, _: &ClientRequest, _: &Headers) -> Vec<u8> {
         unreachable!()
     }
-    fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
+    fn check_peers(&self, _: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
         unreachable!()
     }
     fn check_common_blocks(
@@ -679,6 +696,93 @@ async fn the_network_height_is_the_median_of_the_known_heights() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_the_indexers_configured_relay_gets_a_forced_ping_on_routine_checks() {
+    let options = P2pOptions {
+        indexer_relay: Some(ip(1)),
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+    for last in [1, 2] {
+        net.add(last, Some(10));
+        net.answers()
+            .pings
+            .insert(ip(last), Ping::Ok(10, Vec::new(), None));
+    }
+    net.monitor.cleanse_peers(CleanseOptions::default()).await;
+    for (last, force) in [(1, true), (2, false)] {
+        assert!(net.client.calls().contains(&Call::Ping {
+            ip: ip(last),
+            timeout: P2pOptions::default().verify_timeout,
+            force,
+            skip: false,
+        }));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_retries_a_missing_indexer_relay_even_with_other_peers() {
+    let relay = address(1).ip.parse().unwrap();
+    let options = P2pOptions {
+        indexer_relay: Some(relay),
+        seeds: vec![address(1)],
+        minimum_network_reach: 1,
+        skip_discovery: true,
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), true, 10);
+    net.add(2, Some(10));
+    assert!(net.monitor.has_minimum_peers(true));
+    net.monitor.discover_peers(false, true, true).await;
+    assert!(net.repository.has(relay));
+    net.monitor.discover_peers(false, true, true).await;
+    assert_eq!(accepted_seeds(&net), [(1, true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_relay_needs_a_new_answer_and_an_error_or_expiry_still_clears_it() {
+    use heartwood_kernel::Clock;
+    use heartwood_p2p::monitor::FAST_PING;
+    use heartwood_p2p::peer::RECENTLY_PINGED_MS;
+
+    let options = P2pOptions {
+        indexer_relay: Some(ip(1)),
+        ..P2pOptions::default()
+    };
+    let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+    let peer = net.add(1, Some(10));
+    let now = net.clock.now_ms();
+    peer.with(|p| p.last_pinged = Some(now));
+    net.answers()
+        .pings
+        .insert(ip(1), Ping::Slow(Duration::from_secs(10), 10));
+    let started = Instant::now();
+    net.monitor.recheck_stale_relay().await;
+    assert_eq!(started.elapsed(), FAST_PING);
+    assert_eq!(peer.snapshot().fresh_tip(now), None);
+
+    peer.with(|p| p.sequential_errors = 1);
+    net.monitor.recheck_stale_relay().await;
+    peer.with(|p| p.stale = false);
+    assert_eq!(peer.snapshot().fresh_tip(now), None);
+    peer.with(|p| p.sequential_errors = 0);
+    assert_eq!(peer.snapshot().fresh_tip(now), Some((now, 10)));
+    peer.with(|p| p.stale = true);
+    net.clock.advance(RECENTLY_PINGED_MS);
+    net.monitor.recheck_stale_relay().await;
+    assert_eq!(
+        net.client.calls(),
+        [Call::Ping {
+            ip: ip(1),
+            timeout: FAST_PING,
+            force: false,
+            skip: false,
+        }]
+    );
+    peer.with(|p| p.stale = false);
+    assert_eq!(peer.snapshot().fresh_tip(net.clock.now_ms()), None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cleanse_races_its_ping_delay_and_gives_the_peers_still_pinging_an_infraction() {
     let net = new_net();
     let quick = net.add(1, None);
@@ -836,6 +940,28 @@ async fn ping_all_cleanses_fast_and_forced_at_most_every_ten_seconds() {
     assert_eq!(pings(&net), 3);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_interval_of_ping_all_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let net = new_net();
+        net.add(1, None);
+        net.answers()
+            .pings
+            .insert(ip(1), Ping::Ok(12, Vec::new(), None));
+        let pings = |net: &Net| net.client.count(|c| matches!(c, Call::Ping { .. }));
+        net.monitor.ping_all();
+        settle().await;
+        net.clock.step(step);
+        net.monitor.ping_all();
+        settle().await;
+        assert_eq!(pings(&net), 1, "{step}: 10 s have not passed");
+        net.clock.advance(10_001);
+        net.monitor.ping_all();
+        settle().await;
+        assert_eq!(pings(&net), 2, "{step}: 10 s have passed");
+    }
+}
+
 // ---- discovery and the network status --------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -867,6 +993,7 @@ async fn discovery_asks_eight_peers_for_fifty_entries_each() {
                 seed: false,
                 less_verbose: true,
                 dialled: true,
+                discovery_id: None,
             }
         );
     }
@@ -903,6 +1030,126 @@ async fn a_later_reply_does_not_replace_the_port_an_earlier_reply_gave() {
     let accepted = net.acceptor.accepted();
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].0.port, 4_000 + u16::from(first));
+}
+
+#[derive(Default)]
+struct Learned(Mutex<Vec<(IpAddr, [u8; 32])>>);
+
+impl DiscoveryIds for Learned {
+    fn learn(&self, ip: IpAddr, id: [u8; 32]) {
+        self.0.lock().unwrap().push((ip, id));
+    }
+}
+
+fn listed(ip: IpAddr, port: u16, id: Option<u8>) -> ListedPeer {
+    ListedPeer {
+        ip: Some(ip.to_string()),
+        port: Some(u32::from(port)),
+        node_id: id.map(|byte| vec![byte; 32]),
+        ..ListedPeer::default()
+    }
+}
+
+/// Run discovery through the real address rules and pending table, recording each learned id.
+async fn discover_ids(
+    net: &Net,
+    orders: Vec<Vec<usize>>,
+    ping_all: bool,
+) -> Vec<(IpAddr, [u8; 32])> {
+    let ids = Arc::new(Learned::default());
+    let sampler = Sampler::scripted(orders);
+    let options = Arc::new(P2pOptions {
+        minimum_network_reach: 1,
+        ..P2pOptions::default()
+    });
+    let rules = Arc::new(AddressRules::from_options(&options));
+    let acceptor = PeerProcessor::new(ProcessorParts {
+        client: net.client.clone(),
+        rules: rules.clone(),
+        repository: net.repository.clone(),
+        events: net.events.clone(),
+        options: options.clone(),
+        interfaces: Vec::new(),
+        clock: net.clock.clone(),
+    })
+    .with_discovery_ids(ids.clone());
+    let monitor = NetworkMonitor::new(MonitorParts {
+        client: net.client.clone(),
+        acceptor: Arc::new(acceptor),
+        rules,
+        repository: net.repository.clone(),
+        chain: net.chain.clone(),
+        events: net.events.clone(),
+        options,
+        clock: net.clock.clone(),
+        sampler: sampler.clone(),
+        runtime: tokio::runtime::Handle::current(),
+    });
+    assert_eq!(
+        monitor.discover_peers(ping_all, false, true).await,
+        ping_all
+    );
+    assert_eq!(sampler.script_left(), (0, 0));
+    ids.0.lock().unwrap().clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_sampled_reply_supplies_both_port_and_optional_id_whichever_finishes_first() {
+    let named = IpAddr::from([11, 22, 33, 1]);
+    let unnamed = IpAddr::from([11, 22, 33, 2]);
+    for slower in [1, 2] {
+        let net = new_net();
+        for source in [1, 2] {
+            net.add(source, None);
+            let delay = Duration::from_secs(u64::from(source == slower));
+            let port = 4000 + u16::from(source);
+            let reply = vec![
+                listed(named, port, Some(source)),
+                listed(unnamed, port, (source == 1).then_some(source)),
+            ];
+            net.answers().listed.insert(ip(source), (delay, reply));
+        }
+        for address in [named, unnamed] {
+            net.answers()
+                .pings
+                .insert(address, Ping::Ok(12, Vec::new(), None));
+        }
+        // Source 2 wins even when source 1 replies first. A skipped round learns nothing.
+        let orders = vec![vec![1, 0], vec![0, 1], vec![1, 0]];
+        assert!(discover_ids(&net, orders.clone(), false).await.is_empty());
+        assert_eq!(discover_ids(&net, orders, true).await, [(named, [2; 32])]);
+        for address in [named, unnamed] {
+            assert_eq!(net.repository.get(address).unwrap().port(), 4002);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_sampled_entries_that_fit_the_subnet_spread_teach_ids() {
+    use heartwood_p2p_wire::limits::MAX_PEERS;
+    let net = new_net();
+    net.add(1, None);
+    let mut reply: Vec<_> = (0..MAX_PEERS)
+        .map(|index| {
+            let [high, low] = u16::try_from(index).unwrap().to_be_bytes();
+            listed(IpAddr::from([11, 33, high, low]), 4002, Some(low))
+        })
+        .collect();
+    let mut expected = Vec::new();
+    // Take the final fifty entries in reverse order. The third of one subnet is left out.
+    for n in 1..=50_u8 {
+        let subnet = if n <= 3 { 0 } else { n };
+        let address = IpAddr::from([11, 22, subnet, n]);
+        reply[MAX_PEERS - usize::from(n)] = listed(address, 4002, Some(n));
+        if n != 3 {
+            expected.push((address, [n; 32]));
+        }
+    }
+    net.answers().listed.insert(ip(1), (Duration::ZERO, reply));
+    let orders = vec![vec![0], (0..MAX_PEERS).rev().collect()];
+    let mut learned = discover_ids(&net, orders, true).await;
+    learned.sort();
+    assert_eq!(learned, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2017,6 +2264,7 @@ async fn extended_seeds_are_accepted_and_a_closure_that_changes_a_seed_is_undone
         seed: true,
         less_verbose: true,
         dialled: true,
+        discovery_id: None,
     };
     assert_eq!(net.acceptor.accepted(), [(address(3), seed, false)]);
     // A closure that removes or replaces a seed changes nothing.
@@ -2160,6 +2408,29 @@ async fn a_sanctioned_address_is_not_accepted_again_until_the_period_ends() {
     assert!(!valid(candidate));
     net.clock.advance(1);
     assert!(valid(candidate));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_no_window_of_violations_and_no_time_aside() {
+    for step in [3_600_000, -3_600_000] {
+        let net = serving(2, 400);
+        net.monitor.refused_candidate_object(ip(1));
+        net.monitor.set_aside(ip(2));
+        net.clock.step(step);
+        let unavailable = async |n| {
+            let page = net.monitor.fetch_page(ip(n), 0, 10).await;
+            matches!(page, Err(PageRefused::Unavailable(_)))
+        };
+        assert!(unavailable(1).await && unavailable(2).await, "{step}");
+        net.clock.advance(60_000);
+        assert!(!unavailable(2).await, "{step}: a minute aside is over");
+        assert!(
+            unavailable(1).await,
+            "{step}: the violation is in its window"
+        );
+        net.clock.advance(540_001);
+        assert!(!unavailable(1).await, "{step}: the window is over");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -2314,6 +2585,23 @@ async fn downloaded_transactions_are_remembered_for_thirty_seconds() {
     assert!(net.monitor.download_transactions(&[]).await.is_empty());
     net.clock.advance(1_000);
     assert_eq!(net.monitor.download_transactions(&[]).await.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_memory_of_downloaded_transactions_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let net = new_net();
+        served_by_two_peers(&net);
+        assert_eq!(net.monitor.download_transactions(&[]).await.len(), 3);
+        net.clock.step(step);
+        assert!(
+            net.monitor.download_transactions(&[]).await.is_empty(),
+            "{step}"
+        );
+        net.clock.advance(31_000);
+        let again = net.monitor.download_transactions(&[]).await;
+        assert_eq!(again.len(), 3, "{step}");
+    }
 }
 
 fn served_by_two_peers(net: &Net) -> [Vec<u8>; 3] {
@@ -2616,6 +2904,7 @@ async fn each_seed_is_forgotten_and_accepted_again_as_a_seed() {
         seed: true,
         less_verbose: true,
         dialled: true,
+        discovery_id: None,
     };
     assert_eq!(
         net.acceptor.accepted(),

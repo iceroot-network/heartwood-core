@@ -859,22 +859,39 @@ fn a_devnet_by_height_starts_its_forgers_plain() {
     );
 }
 
+/// The forger starts of a start of every node, each expected with the flag or plain.
+fn flagged(forgers: &[(u32, bool)]) -> Vec<String> {
+    let start = |(k, flag): &(u32, bool)| match flag {
+        true => format!("start node{k}-devnet-forger {FIRST_START}"),
+        false => format!("start node{k}-devnet-forger"),
+    };
+    forgers.iter().map(start).collect()
+}
+
 #[test]
-fn a_chain_past_its_genesis_block_starts_its_forgers_plain() {
+fn a_devnet_by_slot_stopped_in_its_first_round_gives_every_forger_the_flag_again() {
+    // Some validators forged (the chain moved and their forgers hold records by validator), the
+    // others did not yet: every forger gets the flag. The forger ignores it for a validator with a
+    // record and refuses it for one that has a block on the chain.
     let bench = Bench::new("first-start-moved");
-    bench.init(&by_slot(2)).unwrap();
-    bench.api.every(2, &["genesis", "b2"]);
+    bench.init(&by_slot(3)).unwrap();
+    bench.api.every(3, &["genesis", "b2", "b3"]);
+    let records = bench
+        .root
+        .join("node2/data/forger/signing-record-by-validator");
+    fs::create_dir_all(&records).unwrap();
+    fs::write(records.join("aa.json"), "{}").unwrap();
     bench.start(&StartOptions::default()).unwrap();
     let calls = bench.ops.calls();
-    assert_eq!(forger_starts(&calls).len(), 2);
-    assert!(
-        calls.iter().all(|call| !call.contains(FIRST_START)),
-        "{calls:?}"
+    assert_eq!(
+        forger_starts(&calls),
+        flagged(&[(1, true), (2, true), (3, true)])
     );
 }
 
 #[test]
-fn one_relay_past_its_genesis_block_keeps_the_flag_from_the_forger_that_uses_it() {
+fn the_relays_chains_do_not_decide_the_flag() {
+    // One relay past its genesis block, one at it: both forgers get the flag.
     let bench = Bench::new("first-start-one-moved");
     bench.init(&by_slot(2)).unwrap();
     bench.api.chain(1, &["genesis"]);
@@ -882,34 +899,27 @@ fn one_relay_past_its_genesis_block_keeps_the_flag_from_the_forger_that_uses_it(
     bench.start(&StartOptions::default()).unwrap();
     assert_eq!(
         forger_starts(&bench.ops.calls()),
-        [
-            format!("start node1-devnet-forger {FIRST_START}"),
-            "start node2-devnet-forger".to_owned()
-        ]
+        flagged(&[(1, true), (2, true)])
     );
 }
 
 #[test]
-fn a_relay_that_answers_503_while_it_starts_is_asked_again_before_the_flag_is_decided() {
+fn a_relay_that_answers_503_while_it_starts_is_not_asked_again_for_the_flag() {
     let bench = Bench::new("first-start-unready");
     bench.init(&by_slot(2)).unwrap();
     bench.api.every(2, &["genesis"]);
-    // The start sees an answer (the 503) and goes on; the decision reads the status again.
+    // The start sees an answer (the 503) and goes on; nothing reads the status again.
     bench.api.unready.borrow_mut().insert(api(1), 3);
     bench.start(&StartOptions::default()).unwrap();
     assert_eq!(
         forger_starts(&bench.ops.calls()),
-        [
-            format!("start node1-devnet-forger {FIRST_START}"),
-            format!("start node2-devnet-forger {FIRST_START}"),
-        ]
+        flagged(&[(1, true), (2, true)])
     );
-    // One 503 came with the wait; the other two were each followed by a pause of a second.
-    assert_eq!(*bench.pauses.borrow(), [Duration::from_secs(1); 2]);
+    assert!(bench.pauses.borrow().is_empty());
 }
 
 #[test]
-fn a_relay_that_never_gives_its_status_leaves_its_forger_without_the_flag() {
+fn a_relay_that_never_gives_its_status_still_has_its_forger_get_the_flag() {
     let bench = Bench::new("first-start-never");
     bench.init(&by_slot(2)).unwrap();
     bench.api.every(2, &["genesis"]);
@@ -917,30 +927,25 @@ fn a_relay_that_never_gives_its_status_leaves_its_forger_without_the_flag() {
     bench.start(&StartOptions::default()).unwrap();
     assert_eq!(
         forger_starts(&bench.ops.calls()),
-        [
-            "start node1-devnet-forger".to_owned(),
-            format!("start node2-devnet-forger {FIRST_START}"),
-        ]
+        flagged(&[(1, true), (2, true)])
     );
 }
 
 #[test]
-fn a_relay_at_the_genesis_block_that_is_behind_its_peers_gets_no_flag_for_its_forger() {
+fn a_relay_that_is_behind_its_peers_still_has_its_forger_get_the_flag() {
     let bench = Bench::new("first-start-behind");
     bench.init(&by_slot(2)).unwrap();
     bench.api.every(2, &["genesis"]);
     bench.api.behind.set(40);
     bench.start(&StartOptions::default()).unwrap();
-    let calls = bench.ops.calls();
-    assert_eq!(forger_starts(&calls).len(), 2);
-    assert!(
-        calls.iter().all(|call| !call.contains(FIRST_START)),
-        "{calls:?}"
+    assert_eq!(
+        forger_starts(&bench.ops.calls()),
+        flagged(&[(1, true), (2, true)])
     );
 }
 
 #[test]
-fn a_forger_with_a_record_file_of_any_layout_starts_plain() {
+fn a_forger_with_records_by_validator_gets_the_flag_and_one_with_a_record_of_another_layout_none() {
     let bench = Bench::new("first-start-record");
     bench.init(&by_slot(3)).unwrap();
     bench.api.every(3, &["genesis"]);
@@ -956,16 +961,36 @@ fn a_forger_with_a_record_file_of_any_layout_starts_plain() {
     bench.start(&StartOptions::default()).unwrap();
     assert_eq!(
         forger_starts(&bench.ops.calls()),
-        [
-            format!("start node1-devnet-forger {FIRST_START}"),
-            "start node2-devnet-forger".to_owned(),
-            "start node3-devnet-forger".to_owned(),
-        ]
+        flagged(&[(1, true), (2, true), (3, false)])
     );
 }
 
 #[test]
-fn a_start_that_does_not_wait_for_the_relays_passes_no_flag() {
+fn only_files_in_the_directory_of_the_records_by_validator_keep_the_flag() {
+    let bench = Bench::new("first-start-empty-record");
+    bench.init(&by_slot(5)).unwrap();
+    bench.api.every(5, &["genesis"]);
+    // The records by validator are files in their directory; the forger judges each of them.
+    // Anything else in the forger's directory, or a directory or a link among the records, is not
+    // guessed about.
+    let forger = |k: u32| bench.root.join(format!("node{k}/data/forger"));
+    let records = |k: u32| forger(k).join("signing-record-by-validator");
+    for k in 1..=5 {
+        fs::create_dir_all(records(k)).unwrap();
+    }
+    fs::create_dir_all(forger(2).join("other")).unwrap();
+    fs::write(records(3).join("aa.json.tmp"), "").unwrap();
+    fs::create_dir_all(records(4).join("aa.json")).unwrap();
+    std::os::unix::fs::symlink(records(3).join("aa.json.tmp"), records(5).join("aa.json")).unwrap();
+    bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(
+        forger_starts(&bench.ops.calls()),
+        flagged(&[(1, true), (2, false), (3, true), (4, false), (5, false)])
+    );
+}
+
+#[test]
+fn a_start_that_does_not_wait_for_the_relays_passes_the_flag_too() {
     let bench = Bench::new("first-start-no-wait");
     bench.init(&by_slot(2)).unwrap();
     bench.api.every(2, &["genesis"]);
@@ -974,16 +999,35 @@ fn a_start_that_does_not_wait_for_the_relays_passes_no_flag() {
         ..StartOptions::default()
     };
     bench.start(&quick).unwrap();
-    let calls = bench.ops.calls();
-    assert_eq!(forger_starts(&calls).len(), 2);
-    assert!(
-        calls.iter().all(|call| !call.contains(FIRST_START)),
-        "{calls:?}"
+    assert_eq!(
+        forger_starts(&bench.ops.calls()),
+        flagged(&[(1, true), (2, true)])
     );
 }
 
 #[test]
-fn the_one_process_of_a_core_devnet_by_slot_gets_no_flag() {
+fn a_restarted_forger_of_a_devnet_by_slot_gets_the_flag() {
+    let bench = Bench::new("first-start-restart");
+    bench.init(&by_slot(2)).unwrap();
+    bench.api.every(2, &["genesis", "b2"]);
+    bench.start(&StartOptions::default()).unwrap();
+    bench.ops.calls();
+    bench
+        .with(|tools| devnet::restart_node(&bench.root, 2, None, false, tools))
+        .unwrap();
+    assert_eq!(
+        bench.ops.calls(),
+        [
+            "stop node2-devnet-forger".to_owned(),
+            "stop node2-devnet-relay".to_owned(),
+            "start node2-devnet-relay".to_owned(),
+            format!("start node2-devnet-forger {FIRST_START}"),
+        ]
+    );
+}
+
+#[test]
+fn the_one_process_of_a_core_devnet_by_slot_that_never_ran_gets_the_flag() {
     let bench = Bench::new("first-start-core");
     bench
         .init(&InitOptions {
@@ -993,12 +1037,58 @@ fn the_one_process_of_a_core_devnet_by_slot_gets_no_flag() {
         .unwrap();
     bench.api.every(2, &["genesis"]);
     bench.start(&StartOptions::default()).unwrap();
-    let calls = bench.ops.calls();
-    assert_eq!(calls.len(), 2);
-    assert!(
-        calls.iter().all(|call| !call.contains(FIRST_START)),
-        "{calls:?}"
+    assert_eq!(
+        bench.ops.calls(),
+        [
+            format!("start node1-devnet-core {FIRST_START}"),
+            format!("start node2-devnet-core {FIRST_START}"),
+        ]
     );
+}
+
+#[test]
+fn a_core_node_gets_the_flag_at_every_start_unless_it_holds_a_record_of_another_layout() {
+    let bench = Bench::new("first-start-core-not");
+    bench
+        .init(&InitOptions {
+            rounds_by_slot: true,
+            ..core(3, 0)
+        })
+        .unwrap();
+    bench.api.every(3, &["genesis"]);
+    // A record file of an earlier layout: that node alone starts plain.
+    let record = bench.root.join("node2/data/forger");
+    fs::create_dir_all(&record).unwrap();
+    fs::write(record.join("signing-record.json"), "{}").unwrap();
+    let flags = [
+        format!("start node1-devnet-core {FIRST_START}"),
+        "start node2-devnet-core".to_owned(),
+        format!("start node3-devnet-core {FIRST_START}"),
+    ];
+    bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(bench.ops.calls(), flags);
+    let all = NodeSelection::default();
+    bench
+        .with(|tools| devnet::stop(&bench.root, &all, false, tools))
+        .unwrap();
+    bench.ops.calls();
+    // A devnet that ran (a node has a chain store) is started with the flag again.
+    let store = bench.root.join("node1/data/database");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("blockchain.db"), "").unwrap();
+    bench.start(&StartOptions::default()).unwrap();
+    assert_eq!(bench.ops.calls(), flags);
+    bench
+        .with(|tools| devnet::stop(&bench.root, &all, false, tools))
+        .unwrap();
+    bench.ops.calls();
+    // The nodes started one by one, the first one running when the next starts: each gets it.
+    for k in [1, 3] {
+        bench
+            .with(|tools| devnet::start_node(&bench.root, k, None, tools))
+            .unwrap();
+    }
+    assert_eq!(bench.ops.calls(), [flags[0].clone(), flags[2].clone()]);
 }
 
 /// The options of `node`'s p2p entry in its relay profile.
@@ -1241,7 +1331,7 @@ fn node_commands_refuse_roles_the_node_does_not_have() {
             let result = bench.with(|tools| match verb {
                 "start" => devnet::start_node(&bench.root, node, Some(role), tools),
                 "stop" => devnet::stop_node(&bench.root, node, Some(role), false, tools),
-                _ => devnet::restart_node(&bench.root, node, Some(role), tools),
+                _ => devnet::restart_node(&bench.root, node, Some(role), false, tools),
             });
             let error = result.unwrap_err().to_string();
             assert_eq!(

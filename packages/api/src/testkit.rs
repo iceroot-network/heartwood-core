@@ -20,6 +20,7 @@ use heartwood_state::validators::ValidatorSet;
 use serde_json::json;
 
 use crate::context::ApiContext;
+use crate::plugins::rate_limit::ClientKey;
 use crate::server::ApiConfig;
 use crate::views::{
     BoxFuture, ChainView, NetworkView, PeerRecord, PoolView, Ranking, Read, StateView, Submitter,
@@ -147,7 +148,7 @@ impl Submitter for EmptyPool {
     fn max_per_request(&self) -> usize {
         40
     }
-    fn submit(&self, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, _client: ClientKey, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         Box::pin(async { Ok(BatchResult::default()) })
     }
     fn confirmed(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<bool>> {
@@ -164,6 +165,7 @@ impl NetworkView for NoPeers {
             syncing: false,
             target_height: None,
             far_behind: false,
+            unknown_activation: None,
         }
     }
     fn peers(&self) -> Vec<PeerRecord> {

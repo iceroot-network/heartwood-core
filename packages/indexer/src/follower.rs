@@ -20,12 +20,13 @@
 //! The index is saved before the node commits its own chunk, so after a crash the index can be
 //! ahead of the node's store but never behind it: a start reconciles the two by taking the index
 //! back to the node's tip. A removal of blocks is saved after the node's commit; a crash between
-//! them leaves the index ahead, which the same start repairs. An index behind the node's store
-//! (the file was removed or the store restored from a newer copy) cannot be filled in from the
-//! store, and the start refuses.
+//! them leaves the index ahead, which the same start repairs. On a network configured for
+//! sealed history, a missing index suffix is rebuilt by replaying the primary before serving.
+//! On other networks an observer that finds a missing suffix refuses to follow.
 
 use std::sync::{Arc, OnceLock, PoisonError};
 
+use heartwood_blockchain::sealing::{self, Database, HistoryBlock, Tx};
 use heartwood_blockchain::{BlockSink, CommitObserver, Refused, Verdict};
 use heartwood_crypto::blocks::{
     HEADER_V1_LEN, decode_block, decode_genesis_block, decode_header, header_id,
@@ -135,6 +136,8 @@ pub struct Derivation {
     pub registrations: Vec<RegistrationRow>,
     /// The key events.
     pub keys: Vec<effects::KeyRow>,
+    /// The nonces raised for accounts that did not send the transaction.
+    pub nonces: Vec<effects::NonceRow>,
     /// The status changes of validators.
     pub statuses: Vec<StatusRow>,
     /// The native assets, locks and swaps of the asset group.
@@ -187,6 +190,7 @@ pub fn derive_transactions(
             }
         };
         out.keys.extend(effects::keys_of(at, transaction));
+        out.nonces.extend(effects::nonces_of(at, transaction));
         out.statuses.extend(effects::status_of(at, transaction));
         match effects::carried_by(at, transaction) {
             Some(Carried::Vote(vote)) => out.votes.push(vote),
@@ -237,6 +241,13 @@ pub struct Ingest {
     /// The chain id and the genesis hash, which the id of a native asset derives from; the index
     /// reads them from the chain it is bound to when the ingest has none.
     chain: Option<(u64, [u8; 32])>,
+}
+
+struct Decoded<'a> {
+    header: &'a heartwood_crypto::blocks::BlockHeader,
+    id: [u8; 32],
+    size: usize,
+    transactions: &'a [Tx],
 }
 
 impl Ingest {
@@ -294,6 +305,30 @@ impl Ingest {
             })?;
             transactions.push(transaction);
         }
+        self.record(
+            Decoded {
+                header: &header,
+                id: *decoded.id.as_bytes(),
+                size: bytes.len(),
+                transactions: &transactions,
+            },
+            applied,
+            round,
+            params,
+            lookups,
+        )
+    }
+
+    fn record(
+        &self,
+        decoded: Decoded<'_>,
+        applied: Option<&Applied>,
+        round: u32,
+        params: &Params,
+        lookups: &Lookups<'_>,
+    ) -> Result<BlockRecord, IngestError> {
+        let header = decoded.header;
+        let transactions = decoded.transactions;
         let count = u32::try_from(transactions.len()).map_err(|_| IngestError::Range)?;
         let (donations, producer, forger_payout, burned_fees, reward, missed) = match applied {
             Some(applied) => {
@@ -323,9 +358,10 @@ impl Ingest {
             terms,
             registrations,
             keys,
+            nonces,
             mut statuses,
             assets: asset_rows,
-        } = derive_transactions(self.chain, layer, &transactions, lookups)?;
+        } = derive_transactions(self.chain, layer, transactions, lookups)?;
         if let Some(opening) = applied.and_then(|block| block.set_change.as_ref()) {
             for (at, (account, last)) in opening.inactive.iter().enumerate() {
                 let ordinal = u8::try_from(at).map_err(|_| IngestError::Range)?;
@@ -340,14 +376,14 @@ impl Ingest {
         ));
         Ok(BlockRecord {
             height: header.height,
-            id: *decoded.id.as_bytes(),
+            id: decoded.id,
             previous: header.previous_block,
             timestamp: header.timestamp,
             version: header.version,
             producer,
             round,
             payload_length: header.payload_length,
-            size: bytes.len(),
+            size: decoded.size,
             total_fee: header.total_fee,
             reward,
             burned_fees,
@@ -363,6 +399,7 @@ impl Ingest {
             terms,
             registrations,
             keys,
+            nonces,
             rounds: Vec::new(),
             statuses,
             weights: Vec::new(),
@@ -731,6 +768,65 @@ impl IndexerObserver {
         self.health.fail(format!("{code}: {note}"));
     }
 
+    /// Before serving, fill missing facts from verified primary history. A full
+    /// replay is needed for balances, registrations, penalties and round snapshots.
+    pub fn recover(
+        &self,
+        database: &Database,
+        rules: &impl heartwood_blockchain::ChainRules,
+        pin: &heartwood_blockchain::PinnedGenesis,
+        tip: u32,
+    ) -> Result<(), IndexError> {
+        let common = self
+            .index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .common(database, tip, &self.ingest.milestones)?;
+        {
+            let index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
+            if !index.begin_rebuild(common < tip)? {
+                return Ok(());
+            }
+        }
+        sealing::replay_history(
+            database,
+            rules,
+            pin,
+            &self.genesis,
+            |state, block, applied, txs| {
+                if state.height() <= common {
+                    return Ok(());
+                }
+                if state.height() == 1 {
+                    self.save(state, &self.genesis, None, None)
+                        .map_err(|(_, _, e)| e)?;
+                    self.index
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .replayed_genesis(database)
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    self.save(state, &[], applied, Some((block, txs)))
+                        .map_err(|(_, _, e)| e)?;
+                }
+                Ok(())
+            },
+        )
+        .map_err(IndexError::Corrupt)?;
+        let done = self
+            .index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tip()?;
+        if done.is_none_or(|last| last.height != tip) {
+            return Err(IndexError::Corrupt("index rebuild stopped early".into()));
+        }
+        self.index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .finish_rebuild()
+    }
+
     /// Save the block `bytes` the state has just applied (the genesis block when `applied` is
     /// none).
     fn save(
@@ -738,6 +834,7 @@ impl IndexerObserver {
         state: &State,
         bytes: &[u8],
         applied: Option<&Applied>,
+        history: Option<(&HistoryBlock, &[Tx])>,
     ) -> Result<(), (&'static str, u32, String)> {
         let height = state.height();
         let by_slot = self.ingest.by_slot(height);
@@ -754,8 +851,29 @@ impl IndexerObserver {
             name_of: &name_of,
             lock_of: &lock_of,
         };
-        let mut record = (ingest.block(bytes, applied, round, params, &lookups))
-            .map_err(|error| ("decode", height, error.to_string()))?;
+        let mut record = if let Some((source, transactions)) = history {
+            let header = sealing::header(&source.stored).map_err(|e| ("history", height, e))?;
+            let size = HEADER_V1_LEN
+                .checked_add(heartwood_crypto::blocks::BLOCK_WITNESS_LEN)
+                .and_then(|v| v.checked_add(transactions.len().checked_mul(4)?))
+                .and_then(|v| v.checked_add(usize::try_from(header.payload_length).ok()?))
+                .ok_or_else(|| ("history", height, "block size".to_owned()))?;
+            ingest.record(
+                Decoded {
+                    header: &header,
+                    id: source.stored.block.id,
+                    size,
+                    transactions,
+                },
+                applied,
+                round,
+                params,
+                &lookups,
+            )
+        } else {
+            ingest.block(bytes, applied, round, params, &lookups)
+        }
+        .map_err(|error| ("decode", height, error.to_string()))?;
         // A block that starts a round (the state is in a round the index has no ranking for) saves
         // that round's ranking with it.
         let latest = {
@@ -786,6 +904,37 @@ impl IndexerObserver {
             .map_err(|detail| ("index_error", height, detail))?;
             record.finality = Some(parts);
         }
+        let sealed = history.is_some_and(|(source, _)| source.sealed);
+        if let Some((source, txs)) = history.filter(|(source, _)| source.sealed) {
+            // No projected bytes or placeholder lengths reach the writer.
+            let sizes = sealing::signed_sizes(txs, record.payload_length)
+                .map_err(|e| ("history", height, e))?;
+            if sizes.len() != record.transactions.len()
+                || sizes.len() != source.stored.transactions.len()
+            {
+                return Err((
+                    "history",
+                    height,
+                    "different replay transaction count".to_owned(),
+                ));
+            }
+            for ((row, tx), size) in record
+                .transactions
+                .iter_mut()
+                .zip(&source.stored.transactions)
+                .zip(sizes)
+            {
+                if row.id != tx.id {
+                    return Err((
+                        "history",
+                        height,
+                        "different replay transaction id".to_owned(),
+                    ));
+                }
+                row.bytes.clone_from(&tx.bytes);
+                row.size = size.unwrap_or(0);
+            }
+        }
         let mut index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
         // A block the index already holds (it was saved before a crash that the node's store did
         // not outlive) is kept when it is the same block, and replaced, in the same commit, when
@@ -802,13 +951,16 @@ impl IndexerObserver {
             }
             Ok(())
         };
-        index.apply_over(&record, verify).map_err(|error| {
-            let code = match error {
-                IndexError::Reconciliation { .. } => "reconciliation",
-                _ => "index_error",
-            };
-            (code, height, error.to_string())
-        })
+        let rules = index.history.as_ref().map(|_| tx_rules(params));
+        index
+            .write_block(&record, verify, true, rules.as_ref(), sealed)
+            .map_err(|error| {
+                let code = match error {
+                    IndexError::Reconciliation { .. } => "reconciliation",
+                    _ => "index_error",
+                };
+                (code, height, error.to_string())
+            })
     }
 
     /// Bring the index and the state a start restored to one tip.
@@ -831,7 +983,7 @@ impl IndexerObserver {
         match tip {
             None if node == 1 => {
                 let bytes = self.genesis.clone();
-                self.save(state, &bytes, None)
+                self.save(state, &bytes, None, None)
             }
             None => Err((
                 "behind_store",
@@ -857,11 +1009,23 @@ impl IndexerObserver {
 }
 
 impl CommitObserver for IndexerObserver {
+    fn idle(&mut self, database: &heartwood_blockchain::sealing::Database) -> Result<bool, String> {
+        if self.health.failure().is_some() {
+            return Ok(false);
+        }
+        let Ok(mut index) = self.index.try_lock() else {
+            return Ok(false);
+        };
+        index
+            .idle(database, &self.ingest.milestones)
+            .map_err(|error| error.to_string())
+    }
+
     fn applied(&mut self, state: &State, block: &[u8], applied: &Applied) {
         if self.health.failure().is_some() {
             return;
         }
-        if let Err((code, height, detail)) = self.save(state, block, Some(applied)) {
+        if let Err((code, height, detail)) = self.save(state, block, Some(applied), None) {
             self.stop(code, height, state.tip().id.as_bytes(), &detail);
         }
     }

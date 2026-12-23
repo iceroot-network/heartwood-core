@@ -5,8 +5,19 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use heartwood_crypto::Milestones;
+use heartwood_p2p_wire::hello::Hello;
+
 use super::{HelloRefusal, LocalHello, check_hello};
 use crate::node_id::NodeId;
+
+/// What a dialer's note of an accepting side's hello found: the count of the activation it
+/// announces, when this node does not know it (`crate::activation_record`).
+#[cfg(feature = "node")]
+pub(super) type Announced = crate::activation_record::Announced;
+/// Without the node's parts there is nothing to count.
+#[cfg(not(feature = "node"))]
+pub(super) type Announced = std::convert::Infallible;
 
 /// Judges the bytes of an accepting side's hello.
 pub type HelloCheck = Arc<dyn Fn(&[u8]) -> Result<(), HelloRefusal> + Send + Sync>;
@@ -39,31 +50,29 @@ impl HelloExchange {
         local: LocalHello,
         expected: Arc<dyn Fn() -> Option<NodeId> + Send + Sync>,
     ) -> Result<HelloExchange, HelloRefusal> {
-        Self::checked(local, expected, |_| Ok(()))
+        Self::checked(local, None, expected, |_, _| None, |_| Ok(()))
     }
 
+    /// The exchange of [`HelloExchange::new`] whose accepting side's hello is judged against the
+    /// dialer's milestones as well, when it has them ([`super::check_hello`]), is also passed to
+    /// `note` once it parses, accepted or not (the note judges the key and the chain itself), and
+    /// must pass `gate` after the checks of the hello.
     pub(super) fn checked(
         local: LocalHello,
+        schedule: Option<Milestones>,
         expected: Arc<dyn Fn() -> Option<NodeId> + Send + Sync>,
-        gate: impl Fn(&heartwood_p2p_wire::hello::Hello) -> Result<(), HelloRefusal>
-        + Send
-        + Sync
-        + 'static,
+        note: impl Fn(NodeId, &Hello) -> Option<Announced> + Send + Sync + 'static,
+        gate: impl Fn(&Hello) -> Result<(), HelloRefusal> + Send + Sync + 'static,
     ) -> Result<HelloExchange, HelloRefusal> {
         let send = local.to_bytes()?;
         let check = move |bytes: &[u8]| {
             let authenticated = expected().ok_or(HelloRefusal::NodeId)?;
             let remote =
                 heartwood_p2p_wire::hello::decode(bytes).map_err(|_| HelloRefusal::BadHello)?;
-            let accepted = check_hello(&local, &remote, authenticated)?;
+            let counted = note(authenticated, &remote);
+            let accepted = check_hello(schedule.as_ref(), &local, &remote, authenticated)?;
             gate(&remote)?;
-            if let (true, Some((height, version))) =
-                (accepted.unknown_activation, accepted.remote.next)
-            {
-                heartwood_kernel::warning!(
-                    "The peer {authenticated} announces an activation at height {height} to protocol version {version} that this node does not know"
-                );
-            }
+            accepted.warn_activation(authenticated, counted);
             Ok(())
         };
         Ok(HelloExchange {

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::render::{address, block_identifier, transaction_identifier};
 use super::request::Fields;
 use super::search::{
-    ROUND_MAX, Where, blob, count, finish_list, height_of, id32, int, page_rows, round_value,
+    ROUND_MAX, Where, blob, counted, finish_list, height_of, id32, int, page_rows, round_value,
     start, u128_of,
 };
 use super::sharing::{read_block, time_ms, validator_at};
@@ -25,7 +25,7 @@ pub fn penalties(context: &Context, fields: &Fields) -> Answer {
         let mut filter = Where::default();
         filter.and("p.validator = ?", [blob(&validator.address)]);
         filter.and("p.height <= ?", [int(at.height)]);
-        let total = count(connection, "penalties p", &filter)?;
+        let total = counted(context, tip, connection, "penalties p", &filter)?;
         let sql = format!(
             "SELECT p.height, b.id, b.timestamp, p.tx_id, p.kind, p.jail_start_round,
                 p.jail_end_round, p.withheld_until_round
@@ -78,7 +78,7 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
         if let Some(round) = max_round {
             filter.and("round <= ?", [round_value(round)]);
         }
-        let total = count(connection, "finality_rounds", &filter)?;
+        let total = counted(context, tip, connection, "finality_rounds", &filter)?;
         let sql = format!(
             "SELECT round, sequence, checked, election_height, leaving, entering
              FROM finality_rounds {} ORDER BY round DESC LIMIT ? OFFSET ?",

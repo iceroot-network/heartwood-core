@@ -28,14 +28,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use heartwood_api::plugins::rate_limit::ClientKey;
 use heartwood_api::views::{
     AssetCreated, AssetPage, AssetQuery, BlockAt, BoxFuture, BuiltProof, ChainView, EnforcedTip,
     EvidencePage, EvidencePlace, EvidenceRow, ExitPage, ExitRow, FinalityProofSource,
     FinalityRulesSource, FinalityStatusSource, FinalityTally, LockEvent, LockKind, LockPage,
     LockQuery, LockRecord, LockRole, LockState, NetworkView, PeerRecord, PoolView, ProofOutcome,
     ProofQuery, ProofRead, RankEntry, Ranking, Read, ShadowCounters, StartRanking, StateView,
-    Submitter, SyncView, ValidatorLiveness, ViewError, VoterPage, VoterRow, page_of_voters,
-    voter_row,
+    Submitter, SyncView, UnknownActivation, ValidatorLiveness, ViewError, VoterPage, VoterRow,
+    page_of_voters, voter_row,
 };
 use heartwood_blockchain::finality_proof::{Built, ProofBuilder, pending_of, proof_params};
 use heartwood_blockchain::{Committed, NodeError, NodeHandle};
@@ -46,7 +47,7 @@ use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, TxRules};
 use heartwood_database::{
-    AssetFilter, AssetIndexRow, ChainRead, DatabaseError, ESCROW_CLAIMED, ESCROW_HTLC, ESCROW_OPEN,
+    AssetFilter, ChainRead, DatabaseError, ESCROW_CLAIMED, ESCROW_HTLC, ESCROW_OPEN,
     ESCROW_REFUNDED, ESCROW_TIME_LOCK, EscrowFilter, EscrowIndexRow, EscrowRole, ReaderPool,
     Snapshot, StateRead, StoredBlock,
 };
@@ -68,6 +69,7 @@ use heartwood_state::tally_glue::ANCHOR;
 use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
 use heartwood_transactions::pool_query::OnlineValidators;
 
+use heartwood_p2p::activation_record::ActivationRecord;
 use heartwood_p2p::hidden::HiddenPeers;
 use heartwood_p2p::monitor::{PeerInfo, median_height};
 
@@ -112,6 +114,11 @@ const WALK_CLOCK_EVERY: u32 = 1_024;
 /// crowd out the transactions the peers post. One more is answered `Busy` without being queued.
 const API_POSTS: usize = 64;
 
+/// How many of the [`API_POSTS`] places one client may hold (the client of the API's rate limit),
+/// so that one client cannot take them all: one more of its submissions is answered `Busy`
+/// without being queued, and the other clients still find places.
+const API_POSTS_PER_CLIENT: usize = API_POSTS / 8;
+
 /// How long a pool read or a submission waits for the node thread before it answers `Busy`.
 const NODE_WAIT: Duration = Duration::from_secs(5);
 
@@ -128,6 +135,11 @@ pub trait PeerSource: Send + Sync {
     fn robust_target_height(&self) -> Option<u32>;
     /// Whether the node is catching up (its follower says it is not synced).
     fn syncing(&self) -> bool;
+    /// The activation seated validators announce that the node does not know, the one the most
+    /// seats announce; none by default.
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        None
+    }
 }
 
 /// A node with no peers to report.
@@ -263,7 +275,34 @@ pub struct ApiViews {
     /// The units locked per asset, kept for the tip they were summed at.
     locked: Mutex<LockedTotals>,
     /// The places for the API's submissions outstanding at the node thread.
-    posts: Arc<tokio::sync::Semaphore>,
+    posts: Arc<PostPlaces>,
+}
+
+/// The places of the API's submissions outstanding at the node thread, by client (a client that
+/// holds none has no entry): [`API_POSTS`] over all clients, [`API_POSTS_PER_CLIENT`] per client.
+type PostPlaces = Mutex<std::collections::HashMap<ClientKey, usize>>;
+
+/// A place for a submission of `client`, or `None` when all are taken or the client holds its
+/// share.
+fn take_post_place(places: &Arc<PostPlaces>, client: ClientKey) -> Option<PostPlace> {
+    let mut held = places.lock().unwrap_or_else(PoisonError::into_inner);
+    let have = held.get(&client).copied().unwrap_or(0);
+    if have >= API_POSTS_PER_CLIENT || held.values().sum::<usize>() >= API_POSTS {
+        return None;
+    }
+    held.insert(client, have + 1);
+    Some(PostPlace(Arc::clone(places), client))
+}
+
+/// A place of a submission; given back on drop.
+struct PostPlace(Arc<PostPlaces>, ClientKey);
+
+impl Drop for PostPlace {
+    fn drop(&mut self) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.entry(self.1).and_modify(|have| *have -= 1);
+        held.retain(|_, have| *have > 0);
+    }
 }
 
 /// The most totals kept for one tip.
@@ -313,7 +352,7 @@ impl ApiViews {
             builds: Arc::new(tokio::sync::Semaphore::new(BUILDS)),
             ceiling,
             locked: Mutex::new(LockedTotals::default()),
-            posts: Arc::new(tokio::sync::Semaphore::new(API_POSTS)),
+            posts: Arc::new(PostPlaces::default()),
         })
     }
 
@@ -468,9 +507,9 @@ fn open_locked_total(reads: &impl EscrowReads, asset: &[u8; 32]) -> Result<u128,
     }
 }
 
-/// The rows of the open locks of the account of `query`, each role read up to the end of the page
-/// asked for and merged in the order the store keeps (the block that opened the lock, then its
-/// id), and the number of such locks in all.
+/// The page of `query` of the open locks of its account, in the order the store keeps (the block
+/// that opened the lock, then its id; a lock of both roles as sender first), and the number of such
+/// locks in all.
 fn account_lock_rows(
     reads: &impl EscrowReads,
     query: &LockQuery,
@@ -480,8 +519,6 @@ fn account_lock_rows(
         Some(LockRole::Recipient) => &[LockRole::Recipient],
         None => &[LockRole::Sender, LockRole::Recipient],
     };
-    let want = query.offset.saturating_add(query.limit);
-    let want = u32::try_from(want).unwrap_or(u32::MAX);
     let filters: Vec<(LockRole, EscrowFilter)> = roles
         .iter()
         .map(|role| {
@@ -506,47 +543,80 @@ fn account_lock_rows(
         let (_, count) = reads.page(filter, 0, 0)?;
         total = total.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
     }
-    let mut merged: Vec<(LockRole, EscrowIndexRow)> = Vec::new();
-    if query.offset < total {
-        for (role, filter) in &filters {
-            let rows = reads.after(filter, None, want)?;
-            merged.extend(rows.into_iter().map(|row| (*role, row)));
+    let mut page = Vec::new();
+    if query.offset >= total {
+        return Ok((page, total));
+    }
+    // Per role: the rows read and not merged yet, and the place to read after next (`None` once
+    // the role's rows are all read). Each role is read a batch at a time, and only the rows of the
+    // page are kept: what one request holds is bounded by the batches and the page, not the offset.
+    let mut ahead: Vec<_> = (filters.iter())
+        .map(|(role, filter)| (*role, filter, Vec::new().into_iter().peekable(), Some(None)))
+        .collect();
+    let mut skip = query.offset;
+    while page.len() < query.limit {
+        for (_, filter, rows, next) in &mut ahead {
+            if let (None, Some(after)) = (rows.peek(), *next) {
+                let read = reads.after(filter, after, LOCK_SCAN_PAGE)?;
+                *next = (read.len() == LOCK_SCAN_PAGE as usize)
+                    .then(|| read.last().map(|row| (row.opened_height, row.escrow_id)));
+                *rows = read.into_iter().peekable();
+            }
+        }
+        // The least next row; on a tie (a lock of both roles) the first role's, the sender's.
+        let least = (ahead.iter_mut().enumerate())
+            .filter_map(|(at, (role, _, rows, _))| {
+                let key = rows.peek().map(|row| (row.opened_height, row.escrow_id))?;
+                Some(((key, at), *role, rows))
+            })
+            .min_by_key(|(key, ..)| *key);
+        let Some(row) = least.and_then(|(_, role, rows)| rows.next().map(|row| (role, row))) else {
+            break;
+        };
+        if skip > 0 {
+            skip -= 1;
+        } else {
+            page.push(row);
         }
     }
-    merged.sort_by_key(|(_, row)| (row.opened_height, row.escrow_id));
-    Ok((merged, total))
+    Ok((page, total))
 }
 
-/// How many index rows one page of a scan of the open locks of an asset reads.
+/// How many index rows one page of a scan of the open locks of an asset, or one batch of a role of
+/// the page of an account's locks, reads.
 const LOCK_SCAN_PAGE: u32 = 1_000;
 
-/// How many index rows one read of the assets of a creator takes when a symbol narrows them.
+/// Bound each read during a filtered count.
 const ASSET_SCAN_PAGE: u32 = 256;
 
-/// The page `(offset, limit)` of the assets `creator` made with the symbol `symbol`, in the order
-/// of the asset id, and how many there are: the store filters by one key, so the creator's rows are
-/// read a page at a time and the symbol is judged here.
-fn creator_symbol_page(
-    snapshot: &Snapshot<'_>,
-    creator: &Address,
-    symbol: &[u8],
-    (offset, limit): (u32, u32),
-) -> Result<(Vec<AssetIndexRow>, u64), DatabaseError> {
-    let filter = AssetFilter::Creator(*creator.as_bytes());
-    let (mut shown, mut seen, mut from) = (Vec::new(), 0_u64, 0_u32);
+/// Authority follows the live record, even when its holder has never received the asset.
+/// Walk records by id in a single snapshot, retaining just the requested window.
+fn authority_page(snapshot: &Snapshot<'_>, query: &AssetQuery) -> Result<AssetPage, DatabaseError> {
+    let mut page = AssetPage::default();
+    let mut after = None;
     loop {
-        let (rows, total) = snapshot.asset_index_id_page(&filter, from, ASSET_SCAN_PAGE)?;
-        for row in rows.iter().filter(|row| row.symbol == symbol) {
-            let inside =
-                seen >= u64::from(offset) && shown.len() < usize::try_from(limit).unwrap_or(0);
-            if inside {
-                shown.push(row.clone());
-            }
-            seen += 1;
+        let rows = snapshot.asset_records_page(after.as_ref(), ASSET_SCAN_PAGE)?;
+        if rows.is_empty() {
+            return Ok(page);
         }
-        from = from.saturating_add(ASSET_SCAN_PAGE);
-        if rows.is_empty() || u64::from(from) >= total {
-            return Ok((shown, seen));
+        for (id, bytes) in rows {
+            after = Some(id);
+            let asset = AssetId::from_bytes(id);
+            let record = decode_asset_record(asset, &bytes).map_err(corrupt)?;
+            if !query.matches_record(&record) {
+                continue;
+            }
+            if let Some(who) = query.creator
+                && snapshot
+                    .asset_index_row(&id)?
+                    .is_none_or(|row| row.creator != *who.as_bytes())
+            {
+                continue;
+            }
+            if page.total >= query.offset && page.assets.len() < query.limit {
+                page.assets.push(asset);
+            }
+            page.total += 1;
         }
     }
 }
@@ -599,9 +669,16 @@ fn lock_terms(snapshot: &Snapshot<'_>, row: &EscrowIndexRow) -> Result<LockKind,
             },
         });
     }
-    let block = snapshot
-        .block_at(row.opened_height)?
-        .ok_or_else(|| corrupt("a lock opened in a block the store does not hold"))?;
+    let (block, sealed) = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+        snapshot
+            .history_at(row.opened_height)?
+            .map(|block| (block.stored, block.sealed))
+    } else {
+        snapshot
+            .block_at(row.opened_height)?
+            .map(|block| (block, false))
+    }
+    .ok_or_else(|| corrupt("a lock opened in a block the store does not hold"))?;
     let stored = block
         .transactions
         .iter()
@@ -622,7 +699,13 @@ fn lock_terms(snapshot: &Snapshot<'_>, row: &EscrowIndexRow) -> Result<LockKind,
         max_witness_entries: u8::MAX,
         ..TxRules::default()
     };
-    let transaction = Transaction::<Operation>::decode(&stored.bytes, &rules).map_err(corrupt)?;
+    let transaction = if sealed {
+        heartwood_database::sealing::decode_row(&stored.bytes, &rules)
+            .map_err(corrupt)?
+            .0
+    } else {
+        Transaction::<Operation>::decode(&stored.bytes, &rules).map_err(corrupt)?
+    };
     let id = transaction.id();
     match &transaction.unsigned().operation {
         Operation::TimeLockTransfer(lock) => lock
@@ -688,6 +771,33 @@ impl ChainView for ApiViews {
                 .at_tip(move |snapshot| snapshot.block_by_id(&id))
                 .await?;
             Ok(found.map(Arc::new))
+        })
+    }
+
+    fn history_enabled(&self) -> bool {
+        heartwood_crypto::managers::config::SEALING_HEIGHT.is_some()
+    }
+
+    fn history(
+        &self,
+        height: u32,
+        id: Option<[u8; 32]>,
+    ) -> BoxFuture<'_, Read<Option<heartwood_api::views::History>>> {
+        Box::pin(async move {
+            if !self.history_enabled() {
+                let stored = match id {
+                    Some(id) => self.block_by_id(id).await?,
+                    None => self.block_at(height).await?,
+                };
+                return Ok(stored.map(|block| (block, false)));
+            }
+            let found = self
+                .at_tip(move |snapshot| match id {
+                    Some(id) => snapshot.history_by_id(&id),
+                    None => snapshot.history_at(height),
+                })
+                .await?;
+            Ok(found.map(|block| (Arc::new(block.stored), block.sealed)))
         })
     }
 
@@ -1001,47 +1111,38 @@ impl StateView for ApiViews {
 
     fn asset_page(&self, query: AssetQuery) -> BoxFuture<'_, Read<Option<AssetPage>>> {
         Box::pin(async move {
-            // ROOT has no index row and leads the order of the asset id; it is listed where no
-            // creator is asked for and its symbol passes.
-            let root =
-                query.creator.is_none() && query.symbol.as_deref().is_none_or(|s| s == "ROOT");
-            let at = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-            let (offset, limit) = match (root, query.offset) {
-                (false, _) => (at(query.offset), at(query.limit)),
-                (true, 0) => (0, at(query.limit.saturating_sub(1))),
-                (true, offset) => (at(offset - 1), at(query.limit)),
-            };
-            let with_root = root && query.offset == 0 && query.limit > 0;
-            let (creator, symbol) = (query.creator, query.symbol);
             self.at_tip(move |snapshot| {
-                let (rows, total) = match (&creator, &symbol) {
-                    (None, None) => {
-                        snapshot.asset_index_id_page(&AssetFilter::All, offset, limit)?
-                    }
-                    (Some(who), None) => snapshot.asset_index_id_page(
-                        &AssetFilter::Creator(*who.as_bytes()),
-                        offset,
-                        limit,
-                    )?,
-                    (None, Some(name)) => snapshot.asset_index_id_page(
-                        &AssetFilter::Symbol(name.as_bytes().to_vec()),
-                        offset,
-                        limit,
-                    )?,
-                    (Some(who), Some(name)) => {
-                        creator_symbol_page(snapshot, who, name.as_bytes(), (offset, limit))?
-                    }
-                };
-                let mut assets: Vec<AssetId> = Vec::new();
-                if with_root {
-                    assets.push(AssetId::ROOT);
+                if query.filters_authority() {
+                    return authority_page(snapshot, &query).map(Some);
                 }
-                assets.extend(rows.iter().map(|row| AssetId::from_bytes(row.asset_id)));
-                let total = usize::try_from(total).unwrap_or(usize::MAX);
-                Ok(Some(AssetPage {
-                    assets,
-                    total: total.saturating_add(usize::from(root)),
-                }))
+                // ROOT has no index row and sorts first.
+                let root = usize::from(query.includes_root());
+                let first = root == 1 && query.offset == 0 && query.limit > 0;
+                let at = |n| u32::try_from(n).unwrap_or(u32::MAX);
+                let offset = at(query.offset.saturating_sub(root));
+                let limit = at(query.limit - usize::from(first));
+                let read = |filter| snapshot.asset_index_id_page(&filter, offset, limit);
+                let (rows, total) = match (&query.creator, &query.symbol) {
+                    (None, None) => read(AssetFilter::All)?,
+                    (Some(who), None) => read(AssetFilter::Creator(*who.as_bytes()))?,
+                    (None, Some(name)) => read(AssetFilter::Symbol(name.as_bytes().to_vec()))?,
+                    (Some(who), Some(name)) => read(AssetFilter::CreatorSymbol(
+                        *who.as_bytes(),
+                        name.as_bytes().to_vec(),
+                    ))?,
+                };
+                let assets = first
+                    .then_some(AssetId::ROOT)
+                    .into_iter()
+                    .chain(
+                        rows.into_iter()
+                            .map(|row| AssetId::from_bytes(row.asset_id)),
+                    )
+                    .collect();
+                let total = usize::try_from(total)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(root);
+                Ok(Some(AssetPage { assets, total }))
             })
             .await
         })
@@ -1140,11 +1241,9 @@ impl StateView for ApiViews {
     fn account_locks(&self, query: LockQuery) -> BoxFuture<'_, Read<LockPage>> {
         Box::pin(async move {
             self.at_tip(move |snapshot| {
-                let (merged, total) = account_lock_rows(snapshot, &query)?;
-                let rows = merged
+                let (page, total) = account_lock_rows(snapshot, &query)?;
+                let rows = page
                     .iter()
-                    .skip(query.offset)
-                    .take(query.limit)
                     .map(|(role, row)| lock_record(snapshot, row).map(|lock| (*role, lock)))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(LockPage { rows, total })
@@ -1282,7 +1381,7 @@ async fn post_and_announce(
     announce: Arc<Announcements>,
     entries: Vec<Entry>,
     wait: Duration,
-    place: Option<tokio::sync::OwnedSemaphorePermit>,
+    place: Option<PostPlace>,
 ) -> Read<BatchResult> {
     let (reply, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
@@ -1302,10 +1401,12 @@ async fn post_and_announce(
         .map_err(node_error)
 }
 
-/// [`post_and_announce`] for a submission of the API: at most [`API_POSTS`] are outstanding at the
-/// node thread; one more is answered `Busy` without being queued.
+/// [`post_and_announce`] for a submission of the API from `client`: at most [`API_POSTS`] are
+/// outstanding at the node thread, [`API_POSTS_PER_CLIENT`] of one client; one more is answered
+/// `Busy` without being queued.
 async fn queue_post(
-    places: &Arc<tokio::sync::Semaphore>,
+    places: &Arc<PostPlaces>,
+    client: ClientKey,
     post: impl std::future::Future<Output = Result<BatchResult, NodeError>> + Send + 'static,
     announce: Arc<Announcements>,
     entries: Vec<Entry>,
@@ -1313,9 +1414,7 @@ async fn queue_post(
 ) -> Read<BatchResult> {
     // The place is taken before the post is queued and goes with it: it is given back when the
     // node thread has answered, not when the request stops waiting.
-    let place = Arc::clone(places)
-        .try_acquire_owned()
-        .map_err(|_| ViewError::Busy)?;
+    let place = take_post_place(places, client).ok_or(ViewError::Busy)?;
     post_and_announce(post, announce, entries, wait, Some(place)).await
 }
 
@@ -1391,12 +1490,13 @@ impl Submitter for ApiViews {
         self.max_per_request
     }
 
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         let node = self.node.clone();
         let sent = entries.clone();
         let post = async move { node.post_transactions(sent).await };
         Box::pin(queue_post(
             &self.posts,
+            client,
             post,
             Arc::clone(&self.announce),
             entries,
@@ -1423,6 +1523,7 @@ impl NetworkView for ApiViews {
             syncing: self.peers.syncing(),
             target_height: target,
             far_behind: far_behind(tip, target),
+            unknown_activation: self.peers.unknown_activation(),
         }
     }
 
@@ -1441,6 +1542,8 @@ pub struct RelayPeers {
     pub view: Arc<NodeView>,
     /// The peers the relay never names.
     pub hidden: Arc<HiddenPeers>,
+    /// The activations seated validators announce in their hellos.
+    pub activations: Arc<ActivationRecord>,
 }
 
 /// The peer median used by the node's sync logic. Returns `None` without a known, nonzero height.
@@ -1491,6 +1594,35 @@ impl PeerSource for RelayPeers {
     fn syncing(&self) -> bool {
         !self.view.published().synced
     }
+
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        let chain = self.view.as_ref();
+        let tip = heartwood_p2p::ChainView::network_tip(chain).0;
+        // The hold is judged again on each read, so the answer follows the seats and the tip.
+        let (found, quorum, held) = match self.activations.assess(chain) {
+            Some(hold) => (
+                hold.announced,
+                hold.quorum,
+                tip.saturating_add(1) >= hold.height(),
+            ),
+            None => {
+                let found = self.activations.leading(chain)?;
+                (
+                    found,
+                    heartwood_blockchain::activation_quorum(found.of),
+                    false,
+                )
+            }
+        };
+        Some(UnknownActivation {
+            height: found.height,
+            protocol_version: found.protocol_version,
+            seats: found.seats,
+            of: found.of,
+            quorum,
+            upgrade_required: held,
+        })
+    }
 }
 
 /// A source of peers that is filled in once the relay's parts exist: the API starts with the
@@ -1522,6 +1654,10 @@ impl PeerSource for LatePeers {
 
     fn syncing(&self) -> bool {
         self.inner.get().is_some_and(|source| source.syncing())
+    }
+
+    fn unknown_activation(&self) -> Option<UnknownActivation> {
+        self.inner.get()?.unknown_activation()
     }
 }
 
@@ -1742,6 +1878,8 @@ mod tests {
         rows: Vec<EscrowIndexRow>,
         cost: std::cell::Cell<u64>,
         returned: std::cell::Cell<u64>,
+        /// The most rows one read returned.
+        largest: std::cell::Cell<u64>,
     }
 
     impl Index {
@@ -1751,6 +1889,7 @@ mod tests {
                 rows,
                 cost: std::cell::Cell::new(0),
                 returned: std::cell::Cell::new(0),
+                largest: std::cell::Cell::new(0),
             }
         }
 
@@ -1776,6 +1915,7 @@ mod tests {
         fn charge(&self, cost: usize, returned: usize) {
             self.cost.set(self.cost.get() + cost as u64);
             self.returned.set(self.returned.get() + returned as u64);
+            self.largest.set(self.largest.get().max(returned as u64));
         }
     }
 
@@ -1879,10 +2019,111 @@ mod tests {
         let (merged, total) = account_lock_rows(&index, &query(1_000_000, 50)).unwrap();
         assert_eq!((merged.len(), total), (0, 140));
         assert_eq!(index.returned.get(), 0);
-        // A page inside the locks still reads them.
+        // A page inside the locks still reads them, and holds only the rows of the page.
         let (merged, total) = account_lock_rows(&index, &query(120, 50)).unwrap();
         assert_eq!(total, 140);
-        assert!(merged.len() >= 50);
+        assert_eq!(merged.len(), 20);
+    }
+
+    /// The page of `query` the slow way: every matching row of each role, sender rows first,
+    /// sorted (stably) in the order the store keeps, then sliced.
+    fn reference_lock_page(
+        rows: &[EscrowIndexRow],
+        query: &LockQuery,
+    ) -> (Vec<(LockRole, [u8; 32])>, usize) {
+        let account = *query.address.as_bytes();
+        let kind = query
+            .htlc
+            .map(|htlc| if htlc { ESCROW_HTLC } else { ESCROW_TIME_LOCK });
+        let mut all = Vec::new();
+        for role in [LockRole::Sender, LockRole::Recipient] {
+            if query.role.is_some_and(|asked| asked != role) {
+                continue;
+            }
+            all.extend(
+                rows.iter()
+                    .filter(|row| row.state == ESCROW_OPEN)
+                    .filter(|row| kind.is_none_or(|kind| row.kind == kind))
+                    .filter(|row| match role {
+                        LockRole::Sender => row.sender == account,
+                        LockRole::Recipient => row.recipient == account,
+                    })
+                    .map(|row| (role, (row.opened_height, row.escrow_id))),
+            );
+        }
+        all.sort_by_key(|(_, key)| *key);
+        let total = all.len();
+        let page = all
+            .into_iter()
+            .skip(query.offset)
+            .take(query.limit)
+            .map(|(role, (_, id))| (role, id))
+            .collect();
+        (page, total)
+    }
+
+    #[test]
+    fn a_page_of_the_locks_of_an_account_is_the_merged_page_and_holds_only_bounded_reads() {
+        // Account 9 sends 2,600 locks and receives 1,300 (unequal lengths, many heights shared
+        // by several locks), 40 of them to itself (both roles), with hash locks among them,
+        // closed locks and the locks of other accounts mixed in.
+        let mut rows = Vec::new();
+        for id in 0..4_200_u32 {
+            let (sender, recipient) = match id % 3 {
+                _ if id < 40 => (9, 9),
+                0 | 1 => (9, 2),
+                _ => (3, 9),
+            };
+            let mut row = lock_row(id, 0xA0, sender, recipient);
+            if id % 5 == 0 {
+                row.kind = ESCROW_HTLC;
+            }
+            if id % 11 == 0 {
+                row.state = heartwood_database::ESCROW_CLAIMED;
+            }
+            rows.push(row);
+        }
+        rows.extend((5_000..5_300).map(|id| lock_row(id, 0xA0, 4, 5)));
+        let index = Index::new(rows.clone());
+        let mut queries = Vec::new();
+        for role in [None, Some(LockRole::Sender), Some(LockRole::Recipient)] {
+            for htlc in [None, Some(true), Some(false)] {
+                for (offset, limit) in [
+                    (0, 1),
+                    (0, 100),
+                    (39, 3),
+                    (999, 2),
+                    (1_000, 100),
+                    (1_997, 7),
+                    (2_950, 100),
+                    (3_400, 100),
+                    (3_600, 100),
+                    (1_000_000, 100),
+                ] {
+                    queries.push(LockQuery {
+                        address: Address::from_bytes([9; 32]),
+                        role,
+                        htlc,
+                        offset,
+                        limit,
+                    });
+                }
+            }
+        }
+        for query in &queries {
+            let (merged, total) = account_lock_rows(&index, query).unwrap();
+            let got: Vec<_> = merged
+                .iter()
+                .map(|(role, row)| (*role, row.escrow_id))
+                .collect();
+            assert_eq!((got, total), reference_lock_page(&rows, query), "{query:?}");
+        }
+        // No read returned more than one batch, whatever the offset.
+        assert!(
+            index.largest.get() <= u64::from(LOCK_SCAN_PAGE),
+            "{}",
+            index.largest.get()
+        );
     }
 
     #[tokio::test]
@@ -1894,18 +2135,28 @@ mod tests {
             Arc::new(heartwood_kernel::ManualClock::new(1_000_000)),
             40,
         ));
-        let places = Arc::new(tokio::sync::Semaphore::new(API_POSTS));
+        let places = Arc::new(PostPlaces::default());
         let queued = Arc::new(AtomicUsize::new(0));
         let mut answers = Vec::new();
-        // The node thread is away: no post is ever answered, and each request gives up.
-        for _ in 0..API_POSTS + 10 {
+        // The node thread is away: no post is ever answered, and each request gives up. Each post
+        // comes from a client of its own, so no client's share is what refuses it.
+        for index in 0..API_POSTS + 10 {
+            let [_, _, c, d] = u32::try_from(index).unwrap_or(u32::MAX).to_be_bytes();
+            let key = ClientKey::V4(std::net::Ipv4Addr::new(203, 0, c, d));
             let queued = Arc::clone(&queued);
             let post = async move {
                 queued.fetch_add(1, Ordering::SeqCst);
                 std::future::pending::<Result<BatchResult, NodeError>>().await
             };
             let waited = Duration::from_millis(5);
-            let answer = queue_post(&places, post, Arc::clone(&announce), Vec::new(), waited);
+            let answer = queue_post(
+                &places,
+                key,
+                post,
+                Arc::clone(&announce),
+                Vec::new(),
+                waited,
+            );
             answers.push(answer.await);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1914,6 +2165,53 @@ mod tests {
                 .iter()
                 .all(|answer| matches!(answer, Err(ViewError::Busy)))
         );
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS);
+    }
+
+    #[tokio::test]
+    async fn one_client_holds_at_most_its_share_of_the_api_posts_and_others_still_queue() {
+        use std::net::Ipv4Addr;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const { assert!(API_POSTS_PER_CLIENT < API_POSTS) };
+        let announce = Arc::new(Announcements::new(
+            Arc::new(heartwood_kernel::ManualClock::new(1_000_000)),
+            40,
+        ));
+        let places = Arc::new(PostPlaces::default());
+        let queued = Arc::new(AtomicUsize::new(0));
+        let client = |last: u8| ClientKey::V4(Ipv4Addr::new(198, 51, 100, last));
+        // The node thread is away: no post is ever answered, and each request gives up.
+        let post_for = |key: ClientKey| {
+            let queued = Arc::clone(&queued);
+            let post = async move {
+                queued.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<Result<BatchResult, NodeError>>().await
+            };
+            let waited = Duration::from_millis(5);
+            queue_post(
+                &places,
+                key,
+                post,
+                Arc::clone(&announce),
+                Vec::new(),
+                waited,
+            )
+        };
+        // One client posts far more than its share: only its share is queued.
+        for _ in 0..API_POSTS + 10 {
+            assert!(matches!(post_for(client(1)).await, Err(ViewError::Busy)));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS_PER_CLIENT);
+        // Another client still has places of its own.
+        assert!(matches!(post_for(client(2)).await, Err(ViewError::Busy)));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(queued.load(Ordering::SeqCst), API_POSTS_PER_CLIENT + 1);
+        // Many clients together still queue at most the whole cap.
+        for last in 3..=200 {
+            let _ = post_for(client(last)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(queued.load(Ordering::SeqCst), API_POSTS);
     }
 

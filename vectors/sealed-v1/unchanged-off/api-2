@@ -1,0 +1,2 @@
+200 OK {"content-type": "application/json; charset=utf-8", "content-length": "428"}
+{"current_block_identifier":{"index":4,"hash":"8932e5870f672b4681ab28ce8d22bcbbcc70238d2e3ddfeb88412a27b856828c"},"current_block_timestamp":1767225624000,"genesis_block_identifier":{"index":1,"hash":"e17cc8d5e359583fa90524b496748f8f730816c04c7c3392cc81c6a565aab9e7"},"sync_status":{"current_index":4,"stage":"idle","synced":true},"metadata":{"chain_id":27668,"protocol_version":1,"software_version":"0.2.0","round":4,"seats":1}}

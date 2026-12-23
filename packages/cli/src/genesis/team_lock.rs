@@ -17,10 +17,9 @@
 //! starts at or after that instant, so a tranche is never claimable early; the slot and the timestamp
 //! of its first second must fit a `u32`.
 //!
-//! The specification is silent on all of this (month arithmetic, rounding, the file), so the rules are
-//! provisional; `tools/idref/idref/teamlock.py` is the second reading and `tests/team_lock.rs` compares
-//! the two. The drafts of the time-locked transfers that carry the schedule are not built: the
-//! transaction type is not in the specification yet.
+//! The calendar rules are provisional. The stored cases compare them with
+//! `tools/idref/idref/teamlock.py`. A draft uses only the recomputed tranches after
+//! verification and contains no witness or signing material.
 //!
 //! [`run`] is the command's entry; the command tree of `heartwood-core` holds the `genesis` group
 //! that parses [`TeamLockCommand`] and calls it.
@@ -33,15 +32,19 @@ mod profile;
 
 use std::collections::HashSet;
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::num::{NonZeroU64, NonZeroU128};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
+use heartwood_crypto::assets::{
+    EscrowId, TimeLockBounds, TimeLockEntry, TimeLockTransfer, fields::last_slot,
+};
+use heartwood_crypto::crypto::slots::{days_in_month, epoch_unix_ms};
 use heartwood_crypto::managers::epoch_seconds;
+use heartwood_crypto::transactions::{UnsignedTransaction, transaction_id, types::Operation};
 use heartwood_kernel::timestamp::UtcDateTime;
-use serde_json::Value;
+use heartwood_primitives::{Address, AssetId, hex};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 pub use self::profile::{DECIMALS, Profile, STATUS};
@@ -59,6 +62,37 @@ pub enum TeamLockCommand {
     Build(BuildArgs),
     /// Recompute a published schedule from its inputs and report every difference.
     Verify(VerifyArgs),
+    /// Verify the schedule and write one unsigned ROOT time-lock transfer offline.
+    Draft(DraftArgs),
+}
+
+/// The flags of `team-lock draft`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct DraftArgs {
+    /// The schedule and its independent inputs.
+    #[command(flatten)]
+    check: VerifyArgs,
+    /// Team account address (64 hex digits).
+    #[arg(long, value_parser = parse_address)]
+    sender: Address,
+    /// Address receiving all tranches (64 hex digits).
+    #[arg(long, value_parser = parse_address)]
+    recipient: Address,
+    /// Next account nonce.
+    #[arg(long)]
+    nonce: NonZeroU64,
+    /// Rehearsal fee in ROOT base units.
+    #[arg(long)]
+    fee: NonZeroU128,
+    /// New file for the unsigned draft.
+    #[arg(long)]
+    out: PathBuf,
+}
+
+fn parse_address(value: &str) -> Result<Address, String> {
+    hex::decode_array(value)
+        .map(Address::from_bytes)
+        .map_err(|_| "expected 64 hexadecimal digits".into())
 }
 
 /// The flags of `team-lock build`.
@@ -145,6 +179,9 @@ pub enum TeamLockError {
         /// What was given.
         detail: String,
     },
+    /// The tranches cannot form one transfer.
+    #[error("cannot draft a time lock: {0}")]
+    Draft(String),
     /// A file could not be read or written.
     #[error("{}: {reason}", path.display())]
     Io {
@@ -212,27 +249,6 @@ fn read_time(text: &str) -> Result<i64, TeamLockError> {
         .ok_or_else(|| refused(Refusal::BadTime, format_args!("{text:?}")))
 }
 
-/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-fn days_in_month(year: i64, month: i64) -> i64 {
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
 /// The instant `months` calendar months after `unix`, with the day clamped to the target month's
 /// last day, as seconds since 1970 and as text.
 fn add_months(unix: i64, months: u64) -> Result<(i64, String), TeamLockError> {
@@ -250,9 +266,9 @@ fn add_months(unix: i64, months: u64) -> Result<(i64, String), TeamLockError> {
     }
     let day = i64::from(at.day).min(days_in_month(year, month));
     let (hour, minute, second) = (at.hour, at.minute, at.second);
-    let seconds = i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second);
     let text = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
-    Ok((days_from_civil(year, month, day) * 86_400 + seconds, text))
+    let ms = epoch_unix_ms(&text).ok_or_else(|| refused(Refusal::BadTime, &text))?;
+    Ok((ms / 1_000, text))
 }
 
 /// The schedule of `inputs` under `profile`.
@@ -326,66 +342,43 @@ impl Schedule {
 }
 
 /// The differences between the recomputed schedule and the published one, one line each.
-fn compare(expected: &Value, actual: &Value) -> Vec<String> {
+fn compare(expected: &Value, actual: &Value, prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
     let (Some(expected), Some(actual)) = (expected.as_object(), actual.as_object()) else {
-        return vec!["the schedule is not an object".to_owned()];
+        return vec![format!("{prefix}expected an object")];
     };
     for (key, want) in expected {
-        match (key.as_str(), actual.get(key)) {
-            (_, None) => out.push(format!("{key}: missing")),
-            ("tranches", Some(found)) => out.extend(compare_tranches(want, found)),
-            (_, Some(found)) if found != want => {
-                out.push(format!("{key}: found {found}, expected {want}"));
+        let label = if prefix.is_empty() {
+            format!("{key}:")
+        } else {
+            format!("{prefix}{key}")
+        };
+        match actual.get(key) {
+            None => out.push(format!("{label} missing")),
+            Some(found) if key == "tranches" => {
+                let (Some(rows), Some(given)) = (want.as_array(), found.as_array()) else {
+                    out.push("tranches: not a list".to_owned());
+                    continue;
+                };
+                if rows.len() != given.len() {
+                    out.push(format!(
+                        "tranches: {} listed, expected {}",
+                        given.len(),
+                        rows.len()
+                    ));
+                }
+                for (i, (row, got)) in rows.iter().zip(given).enumerate() {
+                    out.extend(compare(row, got, &format!("tranche {}: ", i + 1)));
+                }
+            }
+            Some(found) if found != want => {
+                out.push(format!("{label} found {found}, expected {want}"))
             }
             _ => {}
         }
     }
-    out.extend(
-        actual
-            .keys()
-            .filter(|key| !expected.contains_key(*key))
-            .map(|key| format!("{key:?}: not part of the schedule")),
-    );
-    out
-}
-
-fn compare_tranches(expected: &Value, actual: &Value) -> Vec<String> {
-    let (Some(expected), Some(actual)) = (expected.as_array(), actual.as_array()) else {
-        return vec!["tranches: not a list".to_owned()];
-    };
-    let mut out = Vec::new();
-    if expected.len() != actual.len() {
-        out.push(format!(
-            "tranches: {} listed, expected {}",
-            actual.len(),
-            expected.len()
-        ));
-    }
-    for (position, (want, found)) in expected.iter().zip(actual).enumerate() {
-        let (Some(want), Some(found)) = (want.as_object(), found.as_object()) else {
-            out.push(format!(
-                "tranche at position {}: not an object",
-                position + 1
-            ));
-            continue;
-        };
-        for (field, value) in want {
-            match found.get(field) {
-                None => out.push(format!("tranche {}: {field} missing", position + 1)),
-                Some(got) if got != value => out.push(format!(
-                    "tranche {}: {field} found {got}, expected {value}",
-                    position + 1
-                )),
-                Some(_) => {}
-            }
-        }
-        out.extend(
-            found
-                .keys()
-                .filter(|key| !want.contains_key(*key))
-                .map(|key| format!("tranche {}: {key:?} is not part of a tranche", position + 1)),
-        );
+    for key in actual.keys().filter(|k| !expected.contains_key(*k)) {
+        out.push(format!("{prefix}{key:?}: unexpected field"));
     }
     out
 }
@@ -434,6 +427,10 @@ fn repeated_key(text: &str) -> Option<String> {
 /// Whether `text` is the schedule of `inputs` under the draft profile, and every difference when
 /// it is not. `path` names the file in the error.
 pub fn verify(path: &Path, text: &str, inputs: &Inputs) -> Result<(), TeamLockError> {
+    check_schedule(path, text, inputs).map(drop)
+}
+
+fn check_schedule(path: &Path, text: &str, inputs: &Inputs) -> Result<Schedule, TeamLockError> {
     let expected = build(inputs, &Profile::DRAFT)?;
     let not_a_schedule = |reason: String| TeamLockError::NotASchedule {
         path: path.to_owned(),
@@ -442,12 +439,12 @@ pub fn verify(path: &Path, text: &str, inputs: &Inputs) -> Result<(), TeamLockEr
     let actual: Value = serde_json::from_str(text).map_err(|e| not_a_schedule(e.to_string()))?;
     let want: Value =
         serde_json::from_str(&expected.to_json()).map_err(|e| not_a_schedule(e.to_string()))?;
-    let mut differences = compare(&want, &actual);
+    let mut differences = compare(&want, &actual, "");
     if let Some(key) = repeated_key(text) {
         differences.insert(0, format!("{key:?}: appears twice in one object"));
     }
     if differences.is_empty() {
-        Ok(())
+        Ok(expected)
     } else {
         Err(TeamLockError::Differs {
             path: path.to_owned(),
@@ -464,52 +461,93 @@ fn inputs_of(epoch: &str, genesis_date: Option<&str>, block_time: u64) -> Inputs
     }
 }
 
-/// Run `command`; the line to print when it succeeds.
+fn checked(args: &VerifyArgs) -> Result<Schedule, TeamLockError> {
+    let inputs = inputs_of(&args.epoch, args.genesis_date.as_deref(), args.block_time);
+    let path = &args.schedule;
+    let text = super::files::read_text(path).map_err(|e| io(path, e))?;
+    check_schedule(path, &text, &inputs)
+}
+
+fn io(path: &Path, error: super::GenesisCliError) -> TeamLockError {
+    TeamLockError::Io {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    }
+}
+
+fn draft(args: &DraftArgs) -> Result<Value, TeamLockError> {
+    let schedule = checked(&args.check)?;
+    let (sender, recipient) = (args.sender, args.recipient);
+    let (nonce, fee) = (args.nonce.get(), args.fee.get());
+    fn invalid(error: impl fmt::Display) -> TeamLockError {
+        TeamLockError::Draft(error.to_string())
+    }
+    let bounds = TimeLockBounds {
+        max_entries: u16::try_from(Profile::DRAFT.tranches).map_err(invalid)?,
+        last_slot: last_slot(u16::try_from(schedule.inputs.block_time).map_err(invalid)?),
+    };
+    let locks = schedule
+        .tranches
+        .iter()
+        .map(|t| TimeLockEntry::new(t.amount, recipient, t.unlock_slot, bounds))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(invalid)?;
+    let transfer = TimeLockTransfer::new(AssetId::ROOT, locks, bounds).map_err(invalid)?;
+    let tx = UnsignedTransaction {
+        sender: *sender.as_bytes(),
+        nonce,
+        fee,
+        memo: Default::default(),
+        operation: Operation::TimeLockTransfer(transfer),
+    };
+    let bytes = tx
+        .to_bytes()
+        .map_err(|e| TeamLockError::Draft(format!("{e:?}")))?;
+    let id = transaction_id(&bytes);
+    let entries: Vec<_> = (0u16..)
+        .zip(&schedule.tranches)
+        .map(|(i, t)| {
+            json!({
+                "index": t.index, "amount": t.amount.to_string(), "unlockSlot": t.unlock_slot,
+                "escrowId": EscrowId::time_lock(&id, i).to_hex()
+            })
+        })
+        .collect();
+    Ok(json!({
+        "format": "heartwood-team-lock-draft/1", "status": STATUS,
+        "operation": "TIME_LOCK_TRANSFER", "asset": AssetId::ROOT.to_hex(),
+        "epoch": schedule.inputs.epoch, "genesisDate": schedule.inputs.genesis_date,
+        "blockTime": schedule.inputs.block_time, "total": schedule.total.to_string(),
+        "sender": hex::encode(sender.as_bytes()), "recipient": hex::encode(recipient.as_bytes()),
+        "nonce": nonce.to_string(), "fee": fee.to_string(), "unsigned": hex::encode(&bytes),
+        "transactionId": id.to_hex(), "entries": entries
+    }))
+}
+
+/// Run a schedule command without signing or submitting a transaction.
 pub fn run(command: &TeamLockCommand) -> Result<String, TeamLockError> {
-    match command {
+    let (out, text, what) = match command {
         TeamLockCommand::Build(args) => {
             let inputs = inputs_of(&args.epoch, args.genesis_date.as_deref(), args.block_time);
             let schedule = build(&inputs, &Profile::DRAFT)?;
-            let io = |e: std::io::Error| TeamLockError::Io {
-                path: args.out.clone(),
-                reason: e.to_string(),
-            };
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o644)
-                .open(&args.out)
-                .map_err(io)?;
-            // The file is this call's own (`create_new`): a failed write takes it away again, so
-            // that a half-written schedule is never left behind to be read as a published one.
-            let written = file
-                .set_permissions(fs::Permissions::from_mode(0o644))
-                .and_then(|()| file.write_all(schedule.to_json().as_bytes()))
-                .and_then(|()| file.sync_all());
-            if let Err(error) = written {
-                let _ = fs::remove_file(&args.out);
-                return Err(io(error));
-            }
-            Ok(format!(
-                "Wrote {} tranches to {} ({STATUS})",
-                schedule.tranches.len(),
-                args.out.display()
-            ))
+            let what = format!("{} tranches", schedule.tranches.len());
+            (&args.out, schedule.to_json(), what)
         }
         TeamLockCommand::Verify(args) => {
-            let inputs = inputs_of(&args.epoch, args.genesis_date.as_deref(), args.block_time);
-            let text = fs::read_to_string(&args.schedule).map_err(|e| TeamLockError::Io {
-                path: args.schedule.clone(),
-                reason: e.to_string(),
-            })?;
-            verify(&args.schedule, &text, &inputs)?;
-            Ok(format!(
+            let inputs = checked(args)?.inputs;
+            return Ok(format!(
                 "{} equals the schedule recomputed from epoch {}, genesis date {} and block time {} ({STATUS})",
                 args.schedule.display(),
                 inputs.epoch,
                 inputs.genesis_date,
                 inputs.block_time
-            ))
+            ));
         }
-    }
+        TeamLockCommand::Draft(args) => {
+            let text = super::files::json_text(&draft(args)?).map_err(|e| io(&args.out, e))?;
+            (&args.out, text, "unsigned draft".into())
+        }
+    };
+    super::files::write_exclusive(out, text.as_bytes(), 0o644, true).map_err(|e| io(out, e))?;
+    Ok(format!("Wrote {what} to {} ({STATUS})", out.display()))
 }

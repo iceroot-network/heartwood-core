@@ -182,7 +182,8 @@ impl DistributionPlan {
 
     /// The issuance this plan stands for: one line per pool account for the pool less what is
     /// charged to it (the reserve also takes what the participation pool does not issue), then the
-    /// lines. A pool account whose whole pool is charged has no line of its own.
+    /// credits by recipient. Preserve first occurrence order for the manifest. The block
+    /// builder sorts all credits together and still rejects duplicate issuance addresses.
     pub fn spec(&self) -> Result<DistributionSpec, GenesisError> {
         // The accounts are judged in three passes, so that the first refusal does not depend on
         // the order of the entries: an account for a pool that holds none, then a pool or an
@@ -247,12 +248,28 @@ impl DistributionPlan {
                 });
             }
         }
+        let mut sources = HashSet::new();
+        let mut credits = HashMap::<[u8; 32], u128>::new();
+        for line in &self.lines {
+            if addresses.contains(&line.recipient) || !sources.insert((line.pool, line.recipient)) {
+                return Err(refuse(
+                    "not_increasing",
+                    "duplicate pool or recipient account",
+                ));
+            }
+            let credit = credits.entry(line.recipient).or_default();
+            *credit = credit
+                .checked_add(line.amount)
+                .ok_or_else(|| refuse("amount_overflow", "the recipient's credit"))?;
+        }
         let lines = self
             .lines
             .iter()
-            .map(|line| DistributionLine {
-                recipient: line.recipient,
-                amount: line.amount,
+            .filter_map(|line| {
+                let recipient = line.recipient;
+                credits
+                    .remove(&recipient)
+                    .map(|amount| DistributionLine { recipient, amount })
             })
             .collect();
         Ok(DistributionSpec { pools, lines })

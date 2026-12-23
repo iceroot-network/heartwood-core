@@ -312,9 +312,28 @@ async fn evidence_entry(
     if accused_known(&row.id).is_some_and(|accused| accused != *account.as_bytes()) {
         return Ok(None);
     }
-    let block = (context.chain.block_at(row.height).await?).ok_or_else(ApiError::internal)?;
+    let (block, sealed) =
+        (context.chain.history(row.height, None).await?).ok_or_else(ApiError::internal)?;
     let params = render::params_of_stored(context, row.height, block.block.timestamp).await?;
-    let transaction = render::decode(params, row.height, &row.bytes)?;
+    let transaction = if sealed {
+        // The cursor may have advanced since the page was read. Take the bytes from this snapshot.
+        let stored = block
+            .transactions
+            .iter()
+            .find(|tx| tx.id == row.id)
+            .ok_or_else(ApiError::internal)?;
+        let (tx, _) = heartwood_database::sealing::decode_row(
+            &stored.bytes,
+            &render::rules_in(params, row.height),
+        )
+        .map_err(|_| ApiError::internal())?;
+        if tx.id().0 != row.id {
+            return Err(ApiError::internal());
+        }
+        tx
+    } else {
+        render::decode(params, row.height, &row.bytes)?
+    };
     let operation = &transaction.unsigned().operation;
     let Operation::Evidence(body) = operation else {
         return Err(ApiError::internal());

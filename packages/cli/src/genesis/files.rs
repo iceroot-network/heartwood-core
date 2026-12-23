@@ -5,7 +5,7 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use heartwood_crypto::genesis::KeyExclusionList;
@@ -46,6 +46,16 @@ pub(crate) fn read_text(path: &Path) -> Result<String, GenesisCliError> {
 
 /// Write `bytes` to the new file `path`, mode `mode`; an existing file or link is never replaced.
 pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), GenesisCliError> {
+    write_exclusive(path, bytes, mode, false)
+}
+
+/// A public schedule keeps its specified mode even under a private umask.
+pub(super) fn write_exclusive(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    exact: bool,
+) -> Result<(), GenesisCliError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -56,7 +66,13 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Gene
             std::io::ErrorKind::AlreadyExists => GenesisCliError::Exists(path.to_path_buf()),
             _ => GenesisCliError::io(path, &error),
         })?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = (|| {
+        if exact {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
     if let Err(error) = written {
         // The file is this call's own: a part of it is not left behind.
         let _ = fs::remove_file(path);
@@ -107,14 +123,18 @@ fn bad(file: &str, reason: impl Into<String>) -> GenesisCliError {
     GenesisCliError::input(file, reason)
 }
 
-fn check_format(value: &Value, format: &str, file: &str) -> Result<(), GenesisCliError> {
+pub(super) fn check_format(value: &Value, format: &str, file: &str) -> Result<(), GenesisCliError> {
     match value.get("format").and_then(Value::as_str) {
         Some(found) if found == format => Ok(()),
         _ => Err(bad(file, format!("not a {format} file"))),
     }
 }
 
-fn text_member<'a>(value: &'a Value, key: &str, file: &str) -> Result<&'a str, GenesisCliError> {
+pub(super) fn text_member<'a>(
+    value: &'a Value,
+    key: &str,
+    file: &str,
+) -> Result<&'a str, GenesisCliError> {
     value
         .get(key)
         .and_then(Value::as_str)

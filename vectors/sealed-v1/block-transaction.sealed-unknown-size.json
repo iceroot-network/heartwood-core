@@ -1,0 +1,100 @@
+{
+  "transaction": {
+    "transaction_identifier": {
+      "hash": "665dcf4898bfe3273f8a6b25d99b1f77bd955972eb302398e5f554b36feef2ba"
+    },
+    "operations": [
+      {
+        "operation_identifier": {
+          "index": 0
+        },
+        "type": "FEE",
+        "status": "SUCCESS",
+        "account": {
+          "address": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre"
+        },
+        "amount": {
+          "value": "-1",
+          "currency": {
+            "symbol": "ROOT",
+            "decimals": 18,
+            "metadata": {
+              "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        }
+      },
+      {
+        "operation_identifier": {
+          "index": 1
+        },
+        "type": "TRANSFER",
+        "status": "SUCCESS",
+        "account": {
+          "address": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre"
+        },
+        "amount": {
+          "value": "-7",
+          "currency": {
+            "symbol": "ROOT",
+            "decimals": 18,
+            "metadata": {
+              "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        }
+      },
+      {
+        "operation_identifier": {
+          "index": 2
+        },
+        "related_operations": [
+          {
+            "index": 1
+          }
+        ],
+        "type": "TRANSFER",
+        "status": "SUCCESS",
+        "account": {
+          "address": "tice1eq02cqu6lsr4u9kv3hwp0axpjleqfkj5dcwfxgvekxg7rr543qdsvctu2n"
+        },
+        "amount": {
+          "value": "7",
+          "currency": {
+            "symbol": "ROOT",
+            "decimals": 18,
+            "metadata": {
+              "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "kind": "transaction",
+      "position": 1,
+      "format": 1,
+      "type_group": 1,
+      "type": 6,
+      "type_name": "TRANSFER",
+      "nonce": "2",
+      "sender": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre",
+      "fee": "1",
+      "memo": "",
+      "body": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "outputs": [
+          {
+            "amount": "7",
+            "recipient": "tice1eq02cqu6lsr4u9kv3hwp0axpjleqfkj5dcwfxgvekxg7rr543qdsvctu2n"
+          }
+        ]
+      },
+      "witness_status": "sealed",
+      "unsigned": "010100000006000200000000000000fb44ebfd4edaad03a993bfaae5d75ec1113f8c22a8aea4fc2e6049f458b1cd0401000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010007000000000000000000000000000000c81eac039afc075e16cc8ddc17f4c197f204da546e1c932199b191e18e95881b",
+      "witness_digest": "1dfbd5b7c1410e7c69e6c84f837d7d724e9c65b66ef200cfcff8fce23bed73e2",
+      "confirmations": 1,
+      "finalized": true
+    }
+  }
+}

@@ -67,10 +67,17 @@ pub const RELEASE: Option<&str> = match option_env!("HEARTWOOD_RELEASE") {
     _ => None,
 };
 
-/// The forger's signed version text and the corresponding optional status label.
+/// The signed version text with no activation and the corresponding optional status label: the
+/// label a node's own status shows.
 fn announcement() -> (String, Option<&'static str>) {
+    signed_version(None)
+}
+
+/// The forger's signed version text when its milestones schedule `activation`, and the
+/// corresponding optional status label (`docs/spec/wire.md`, "Announced activations").
+fn signed_version(activation: Option<(u32, u16)>) -> (String, Option<&'static str>) {
     use heartwood_p2p_wire::attestation::MAX_VERSION_LEN;
-    heartwood_pool::validator_versions::announcement(VERSION, RELEASE, MAX_VERSION_LEN)
+    heartwood_pool::validator_versions::announcement(VERSION, RELEASE, activation, MAX_VERSION_LEN)
 }
 
 /// The exit status of a command's `result`: 0, or 1 with the error printed.
@@ -118,10 +125,29 @@ mod version_tests {
             round: 7,
             version: signed,
         };
-        assert_eq!(entry.announced_version(), (VERSION, label));
+        let (version, release) = entry.announced_version();
+        assert_eq!((version, release.as_deref()), (VERSION, label));
         assert!(heartwood_p2p_wire::attestation::version_is_valid(
             entry.version.as_bytes()
         ));
+    }
+
+    #[test]
+    fn the_forgers_text_names_its_activation_within_the_wire_limit() {
+        let (signed, label) = super::signed_version(Some((36_000, 3)));
+        let announced = heartwood_pool::validator_versions::activation_of(&signed);
+        assert_eq!(announced, Some((36_000, 3)), "{signed}");
+        assert!(heartwood_p2p_wire::attestation::version_is_valid(
+            signed.as_bytes()
+        ));
+        let entry = VersionEntry {
+            validator: [1; 32],
+            round: 7,
+            version: signed,
+        };
+        let (version, release) = entry.announced_version();
+        assert_eq!((version, release.as_deref()), (VERSION, label));
+        assert_eq!(super::signed_version(None), super::announcement());
     }
 
     #[test]
@@ -129,7 +155,7 @@ mod version_tests {
         let base = "0.2.0";
         let longest = "v0.2.0-abcdefghijklmnop";
         for tag in ["0.2.0-testnet.1", "v0.2.0-testnet.1", "v0.2.0", longest] {
-            let (version, release) = announcement(base, Some(tag), MAX_VERSION_LEN);
+            let (version, release) = announcement(base, Some(tag), None, MAX_VERSION_LEN);
             assert_eq!(version, format!("{base}+hw.{tag}"));
             assert_eq!(release, Some(tag));
             if tag == longest {
@@ -140,16 +166,17 @@ mod version_tests {
                 round: 7,
                 version,
             };
-            assert_eq!(entry.announced_version(), (base, release));
+            let (shown, label) = entry.announced_version();
+            assert_eq!((shown, label.as_deref()), (base, release));
         }
         for tag in [None, Some("v0.2.0-abcdefghijklmnopq")] {
             assert_eq!(
-                announcement(base, tag, MAX_VERSION_LEN),
+                announcement(base, tag, None, MAX_VERSION_LEN),
                 (base.into(), None)
             );
         }
         assert_eq!(
-            announcement("10.1.0", Some(longest), MAX_VERSION_LEN),
+            announcement("10.1.0", Some(longest), None, MAX_VERSION_LEN),
             ("10.1.0".into(), None)
         );
     }
@@ -172,7 +199,7 @@ mod version_tests {
             "1.2.3-rc\n",
         ] {
             assert_eq!(
-                announcement("0.1.0", Some(tag), MAX_VERSION_LEN),
+                announcement("0.1.0", Some(tag), None, MAX_VERSION_LEN),
                 ("0.1.0".into(), None)
             );
             let entry = VersionEntry {

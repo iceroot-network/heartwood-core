@@ -316,6 +316,7 @@ impl Relay {
             bus: EventBus::new(),
             clock: Arc::clone(&clock),
             announce: Arc::new(Announcements::new(clock, 40)),
+            activations: Arc::default(),
         }
     }
 

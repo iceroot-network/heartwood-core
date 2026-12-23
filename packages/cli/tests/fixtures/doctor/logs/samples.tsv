@@ -1,10 +1,12 @@
 # role, level, kind and message (without its trailing emoji) of one sample line each
 relay	info	RelayStarted	Heartwood Core 4.3.1-heartwood.0.1.0: a relay of solar on testnet
+relay	info	RelayServing	The relay is serving at 127.0.0.1:4002 (node id abababababababababababababababababababababababababababababababab)
 relay	info	InSync	Blockchain 100% in sync
 relay	info	ForkRecoveryStarted	Starting fork recovery
 relay	warning	ForkDetected	Fork detected - rolling back 3 blocks to fork at height 1,234 (192.0.2.7: 2, 192.0.2.8: 1)
 relay	info	PeersRefreshedAfterFork	Refreshing 3 peers after fork
 relay	info	PeersRefreshedAfterFork	Refreshing 1 peer after fork
+relay	info	BranchSwitched	Switched to another branch after height 1176: 3 block(s) taken back, 4 applied, 0 transaction(s) left to the peers' pools
 relay	info	BlocksRemoved	Removing 5 blocks. Reset to height 1,200
 relay	warning	DownloadedBlockNotAccepted	Downloaded block not accepted
 relay	info	NoBlocksFromAnyPeer	Could not download any blocks from any peer from height 1,200
@@ -14,6 +16,8 @@ relay	info	DownloadFailed	Giving up on trying to download blocks 1,201-1,300: an
 relay	info	FallingBackToSeeds	Couldn't find enough peers. Falling back to seed peers
 relay	info	NotEnoughPeersForHealth	Not enough peers available to check network health
 relay	info	NoVerifiedPeersForHealth	No verified peers available to check network health
+relay	warning	StatusUnasked	No peer has asked this relay for its status for 25 minutes, so the attestations of its 2 linked validators reach no other node: other relays count them offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable so that other nodes hold it as a peer, or list a reachable relay first in the forgers' relays, which also moves their block calls to it (docs/operating.md, section 15)
+relay	info	StatusAskedAgain	A peer asked this relay for its status again: attestations leave it again
 relay	info	MedianNetworkHeight	Median Network Height: 1,300
 relay	info	NetworkMissingBlocks	Network keeps missing blocks
 relay	info	NetworkMissingBlocks	Tried to sync 3 times to different nodes, looks like the network is missing blocks
@@ -60,6 +64,9 @@ forger	error	BroadcastFailed	Broadcast block failed: timeout
 forger	error	EmitFailed	Failed to emit "block.forged" to "192.0.2.7"
 forger	error	NoLocalHosts	emitEvent: unable to find any local hosts
 forger	error	SessionError	socket hang up
+forger	warning	RoundOffClock	The relay's round is for slot 9000, 450 slots from this forger's own clock (slot 8550): the next check is at most one slot away, and another relay is taken if one is ready
+forger	warning	AttestationNotSigned	Attestation for round 120 not signed: round 120 is not the forger's round 118, the one before it or the one after it
+forger	debug	AttestationNotSigned	Attestation for round 121 not signed: the forger has not seen the chain's round yet
 forger	warning	NotAttesting	Not attesting the relay's status: the offered status's slot 90 is more than one slot away from slot 77
 forger	debug	NoStatusToAttest	The relay gave no status to attest: timeout
 forger	debug	AttestationsNotDelivered	The status attestations were not delivered: timeout

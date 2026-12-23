@@ -210,6 +210,14 @@ fn a_relay_only_host_with_a_stray_key_file_runs_no_forger_checks() {
         found("keys.stray", Subject::Relay),
         Some((Status::Warn, "stray"))
     );
+    // A private relay reads the list of the validators it hosts: the advice says so, and that the
+    // seeds are what must stay on the forger's host.
+    let text = heartwood_cli::doctor::render::render_text(&report, false);
+    assert!(
+        text.contains("A relay reads it only to learn which validators it hosts"),
+        "{text}"
+    );
+    assert!(!text.contains("never reads it"), "{text}");
     let absent = Some((Status::Skipped, "skipped-absent"));
     for id in [
         "keys.file",
@@ -776,19 +784,30 @@ fn a_node_that_is_behind_is_not_ready_for_onboarding() {
 }
 
 #[test]
-fn an_api_open_on_the_loopback_only_is_a_warning_for_onboarding() {
-    let mut world = full_world(
-        API_STATUS_PEERS,
-        API_OPTIONS,
-        API_CONFIGURATION,
-        plain(API_BLOCK_2),
-    );
-    listening_at(&mut world, "127.0.0.1:6003");
-    let finding = onboarding_finding(&world);
-    assert_eq!(
-        (finding.status, finding.advice.key),
-        (Status::Warn, "loopback-only")
-    );
+fn onboarding_uses_the_local_sync_target_without_disclosing_peers() {
+    use heartwood_cli::doctor::report::Fact;
+    for (target, status) in [(18, Status::Pass), (20, Status::Pass), (21, Status::Fail)] {
+        let mut answer: serde_json::Value = serde_json::from_str(API_STATUS).unwrap();
+        assert!(answer.get("peers").is_none());
+        answer["sync_status"]["target_index"] = target.into();
+        answer["sync_status"]["synced"] = (target == 18).into();
+        let mut world = full_world(
+            &answer.to_string(),
+            API_OPTIONS,
+            API_CONFIGURATION,
+            plain(API_BLOCK_2),
+        );
+        world.node.relay.as_mut().unwrap().api = Some("127.0.0.1:6003".parse().unwrap());
+        let finding = onboarding_finding(&world);
+        assert_eq!(finding.status, status, "{finding:?}");
+        assert_eq!(fact_of(&finding, "behind"), Some(&Fact::Int(target - 18)));
+        if status == Status::Pass {
+            assert_eq!(finding.advice.key, "ready");
+            assert_eq!(fact_of(&finding, "api"), Some(&Fact::Word("loopback-only")));
+            assert!(fact_of(&finding, "tip_id").is_some());
+            assert!(fact_of(&finding, "block_2_id").is_some());
+        }
+    }
 }
 
 #[test]
@@ -1022,6 +1041,14 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
         missing
             .findings
             .iter()
+            .any(|f| f.id.as_str() == "version.installed"
+                && f.subject == Subject::Indexer
+                && f.status == Status::Skipped)
+    );
+    assert!(
+        missing
+            .findings
+            .iter()
             .any(|f| f.id.as_str() == "process.roles"
                 && f.subject == Subject::Indexer
                 && f.status == Status::Unknown)
@@ -1049,9 +1076,224 @@ fn the_indexer_is_checked_independently_of_the_relay_lock_it_holds() {
             .map(|f| (f.subject, f.status))
             .collect::<Vec<_>>();
         assert_eq!(found, [(Subject::Indexer, Status::Pass)]);
+        let versions: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "version.installed" && f.status != Status::Skipped)
+            .map(|f| (f.subject, f.status))
+            .collect();
+        assert_eq!(versions, [(Subject::Indexer, Status::Pass)]);
         if options.roles == RoleSelection::Indexer {
             assert!(report.findings.iter().all(|f| f.status == Status::Skipped
                 || matches!(f.subject, Subject::Host | Subject::Indexer)));
         }
+    }
+}
+
+#[test]
+fn a_lock_held_by_an_indexer_or_a_core_is_no_role_of_its_own() {
+    use heartwood_cli::doctor::seams::{FileFacts, FileKind, Meta, Subject};
+    use heartwood_cli::{Role, StatusRow, SupervisedStatus};
+    let scope = scope("/nodes/node1");
+    let files = |roles: &[Role], world: &mut FakeWorld| {
+        for role in roles {
+            let path = scope.instance(*role).lock_path();
+            let own = Meta {
+                kind: FileKind::File,
+                mode: 0o600,
+                uid: 1000,
+                gid: 1000,
+                size: 0,
+                dev: 1,
+                ino: 2,
+                nlink: 1,
+                modified_ms: 0,
+            };
+            let (target, link_target) = (None, None);
+            let facts = FileFacts {
+                path: path.clone(),
+                own,
+                target,
+                link_target,
+            };
+            world.fs.facts.insert(path, Ok(facts));
+        }
+    };
+    let roles = |world: &FakeWorld| {
+        let report = run(world, &scope, &DoctorOptions::default());
+        let found = report
+            .findings
+            .iter()
+            .filter(|f| f.id.as_str() == "process.roles");
+        let found: Vec<_> = found.map(|f| (f.subject, f.status)).collect();
+        (report.scope.roles, found)
+    };
+    // A stopped indexer leaves the relay's lock file beside its own: no relay ran here.
+    let mut world = FakeWorld::default();
+    files(&[Role::Relay, Role::Indexer], &mut world);
+    let (present, found) = roles(&world);
+    assert_eq!(present, [Role::Indexer]);
+    assert_eq!(found, [(Subject::Indexer, Status::Fail)]);
+    // A running core holds the relay's and the forger's locks: they read as running, unsupervised.
+    let mut world = FakeWorld::default();
+    files(&[Role::Relay, Role::Forger, Role::Core], &mut world);
+    for (role, status) in [
+        (Role::Core, SupervisedStatus::Online),
+        (Role::Relay, SupervisedStatus::OnlineUnsupervised),
+        (Role::Forger, SupervisedStatus::OnlineUnsupervised),
+    ] {
+        let row = StatusRow {
+            pid: (role == Role::Core).then_some(4242),
+            name: scope.instance(role).name(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            status,
+            uptime: None,
+            restarts: 0,
+            cpu_percent: None,
+            rss_bytes: None,
+        };
+        world.processes.rows.insert(role, (row, None));
+    }
+    let (present, found) = roles(&world);
+    assert!(present.is_empty(), "{present:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
+    // Stopped, the core's lock files stay: no relay or forger to start.
+    world.processes.rows.clear();
+    let (present, found) = roles(&world);
+    assert!(present.is_empty(), "{present:?}");
+    assert!(
+        found.iter().all(|(_, s)| *s == Status::Unknown),
+        "{found:?}"
+    );
+    // A relay of its own still counts: running, or with its pid or state file.
+    files(&[Role::Relay], &mut world);
+    let pid = scope.instance(Role::Relay).pid_path();
+    let facts = world.fs.facts[&scope.instance(Role::Relay).lock_path()].clone();
+    world.fs.facts.insert(pid, facts);
+    let (present, _) = roles(&world);
+    assert_eq!(present, [Role::Relay]);
+}
+
+#[test]
+fn validator_lookup_checks_the_local_chain_and_the_name_record() {
+    use heartwood_cli::doctor::view::{Gathered, View};
+    let address = doctor_cases::slots::ADDRESS;
+    for (name, validator, holder, expected) in [
+        ("example", true, address, Some(address)),
+        ("wrong", true, address, None),
+        ("example", false, address, None),
+        ("example", true, "invalid", None),
+    ] {
+        let mut world = api_world(plain(API_STATUS));
+        let document =
+            serde_json::json!({"name":{"name":name, "validator":validator, "holder":holder}});
+        world
+            .api
+            .answers
+            .insert("/api/name".into(), plain(&document.to_string()));
+        let scope = scope("/nodes/node1");
+        let view = Gathered::new(&world, &scope, &DoctorOptions::default());
+        assert_eq!(view.validator_address("example").as_deref(), expected);
+        let bodies = world.api.bodies.borrow();
+        let request: serde_json::Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+        assert_eq!(request["name"], "example");
+        assert_eq!(request["network_identifier"]["blockchain"], "iceroot");
+    }
+    let mut world = api_world(plain(API_STATUS));
+    world.node.relay.as_mut().unwrap().chain.chain_id += 1;
+    let scope = scope("/nodes/node1");
+    let view = Gathered::new(&world, &scope, &DoctorOptions::default());
+    assert_eq!(view.validator_address("example"), None);
+    assert!(
+        !world
+            .api
+            .requests
+            .borrow()
+            .iter()
+            .any(|(_, path)| path == "/api/name")
+    );
+}
+
+/// A role that keeps restarting writes its start error just before each start and is started
+/// again at once, so its error capture is always older than its last start: it is read from up to
+/// the restart window before that start. A role that does not restart is read from its start.
+#[test]
+fn the_error_capture_of_a_restarting_role_is_read_from_before_its_last_start() {
+    use heartwood_cli::SupervisedStatus;
+    use heartwood_cli::doctor::checks::process::capture_since;
+    use heartwood_cli::doctor::seams::SupervisorFacts;
+    let started = doctor_support::NOW_MS - 2_000;
+    let with = |restarts, uptime_s| {
+        let mut facts = doctor_cases::process::facts(SupervisedStatus::Online, restarts, uptime_s);
+        facts.supervisor = Some(SupervisorFacts {
+            started_at_ms: Some(started),
+            restarts,
+            unstable: 0,
+            version: env!("CARGO_PKG_VERSION").into(),
+        });
+        facts
+    };
+    assert_eq!(capture_since(&with(13, 2)), Some(started - 600_000));
+    assert_eq!(capture_since(&with(1, 2)), Some(started));
+    assert_eq!(capture_since(&with(13, 3_600)), Some(started));
+    // A role that fails at once is starting nearly all the time, between pauses of up to a minute.
+    let mut launching = with(3, 0);
+    launching.state = heartwood_cli::doctor::seams::role_state(SupervisedStatus::Launching);
+    launching.row.uptime = None;
+    assert_eq!(capture_since(&launching), Some(started - 600_000));
+    launching.row.restarts = 2;
+    assert_eq!(capture_since(&launching), Some(started));
+    let mut none = with(13, 2);
+    none.supervisor = None;
+    assert_eq!(capture_since(&none), None);
+}
+
+/// The advice says only what the doctor can know: a binary whose change time is after the start
+/// was changed, or its owner or mode, and a relay on another host attests its forger as one on
+/// this host does.
+#[test]
+fn the_installed_and_relay_advice_says_only_what_the_doctor_can_know() {
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    let doc = |id: &str| docs.checks.iter().find(|doc| doc.id == id).unwrap();
+    let started = &doc("version.installed").advice["started-before"];
+    assert!(started.contains("owner or mode"), "{started}");
+    for id in ["forger.hosts", "quorum.attestation"] {
+        let doc = doc(id);
+        for text in doc.advice.values().chain(doc.rules.values()) {
+            let text = text.to_lowercase();
+            assert!(
+                !text.contains("check that the relay attests"),
+                "{id}: {text}"
+            );
+            assert!(
+                !text.contains("check that this relay attests"),
+                "{id}: {text}"
+            );
+            assert!(!text.contains("so it attests the forger"), "{id}: {text}");
+        }
+    }
+}
+
+/// A forger attests through the first ready relay of its list only, so the advice for a relay
+/// that no other node holds as a peer, the relay's own warning among it, says to list a reachable
+/// relay first, which also moves the forger's block calls to it, and not to add one.
+#[test]
+fn the_advice_for_an_unreached_relay_says_to_list_a_reachable_relay_first() {
+    let advice = "list a reachable relay first in the forgers' relays, which also moves their block calls to it";
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    let mut texts: Vec<(&str, &str)> = ["net.reachable", "quorum.attestation"]
+        .into_iter()
+        .map(|id| {
+            let doc = docs.checks.iter().find(|doc| doc.id == id).unwrap();
+            (id, doc.advice["unreached"].as_str())
+        })
+        .collect();
+    texts.push(("the relay's warning", doctor_cases::UNASKED));
+    for (id, text) in texts {
+        assert!(!text.contains("as well"), "{id}: {text}");
+        assert!(text.contains(advice), "{id}: {text}");
     }
 }

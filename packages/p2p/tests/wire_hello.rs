@@ -600,7 +600,13 @@ async fn an_accepting_side_warns_once_of_an_activation_it_does_not_know() {
         peer(7)
     );
     assert!(lines[0].contains(&expected), "{}", lines[0]);
-    assert!(lines[0].contains("WARN"), "{}", lines[0]);
+    assert_deadline(&lines[0]);
+}
+
+fn assert_deadline(line: &str) {
+    assert!(line.contains("ERROR"), "{line}");
+    assert!(line.contains("heartwood update --check"), "{line}");
+    assert!(line.contains("upgrade before height 1000"), "{line}");
 }
 
 #[tokio::test]
@@ -657,6 +663,7 @@ fn a_dialing_side_warns_of_an_activation_the_accepting_side_announces_and_it_doe
         server.node_id()
     );
     assert!(lines[0].contains(&expected), "{}", lines[0]);
+    assert_deadline(&lines[0]);
     // An activation this node announces itself is known: no further line.
     let mut known = ours.clone();
     known.hello.next = Some((1000, 2));

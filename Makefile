@@ -149,7 +149,15 @@ help: ## this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | awk -F'\t' '{ printf "  make %-15s %s\n", $$1, $$2 }'
 	@echo "Variables: VECTORS=$(VECTORS) TOOLCHAIN_ENV=$(TOOLCHAIN_ENV) CORPUS=$(CORPUS)"
 
-check: check-prereqs build clippy fmt-check test test-integration release-check layers licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test doc lines-if-tokei check-vendor ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+# Keep the gates visible as direct prerequisites for CI. Only a check run needs the tools
+# before any gate starts. Standalone targets such as build remain independent.
+CHECK_GATES := build clippy fmt-check test test-integration release-check layers \
+               licences stubs test-targets fuzz-manifest partition-tool-test testpeer-tool-test release-tool-test \
+               doc lines-if-tokei check-vendor test-memlock test-keystore test-update
+check: check-prereqs $(CHECK_GATES) ## build, clippy, fmt check, tests, release check, layers, licences, stubs, rustdoc, ceilings, vendored copies, fuzz manifest
+ifneq ($(filter check,$(MAKECMDGOALS)),)
+$(CHECK_GATES) ops-doc-check ops-doc-check-paths test-cli test-operator: | check-prereqs
+endif
 
 check-prereqs: ## the programs make check needs besides Rust (check-vendor, its last step, needs curl and jq)
 	@for tool in curl jq; do command -v $$tool >/dev/null 2>&1 || { echo "check: $$tool not found; install it and rerun (make check-vendor needs it)" >&2; exit 1; }; done
@@ -189,7 +197,11 @@ test: ## cargo test: each library crate alone, with no features and with all
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-crypto
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-crypto --all-features
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-difftest
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-api --test history_v1
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --lib history_v1_vectors
+	cd vectors/sealed-v1 && sha256sum -c SHA256SUMS
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --features recorder-switch --test fin25_recorder_identity
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-blockchain --features list-override --test start_name_lists
 	$(TOOLCHAIN) && for package in $(NODE_CRATES); do \
 	    cargo test --locked -p "$$package" && cargo test --locked -p "$$package" --all-features || exit 1; \
 	done
@@ -663,6 +675,7 @@ SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:dev
 SEAMS         += heartwood-core:test-program
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
+SEAMS         += heartwood-crypto:list-override heartwood-blockchain:list-override
 
 # The migration drill: the state half and the node half, in process, with the test-only feature that
 # makes header version 2 and the milestone key `drill.migration` exist. The feature is a release seam
@@ -675,8 +688,6 @@ migration-drill: ## the migration drill in process: the state half and the node 
 
 .PHONY: test-memlock test-keystore test-forger test-cli forge-replay
 
-check: test-memlock test-keystore
-
 test-memlock: ## heartwood-memlock alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-memlock --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-memlock
@@ -688,7 +699,6 @@ test-keystore: ## heartwood-keystore alone: clippy (warnings are errors) and car
 # The offline half of `heartwood update` (packages/update): its tests build fake releases in temporary
 # directories, signed with a key made in the test, and touch no network.
 .PHONY: test-update
-check: test-update
 test-update: ## heartwood-update alone: clippy (warnings are errors) and cargo test
 	$(TOOLCHAIN) && cargo clippy -p heartwood-update --all-targets --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-update
@@ -707,6 +717,7 @@ test-cli: ## heartwood-cli alone: clippy (warnings are errors) and cargo test, w
 	$(TOOLCHAIN) && cargo clippy -p heartwood-cli --all-targets --all-features --locked -- -D warnings
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-cli --all-features
+	$(TOOLCHAIN) && python3 -W error -B tools/test_update_plan.py
 
 # The production workflow runs doc and test-integration in separate jobs. Run the
 # guide on the Linux runner with network namespaces, and the independent command
@@ -720,7 +731,7 @@ endif
 # compares every help page with its checked-in text.
 .PHONY: test-operator
 test-operator: ## operator commands, API contracts and local devnet helpers
-	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test colon --test config_service --test doctor_run_files --test fin4_checkpoint_cmd --test options_doc --test recovery_commands --test top_env --test openapi --test fin39_indexer --test fin38_anchor_hold --test key_command --test help_snapshots
+	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --test colon --test config_service --test doctor_run_files --test fin4_checkpoint_cmd --test options_doc --test recovery_commands --test top_env --test openapi --test ac_served_chain --test fin39_indexer --test fin38_anchor_hold --test key_command --test help_snapshots
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-core --features test-program --test cli_matrix --test update_cmd
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-api --lib --test chain_routes
 	$(TOOLCHAIN) && cargo test --locked -p heartwood-indexer --test routes --test options_fees_routes --test network_routes --test schema_version
@@ -739,17 +750,27 @@ forge-replay: build ## the forge replay of CORPUS/NAME (TO=H); DIRECTION=oracle 
 # ---- the peer-to-peer server, the node's wiring and the forging devnet ----
 # The binary's tests start relays, forgers and supervisors as processes; the
 # devnet smoke test (marked `devnet`) runs a 1-node devnet for 20 blocks, then a 5-node one for a
-# round, on the loopback addresses of DEVNET_PREFIX.
+# round, and a 3-node one halted past its freshness limit restarts with `start all --forger`, on
+# the loopback addresses of DEVNET_PREFIX.
 DEVNET_PREFIX ?= 127.10.0
 
 .PHONY: binary-tests devnet-smoke frozen-audit
 
-binary-tests: build ## the heartwood binary's tests, the slow ones too
-	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored
+# The node binary's known gaps (tools/test-integration.sh): five ignored tests whose setup does not
+# exist yet, which binary-tests leaves out.
+BINARY_TEST_GAPS := a_relay_imports_the_corpus_from_a_mock_peer_and_serves_its_tip \
+                    a_relay_whose_api_cannot_listen_stops_with_an_error \
+                    a_relay_starts_when_its_temp_directory_cannot_be_made \
+                    a_relay_serves_without_the_key_file_and_with_one_it_cannot_read_and_is_alone \
+                    a_forger_forges_through_its_relays_server_and_both_stop_on_sigint
 
-devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round
+binary-tests: build ## the heartwood binary's tests, the slow ones too, but for its known gaps
+	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored \
+	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test))
+
+devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round, then a halted network's restart
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
-	    --test devnet_smoke -- --ignored
+	    --test devnet_smoke --test halted_restart -- --ignored
 
 # The byte audit of a frozen devnet relay that serves (a two-node devnet of this tree's binary built with
 # `devnet`, and the transaction generator): the chain store is byte-identical and every other file it
@@ -937,7 +958,8 @@ gate-baseline: build ## the baseline record's table from the gate records, the l
 # ops-doc-check runs the operator guide's Linux command blocks (OPS_GUIDE) as written, with this
 # tree's release binary built without the harness's feature into a target directory of its own
 # (OPS_DOC_TARGET, so that it never replaces target/release/heartwood, the relay the live runs
-# execute), in a scratch data root under OPS_DOC_ROOT, its devnets on the loopback block
+# execute), in a scratch data root under OPS_DOC_ROOT (outside target/, which CI caches without the
+# run's marker file), its devnets on the loopback block
 # OPS_DOC_PREFIX (the first three octets); it refuses to start within 40 minutes of 00:00 UTC,
 # when the nodes' logs rotate. The check prints the binary's SHA-256 and features.
 COUNT         ?=
@@ -950,7 +972,7 @@ BATCH         ?=
 BATCH_JOBS    ?=
 OPS_GUIDE     ?= docs/operating.md
 OPS_DOC_PREFIX ?= 127.49.0
-OPS_DOC_ROOT  ?= target/ops-doc-check
+OPS_DOC_ROOT  ?= .ops-doc-check
 OPS_DOC_TARGET ?= target/plain
 
 .PHONY: lockstep-batch l2-batch ops-doc-check
@@ -1163,6 +1185,7 @@ check-vendor: ## the vendored copies of the verifier's crates against the publis
 	tools/check-vendor.sh
 
 check-vendor-test: ## tests of check-vendor: each planted defect must make it fail for the intended reason
+	bash tools/check-prereqs-test.sh
 	tools/check-vendor-test.sh
 
 # ---- the ID checks: the specification, its reference, the vectors and the later commands ----

@@ -21,9 +21,10 @@
 //!   run is refused, as without a unit.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -68,6 +69,75 @@ fn manager(scope: Scope) -> Manager {
         Scope::User => Manager::SystemdUser,
         Scope::System => Manager::SystemdSystem,
     }
+}
+
+/// The values of the `<key>=` lines systemd reads for the unit whose file is `file`, each with its
+/// file, in order: the file, then its drop-ins (`drop_ins`). As systemd reads them, space around
+/// the key and the value is dropped and folded lines are joined (`joined_lines`). An empty value
+/// is kept, for the caller to read as systemd does for that key.
+pub fn unit_lines(
+    file: &Path,
+    listed: &[PathBuf],
+    key: &str,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut lines = Vec::new();
+    for path in std::iter::once(file.to_path_buf()).chain(drop_ins(file, listed)) {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let values = joined_lines(&text).into_iter().filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name.trim() == key).then(|| (path.clone(), value.trim().to_owned()))
+        });
+        lines.extend(values);
+    }
+    Ok(lines)
+}
+
+/// The lines of a unit file as systemd reads them: a comment line (`#` or `;` first) is skipped,
+/// inside a folded line too, and its own last `\` folds nothing; a line that ends in a `\` that
+/// is not escaped is joined to the next, the `\` read as a space.
+fn joined_lines(text: &str) -> Vec<String> {
+    let (mut lines, mut folded) = (Vec::new(), None::<String>);
+    for line in text.lines() {
+        if line.trim_start().starts_with(['#', ';']) {
+            continue;
+        }
+        let mut line = folded.take().unwrap_or_default() + line;
+        if (line.len() - line.trim_end_matches('\\').len()) % 2 == 1 {
+            line.pop();
+            folded = Some(line + " ");
+            continue;
+        }
+        lines.push(line);
+    }
+    lines.extend(folded);
+    lines
+}
+
+/// The service units the unit whose file is `file` says it `Wants=`, its drop-ins (`listed` and
+/// those beside the file) included; an empty `Wants=` clears nothing, as systemd keeps a dependency.
+/// A file that cannot be read gives none.
+pub fn unit_wants(file: &Path, listed: &[PathBuf]) -> Vec<String> {
+    let lines = unit_lines(file, listed, "Wants").unwrap_or_default();
+    let units = lines.iter().flat_map(|(_, value)| value.split_whitespace());
+    units
+        .filter(|unit| unit.ends_with(".service"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The drop-ins of the unit whose file is `file`: `listed` and the `*.conf` files of `<file>.d`,
+/// each once, in the order of their names (as systemd reads them).
+fn drop_ins(file: &Path, listed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".d");
+    let beside = fs::read_dir(PathBuf::from(name)).into_iter().flatten();
+    let beside = beside.filter_map(|entry| entry.ok().map(|e| e.path()));
+    let mut all: Vec<PathBuf> = listed.iter().cloned().chain(beside).collect();
+    all.retain(|path| path.extension().is_some_and(|e| e == "conf") && path.is_file());
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|path| seen.insert(path.clone()));
+    all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    all
 }
 
 /// The unit of `instance`, when a unit runs it or would ([`UnitNode`]); `None` for a node under
@@ -174,6 +244,26 @@ impl UnitNode {
         words
     }
 
+    /// The drop-in files systemd lists for this unit (`systemctl show --property=DropInPaths`);
+    /// none when it cannot be asked (no login session for a user unit, no `systemctl`).
+    pub fn drop_in_paths(&self) -> Vec<PathBuf> {
+        if self.scope == Scope::User && session(&|name| std::env::var_os(name)).is_err() {
+            return Vec::new();
+        }
+        let mut words = self.systemctl_words("show");
+        let unit = words.pop().unwrap_or_default();
+        words.extend(["--property=DropInPaths".into(), "--value".into(), unit]);
+        let out = Command::new("systemctl")
+            .args(words.iter().skip(1))
+            .output();
+        let Some(out) = out.ok().filter(|out| out.status.success()) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let paths = text.split_whitespace().map(PathBuf::from);
+        paths.filter(|path| path.is_absolute()).collect()
+    }
+
     /// Whether `verb` can be run on this unit here: a user unit needs the login session, and a
     /// system unit root; refused with the command to run otherwise.
     pub fn check(&self, instance: &Instance, verb: &str) -> Result<(), ProcessError> {
@@ -261,19 +351,10 @@ impl UnitNode {
         (wanted && !running).then_some(relay)
     }
 
-    /// The service units this unit's file says it `Wants=` (a forger's relay).
+    /// The service units this unit says it `Wants=` (a forger's relay), its drop-ins included.
     fn wants(&self) -> Vec<String> {
-        let text = self
-            .file
-            .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok());
-        let lines = text.as_deref().unwrap_or_default().lines();
-        let wants = lines.filter_map(|line| line.strip_prefix("Wants="));
-        let units = wants.flat_map(str::split_whitespace);
-        units
-            .filter(|unit| unit.ends_with(".service"))
-            .map(str::to_owned)
-            .collect()
+        let file = self.file.as_ref();
+        file.map_or_else(Vec::new, |file| unit_wants(file, &self.drop_in_paths()))
     }
 
     /// The unit's state, as `systemctl is-active` says it.
@@ -345,6 +426,7 @@ impl UnitNode {
             return Err(ProcessError::Refused { name, reason });
         }
         self.systemctl(instance, "restart", say)?;
+        self.settled(instance)?;
         Ok(self.main_pid())
     }
 

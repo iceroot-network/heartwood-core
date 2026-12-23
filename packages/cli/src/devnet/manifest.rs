@@ -98,11 +98,12 @@ fn entries(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Make room for a new devnet in `root`: nothing to do when it holds no devnet's files; with
-/// `force`, stop the processes the old manifest names and remove the files; otherwise refuse.
-pub(crate) fn clear(root: &Path, force: bool, ops: &dyn ProcessOps) -> Result<()> {
+/// `force`, stop the processes the old manifest names and give the files, which the caller
+/// removes once its own checks pass; otherwise refuse.
+pub(crate) fn clear(root: &Path, force: bool, ops: &dyn ProcessOps) -> Result<Vec<PathBuf>> {
     let existing = entries(root);
     if existing.is_empty() {
-        return Ok(());
+        return Ok(existing);
     }
     if !force {
         let root = root.to_path_buf();
@@ -115,7 +116,7 @@ pub(crate) fn clear(root: &Path, force: bool, ops: &dyn ProcessOps) -> Result<()
         }
         Err(_) => refuse_running(root)?,
     }
-    existing.iter().try_for_each(|path| remove(path))
+    Ok(existing)
 }
 
 /// Refuse when a process of a devnet whose manifest cannot be read still runs: it holds a lock

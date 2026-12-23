@@ -319,6 +319,10 @@ pub(crate) fn read_json(path: &Path) -> Result<Option<serde_json::Value>, Proces
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         read => at(path, read)?,
     };
+    // A file renamed in place before its data reached the disk is empty after a power cut: none.
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
     let invalid = |e: serde_json::Error| invalid_state(path, e.to_string());
     serde_json::from_str(&text).map(Some).map_err(invalid)
 }
@@ -343,6 +347,7 @@ pub(crate) fn write_json(
     let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC;
     let file = at(&temp, dir.file(&temp, flags, mode))?;
     at(&temp, (&file).write_all(format!("{value:#}\n").as_bytes()))?;
+    at(&temp, file.sync_data())?;
     at(path, dir.rename(&temp, path))
 }
 
@@ -499,13 +504,21 @@ impl Supervisor {
     fn run_once(&mut self) -> Result<AfterExit, ProcessError> {
         self.set(SupervisedStatus::Launching, None);
         let program = self.state.argv.first().cloned().unwrap_or_default();
+        // The program may have been replaced since the last start (an update without a restart).
+        if let Some(version) = version_of(&program) {
+            self.state.version = version;
+        }
         let failed = move |message: String| ProcessError::Spawn {
             program: program.clone(),
             message,
         };
         self.line(&format!("starting {}", self.state.argv.join(" ")));
-        let spawned = spawn(&self.state.argv, self.own_group);
-        let (node, out, err) = spawned.map_err(|e| failed(e.to_string()))?;
+        let (node, out, err) = match spawn(&self.state.argv, self.own_group) {
+            Ok(spawned) => spawned,
+            // The first start's failure is told to its caller; a later one is tried again.
+            Err(e) if self.state.started_at_ms.is_some() => return Ok(self.failed_start(&e)),
+            Err(e) => return Err(failed(e.to_string())),
+        };
         let started = Instant::now();
         // The moment the node exits, taken by a thread that waits for it without reaping it, so
         // that the run's uptime does not include the poll below.
@@ -563,6 +576,22 @@ impl Supervisor {
         Ok(self.restarts.after_exit(uptime, age, interrupted.is_some()))
     }
 
+    /// After a start of the node that failed (`why`), its program gone or not runnable for a
+    /// moment: counted as a rapid exit, and tried again after a pause.
+    fn failed_start(&mut self, why: &dyn std::fmt::Display) -> AfterExit {
+        self.line(&format!("the node did not start: {why}"));
+        match self.restarts.after_failed_start(self.created.elapsed()) {
+            AfterExit::RestartAfter(pause) => {
+                self.line(&format!("trying again in {} s", pause.as_secs()));
+                match self.wait_or_stop(pause) {
+                    true => AfterExit::Stop,
+                    false => AfterExit::Restart,
+                }
+            }
+            other => other,
+        }
+    }
+
     /// Record `status` and the node's `pid` in the state file, and say so in the capture.
     fn set(&mut self, status: SupervisedStatus, pid: Option<u32>) {
         self.state.status = status;
@@ -581,6 +610,39 @@ impl Supervisor {
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = out.write(format!("supervisor: {text}\n").as_bytes());
     }
+}
+
+/// The version of `program`, about to be started as the node: this build's while it is the file
+/// this supervisor runs, else (an update replaced it) the first line of its own `version`
+/// answer, given within 5 s, or `unknown`; `None` when the file cannot be looked at.
+fn version_of(program: &str) -> Option<String> {
+    let (file, own) = (
+        fs::metadata(program).ok()?,
+        fs::metadata("/proc/self/exe").ok()?,
+    );
+    if (file.dev(), file.ino()) == (own.dev(), own.ino()) {
+        return Some(VERSION.to_owned());
+    }
+    let mut asked = std::process::Command::new(program);
+    asked.arg("version").stdin(std::process::Stdio::null());
+    let asked = asked
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let Ok(mut child) = asked.spawn() else {
+        return Some("unknown".to_owned());
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        thread::sleep(POLL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut text = String::new();
+    let _ = child.stdout.take()?.take(256).read_to_string(&mut text);
+    let line = text.lines().next().unwrap_or_default().trim();
+    let fits = |c: char| c.is_ascii_alphanumeric() || ".-+".contains(c);
+    let fits = !line.is_empty() && line.chars().all(fits);
+    Some(if fits { line } else { "unknown" }.to_owned())
 }
 
 /// Start the node with `argv`: in a process group of its own when `own_group`, its input
@@ -639,7 +701,10 @@ fn pump(from: PipeReader, into: &Arc<Mutex<Capture>>) -> JoinHandle<()> {
         let (mut reader, mut line) = (BufReader::new(from), Vec::new());
         while let Ok(1..) = (&mut reader).take(CHUNK).read_until(b'\n', &mut line) {
             let mut capture = into.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = capture.write(&line);
+            if let Err(error) = capture.write(&line) {
+                // The daemon's own stderr is closed: the capture's failure is told in the capture.
+                let _ = capture.write(format!("supervisor: {error}\n").as_bytes());
+            }
             line.clear();
         }
     })

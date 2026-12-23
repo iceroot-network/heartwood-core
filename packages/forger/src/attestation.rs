@@ -177,9 +177,9 @@ impl<L: AttestLink> Attester<L> {
     }
 
     /// Serve attestation requests until the shutdown: select a relay for the key, poll for the
-    /// round to attest, sign it and post the object. A failed call is logged and asked again
-    /// after a pause; a poll answered "nothing" is asked again at once, never faster than
-    /// [`POLL_FLOOR`].
+    /// round to attest, sign it and post the object. A failed call is logged (the same failure
+    /// at most once a minute) and asked again after a pause; a poll answered "nothing" is asked
+    /// again at once, never faster than [`POLL_FLOOR`].
     pub async fn run(&mut self) {
         let mut shutdown = self.shutdown.clone();
         tokio::select! {
@@ -188,11 +188,17 @@ impl<L: AttestLink> Attester<L> {
         }
     }
 
+    /// A failure is told when its text is new, or after [`TELL_EVERY`] of the same one.
     async fn serve(&self) {
+        let mut last: Option<(String, Instant)> = None;
         loop {
             let started = Instant::now();
             if let Err(failure) = self.once().await {
-                warning!("Attestation: {failure}");
+                if (last.as_ref()).is_none_or(|(t, at)| *t != failure || at.elapsed() >= TELL_EVERY)
+                {
+                    warning!("Attestation: {failure}");
+                    last = Some((failure, Instant::now()));
+                }
                 tokio::time::sleep(RETRY_PAUSE).await;
                 continue;
             }

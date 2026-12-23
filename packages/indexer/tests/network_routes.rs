@@ -194,7 +194,7 @@ fn both_status_routes_report_the_indexers_own_release_only_when_stamped() {
         let network = chain.ask("/network/status", json!({}));
         let indexer = chain.ask("/indexer/status", json!({}));
         for version in [&answered(&network)["metadata"], answered(&indexer)] {
-            assert_eq!(version["software_version"], "0.2.0");
+            assert_eq!(version["software_version"], "0.2.1");
             assert_eq!(version.get("release"), release.map(Value::from).as_ref());
         }
     }
@@ -212,6 +212,28 @@ fn the_status_states_the_target_and_the_lag_of_an_indexer_that_is_behind() {
         json!({ "current_index": 2, "target_index": 5, "stage": "syncing", "synced": false })
     );
     assert_eq!(body["metadata"]["indexed_lag"], 3);
+}
+
+#[test]
+fn a_fresh_relay_needs_both_a_synced_follower_and_an_index_at_the_tip() {
+    let chain = example_chain("status-fresh", false);
+    for (target, synced, expected) in [
+        (2, true, "following"),
+        (3, true, "catching_up"),
+        (2, false, "catching_up"),
+        (2, true, "following"),
+    ] {
+        chain.index.set_relay(target, synced).unwrap();
+        let status = chain.ask("/indexer/status", json!({}));
+        assert_eq!(answered(&status)["state"], expected);
+        assert_eq!(answered(&status)["relay"]["tip_index"], target);
+        let network = chain.ask("/network/status", json!({}));
+        assert_eq!(
+            answered(&network)["sync_status"]["synced"],
+            expected == "following"
+        );
+        assert_eq!(answered(&network)["metadata"]["indexed_lag"], target - 2);
+    }
 }
 
 #[test]

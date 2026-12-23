@@ -276,6 +276,8 @@ impl Indexing {
         mut prepared: super::relay::Prepared,
     ) -> Result<Indexing, IndexerError> {
         prepared.api = None;
+        let relay = relay_ip(config);
+        prepared.p2p.indexer_relay = relay;
         let ports = config.crypto.network.ports.as_ref();
         let server_config = options::indexer(
             &config.entry(Package::Indexer),
@@ -290,11 +292,12 @@ impl Indexing {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_halt()?;
-        // An index that is behind the node's store (a halt left blocks the index never saved, or
-        // the file is an older copy) cannot be filled in from the store: the store goes back to
-        // the index's tip, on a round's end as `snapshot rollback` does, and the blocks come again
-        // from the relay.
-        catch_up_store(config, &index, &mut prepared);
+        // On networks with sealed history, a missing index suffix is replayed below.
+        // Keep the previous round-boundary rollback only on other networks.
+        let sealed = prepared.store.database().activation().is_some();
+        if !sealed {
+            catch_up_store(config, &index, &mut prepared);
+        }
         let health = Health::new();
         let milestones = Arc::new(config.crypto.milestones.clone());
         let for_context = Arc::clone(&milestones);
@@ -304,6 +307,14 @@ impl Indexing {
             prepared.genesis.1.clone(),
             health.clone(),
         );
+        if sealed {
+            observer.recover(
+                prepared.store.database(),
+                &prepared.rules,
+                &prepared.genesis.0,
+                prepared.restored.state.height(),
+            )?;
+        }
         let from_relay: Arc<OnceLock<FromRelay>> = Arc::default();
         let (for_sink, health_for_sink, check) =
             (Arc::clone(&index), health.clone(), Arc::clone(&from_relay));
@@ -322,10 +333,7 @@ impl Indexing {
         };
         let serving = Serving::start_with(config, prepared, 0, extras).await?;
         // A refusal stops the indexer only when the block came from the relay it follows.
-        let (sources, relay) = (
-            Arc::clone(&serving.relay.services.sources),
-            relay_ip(config),
-        );
+        let sources = Arc::clone(&serving.relay.services.sources);
         let served: FromRelay = Arc::new(move |bytes: &[u8]| {
             relay.is_some() && sources.peek_copy(&copy_of(bytes)) == relay
         });
@@ -384,8 +392,9 @@ impl Indexing {
         let notes = tokio::spawn(note_relay(
             Arc::clone(&index),
             Arc::clone(&serving.relay.repository),
+            Arc::clone(&serving.relay.monitor),
             serving.follower.clone(),
-            relay_ip(config),
+            relay,
             stopped,
         ));
         Ok(Indexing {
@@ -415,11 +424,50 @@ impl Indexing {
     }
 }
 
+/// What the indexer reads of its relay at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// A fresh answer: when it came (a monotonic reading,
+    /// [`heartwood_kernel::Clock::monotonic_ms`]) and the height it named.
+    Tip(i64, u32),
+    /// The relay answered recently with no error since, and that answer waits for its full
+    /// verification (the probe [`super::relay::Monitor::recheck_stale_relay`] makes): what was
+    /// last noted of the relay stands until the probe ends. The mark lasts at most as long as the
+    /// answer is recent, so a probe that never ends cannot keep an old state.
+    Probing,
+    /// Nothing of the relay: none configured, not a peer, or no recent good answer.
+    Lost,
+}
+
+/// What `peer` (the configured relay) tells at `now_ms`.
+fn heard(peer: &heartwood_p2p::peer::Peer, now_ms: i64) -> Heard {
+    match peer.fresh_tip(now_ms) {
+        Some((ping, height)) => Heard::Tip(ping, height),
+        None if peer.stale
+            && peer.sequential_errors == 0
+            && peer.state.is_some()
+            && peer.recently_pinged(now_ms) =>
+        {
+            Heard::Probing
+        }
+        None => Heard::Lost,
+    }
+}
+
+/// The time of day (Unix ms) of an answer that came at the monotonic reading `ping`, told at the
+/// wall time `wall` and the monotonic reading `monotonic`: the wall time less the time since.
+fn answered_at(ping: i64, wall: i64, monotonic: i64) -> i64 {
+    wall.saturating_sub(monotonic.saturating_sub(ping))
+}
+
 /// Note the relay's tip and whether the indexer's node is synced, once a second, while the
-/// indexer runs: `/indexer/status` reads it.
+/// indexer runs: `/indexer/status` reads it. While the relay's answer is being checked again
+/// ([`Heard::Probing`]) the last note stands, so the status does not show the relay as unknown
+/// for the length of each probe.
 async fn note_relay(
     index: Shared,
     peers: Arc<PeerRepository>,
+    monitor: Arc<super::relay::Monitor>,
     follower: heartwood_blockchain::follower::FollowerHandle,
     relay: Option<std::net::IpAddr>,
     mut stopped: watch::Receiver<bool>,
@@ -429,22 +477,24 @@ async fn note_relay(
     loop {
         // Only the configured relay can supply its tip. Other peers' heights are not evidence
         // that this process reached the relay.
-        let status = relay.and_then(|ip| peers.get(ip)).and_then(|peer| {
-            peer.with(|peer| {
-                if peer.stale
-                    || peer.sequential_errors != 0
-                    || !peer.recently_pinged(heartwood_kernel::SystemClock.now_ms())
-                {
-                    return None;
-                }
-                Some((peer.last_pinged?, peer.height()?))
-            })
-        });
-        let seen = status.map(|(_, height)| (height, follower.status().synced));
-        if let Some((ping, height)) = status
+        if last.is_some() {
+            monitor.recheck_stale_relay().await;
+        }
+        let clock = heartwood_kernel::SystemClock;
+        let (now, wall) = (clock.monotonic_ms(), clock.now_ms());
+        let heard = relay
+            .and_then(|ip| peers.get(ip))
+            .map_or(Heard::Lost, |peer| peer.with(|p| heard(p, now)));
+        let seen = match heard {
+            Heard::Tip(_, height) => Some((height, follower.status().synced)),
+            Heard::Probing => last,
+            Heard::Lost => None,
+        };
+        if let Heard::Tip(ping, height) = heard
             && contact != Some(ping)
         {
-            heartwood_kernel::info!("Indexer relay answered at {ping} Unix ms, height {height}");
+            let at = answered_at(ping, wall, now);
+            heartwood_kernel::info!("Indexer relay answered at {at} Unix ms, height {height}");
             contact = Some(ping);
         }
         if last != seen {
@@ -472,6 +522,62 @@ async fn note_relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relay_noted_stands_while_its_answer_is_checked_again() {
+        use heartwood_p2p::peer::Peer;
+        let now = 1_000_000_i64;
+        let mut peer = Peer::new([127, 0, 0, 9].into(), 1);
+        // Never answered: nothing of it.
+        assert_eq!(heard(&peer, now), Heard::Lost);
+        let header = heartwood_crypto::blocks::BlockHeader {
+            version: 1,
+            timestamp: 0,
+            height: 7,
+            previous_block: [0; 32],
+            number_of_transactions: 0,
+            total_fee: 0,
+            reward: 0,
+            payload_length: 0,
+            payload_root: [0; 32],
+            witness_root: [0; 32],
+            economics_hash: [0; 32],
+            producer: [0; 32],
+            max_height_previously_forged: 0,
+            max_height_prevoted: 0,
+            validator_set_hash: [0; 32],
+        };
+        let id = heartwood_crypto::blocks::BlockId::from_bytes([7; 32]);
+        peer.state = Some(heartwood_p2p::peer::PeerState { header, id });
+        peer.last_pinged = Some(now - 1_000);
+        peer.stale = false;
+        assert_eq!(heard(&peer, now), Heard::Tip(now - 1_000, 7));
+        // A fast answer above what was verified: marked for the probe, the note stands.
+        peer.stale = true;
+        assert_eq!(heard(&peer, now), Heard::Probing);
+        // A failed request since: the relay is lost.
+        peer.sequential_errors = 1;
+        assert_eq!(heard(&peer, now), Heard::Lost);
+        // A probe that never ends does not keep the note past the age of a recent answer.
+        peer.sequential_errors = 0;
+        let late = now - 1_000 + heartwood_p2p::peer::RECENTLY_PINGED_MS;
+        assert_eq!(heard(&peer, late), Heard::Lost);
+    }
+
+    #[test]
+    fn the_answer_is_told_at_the_time_of_day_after_a_step_of_the_wall_clock() {
+        // Answered at the monotonic reading 1,000,000, told 500 ms later.
+        let (ping, monotonic) = (1_000_000_i64, 1_000_500_i64);
+        // The wall clock as it started, stepped an hour forward, and an hour back.
+        for step in [0, 3_600_000, -3_600_000] {
+            let wall = monotonic + step;
+            assert_eq!(
+                answered_at(ping, wall, monotonic),
+                wall - 500,
+                "step {step}"
+            );
+        }
+    }
 
     #[test]
     fn the_catch_up_warns_only_of_a_target_below_the_finalized_height() {

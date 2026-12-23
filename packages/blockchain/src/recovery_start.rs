@@ -17,11 +17,14 @@
 //!   not decided and whose round is above the stored tip's, in ascending `(round, set_id)`. A node is
 //!   synced for a record when its stored chain holds the record's anchor height; on a node that is
 //!   not, the checks of the anchor block, of the current sequence and of the listed accounts are
-//!   deferred and the node says once that the record waits for its anchor. A set change pending in
-//!   the restored state (recorded, not yet in effect) asks a synced node for a set id at least the
-//!   current sequence plus 2. The release's own finality terms are absent until the release carries
-//!   a checkpoint, so only local finality is compared. A refusal stops the start and names the
-//!   record and the check.
+//!   deferred and the node says once that the record waits for its anchor. A record whose anchor
+//!   the local finalized height has passed, where the chain's block at the anchor height is the
+//!   anchor, is void at its round: the start says that it will change nothing and judges nothing
+//!   else of it (another block there is a conflicting finalized block). A set change pending in the
+//!   restored state (recorded, not yet in effect) and elected at or below the record's anchor asks
+//!   a synced node for a set id at least the current sequence plus 2. The release's own finality
+//!   terms are absent until the release carries a checkpoint, so only local finality is compared.
+//!   A refusal stops the start and names the record and the check.
 //!
 //! Nothing is read on a chain that does not enforce finality (no record can be configured there),
 //! and on one whose milestone file names no record the installation has nothing to judge.
@@ -53,7 +56,7 @@ fn round_at(
     milestones: &Milestones,
     height: u32,
 ) -> Result<Option<u32>, StartError> {
-    let Some(block) = db(database.block_at(height))? else {
+    let Some(block) = db(database.history_at(height))?.map(|row| row.stored) else {
         return Ok(None);
     };
     round_of_timestamp(milestones, block.block.timestamp)
@@ -177,7 +180,9 @@ pub fn check_install(
     let local = state.finalized_height().unwrap_or(0);
     let finalized_round = round_at(database, milestones, local.max(1))?.unwrap_or(0);
     let validators = state.ledger().validators();
-    let change_pending = (state.rules()).is_some_and(|rules| rules.set_change().pending.is_some());
+    let elected = (state.rules())
+        .and_then(|rules| rules.set_change().pending)
+        .map(|pending| pending.election_height);
     for record in milestones.recoveries() {
         let id = RecordId::from(record);
         if id.round <= tip_round
@@ -191,6 +196,23 @@ pub fn check_install(
             true => db(database.block_id_at(anchor))?.map(BlockId::from_bytes),
             false => None,
         };
+        // Finality has passed the anchor, and the chain's block there is the anchor: the record is
+        // void at its round (section 14.2, "A record overtaken by finality"). A node's finality
+        // never goes back (fork choice keeps its finalized block, and its finalized height is never
+        // lowered), so the record stays void and no other check of it can matter. This is what a
+        // restart meets after finality moved on since the record was installed.
+        if local > anchor && at_anchor == Some(record.anchor_id()) {
+            heartwood_kernel::info!(
+                "The recovery record for round {} (set {}) will change nothing: the finalized height {local} is above its anchor at height {anchor}, which is the chain's own block, and finality never goes back, so the record is void at its round",
+                id.round,
+                id.set_id
+            );
+            continue;
+        }
+        // Only a pending change elected at or below the anchor can raise the sequence before the
+        // record's round while finality stays at or below the anchor; one elected above it takes
+        // effect only once finality has passed the anchor, when the record is void ("Set id bound").
+        let change_pending = elected.is_some_and(|election| election <= anchor);
         let facts = InstallFacts {
             synced,
             current_sequence: state.set_sequence(),

@@ -163,6 +163,113 @@ fn a_reverted_block_comes_back_ahead_of_what_followed_it() {
     assert_eq!(pool.size(), 4);
 }
 
+/// A pool that held `a`'s nonces `2..=last`, the first `forged` of which were in a block that is
+/// now reverted; the other branch used the nonces `2..2 + used` with transfers of its own.
+struct Switched {
+    dir: TempDir,
+    pool: heartwood_pool::Pool,
+    reverted: Vec<Transaction<Operation>>,
+    held: Vec<Transaction<Operation>>,
+}
+
+fn switched(world: &mut World, name: &str, forged: usize, used: u64, last: u64) -> Switched {
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new(name);
+    let mut pool = pool_in(&dir, |_| {});
+    let txs: Vec<_> = (2..=last)
+        .map(|n| world.transfer(&a, n, b.address, ONE_ROOT))
+        .collect();
+    let batch: Vec<Entry> = txs.iter().map(entry).collect();
+    pool.add_batch(&batch, &mut world.pool_ctx())
+        .expect("a batch");
+
+    let (ledger, tip) = (world.ledger.clone(), world.tip);
+    for tx in &txs[..forged] {
+        world.confirm(tx).expect("a block");
+    }
+    let gone: Vec<TransactionId> = txs[..forged].iter().map(|tx| tx.id()).collect();
+    pool.remove_forged(&gone, &mut world.pool_ctx())
+        .expect("remove forged");
+    // The block is reverted and another branch uses the first `used` nonces with other transfers.
+    world.ledger = ledger;
+    world.tip = tip;
+    for nonce in 2..2 + used {
+        let other = world.transfer(&a, nonce, b.address, 2 * ONE_ROOT);
+        world.confirm(&other).expect("a block of the other branch");
+    }
+    Switched {
+        dir,
+        pool,
+        reverted: txs[..forged].to_vec(),
+        held: txs[forged..].to_vec(),
+    }
+}
+
+#[test]
+fn a_re_added_transaction_whose_nonce_is_used_leaves_the_queue_alone() {
+    let mut world = World::new();
+    let mut s = switched(&mut world, "life-readd-used", 1, 1, 4);
+    let sender = s.held[0].unsigned().sender;
+    let before: Vec<Vec<u8>> = s.held.iter().map(|tx| tx.bytes().to_vec()).collect();
+    assert_eq!(s.pool.by_sender(&sender), before);
+
+    let changes = s
+        .pool
+        .readd(&[entry(&s.reverted[0])], &mut world.pool_ctx())
+        .expect("readd");
+    assert!(changes.added.is_empty());
+    assert!(changes.removed.is_empty());
+    assert_eq!(s.pool.by_sender(&sender), before);
+    assert_eq!(rows(&s.dir), 2);
+    // A restart brings both back, in order, on the state of the other branch.
+    let held = ids(&s.held.iter().collect::<Vec<_>>());
+    drop(s.pool);
+    let mut restarted = pool_in(&s.dir, |_| {});
+    let restored = restarted.restore(&mut world.pool_ctx()).expect("restore");
+    assert_eq!(restored.added, held);
+    assert!(restored.removed.is_empty());
+}
+
+#[test]
+fn a_re_added_run_keeps_what_still_applies_of_it_and_what_the_sender_held() {
+    let mut world = World::new();
+    // Nonces 2 and 3 were in the reverted block, the other branch used 2 only, 4 is held.
+    let mut s = switched(&mut world, "life-readd-partial", 2, 1, 4);
+    let sender = s.held[0].unsigned().sender;
+    let changes = s
+        .pool
+        .readd(
+            &[entry(&s.reverted[0]), entry(&s.reverted[1])],
+            &mut world.pool_ctx(),
+        )
+        .expect("readd");
+    assert_eq!(changes.added, vec![s.reverted[1].id()]);
+    assert!(changes.removed.is_empty());
+    let expected: Vec<Vec<u8>> = [&s.reverted[1], &s.held[0]]
+        .iter()
+        .map(|tx| tx.bytes().to_vec())
+        .collect();
+    assert_eq!(s.pool.by_sender(&sender), expected);
+    assert_eq!(rows(&s.dir), 2);
+}
+
+#[test]
+fn a_re_added_run_whose_nonces_are_all_used_changes_nothing() {
+    let mut world = World::new();
+    let mut s = switched(&mut world, "life-readd-all-used", 2, 2, 4);
+    let sender = s.held[0].unsigned().sender;
+    let before: Vec<Vec<u8>> = s.held.iter().map(|tx| tx.bytes().to_vec()).collect();
+    let run = [entry(&s.reverted[0]), entry(&s.reverted[1])];
+    for _ in 0..2 {
+        let changes = s.pool.readd(&run, &mut world.pool_ctx()).expect("readd");
+        assert!(changes.added.is_empty());
+        assert!(changes.removed.is_empty());
+        assert_eq!(s.pool.by_sender(&sender), before);
+    }
+    assert_eq!(rows(&s.dir), 1);
+}
+
 #[test]
 fn a_collation_takes_the_highest_fee_first_and_every_candidate_applies_in_order() {
     let mut world = World::new();
@@ -498,4 +605,43 @@ fn a_re_add_keeps_to_the_senders_share() {
     assert_eq!(world.ledger, kept, "a re-add leaves the ledger as it was");
     assert_eq!(changes.added, ids(&[&txs[0], &txs[1], &txs[2]]));
     assert_eq!(pool.size(), 3);
+}
+
+/// The share and the pool's size hold for the re-added run and what the sender held after it
+/// together: the held transactions past the cut go.
+#[test]
+fn a_re_add_ahead_of_held_transactions_keeps_to_the_share_and_the_pools_size() {
+    for (share, size) in [(3, 100), (100, 3)] {
+        let mut world = World::new();
+        let (a, b) = (Actor::new(), Actor::new());
+        world.activate(&a, 100 * ONE_ROOT);
+        let dir = TempDir::new("life-readd-held");
+        let mut pool = pool_in(&dir, |options| {
+            options.max_transactions_per_sender = share;
+            options.max_transactions_in_pool = size;
+        });
+        let txs: Vec<_> = (2..=6)
+            .map(|n| world.transfer(&a, n, b.address, ONE_ROOT))
+            .collect();
+        let (ledger, tip) = (world.ledger.clone(), world.tip);
+        for tx in &txs[..2] {
+            world.confirm(tx).expect("a block");
+        }
+        let held: Vec<Entry> = txs[2..].iter().map(entry).collect();
+        pool.add_batch(&held, &mut world.pool_ctx())
+            .expect("a batch");
+        assert_eq!(pool.size(), 3);
+        // The block of the first two is reverted: they come back ahead of the three held.
+        world.ledger = ledger;
+        world.tip = tip;
+        let changes = pool
+            .readd(&[entry(&txs[0]), entry(&txs[1])], &mut world.pool_ctx())
+            .expect("readd");
+        assert_eq!(changes.added, ids(&[&txs[0], &txs[1]]), "{share} {size}");
+        assert_eq!(changes.removed, ids(&[&txs[3], &txs[4]]), "{share} {size}");
+        let expected: Vec<Vec<u8>> = txs[..3].iter().map(|tx| tx.bytes().to_vec()).collect();
+        assert_eq!(pool.by_sender(&a.bytes()), expected);
+        assert_eq!(pool.size(), 3);
+        assert_eq!(rows(&dir), 3);
+    }
 }

@@ -77,6 +77,7 @@ STOP_SECONDS = 8.0
 FREEZE_SECONDS = 20.0
 FREEZE_LINE = "Devnet freeze: this relay takes no block, tip or transaction from any peer"
 PR_SET_PDEATHSIG = 1
+SIG_ERR = ctypes.c_void_p(-1).value                      # what signal(2) gives on a failure
 TCP_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
 NETWORK = "devnet"
 
@@ -328,10 +329,16 @@ def command(argv, env=None):
 
 def dies_with(parent):
     """The child's set-up before it runs the relay: SIGINT from the kernel when the process `parent` (this tool) ends,
-    and an exit at once when it has ended already."""
-    prctl = ctypes.CDLL(None, use_errno=True).prctl      # looked up before the fork
+    and an exit at once when it has ended already. SIGINT is set back to its default action first: a tool started with
+    SIGINT ignored (a background job of a shell, for one) would hand that on, and the relay would then outlive the
+    tool and ignore its stop."""
+    libc = ctypes.CDLL(None, use_errno=True)            # looked up before the fork
+    prctl, reset = libc.prctl, libc.signal
+    reset.restype = ctypes.c_void_p
 
     def setup():
+        if reset(signal.SIGINT, signal.SIG_DFL) == SIG_ERR:
+            os._exit(1)
         if prctl(PR_SET_PDEATHSIG, signal.SIGINT) != 0 or os.getppid() != parent:
             os._exit(1)
     return setup

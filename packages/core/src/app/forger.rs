@@ -34,6 +34,7 @@ use heartwood_forger::forger_service::{
 use heartwood_forger::key_signer::{KeySigner, KeystoreSigner, LocalSigner};
 use heartwood_forger::options::{Options, RelayHost};
 use heartwood_forger::seams::{ShutdownSignal, ShutdownTrigger};
+use heartwood_kernel::config::crypto::CryptoFiles;
 use heartwood_p2p::tls::{NodeIdentity, SeedSource};
 use heartwood_primitives::mldsa::MlDsaSeed;
 use heartwood_primitives::{Address, AnySecretKey, ChainIdentity};
@@ -76,11 +77,11 @@ impl crate::Exit for ForgerError {
     }
 }
 
-fn config(error: impl std::fmt::Display) -> ForgerError {
+pub(super) fn config(error: impl std::fmt::Display) -> ForgerError {
     ForgerError::Config(error.to_string())
 }
 
-fn component(error: impl std::fmt::Display) -> ForgerError {
+pub(super) fn component(error: impl std::fmt::Display) -> ForgerError {
     ForgerError::Component(error.to_string())
 }
 
@@ -109,7 +110,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         &base.network,
         &base.token,
         forger.passphrase_file.as_deref(),
-        true,
+        None,
     )?;
     let relays = Options::from_json(&forger.forger).map_err(config)?;
     let runtime = Builder::new_multi_thread().enable_all().build();
@@ -124,6 +125,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         base.token,
         base.network
     );
+    super::relay::log_warnings(&base.warnings);
     crate::selftest::at_start(Role::Forger.name())
         .map_err(|error| ForgerError::SelfTest(error.to_string()))?;
     let _host_locks = take_host_locks(&forger)?;
@@ -132,7 +134,7 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
         .clone()
         .unwrap_or_else(|| Unlocker::new(forger.passphrase_file.clone()));
     let result = runtime.block_on(async {
-        let attached = Attached::start(&forger, relays, &unlock).await?;
+        let attached = start_alone(&forger, relays, &unlock).await?;
         signals.requested().await;
         heartwood_kernel::info!("Shutdown requested: stopping");
         attached.stop().await;
@@ -143,6 +145,20 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     }
     runtime.shutdown_timeout(Duration::from_secs(5));
     result
+}
+
+/// The parts of a forger that runs as a process of its own, started from `forger` over `relays`;
+/// nothing asks for the passphrase after its keys are open.
+async fn start_alone(
+    forger: &ForgerConfig,
+    relays: Options,
+    unlock: &Unlocker,
+) -> Result<Attached, ForgerError> {
+    let attached = Attached::start(forger, relays, unlock).await?;
+    // The keys are open: the kept copy of a passphrase typed at the terminal is overwritten now,
+    // not when the process ends, as the relay's is.
+    unlock.release();
+    Ok(attached)
 }
 
 /// One key, one forger on this host: the host-wide locks of the validators of `forger`'s key
@@ -431,6 +447,21 @@ pub(super) fn activations(milestones: &Milestones) -> Vec<(u32, u16)> {
         .collect()
 }
 
+/// The activation the forger's attestations announce (`docs/spec/wire.md`, "Announced
+/// activations"): the highest entry of `activations` above height 1 that raises the protocol
+/// version. It stays the same after its height, so a validator that has crossed still names it.
+pub(super) fn announced_activation(activations: &[(u32, u16)]) -> Option<(u32, u16)> {
+    let mut before = 1;
+    let mut announced = None;
+    for &(height, version) in activations {
+        if height > 1 && version > before {
+            announced = Some((height, version));
+        }
+        before = version;
+    }
+    announced
+}
+
 impl Components {
     fn load(
         config_file: &ForgerConfig,
@@ -441,14 +472,7 @@ impl Components {
         let files = &config_file.crypto;
         #[cfg(feature = "malicious")]
         let plan = test_plan(&base.paths.config, &base.network)?;
-        let genesis_hash = files.network.genesis_hash.ok_or_else(|| {
-            config("network.json pins no genesis hash: the network has no genesis")
-        })?;
-        let chain = ChainIdentity {
-            chain_id: files.network.chain_id,
-            genesis_hash,
-            hrp: files.network.hrp,
-        };
+        let chain = chain_of(files)?;
         let loaded = config_forger::load(&base.paths.config).map_err(config)?;
         let (mut validators, mut link_keys, mut keys) = (Vec::new(), Vec::new(), Vec::new());
         for validator in &loaded {
@@ -473,6 +497,7 @@ impl Components {
         }
         // The hello states the facts at height 1 first; the tip is learned from the relay.
         let activations = activations(&files.milestones);
+        let announced = announced_activation(&activations);
         let client = Client::new(
             ClientOptions {
                 relays: options.relays.clone(),
@@ -495,23 +520,8 @@ impl Components {
             epoch_ms: i64::from(files.network.epoch_seconds).saturating_mul(1000),
             delay: options.delay,
         };
-        let never_signed = match &config_file.never_signed {
-            None => NeverSigned::Nobody,
-            Some(named) if named.is_empty() => NeverSigned::All,
-            Some(named) => {
-                let mut listed = Vec::new();
-                for text in named {
-                    let address = Address::parse(text, parts.chain.hrp).map_err(config)?;
-                    if !parts.validators.iter().any(|v| v.address == address) {
-                        return Err(config(format!(
-                            "--never-signed names {text}, which this forger does not hold"
-                        )));
-                    }
-                    listed.push(address);
-                }
-                NeverSigned::Only(listed)
-            }
-        };
+        let held: Vec<Address> = parts.validators.iter().map(|v| v.address).collect();
+        let never_signed = never_signed(config_file.never_signed.as_deref(), &held, chain.hrp)?;
         let first_start = FirstStart {
             rebuild: config_file.first_start_without_record,
             never_signed,
@@ -525,8 +535,16 @@ impl Components {
         };
         let (trigger, signal) = ShutdownSignal::new();
         let mut attesters = Vec::new();
-        // Only the signed attestation carries the release. The hello above uses VERSION.
-        let (version, _) = crate::announcement();
+        // Only the signed attestation carries the release and the activation the milestones
+        // schedule. The hello above uses VERSION.
+        let (version, _) = crate::signed_version(announced);
+        if let Some((height, protocol)) = announced
+            && heartwood_pool::validator_versions::activation_of(&version) != announced
+        {
+            heartwood_kernel::warning!(
+                "The attestations do not announce protocol version {protocol} from height {height}: it does not fit beside the software version {VERSION}"
+            );
+        }
         for (index, (address, key)) in keys.into_iter().enumerate() {
             let link = client
                 .key_link(index)
@@ -563,19 +581,89 @@ fn test_plan(
     heartwood_forger::malicious::Plan::load(config_dir, network).map_err(config)
 }
 
+/// The chain the crypto files `files` pin.
+fn chain_of(files: &CryptoFiles) -> Result<ChainIdentity, ForgerError> {
+    let genesis_hash = files
+        .network
+        .genesis_hash
+        .ok_or_else(|| config("network.json pins no genesis hash: the network has no genesis"))?;
+    Ok(ChainIdentity {
+        chain_id: files.network.chain_id,
+        genesis_hash,
+        hrp: files.network.hrp,
+    })
+}
+
+/// The validators of `--never-signed` (`named`; none given: every one), each of which must be one
+/// of the `held` validators of the forger's key file.
+pub(crate) fn never_signed(
+    named: Option<&[String]>,
+    held: &[Address],
+    hrp: heartwood_primitives::Hrp,
+) -> Result<NeverSigned, ForgerError> {
+    let Some(named) = named else {
+        return Ok(NeverSigned::Nobody);
+    };
+    if named.is_empty() {
+        return Ok(NeverSigned::All);
+    }
+    let mut listed = Vec::new();
+    for text in named {
+        let address = Address::parse(text, hrp).map_err(config)?;
+        if !held.contains(&address) {
+            return Err(config(format!(
+                "--never-signed names {text}, which this forger does not hold"
+            )));
+        }
+        listed.push(address);
+    }
+    Ok(NeverSigned::Only(listed))
+}
+
+/// The signing record in `data_dir`, checked as the forger checks it when it opens it once its keys
+/// are open (on the chain of the crypto files of `config_dir` for `network`), before a forger or a
+/// core is started, or stopped to be started again: a started forger that cannot read it exits
+/// after its unlock, which takes longer than the second its supervisor counts as a failed start, and
+/// so would be started again without end. The check only reads: the forger may be running, and
+/// writing a temporary file of the record. A record not made yet is left for the forger's first
+/// start, and crypto files that do not load for the forger to name.
+pub(crate) fn check_record(
+    config_dir: &Path,
+    data_dir: &Path,
+    network: &str,
+) -> Result<(), ForgerError> {
+    use heartwood_forger::forger_service::uses_records_by_validator;
+    use heartwood_forger::signing_record_by_key::{self, KeyIdRecord};
+    use heartwood_forger::signing_record_by_validator::ValidatorRecords;
+    let made = (signing_record_by_key::path(data_dir).parent()).is_some_and(Path::exists);
+    let files = crate::config::load_node_crypto(network, config_dir);
+    let (Some(files), true) = (files.ok(), made) else {
+        return Ok(());
+    };
+    let Ok(chain) = chain_of(&files) else {
+        return Ok(());
+    };
+    let checked = match uses_records_by_validator(&files.milestones) {
+        true => ValidatorRecords::check(data_dir, &chain),
+        false => KeyIdRecord::check(&signing_record_by_key::path(data_dir), &chain),
+    };
+    checked.map_err(config)
+}
+
 /// Check the validators' key file of `instance` by the rules of the forger's own start, before a
 /// daemon is started: a started forger has no terminal, so a key file that names an encrypted key
 /// file is refused unless `passphrase_file` is given.
 pub(crate) fn check_keys(
     instance: &heartwood_cli::instance::Instance,
     passphrase_file: Option<&Path>,
+    flag: Option<&str>,
 ) -> Result<(), ForgerError> {
     check_keys_in(
         &instance.paths.config,
         &instance.network,
         &instance.token,
         passphrase_file,
-        false,
+        Some((instance.role, flag)),
     )
 }
 
@@ -587,19 +675,20 @@ pub(crate) fn check_keys_in_dir(
     token: &str,
     passphrase_file: Option<&Path>,
 ) -> Result<(), ForgerError> {
-    check_keys_in(config_dir, network, token, passphrase_file, true)
+    check_keys_in(config_dir, network, token, passphrase_file, None)
 }
 
 /// The key file of `config_dir` for a forger on `network`: it must be there and read (its mode, its
 /// format, a key held once), list at least one validator, hold a plaintext seed only where the
 /// network accepts one, and, when a key is sealed, have a passphrase file to open it with in a
-/// process that has no terminal (`terminal` says whether this one may ask).
+/// process that has no terminal (`started`: the role started without one and the passphrase
+/// option of the command that starts it; `None` when this process may ask).
 fn check_keys_in(
     config_dir: &Path,
     network: &str,
     token: &str,
     passphrase_file: Option<&Path>,
-    terminal: bool,
+    started: Option<(Role, Option<&str>)>,
 ) -> Result<(), ForgerError> {
     // Before the key file or a passphrase is read.
     super::hardening::harden_process_for(network).map_err(config)?;
@@ -628,11 +717,27 @@ fn check_keys_in(
     let needs_passphrase = validators
         .iter()
         .any(|v| sealed(&v.enacted) || sealed(&v.pending));
-    if needs_passphrase && passphrase_file.is_none() && !terminal {
+    if let Some((role, flag)) = started.filter(|_| needs_passphrase && passphrase_file.is_none()) {
         return Err(config(format!(
-            "{} names an encrypted key file, and a started forger has no terminal to ask for its passphrase: give --passphrase-file (a service manager's credential), or run the forger in the foreground with `forger run`",
-            config_forger::path(config_dir).display()
+            "{} names an encrypted key file, and {}",
+            config_forger::path(config_dir).display(),
+            super::relay::no_terminal(role, flag)
         )));
+    }
+    // A started forger dies after its unlock, which its supervisor counts as a failed start only
+    // within a second: each sealed key is opened once here, where the operator is, so that a
+    // wrong passphrase is found now, as the relay's start finds it for the node key.
+    if let (Some(_), Some(file), true) = (started, passphrase_file, needs_passphrase) {
+        let unlock = Unlocker::new(Some(file.to_path_buf()));
+        for validator in config_forger::load(config_dir).map_err(config)? {
+            for key in std::iter::once(&validator.enacted).chain(validator.pending.iter()) {
+                if let KeySecret::Keystore(name) = &key.secret {
+                    let passphrase = unlock.passphrase().map_err(config)?;
+                    KeystoreSigner::open_with_seed(&config_dir.join(name), &passphrase)
+                        .map_err(|why| config(format!("the key file {name}: {why}")))?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -642,6 +747,186 @@ mod tests {
     use super::*;
     use crate::app::testing::Scratch;
     use std::net::IpAddr;
+
+    /// A started forger has no terminal and is restarted by its supervisor: a wrong passphrase
+    /// in its file is found by the command that starts it, which opens each sealed key once.
+    #[test]
+    fn a_started_forgers_sealed_keys_are_opened_once_with_the_passphrase_file() {
+        use heartwood_cli::key::{self, Cost, KeyKind, Passphrase};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("forger-started-unlock");
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let cost = Cost {
+            memory_mib: 19,
+            iterations: 2,
+        };
+        let pass = Passphrase::from_text("scratch key file");
+        key::new(&config.join("c.key"), KeyKind::MlDsa65, cost, &pass).unwrap();
+        let flags = config_forger::ValidatorFlags {
+            address: Some(Address::from_bytes([1; 32]).to_text(heartwood_primitives::Hrp::Tice)),
+            consensus_keystore: Some("c.key".into()),
+            ..config_forger::ValidatorFlags::default()
+        };
+        config_forger::write(&config, &[flags], false).unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let (right, wrong) = (file("right", "scratch key file"), file("wrong", "another"));
+        let started = Some((Role::Forger, Some("--passphrase-file")));
+        let check = |path: &Path| check_keys_in(&config, "devnet", "t", Some(path), started);
+        let refused = check(&wrong).unwrap_err().to_string();
+        assert!(refused.contains("c.key"), "{refused}");
+        assert!(refused.contains("passphrase is wrong"), "{refused}");
+        check(&right).unwrap();
+        // A forger in the foreground asks at its own start, as before.
+        check_keys_in(&config, "devnet", "t", Some(&wrong), None).unwrap();
+    }
+
+    /// A forger of its own asks for the passphrase of its sealed keys at the terminal once; the
+    /// copy kept from that question is overwritten once the keys are open, as the relay's is, and
+    /// not kept until the process ends.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_passphrase_typed_for_a_forger_of_its_own_is_overwritten_once_its_keys_are_open() {
+        use heartwood_cli::key::{self, Cost, KeyKind, Passphrase};
+        heartwood_primitives::mldsa::selftest::run().unwrap();
+        let dir = Scratch::new("forger-alone-release");
+        let (milestones, network) = crate::app::testing::devnet();
+        let paths = heartwood_kernel::paths::Paths {
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            log: dir.path().join("log"),
+            temp: dir.path().join("temp"),
+        };
+        std::fs::create_dir_all(&paths.config).unwrap();
+        std::fs::create_dir_all(&paths.data).unwrap();
+        let cost = Cost {
+            memory_mib: 19,
+            iterations: 2,
+        };
+        let pass = Passphrase::from_text("scratch key file");
+        key::new(&paths.config.join("c.key"), KeyKind::MlDsa65, cost, &pass).unwrap();
+        let flags = ValidatorFlags {
+            address: Some(Address::from_bytes([1; 32]).to_text(Hrp::Tice)),
+            consensus_keystore: Some("c.key".into()),
+            ..ValidatorFlags::default()
+        };
+        write(&paths.config, &[flags], false).unwrap();
+        let forger = ForgerConfig {
+            base: crate::config::Base {
+                token: "t".into(),
+                network: "devnet".into(),
+                paths,
+                env: heartwood_kernel::config::Env::default(),
+                app: heartwood_kernel::config::app::AppConfig {
+                    plugins: Vec::new(),
+                    ignored: Vec::new(),
+                },
+                warnings: Vec::new(),
+            },
+            logger: serde_json::json!({}),
+            forger: serde_json::json!({}),
+            crypto: heartwood_kernel::config::crypto::CryptoFiles {
+                network,
+                milestones,
+                milestones_text: String::new(),
+                genesis: serde_json::Value::Null,
+            },
+            passphrase_file: None,
+            unlock: None,
+            first_start_without_record: false,
+            never_signed: None,
+        };
+        // No relay listens there: the forger starts and waits for one.
+        let node_id = heartwood_p2p::tls::NodeId::from_hex(&"ab".repeat(32)).unwrap();
+        let options = Options {
+            relays: vec![RelayHost::new("127.0.0.1", 1, node_id).unwrap()],
+            delay: Duration::ZERO,
+            local_address: None,
+        };
+        let unlock = Unlocker::typed("scratch key file");
+        let attached = start_alone(&forger, options, &unlock).await.unwrap();
+        assert!(
+            !unlock.holds(),
+            "the typed passphrase is still held after the keys are open"
+        );
+        attached.stop().await;
+    }
+
+    /// A started forger whose signing record does not read exits after its unlock, which outlasts
+    /// the second its supervisor counts as a failed start: its start opens the record first and
+    /// refuses with the record's error. A record not made yet is left for the forger to make.
+    #[test]
+    fn a_signing_record_that_does_not_read_refuses_the_start_of_a_forger() {
+        use heartwood_forger::forger_service::uses_records_by_validator;
+        use heartwood_forger::signing_record_by_key;
+        use heartwood_forger::signing_record_by_validator::record_path;
+        use std::os::unix::fs::PermissionsExt;
+        let tree = crate::app::testing::Tree::new("forger-start-record");
+        let data = tree.root.path().join("data");
+        check_record(&tree.config(), &data, "devnet").unwrap();
+        assert!(
+            !data.exists(),
+            "nothing is made before the forger's first start"
+        );
+        let file = match uses_records_by_validator(&tree.genesis.milestones) {
+            true => record_path(&data, &Address::from_bytes([1; 32])),
+            false => signing_record_by_key::path(&data),
+        };
+        let dir = file.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        let private = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for parent in dir.ancestors().take_while(|at| at.starts_with(&data)) {
+            private(parent, 0o700);
+        }
+        std::fs::write(&file, "{").unwrap();
+        private(&file, 0o600);
+        let refused = check_record(&tree.config(), &data, "devnet").unwrap_err();
+        let refused = refused.to_string();
+        assert!(refused.contains("signing record"), "{refused}");
+        assert!(refused.contains(&file.display().to_string()), "{refused}");
+        std::fs::remove_file(&file).unwrap();
+        check_record(&tree.config(), &data, "devnet").unwrap();
+        // The forger may be running and writing a record: its temporary file is left as it is.
+        let writing = dir.join(format!("{}.tmp", file.file_name().unwrap().display()));
+        std::fs::write(&writing, "{").unwrap();
+        check_record(&tree.config(), &data, "devnet").unwrap();
+        assert!(writing.exists(), "the check only reads");
+    }
+
+    #[test]
+    fn the_attestations_announce_the_newest_activation_of_the_milestones_and_none_without_one() {
+        assert_eq!(announced_activation(&[]), None);
+        // The genesis entry sets the first version: no activation.
+        assert_eq!(announced_activation(&[(1, 2)]), None);
+        assert_eq!(
+            announced_activation(&[(1, 2), (36_000, 3)]),
+            Some((36_000, 3))
+        );
+        assert_eq!(
+            announced_activation(&[(1, 1), (3, 2), (5, 3), (7, 4)]),
+            Some((7, 4))
+        );
+        // An entry that repeats the version in force raises nothing.
+        assert_eq!(
+            announced_activation(&[(1, 2), (6, 3), (9, 3)]),
+            Some((6, 3))
+        );
+        assert_eq!(announced_activation(&[(6, 2)]), Some((6, 2)));
+        // The same milestones give the same text every round, before and after the height.
+        let schedule = [(1, 2), (36_000, 3)];
+        let text = crate::signed_version(announced_activation(&schedule)).0;
+        assert_eq!(
+            text,
+            crate::signed_version(announced_activation(&schedule)).0
+        );
+    }
 
     #[test]
     fn forger_logs_one_warning_when_the_memory_lock_is_refused() {
@@ -848,11 +1133,17 @@ mod tests {
         let dir = Scratch::new("forger-keys");
         keys(&dir);
         assert_eq!(
-            check_keys_in(dir.path(), "devnet", "heartwood", None, false),
+            check_keys_in(
+                dir.path(),
+                "devnet",
+                "heartwood",
+                None,
+                Some((Role::Forger, None))
+            ),
             Ok(())
         );
         assert_eq!(
-            check_keys_in(dir.path(), "devnet-two", "heartwood", None, true),
+            check_keys_in(dir.path(), "devnet-two", "heartwood", None, None),
             Ok(())
         );
     }
@@ -862,7 +1153,7 @@ mod tests {
         let dir = Scratch::new("forger-plain");
         keys(&dir);
         for network in ["testnet", "mainnet"] {
-            let refused = check_keys_in(dir.path(), network, "heartwood", None, true).unwrap_err();
+            let refused = check_keys_in(dir.path(), network, "heartwood", None, None).unwrap_err();
             assert!(refused.to_string().contains(network), "{refused}");
         }
     }
@@ -870,7 +1161,7 @@ mod tests {
     #[test]
     fn a_forger_without_a_key_file_does_not_start() {
         let dir = Scratch::new("forger-none");
-        let refused = check_keys_in(dir.path(), "devnet", "heartwood", None, true).unwrap_err();
+        let refused = check_keys_in(dir.path(), "devnet", "heartwood", None, None).unwrap_err();
         assert!(refused.to_string().contains("validators.json"), "{refused}");
     }
 

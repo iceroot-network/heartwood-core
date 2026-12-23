@@ -19,7 +19,8 @@
 //!
 //! Rules: the consensus utilities read the round length and the block time from the milestone at
 //! height 1, because neither may change after it; they take every input explicitly and read no
-//! clock. Nothing in this crate holds global mutable state.
+//! clock. Nothing in this crate holds global mutable state; the system clock's monotonic reading
+//! keeps one anchor, set at its first reading and never changed.
 //!
 //! Features: `difftest` adds `ManualClock`, a test seam that only test code enables; a release
 //! build never has it. `bus` adds the event bus on tokio's broadcast channel; only the node's

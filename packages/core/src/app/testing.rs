@@ -338,14 +338,55 @@ fn shaped_milestones(text: &str, shape: &Shape, by_slot: bool) -> String {
     text
 }
 
+/// Where the tests make their scratch directories: the temp directory, unless the trust rule of the
+/// marker files ([`heartwood_cli::recovery::ancestors_trust`]) refuses the directories above a
+/// directory made in it, as it does under a shared temp directory that every user may write and
+/// that is not a sticky directory of root. Then a directory of the build's own beside the test
+/// binary (`target/<profile>/scratch`), so that a marker test judges its marker and not the
+/// machine's temp directory. Chosen once per test binary.
+pub fn scratch_base() -> std::path::PathBuf {
+    static BASE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        let temp = std::env::temp_dir();
+        if trusted_base(&temp) {
+            return temp;
+        }
+        let exe = std::env::current_exe().expect("the test binary's path");
+        // target/<profile>/deps/<binary>: two levels up is the profile's directory.
+        let profile = exe.parent().and_then(std::path::Path::parent);
+        let own = profile.expect("the build's directory").join("scratch");
+        std::fs::create_dir_all(&own).expect("the build's scratch directory");
+        own
+    })
+    .clone()
+}
+
+/// Whether a directory made in `base` has only directories above it that the marker trust rule
+/// accepts for the user who made it.
+fn trusted_base(base: &std::path::Path) -> bool {
+    use heartwood_cli::recovery::{Meta, Trust, ancestors_trust};
+    use std::os::unix::fs::MetadataExt;
+    let Ok(base) = base.canonicalize() else {
+        return false;
+    };
+    let probe = base.join(format!("heartwood-core-probe-{}", std::process::id()));
+    if std::fs::create_dir_all(&probe).is_err() {
+        return false;
+    }
+    let owner = std::fs::metadata(&probe).map(|meta| meta.uid());
+    let _ = std::fs::remove_dir(&probe);
+    owner.is_ok_and(|owner| {
+        ancestors_trust(&probe, owner, &|path| Meta::of(path).ok()) == Trust::Trusted
+    })
+}
+
 /// A scratch directory of the test's own, removed when it is dropped.
 pub struct Scratch(pub std::path::PathBuf);
 
 impl Scratch {
     /// A new empty directory named for `name` and the process.
     pub fn new(name: &str) -> Scratch {
-        let dir =
-            std::env::temp_dir().join(format!("heartwood-core-{name}-{}", std::process::id()));
+        let dir = scratch_base().join(format!("heartwood-core-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)

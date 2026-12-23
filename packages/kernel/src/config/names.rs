@@ -59,14 +59,16 @@ pub struct Renamed {
     pub old: String,
     /// The name to write instead, when there is one.
     pub replacement: Option<String>,
-    /// Why the setting is gone, when there is no replacement.
+    /// Why the setting is gone, when there is no replacement; else where to set the replacement,
+    /// when that is not `.env`.
     pub reason: Option<&'static str>,
 }
 
 impl fmt::Display for Renamed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.replacement, self.reason) {
-            (Some(new), _) => write!(f, "{} is an old name: use {new}", self.old),
+            (Some(new), None) => write!(f, "{} is an old name: use {new}", self.old),
+            (Some(new), Some(how)) => write!(f, "{} is an old name: use {new}, {how}", self.old),
             (None, Some(reason)) => write!(f, "{} is no longer read: {reason}", self.old),
             (None, None) => write!(f, "{} is no longer read", self.old),
         }
@@ -81,27 +83,59 @@ pub struct OldName(pub Renamed);
 /// The variables of the earlier node that Heartwood still reads, under the prefix `HEARTWOOD_`.
 #[rustfmt::skip]
 const KEPT_VARIABLES: &[&str] = &[
-    "PATH_DATA", "PATH_CONFIG", "PATH_CACHE", "PATH_LOG", "PATH_TEMP", "TOKEN", "NETWORK_NAME", "ENV",
+    "PATH_DATA", "PATH_CONFIG", "PATH_CACHE", "PATH_LOG", "PATH_TEMP",
     "LOG_LEVEL", "LOG_LEVEL_FILE",
     "P2P_HOST", "P2P_PORT", "P2P_BAN_SECONDS", "P2P_MIN_NETWORK_REACH", "P2P_MAX_PEERS_SAME_SUBNET",
     "P2P_MAX_PEER_SEQUENTIAL_ERRORS", "P2P_RATE_LIMIT", "P2P_RATE_LIMIT_POST_TRANSACTIONS",
     "P2P_ALLOW_PRIVATE_IP_RANGES",
     "MAX_TRANSACTIONS_IN_POOL", "TRANSACTION_POOL_MAX_PER_SENDER", "TRANSACTION_POOL_MAX_PER_REQUEST",
-    "API_HOST", "API_PORT", "API_DISABLED", "API_TRUST_PROXY", "API_RATE_LIMIT_DISABLED",
-    "API_RATE_LIMIT_WHITELIST", "API_RATE_LIMIT_BLACKLIST", "API_RATE_LIMIT_USER_LIMIT",
-    "API_RATE_LIMIT_USER_EXPIRES",
     "SERVICE_MANAGER", "SERVICE_UNIT",
 ];
 
-/// The variables of the earlier node that have no counterpart, with the reason.
+/// Where a directory's variable is set: the node chooses its directories before it reads `.env`.
+const PATH_HOW: &str = "set in the process's environment or the unit's Environment= lines (the node does not read it from .env)";
+
+/// The variables the node sets itself before it reads its `.env` file, from its process's
+/// environment (the directories) or from its flags and `config.json` (the token and the names of
+/// the network and the environment), so that a line of the file under one of these names is never
+/// read: where to set `name` instead, or `None` for any other name.
+pub fn not_read_from_file(name: &str) -> Option<&'static str> {
+    let suffix = name.strip_prefix(VARIABLE_PREFIX)?;
+    if suffix.starts_with("PATH_") && KEPT_VARIABLES.contains(&suffix) {
+        return Some(PATH_HOW);
+    }
+    let set = ["TOKEN", "NETWORK_NAME", "ENV"];
+    let found = REMOVED_VARIABLES
+        .iter()
+        .find(|(key, _)| set.contains(key) && *key == suffix);
+    found.map(|(_, how)| *how)
+}
+
+/// The variables of the earlier node that have no counterpart, with the reason. A setting that moved
+/// to a flag or to `app.json` says where it is now: no `HEARTWOOD_` variable of that name is read.
 #[rustfmt::skip]
 const REMOVED_VARIABLES: &[(&str, &str)] = &[
+    ("TOKEN", "give --token, or name the token in config.json"),
+    ("NETWORK_NAME", "give --network, or name the network in config.json"),
+    ("ENV", "the node does not read an environment's name"),
+    ("API_HOST", "set server.http.host of the heartwood-api entry in app.json"),
+    ("API_PORT", "set server.http.port of the heartwood-api entry in app.json"),
+    ("API_DISABLED", "set server.http.enabled to false in the heartwood-api entry of app.json"),
+    ("API_TRUST_PROXY", "list the proxies in plugins.trustedProxies of the heartwood-api entry in app.json"),
+    ("API_RATE_LIMIT_DISABLED", "set plugins.rateLimit.enabled to false in the heartwood-api entry of app.json"),
+    ("API_RATE_LIMIT_WHITELIST", "the API's rate limit has no allow list: filter clients at the edge in front of the API"),
+    ("API_RATE_LIMIT_BLACKLIST", "the API's rate limit has no deny list: filter clients at the edge in front of the API"),
+    ("API_RATE_LIMIT_USER_LIMIT", "set plugins.rateLimit.requests of the heartwood-api entry in app.json"),
+    ("API_RATE_LIMIT_USER_EXPIRES", "set plugins.rateLimit.windowSeconds of the heartwood-api entry in app.json"),
     ("P2P_PEER_VERIFIER_DEBUG_EXTRA", "the earlier peer verifier's debugging switch is gone"),
     ("RESET_DATABASE", "run `heartwood state clear` to clear the chain state"),
     ("RESET_POOL", "run `heartwood pool clear` to clear the pool"),
     ("NPM_REGISTRY", "there is no plugin manager"),
     ("VERSION", "the node knows its own version"),
-    ("TRANSACTION_POOL_DISABLED", "the pool is always on"),
+    (
+        "TRANSACTION_POOL_DISABLED",
+        "set options.enabled false in the heartwood-pool entry of app.json",
+    ),
     ("SKIP_PEER_STATE_VERIFICATION", "a test switch of the earlier node, not honoured"),
     ("SKIP_BLOCKCHAIN_STARTED_CHECK", "a test switch of the earlier node, not honoured"),
     ("WALLET_SYNC_ENABLED", "the state keeps no wallet table to switch"),
@@ -204,10 +238,11 @@ fn variable(name: &str, suffix: &str) -> Option<Renamed> {
     let old = name.to_owned();
     if KEPT_VARIABLES.contains(&suffix) {
         let replacement = Some(format!("{VARIABLE_PREFIX}{suffix}"));
+        let reason = suffix.starts_with("PATH_").then_some(PATH_HOW);
         return Some(Renamed {
             old,
             replacement,
-            reason: None,
+            reason,
         });
     }
     let (_, reason) = REMOVED_VARIABLES.iter().find(|(key, _)| *key == suffix)?;
@@ -291,6 +326,37 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_the_node_sets_before_it_reads_the_file_says_where_to_set_it_instead() {
+        for kind in ["DATA", "CONFIG", "CACHE", "LOG", "TEMP"] {
+            let how = not_read_from_file(&format!("HEARTWOOD_PATH_{kind}")).unwrap();
+            assert!(how.contains("process's environment"), "{how}");
+            let old = replacement_for(&format!("CORE_PATH_{kind}"))
+                .unwrap()
+                .to_string();
+            assert!(
+                old.ends_with(how) && old.contains("not read it from .env"),
+                "{old}"
+            );
+        }
+        let token = not_read_from_file("HEARTWOOD_TOKEN").unwrap();
+        assert!(token.contains("--token"), "{token}");
+        assert!(not_read_from_file("HEARTWOOD_NETWORK_NAME").is_some());
+        assert!(not_read_from_file("HEARTWOOD_ENV").is_some());
+        for read in [
+            "HEARTWOOD_P2P_PORT",
+            "HEARTWOOD_API_HOST",
+            "HEARTWOOD_PATH_X",
+            "PATH_DATA",
+        ] {
+            assert_eq!(not_read_from_file(read), None, "{read}");
+        }
+        assert_eq!(
+            replacement_for("CORE_P2P_PORT").unwrap().to_string(),
+            "CORE_P2P_PORT is an old name: use HEARTWOOD_P2P_PORT"
+        );
+    }
+
+    #[test]
     fn an_old_option_of_the_command_line_names_its_replacement() {
         for arg in ["--delegate", "--delegate=alice"] {
             let renamed = replacement_for_flag(arg).expect("an old option");
@@ -352,7 +418,8 @@ mod tests {
             fn $test() {
                 let renamed = replacement_for($old).expect("an old name");
                 assert_eq!(renamed.replacement.as_deref(), Some($new));
-                assert_eq!(renamed.to_string(), format!("{} is an old name: use {}", $old, $new));
+                let text = renamed.to_string();
+                assert!(text.starts_with(&format!("{} is an old name: use {}", $old, $new)), "{text}");
                 assert_eq!(replacement_for($new), None);
                 assert!(check_names([$old]).is_err());
             }
@@ -378,9 +445,6 @@ mod tests {
             path_cache: "CORE_PATH_CACHE" => use "HEARTWOOD_PATH_CACHE";
             path_log: "CORE_PATH_LOG" => use "HEARTWOOD_PATH_LOG";
             path_temp: "CORE_PATH_TEMP" => use "HEARTWOOD_PATH_TEMP";
-            token: "CORE_TOKEN" => use "HEARTWOOD_TOKEN";
-            network_name: "CORE_NETWORK_NAME" => use "HEARTWOOD_NETWORK_NAME";
-            env: "CORE_ENV" => use "HEARTWOOD_ENV";
             log_level: "CORE_LOG_LEVEL" => use "HEARTWOOD_LOG_LEVEL";
             log_level_file: "CORE_LOG_LEVEL_FILE" => use "HEARTWOOD_LOG_LEVEL_FILE";
             p2p_host: "CORE_P2P_HOST" => use "HEARTWOOD_P2P_HOST";
@@ -395,15 +459,6 @@ mod tests {
             max_transactions_in_pool: "CORE_MAX_TRANSACTIONS_IN_POOL" => use "HEARTWOOD_MAX_TRANSACTIONS_IN_POOL";
             pool_max_per_sender: "CORE_TRANSACTION_POOL_MAX_PER_SENDER" => use "HEARTWOOD_TRANSACTION_POOL_MAX_PER_SENDER";
             pool_max_per_request: "CORE_TRANSACTION_POOL_MAX_PER_REQUEST" => use "HEARTWOOD_TRANSACTION_POOL_MAX_PER_REQUEST";
-            api_host: "CORE_API_HOST" => use "HEARTWOOD_API_HOST";
-            api_port: "CORE_API_PORT" => use "HEARTWOOD_API_PORT";
-            api_disabled: "CORE_API_DISABLED" => use "HEARTWOOD_API_DISABLED";
-            api_trust_proxy: "CORE_API_TRUST_PROXY" => use "HEARTWOOD_API_TRUST_PROXY";
-            api_rate_limit_disabled: "CORE_API_RATE_LIMIT_DISABLED" => use "HEARTWOOD_API_RATE_LIMIT_DISABLED";
-            api_rate_limit_whitelist: "CORE_API_RATE_LIMIT_WHITELIST" => use "HEARTWOOD_API_RATE_LIMIT_WHITELIST";
-            api_rate_limit_blacklist: "CORE_API_RATE_LIMIT_BLACKLIST" => use "HEARTWOOD_API_RATE_LIMIT_BLACKLIST";
-            api_rate_limit_user_limit: "CORE_API_RATE_LIMIT_USER_LIMIT" => use "HEARTWOOD_API_RATE_LIMIT_USER_LIMIT";
-            api_rate_limit_user_expires: "CORE_API_RATE_LIMIT_USER_EXPIRES" => use "HEARTWOOD_API_RATE_LIMIT_USER_EXPIRES";
             service_manager: "CORE_SERVICE_MANAGER" => use "HEARTWOOD_SERVICE_MANAGER";
             service_unit: "CORE_SERVICE_UNIT" => use "HEARTWOOD_SERVICE_UNIT";
         }
@@ -413,6 +468,18 @@ mod tests {
         use super::*;
 
         old_variables! {
+            token: "CORE_TOKEN" => gone;
+            network_name: "CORE_NETWORK_NAME" => gone;
+            env: "CORE_ENV" => gone;
+            api_host: "CORE_API_HOST" => gone;
+            api_port: "CORE_API_PORT" => gone;
+            api_disabled: "CORE_API_DISABLED" => gone;
+            api_trust_proxy: "CORE_API_TRUST_PROXY" => gone;
+            api_rate_limit_disabled: "CORE_API_RATE_LIMIT_DISABLED" => gone;
+            api_rate_limit_whitelist: "CORE_API_RATE_LIMIT_WHITELIST" => gone;
+            api_rate_limit_blacklist: "CORE_API_RATE_LIMIT_BLACKLIST" => gone;
+            api_rate_limit_user_limit: "CORE_API_RATE_LIMIT_USER_LIMIT" => gone;
+            api_rate_limit_user_expires: "CORE_API_RATE_LIMIT_USER_EXPIRES" => gone;
             peer_verifier_debug: "CORE_P2P_PEER_VERIFIER_DEBUG_EXTRA" => gone;
             reset_database: "CORE_RESET_DATABASE" => gone;
             reset_pool: "CORE_RESET_POOL" => gone;
@@ -524,6 +591,41 @@ mod tests {
             std::fs::remove_file(dir.join(old)).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The pool can be switched off: the old variable points at the option that does it.
+    #[test]
+    fn the_old_pool_switch_points_at_the_pools_enabled_option() {
+        let text = replacement_for("CORE_TRANSACTION_POOL_DISABLED")
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            text,
+            "CORE_TRANSACTION_POOL_DISABLED is no longer read: set options.enabled false in the heartwood-pool entry of app.json"
+        );
+    }
+
+    /// A setting that moved to `app.json` or to a flag names that place, never a `HEARTWOOD_`
+    /// variable that nothing reads.
+    #[test]
+    fn the_api_settings_and_the_instance_names_point_at_what_is_read() {
+        let text = replacement_for("CORE_API_PORT").unwrap().to_string();
+        assert_eq!(
+            text,
+            "CORE_API_PORT is no longer read: set server.http.port of the heartwood-api entry in app.json"
+        );
+        for suffix in ["TOKEN", "NETWORK_NAME", "ENV"] {
+            assert!(!KEPT_VARIABLES.contains(&suffix), "{suffix}");
+        }
+        for (suffix, reason) in REMOVED_VARIABLES {
+            assert!(!KEPT_VARIABLES.contains(suffix), "{suffix}");
+            assert!(!reason.contains(VARIABLE_PREFIX), "{suffix}: {reason}");
+        }
+        assert!(
+            KEPT_VARIABLES
+                .iter()
+                .all(|suffix| !suffix.starts_with("API_"))
+        );
     }
 
     #[test]

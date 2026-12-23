@@ -105,7 +105,7 @@ impl ConflictSanctions {
     /// The table, with every minute that ended moved to its period and every period that ended
     /// taken out.
     fn table(&self) -> MutexGuard<'_, IndexMap<Key, Entry>> {
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
         for (key, entry) in table.iter_mut() {
             if let Phase::Minute { from_ms, .. } = entry.phase
@@ -144,7 +144,7 @@ impl ConflictSanctions {
     pub fn found(&self, ip: IpAddr) -> bool {
         let ip = ip.to_canonical();
         let key = self.verified(ip).map_or(Key::Address(ip), Key::Node);
-        let from_ms = self.clock.now_ms();
+        let from_ms = self.clock.monotonic_ms();
         let mut table = self.table();
         if table.contains_key(&key) {
             return false;
@@ -418,6 +418,26 @@ mod tests {
         assert!(!short.takes_from(ip(5)));
         s.clock.advance(1);
         assert!(short.takes_from(ip(5)));
+    }
+
+    #[test]
+    fn a_step_of_the_wall_clock_neither_ends_a_sanction_early_nor_makes_it_last() {
+        for step in [3_600_000, -3_600_000] {
+            let s = setup();
+            s.sanctions.found(ip(1));
+            s.clock.step(step);
+            assert!(
+                !s.sanctions.refuses_session([1; 32]),
+                "{step}: in its minute"
+            );
+            s.clock.advance(FETCH_MINUTE_MS);
+            assert!(
+                s.sanctions.refuses_session([1; 32]),
+                "{step}: in its period"
+            );
+            s.clock.advance(PERIOD_MS);
+            assert!(s.sanctions.takes_from(ip(1)), "{step}: over");
+        }
     }
 
     #[test]

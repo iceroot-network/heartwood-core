@@ -30,7 +30,10 @@
 //! its state and switches only to a validated prefix that wins, never below the local finalized
 //! height. No peer count decides a rollback: a claim is a reason to fetch, never a reason to
 //! revert. A candidate that could not be fetched, did not link, was refused or did not win is not
-//! chosen again for [`crate::fork_choice::ABANDON_FOR`] (unless its peer names another tip).
+//! chosen again for [`crate::fork_choice::ABANDON_FOR`] (unless its peer names another tip); when
+//! its peer served no page of the branch, only that peer's claim of the tip is set aside. One
+//! whose branch the node could not judge yet ([`crate::fork_choice::SwitchOutcome::NotYet`]) is no
+//! failed candidate: it is chosen again once its block's slot has started, or after a short wait.
 
 mod actions;
 pub mod machine;
@@ -572,8 +575,10 @@ pub struct Follower<N, H> {
     candidate: Option<TipClaim>,
     /// The tip and the claims of the last look for a candidate.
     last_look: Option<(BlockId, Vec<TipClaim>)>,
-    /// The candidates that failed, by tip id, and when.
-    abandoned: VecDeque<(BlockId, tokio::time::Instant)>,
+    /// The candidates not chosen again for a while, by tip id and, for a peer that served no page
+    /// of the branch, by that peer only: until when, and the waits in a row for a branch the node
+    /// could not judge yet (0 for a candidate that failed).
+    abandoned: VecDeque<(BlockId, Option<IpAddr>, tokio::time::Instant, u32)>,
     /// The ids of the blocks handed or announced, newest last: the node's peers have these
     /// already.
     handed: VecDeque<BlockId>,

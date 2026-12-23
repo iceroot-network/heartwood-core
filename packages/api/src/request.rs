@@ -338,19 +338,28 @@ pub async fn resolve_block_at(
     tip: Tip,
     partial: PartialBlock,
 ) -> Result<Arc<StoredBlock>, ApiError> {
+    Ok(resolve_history(context, tip, partial).await?.0)
+}
+
+/// Resolve the identifier and read the transaction representation in the same snapshot.
+pub async fn resolve_history(
+    context: &ApiContext,
+    tip: Tip,
+    partial: PartialBlock,
+) -> Result<crate::views::History, ApiError> {
     let found = match (partial.index, partial.hash) {
-        (None, None) => context.chain.block_at(tip.height).await?,
+        (None, None) => context.chain.history(tip.height, None).await?,
         (Some(index), None) => {
             if index < 1 || index > tip.height {
                 return Err(ApiError::new(ApiCode::BlockNotFound));
             }
-            context.chain.block_at(index).await?
+            context.chain.history(index, None).await?
         }
-        (None, Some(hash)) => context.chain.block_by_id(hash).await?,
+        (None, Some(hash)) => context.chain.history(0, Some(hash)).await?,
         (Some(index), Some(hash)) => {
-            let by_hash = context.chain.block_by_id(hash).await?;
+            let by_hash = context.chain.history(index, Some(hash)).await?;
             match by_hash {
-                Some(block) if block.block.height == index => Some(block),
+                Some(block) if block.0.block.height == index => Some(block),
                 Some(_) => return Err(ApiError::new(ApiCode::BlockIdentifierConflict)),
                 None if index >= 1 && index <= tip.height => {
                     return Err(ApiError::new(ApiCode::BlockIdentifierConflict));

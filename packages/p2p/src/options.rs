@@ -181,6 +181,9 @@ pub struct P2pOptions {
     pub max_transactions_per_request: usize,
     /// The seeds of `peers.json`'s `list`.
     pub seeds: Vec<PeerAddress>,
+    /// The single relay whose verified status the indexer needs between peer checks.
+    /// Set only by the indexer at startup.
+    pub indexer_relay: Option<IpAddr>,
     /// `peers.json`'s `sources`: plain HTTP URLs (a path starting with `/`, which `peers.json`
     /// refuses, is read as a local file; see [`crate::seeds`]).
     pub sources: Vec<String>,
@@ -231,6 +234,7 @@ impl Default for P2pOptions {
             allow_private_ip_ranges: false,
             max_transactions_per_request: 40,
             seeds: Vec::new(),
+            indexer_relay: None,
             sources: Vec::new(),
         }
     }

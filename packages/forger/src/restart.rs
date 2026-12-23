@@ -184,11 +184,11 @@ pub fn view_is_consistent(height: u32, view_mhp: u32) -> bool {
     view_mhp < height
 }
 
-/// Why a validator's record does not allow forging at a start, until the operator confirms it.
+/// Why a validator's signing record prevents forging at a start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RestartRefusal {
     /// The validator has no record.
-    #[error("{}", missing_text(*.earlier_layout))]
+    #[error("the validator has no signing record{}. {RECOVERY}", earlier_files(*.earlier_layout))]
     Missing {
         /// Whether files of the earlier layout (by key) are on disk; nothing converts them.
         earlier_layout: bool,
@@ -196,7 +196,7 @@ pub enum RestartRefusal {
     /// The record's height bound is below the validator's latest block on the relay's chain: the
     /// record is older than the chain.
     #[error(
-        "the record's height bound {bound} is below the validator's latest block {own_latest} on the relay's chain"
+        "the record's height bound {bound} is below the validator's latest block {own_latest} on the relay's chain. Stop the forger and review the bounds with `heartwood forger confirm-record` before confirming this record"
     )]
     BelowChain {
         /// The record's height bound.
@@ -251,18 +251,17 @@ pub fn check_rise(
     }
 }
 
-fn missing_text(earlier_layout: bool) -> &'static str {
+const RECOVERY: &str = "Stop the forger, check its data directory and follow the signing record recovery procedure at https://docs.iceroot.com/network/finality/#restart-rules";
+
+fn earlier_files(earlier_layout: bool) -> &'static str {
     match earlier_layout {
-        true => {
-            "the validator has no signing record, and files of the earlier per-key layout are \
-on disk (nothing converts them)"
-        }
-        false => "the validator has no signing record",
+        true => ", and files of the earlier per-key layout are on disk (nothing converts them)",
+        false => "",
     }
 }
 
-/// The restart rule, once the relay reports synced: a missing record, or one whose height bound is
-/// below `own_latest`, refuses to forge until the operator confirms the record.
+/// The restart rule, once the relay reports synced. A missing record requires an explicit first
+/// start or recovery. An existing record whose bound is below `own_latest` requires confirmation.
 pub fn restart_check(
     record: Option<&SigningRecordByValidator>,
     own_latest: u32,
@@ -294,10 +293,8 @@ pub struct ChainFacts {
 /// Why a record cannot be confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ConfirmError {
-    /// The validator has no record to confirm. PROVISIONAL: a record holds the last block the
-    /// validator signed, which a lost record no longer has, so the file cannot be written from
-    /// the chain's facts alone; the specification does not say what block a rebuilt record holds.
-    #[error("the validator has no signing record to confirm")]
+    /// A confirmation raises bounds on an existing record. It cannot create one.
+    #[error("the validator has no signing record to confirm. {RECOVERY}")]
     NothingToConfirm,
     /// The view's expected `MHP` is above the tip: the relay's view is not consistent.
     #[error("the relay's expected prevoted height {expected_mhp} is above its tip {tip}")]

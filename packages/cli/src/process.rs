@@ -388,8 +388,10 @@ pub fn started_row(instance: &Instance) -> Result<StatusRow, ProcessError> {
     }
 }
 
-/// How long a started node is watched for a death at its start.
-const SETTLE: Duration = Duration::from_millis(300);
+/// How long a started node is watched for a death at its start: one second, as a started systemd
+/// unit is watched. The supervisor marks a node `errored` only after five quick exits, and on a
+/// slower machine those take 300 to 350 ms, so a shorter watch called such a node started.
+const SETTLE: Duration = Duration::from_millis(1000);
 
 /// Watch the node of `instance`, just started under its supervisor, for `SETTLE`: a node that
 /// dies at once (a missing key, a profile it needs) leaves the role `errored` within moments, and
@@ -554,25 +556,40 @@ pub fn log_file(
     }
     loop {
         thread::sleep(FOLLOW);
-        let mut next = match File::open(path) {
-            // Rotation can leave a gap between removing the old name and creating the new one.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            result => at(path, result)?,
-        };
-        let before = at(path, file.metadata())?;
-        let after = at(path, next.metadata())?;
-        // Keep the old file open until the comparison, so its inode cannot be reused.
-        if (before.dev(), before.ino()) != (after.dev(), after.ino()) || after.len() < offset {
-            offset = 0;
-        }
-        at(path, next.seek(SeekFrom::Start(offset)))?;
-        at(
-            path,
-            std::io::copy(&mut (&mut next).take(after.len() - offset), &mut out),
-        )?;
-        offset = at(path, next.stream_position())?;
-        file = next;
+        follow_once(&mut file, path, &mut offset, &mut out)?;
     }
+}
+
+/// One look at the followed log at `path`, read up to `offset` through `file`: what was written
+/// since goes to `out`. After a rotation the rest of the old file comes first, then the new one
+/// from its start; a file cut short is read again from its start.
+pub fn follow_once(
+    file: &mut File,
+    path: &Path,
+    offset: &mut u64,
+    out: &mut dyn Write,
+) -> Result<(), ProcessError> {
+    let mut next = match File::open(path) {
+        // Rotation can leave a gap between removing the old name and creating the new one.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => at(path, result)?,
+    };
+    let before = at(path, file.metadata())?;
+    let after = at(path, next.metadata())?;
+    // Keep the old file open until the comparison, so its inode cannot be reused.
+    if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+        at(path, file.seek(SeekFrom::Start(*offset)))?;
+        at(path, std::io::copy(file, out))?;
+        *offset = 0;
+    } else if after.len() < *offset {
+        *offset = 0;
+    }
+    at(path, next.seek(SeekFrom::Start(*offset)))?;
+    let rest = after.len().saturating_sub(*offset);
+    at(path, std::io::copy(&mut (&mut next).take(rest), out))?;
+    *offset = at(path, next.stream_position())?;
+    *file = next;
+    Ok(())
 }
 
 /// The last `lines` lines of the file at `path` (found in its last `64 KiB × (lines + 1)`), and

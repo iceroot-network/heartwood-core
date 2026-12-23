@@ -311,8 +311,8 @@ DEVNET_KEYS_FILE = "vectors/id/genesis-devnet-signatures.json"
 
 def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, bytes, int]]) -> List[Tuple[bytes, int]]:
     """The issuance lines of a distribution: for each pool held by an account the pool less the lines
-    charged to it, the reserve also taking what the participation pool does not issue, then the lines
-    themselves.  An account whose whole pool is charged gets no line."""
+    charged to it, the reserve also taking what the participation pool does not issue, then one
+    credit per recipient across pools.  An account whose whole pool is charged gets no line."""
     held = {key for key, _, _, acct, _ in POOLS if acct}
     if set(accounts) - held:
         raise Refusal("pool_account_unexpected", ", ".join(sorted(set(accounts) - held)))
@@ -344,7 +344,16 @@ def distribution_issuance(accounts: Dict[str, bytes], lines: List[Tuple[str, byt
             raise Refusal("pool_overdrawn", key)
         if amount > 0:
             out.append((accounts[key], amount))
-    return out + [(addr, amount) for _, addr, amount in lines]
+    sources = set()
+    credits: Dict[bytes, int] = {}
+    for pool, addr, amount in lines:
+        if addr in accounts.values() or (pool, addr) in sources:
+            raise Refusal("not_increasing")
+        sources.add((pool, addr))
+        credits[addr] = credits.get(addr, 0) + amount
+        if credits[addr] > U128_MAX:
+            raise Refusal("amount_overflow")
+    return out + list(credits.items())
 
 
 def devnet_key_sets(root: Optional[str] = None) -> Tuple[set, set]:

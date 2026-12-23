@@ -58,9 +58,13 @@ pub fn client_key(address: IpAddr) -> ClientKey {
 /// comes from one of the `trusted` proxies, and then from the right: each address that is itself a
 /// trusted proxy is skipped, and the first other one is the client. A list that ends in a text
 /// that is not an address, or that names only trusted proxies, leaves the client the nearest
-/// address that was read (never an address the client could have written itself).
+/// address that was read (never an address the client could have written itself). A proxy matches
+/// in either form of an IPv4 address: plain or IPv4-mapped IPv6.
 pub fn client_address(peer: IpAddr, forwarded: Option<&str>, trusted: &[IpAddr]) -> IpAddr {
-    let is_trusted = |address: IpAddr| trusted.contains(&address.to_canonical());
+    let is_trusted = |address: IpAddr| {
+        let address = address.to_canonical();
+        trusted.iter().any(|proxy| proxy.to_canonical() == address)
+    };
     let mut client = peer.to_canonical();
     if !is_trusted(client) {
         return client;
@@ -420,6 +424,28 @@ mod tests {
         let trusted = [address("10.0.0.1")];
         assert_eq!(
             client_address(address("::ffff:10.0.0.1"), Some("198.51.100.9"), &trusted),
+            address("198.51.100.9")
+        );
+    }
+
+    #[test]
+    fn a_trusted_proxy_written_in_ipv4_mapped_form_is_that_proxy() {
+        let trusted = [address("::ffff:10.0.0.1"), address("::ffff:10.0.0.2")];
+        assert_eq!(
+            client_address(address("10.0.0.1"), Some("198.51.100.9"), &trusted),
+            address("198.51.100.9")
+        );
+        assert_eq!(
+            client_address(address("::ffff:10.0.0.1"), Some("198.51.100.9"), &trusted),
+            address("198.51.100.9")
+        );
+        // A forwarded hop that is a trusted proxy in mapped form is skipped too.
+        assert_eq!(
+            client_address(
+                address("10.0.0.1"),
+                Some("198.51.100.9, 10.0.0.2"),
+                &trusted
+            ),
             address("198.51.100.9")
         );
     }

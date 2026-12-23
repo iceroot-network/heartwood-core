@@ -163,6 +163,28 @@ fn config_json_is_found_where_the_reference_looks_for_it() {
     }
 }
 
+/// The refusal of a missing network names the `config.json` that was read, the first that exists,
+/// and the last place looked at only when none does.
+#[test]
+fn a_missing_network_names_the_config_json_that_was_read() {
+    let home = scratch("missing-network-file");
+    let cwd = home.clone();
+    let named = |dir: &Path| {
+        let set = env(&[("HEARTWOOD_PATH_CONFIG", dir.to_str().unwrap())]);
+        match resolve(Role::Relay, &flags(None, None), &set, &home, &cwd) {
+            Err(InstanceError::MissingNetwork { config }) => config,
+            other => panic!("{other:?}"),
+        }
+    };
+    let set = home.join("set");
+    write_config(&set, r#"{"token": "heartwood"}"#);
+    assert_eq!(named(&set), set.join("config.json"));
+    let empty = home.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let own = home.join(".config/heartwood/config.json");
+    assert_eq!(named(&empty), own);
+}
+
 #[test]
 fn a_network_is_discovered_only_when_one_has_a_complete_chain_definition() {
     let home = scratch("discover");
@@ -195,6 +217,28 @@ fn a_network_is_discovered_only_when_one_has_a_complete_chain_definition() {
     }
     let two = resolve(Role::Relay, &flags(None, None), &env, &home, &cwd);
     assert!(matches!(two, Err(InstanceError::MissingNetwork { .. })));
+}
+
+/// A network built into the release is complete with its genesis block and exceptions: the
+/// updater moves its `network.json` and `milestones.json` aside, and the commands still find it.
+#[test]
+fn a_built_in_network_is_discovered_from_its_genesis_block_and_exceptions() {
+    let home = scratch("discover-built-in");
+    let cwd = home.clone();
+    let env = env(&[]);
+    let name = heartwood_kernel::config::embedded::TEST_PROFILE;
+    let crypto = home.join(".config/heartwood").join(name).join("crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    fs::write(crypto.join("genesisBlock.json"), "{}").unwrap();
+    let partial = resolve(Role::Relay, &flags(None, None), &env, &home, &cwd);
+    assert!(matches!(partial, Err(InstanceError::MissingNetwork { .. })));
+    fs::write(crypto.join("exceptions.json"), "{}").unwrap();
+    let found = resolve(Role::Relay, &flags(None, None), &env, &home, &cwd).unwrap();
+    assert_eq!(found.network, name);
+    assert_eq!(
+        heartwood_cli::instance::discover_network("heartwood", &env, &home, &cwd).as_deref(),
+        Some(name)
+    );
 }
 
 #[test]
@@ -267,10 +311,11 @@ macro_rules! old_path_variable {
             )
             .unwrap_err();
             assert!(matches!(refused, InstanceError::OldName(_)), "{refused:?}");
-            assert_eq!(
-                refused.to_string(),
-                format!("(environment): {} is an old name: use {}", $old, $new)
-            );
+            // The new name, and where it is set: not in .env, which is read after the directories.
+            let text = refused.to_string();
+            let named = format!("(environment): {} is an old name: use {}, ", $old, $new);
+            assert!(text.starts_with(&named), "{text}");
+            assert!(text.contains("process's environment"), "{text}");
         }
     )*};
 }

@@ -385,6 +385,23 @@ pub fn transaction(
     tip: u32,
     finalized: Option<u32>,
 ) -> Result<Value, ApiError> {
+    render_tx(
+        context,
+        connection,
+        transaction,
+        (height, position, tip, finalized),
+        None,
+    )
+}
+
+fn render_tx(
+    context: &Context,
+    connection: &Connection,
+    transaction: &Transaction<Operation>,
+    at: (u32, u32, u32, Option<u32>),
+    history: Option<&crate::sealing::Row>,
+) -> Result<Value, ApiError> {
+    let (height, position, tip, finalized) = at;
     let facts = Facts::gather(context, connection, height, &[transaction])?;
     let hrp = context.network.hrp;
     let unsigned = transaction.unsigned();
@@ -412,10 +429,34 @@ pub fn transaction(
     );
     metadata.insert("fee".into(), Value::from(text::amount_text(unsigned.fee)));
     metadata.insert("memo".into(), Value::from(unsigned.memo.as_str()));
-    metadata.insert("size".into(), Value::from(transaction.len()));
+    if let Some(size) = history.map_or_else(|| Some(transaction.len()), |row| row.size) {
+        metadata.insert("size".into(), Value::from(size));
+    }
     let body = to_view_body_with(&unsigned.operation, hrp, contradiction_name);
     metadata.insert("body".into(), body);
-    metadata.insert("witness".into(), to_view_witness(transaction.witnesses()));
+    if let Some(row) = history {
+        metadata.insert(
+            "witness_status".into(),
+            Value::from(if row.sealed { "sealed" } else { "full" }),
+        );
+        metadata.insert(
+            "unsigned".into(),
+            Value::from(text::hex_text(transaction.unsigned_bytes())),
+        );
+        metadata.insert(
+            "witness_digest".into(),
+            Value::from(text::hex_text(&row.digest)),
+        );
+        if let Some(key) = transaction.carried_key() {
+            metadata.insert(
+                "carried_key".into(),
+                Value::from(text::hex_text(key.as_bytes())),
+            );
+        }
+    }
+    if !history.is_some_and(|row| row.sealed) {
+        metadata.insert("witness".into(), to_view_witness(transaction.witnesses()));
+    }
     metadata.insert(
         "confirmations".into(),
         Value::from(text::confirmations(tip, height)),
@@ -464,4 +505,107 @@ pub fn block_level(
         "operations": operations,
         "metadata": { "kind": "block", "position": count },
     })))
+}
+
+/// One response can touch several transactions in a block. Decode and verify its
+/// bounded vector once, never caching a response across snapshots or cursor changes.
+pub(super) struct Transactions<'a> {
+    context: &'a Context,
+    connection: &'a Connection,
+    finalized: Option<u32>,
+    tip: u32,
+    raw: bool,
+    versioned: bool,
+    current: Option<(u32, crate::sealing::Body)>,
+}
+
+impl<'a> Transactions<'a> {
+    pub(super) fn new(
+        context: &'a Context,
+        connection: &'a Connection,
+        tip: u32,
+        finalized: Option<u32>,
+        raw: bool,
+        fields: &super::request::Fields,
+    ) -> Self {
+        Self {
+            context,
+            connection,
+            tip,
+            finalized,
+            raw,
+            versioned: fields.get("history_version").is_some(),
+            current: None,
+        }
+    }
+
+    fn load(&mut self, height: u32) -> Result<&crate::sealing::Body, ApiError> {
+        if self.current.as_ref().is_none_or(|(at, _)| *at != height) {
+            let body =
+                crate::sealing::Body::read(self.connection, height, &self.context.milestones)?;
+            self.current = Some((height, body));
+        }
+        let (_, body) = self.current.as_ref().ok_or_else(ApiError::internal)?;
+        Ok(body)
+    }
+
+    /// Check even an empty block and the rows beyond the operation display limit.
+    pub(super) fn check_block(&mut self, height: u32) -> Result<(), ApiError> {
+        if self.context.reader.activation.is_some() {
+            let negotiated = self.versioned;
+            let body = self.load(height)?;
+            if !negotiated && body.rows.iter().any(|row| row.sealed) {
+                return Err(ApiError::invalid(
+                    "history_version_required",
+                    Some("history_version"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn item(
+        &mut self,
+        height: u32,
+        position: i64,
+        bytes: &[u8],
+    ) -> Result<Value, ApiError> {
+        let position = u32::try_from(position).map_err(|_| super::search::corrupt("a position"))?;
+        let context = self.context;
+        let connection = self.connection;
+        let decoded;
+        let (tip, finalized, raw, versioned) = (self.tip, self.finalized, self.raw, self.versioned);
+        let (tx, history) = if context.reader.activation.is_some() {
+            let row = self.load(height)?.row(position)?;
+            if row.sealed && !versioned {
+                return Err(ApiError::invalid(
+                    "history_version_required",
+                    Some("history_version"),
+                ));
+            }
+            (&row.tx, versioned.then_some(row))
+        } else {
+            decoded = decode(context, connection, height, bytes)?;
+            (&decoded, None)
+        };
+        let mut value = render_tx(
+            context,
+            connection,
+            tx,
+            (height, position, tip, finalized),
+            history,
+        )?;
+        if raw
+            && !history.is_some_and(|row| row.sealed)
+            && let Some(metadata) = value.get_mut("metadata").and_then(Value::as_object_mut)
+        {
+            let raw = if context.reader.activation.is_some() {
+                tx.bytes()
+            } else {
+                bytes
+            };
+            metadata.insert("raw".into(), Value::from(text::hex_text(raw)));
+        }
+        Ok(value)
+    }
 }

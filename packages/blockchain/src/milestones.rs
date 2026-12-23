@@ -8,8 +8,11 @@
 //! digest, refuses the start.
 
 use heartwood_crypto::Milestones;
+use heartwood_crypto::validation::names::{NameRules, RulesError};
 use heartwood_database::MilestoneEntryRow;
 use thiserror::Error;
+
+use crate::errors::StartError;
 
 /// Why the applied first entry of a store that holds blocks refuses a configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -136,6 +139,30 @@ pub(crate) fn store_forms(
     Ok(forms)
 }
 
+/// The start's check of the name lists: every list version a milestone entry names loads from
+/// this build. A list that does not load would stop the node at the first name registration a
+/// block brings, so the start refuses it, before the store is opened: a list that is not well
+/// formed is a damaged build ([`StartError::DamagedBuild`]), a version the release does not have
+/// is [`StartError::UnknownNameList`].
+pub(crate) fn check_name_lists(milestones: &Milestones) -> Result<(), StartError> {
+    for entry in milestones.entries() {
+        let Some(version) = entry.values.names_list_version else {
+            continue;
+        };
+        let height = entry.height;
+        match NameRules::for_version(u32::from(version)) {
+            Ok(_) => {}
+            Err(RulesError::MalformedList(_)) => {
+                return Err(StartError::DamagedBuild { version, height });
+            }
+            Err(RulesError::UnknownVersion(_)) => {
+                return Err(StartError::UnknownNameList { version, height });
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +222,28 @@ mod tests {
         assert_eq!(
             first_changed(&[row(1, 9), row(100, 9)], &configured, 150),
             Some(1)
+        );
+    }
+
+    /// Every entry that names a list version is checked, with its own height; entries that name
+    /// none are passed over. The shipped list of version 1 loads.
+    #[test]
+    fn every_named_list_version_must_load() {
+        let load = |text: &str| Milestones::load(text, heartwood_crypto::Hrp::Tice).unwrap();
+        let none = load(r#"{"milestones": [{"height": 1, "activeValidators": 1}]}"#);
+        assert_eq!(check_name_lists(&none), Ok(()));
+        let one = load(r#"{"milestones": [{"height": 1, "names.listVersion": 1}]}"#);
+        assert_eq!(check_name_lists(&one), Ok(()));
+        let later = load(
+            r#"{"milestones": [{"height": 1, "names.listVersion": 1},
+            {"height": 40, "validator.revokeDelay": 5}, {"height": 90, "names.listVersion": 3}]}"#,
+        );
+        assert_eq!(
+            check_name_lists(&later),
+            Err(StartError::UnknownNameList {
+                version: 3,
+                height: 90
+            })
         );
     }
 }

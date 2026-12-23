@@ -81,13 +81,22 @@ macro_rules! remedy {
 /// The text of `remedy!`, for the store that misses a table.
 const REMEDY: &str = remedy!();
 
-/// What an operator does with a store of another schema version. A store of an earlier release is
-/// not upgraded: the node syncs the chain again from the network into an empty `database`
-/// directory. The data directory also holds the forger's signing record, which stays, so the text
-/// names that one directory and nothing else. A file of a later version was written by a newer
-/// release; a file with no version number gets no advice.
+/// What an operator does with a store of another schema version. A store of version 3 is changed
+/// to version 4 in place by the node's own open at its next start (`Database::open`), so a reader
+/// that opens it first (such as `checkpoint verify`) tells the operator to keep it and start the
+/// node once. A store of another earlier release is not upgraded: the node syncs the chain again
+/// from the network into an empty `database` directory. The data directory also holds the
+/// forger's signing record, which stays, so the text names that one directory and nothing else. A
+/// file of a later version was written by a newer release; a file with no version number gets no
+/// advice.
 fn way_out(found: &str, expected: u32) -> &'static str {
     match found.parse::<u32>() {
+        Ok(3) if expected == 4 => {
+            ": the node changes a store of schema version 3 to version 4 in place at its next \
+             start; do not delete it: keep a copy of the `database` directory of the node's data \
+             directory (`heartwood env paths` prints the data directory), start the node once, \
+             then run the command again"
+        }
         Ok(version) if (1..expected).contains(&version) => concat!(
             ": the store was written by an earlier release, and this release does not upgrade it; ",
             remedy!()

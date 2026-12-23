@@ -91,7 +91,7 @@ impl FastVerification {
 
 /// The last hello refused at a peer's address: the code the node scored the hello with (a code of
 /// the hello table of `docs/spec/wire.md`, such as `chain_id_mismatch` or `genesis_mismatch`, or
-/// `hello_too_slow` for a connection that said no hello in time) and when, in milliseconds since the Unix epoch. It is for the
+/// `hello_too_slow` for a connection that said no hello in time) and when, on the node's monotonic clock (`Clock::monotonic_ms`). It is for the
 /// operator's view of the peer and changes no score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelloRefused {
@@ -119,15 +119,15 @@ pub struct Peer {
     pub validators: Vec<Address>,
     /// The time of the last successful request, in milliseconds.
     pub latency: Option<u32>,
-    /// When the peer was last pinged successfully, in milliseconds since the Unix epoch.
+    /// When the peer was last pinged successfully, on the node's monotonic clock.
     pub last_pinged: Option<i64>,
     /// Whether the peer has not been pinged successfully yet (or was marked stale since).
     pub stale: bool,
     /// Failed requests since the last successful one.
     pub sequential_errors: u32,
-    /// The times of the infractions, in milliseconds since the Unix epoch.
+    /// The times of the infractions, on the node's monotonic clock.
     pub infractions: Vec<i64>,
-    /// The times of the protocol violations, in milliseconds since the Unix epoch.
+    /// The times of the protocol violations, on the node's monotonic clock.
     pub violations: Vec<i64>,
     /// The result of the last full verification.
     pub verification: Option<Verification>,
@@ -218,6 +218,14 @@ impl Peer {
             .is_some_and(|pinged| now_ms.saturating_sub(pinged) < RECENTLY_PINGED_MS)
     }
 
+    /// The time and height of a recent status reply with no subsequent error or stale mark.
+    pub fn fresh_tip(&self, now_ms: i64) -> Option<(i64, u32)> {
+        if self.stale || self.sequential_errors != 0 || !self.recently_pinged(now_ms) {
+            return None;
+        }
+        Some((self.last_pinged?, self.height()?))
+    }
+
     /// Record an infraction at `now_ms`. Two at the same millisecond count once, as the
     /// reference's set of times keeps them.
     pub fn add_infraction(&mut self, now_ms: i64) {
@@ -263,6 +271,8 @@ impl Peer {
 pub struct SharedPeer {
     ip: IpAddr,
     port: u16,
+    /// Set only on the handle used for a public request's acceptance ping.
+    pub(crate) callback: bool,
     peer: Arc<Mutex<Peer>>,
 }
 
@@ -272,6 +282,7 @@ impl SharedPeer {
         SharedPeer {
             ip: peer.ip,
             port: peer.port,
+            callback: false,
             peer: Arc::new(Mutex::new(peer)),
         }
     }

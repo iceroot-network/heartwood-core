@@ -122,7 +122,7 @@ pub fn snapshot(context: &Context, fields: &Fields) -> Answer {
 /// The page of the snapshot at the block `at`.
 fn page_at(context: &Context, connection: &rusqlite::Connection, at: Tip, page: &Paging) -> Answer {
     let all = source::all_registered(connection, at.height)?;
-    let rounds = source::rounds(connection, at.height)?;
+    let rounds = source::rounds(connection, at.height, &context.milestones)?;
     let (first, last) = page.window(all.len());
     let mut histories = source::seat_history(
         connection,

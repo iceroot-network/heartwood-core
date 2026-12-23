@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use crate::errors::SessionError;
 use crate::handshake::HelloSource;
 use crate::nes::{ConnectOptions, ErrorHook, Session};
+use crate::peer::SharedPeer;
 use crate::seams::PeerTransport;
 #[cfg(any(test, feature = "difftest"))]
 use crate::transport;
@@ -31,6 +32,7 @@ pub const RECONNECT_PAUSE: Duration = Duration::from_secs(10);
 pub struct Connector {
     options: ConnectOptions,
     dial: Dial,
+    callback: Dial,
     /// What the first frame of a session carries and how the reply is judged; none for a
     /// connector without a hello (the tests' mock peers, behind `difftest`).
     hello: Option<HelloSource>,
@@ -88,10 +90,19 @@ impl Connector {
         let (options, shared) = (ConnectOptions::default(), Arc::default());
         Connector {
             options,
+            callback: dial.clone(),
             dial,
             hello: None,
             shared,
         }
+    }
+
+    /// Use this dial when a public request needs a new session for its callback.
+    /// Current sessions, reconnect limits and the hello are shared with ordinary dials.
+    #[must_use]
+    pub fn with_callback_dial(mut self, dial: Dial) -> Self {
+        self.callback = dial;
+        self
     }
 
     /// The same connector whose sessions open with the hello of the specification:
@@ -113,14 +124,14 @@ impl Connector {
         timeout: Duration,
         max_payload: usize,
     ) -> Result<Vec<u8>, SessionError> {
-        let session = self.connect(address).await?;
+        let session = self.connect(address, &self.dial).await?;
         session.request(route, payload, timeout, max_payload).await
     }
 
     /// The IP's session, created and connected when there is none. A session being created is
     /// returned as it is, so a request made before it has connected fails at once, as the
     /// reference's does.
-    async fn connect(&self, address: SocketAddr) -> Result<Session, SessionError> {
+    async fn connect(&self, address: SocketAddr, dial: &Dial) -> Result<Session, SessionError> {
         let ip = address.ip();
         let cached = lock(&self.shared.sessions).get(&ip).cloned();
         if let Some((serial, session)) = cached {
@@ -151,9 +162,8 @@ impl Connector {
                 ),
                 None => None,
             };
-            let dial = self.dial.clone();
             let (session, connected) =
-                Session::connect_hello(address, self.options, hello, hook, dial);
+                Session::connect_hello(address, self.options, hello, hook, dial.clone());
             sessions.insert(ip, (serial, session.clone()));
             lock(&self.shared.created).insert(ip, Instant::now());
             (session, connected)
@@ -228,13 +238,19 @@ fn hook(shared: Weak<Shared>, ip: IpAddr, serial: u64) -> ErrorHook {
 impl PeerTransport for Connector {
     async fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
         max_payload: usize,
     ) -> Result<Vec<u8>, SessionError> {
-        Connector::emit(self, address, route, payload, timeout, max_payload).await
+        let dial = if peer.callback {
+            &self.callback
+        } else {
+            &self.dial
+        };
+        let session = self.connect(peer.address(), dial).await?;
+        session.request(route, payload, timeout, max_payload).await
     }
 
     fn disconnect(&self, ip: IpAddr) {

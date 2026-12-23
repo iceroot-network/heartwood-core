@@ -22,7 +22,9 @@
 //!   `getCurrentRound` or `getNetworkState` fails or times out, and when the loop asks
 //!   ([`RelayLink::pass_over`]); the other calls reuse the relay last selected.
 //! - `getCurrentRound`, `getSlotNumber` and `syncBlockchain` select a relay first; the other
-//!   calls reuse the relay last selected, on the first of the keys whose session there is ready.
+//!   calls reuse the relay last selected, on the first of the keys whose session there is ready
+//!   and whose hello was accepted; a link whose calls were answered comes before one that has
+//!   answered none, since a relay may accept the hello of a key it does not serve.
 //! - A session has a 20 MiB receive limit, reconnects without limit with the reference's back-off
 //!   and has its sockets bound to the `localAddress` option when set. Its errors are logged; a
 //!   replaced session is silenced first.
@@ -30,10 +32,10 @@
 //!   with the headers `{port: 0, version}`; JSON for the internal ones), has its deadline
 //!   ([`crate::deadlines`]), and fails as [`RelayError::Communication`] with the endpoint
 //!   `<hostname>:<port><<route id>>` and the nes error's message.
-//! - `emitEvent` is sent only when some relay's address text, as configured, contains `127.0.0.1`
-//!   or `::1` (so `127.0.0.11` does, `127.1.0.11` and `::ffff:7f00:1` do not), and to the
-//!   selected relay; otherwise it logs "emitEvent: unable to find any local hosts" when it is
-//!   called. The log lines and errors write each relay's address as configured too.
+//! - `emitEvent` is sent only when some relay's address is a loopback address of this machine
+//!   ([`is_local`]: any of `127.0.0.0/8`, and `::1` or `::ffff:127.0.0.1` however they are
+//!   written), and to the selected relay; otherwise it logs "emitEvent: unable to find any local
+//!   hosts" when it is called. The log lines and errors write each relay's address as configured.
 //! - **The hello.** [`Client::hello`] writes the hello of a key's link: the chain, the key's node
 //!   id, the validator the key belongs to and ports of 0. The nes session of the link sends it as the payload of
 //!   its first frame and judges the relay's hello against the node id the relay is pinned to
@@ -171,6 +173,8 @@ pub struct Client {
     demoted: Mutex<Vec<Vec<Option<Instant>>>>,
     /// What each relay's operator was last told of it, and when.
     warned: Vec<Told>,
+    /// The same for each key's refused hellos, `[relay * keys + key]`.
+    refusals: Vec<Told>,
     /// What the next hello to each relay states.
     facts: Arc<Facts>,
     disposed: AtomicBool,
@@ -189,6 +193,9 @@ struct Link {
     settled: Arc<AtomicBool>,
     /// Whether the relay answered the hello and it was accepted.
     accepted: Arc<AtomicBool>,
+    /// Whether a call on the link was answered: an accepted hello does not say that the relay
+    /// serves the key, whose first request it may refuse.
+    answered: Arc<AtomicBool>,
 }
 
 impl Client {
@@ -248,6 +255,9 @@ impl Client {
             key_selected,
             demoted: Mutex::new(vec![vec![None; relays_len]; keys_len.saturating_add(1)]),
             warned: (0..relays_len).map(|_| Arc::default()).collect(),
+            refusals: (0..relays_len.saturating_mul(keys_len))
+                .map(|_| Arc::default())
+                .collect(),
             facts,
             disposed: AtomicBool::new(false),
         };
@@ -526,6 +536,13 @@ impl Client {
         let ended = Arc::clone(&settled);
         let accepted = Arc::new(AtomicBool::new(false));
         let judged = Arc::clone(&accepted);
+        let answered = Arc::new(AtomicBool::new(false));
+        let served = Arc::clone(&answered);
+        let told = Arc::clone(
+            self.refusals
+                .get(relay.saturating_mul(self.keys.len()).saturating_add(key))?,
+        );
+        let validator = (self.keys.get(key)?.validator).to_text(self.options.facts.chain.hrp);
         let (facts, asking, headers) = (
             Arc::clone(&self.facts),
             session.clone(),
@@ -548,6 +565,7 @@ impl Client {
                         while asking.is_ready() {
                             if let Some(height) = tip_of(&asking, &headers).await {
                                 facts.learned(relay, height);
+                                served.store(true, Ordering::Release);
                                 break;
                             }
                             tries = tries.saturating_add(1);
@@ -584,6 +602,13 @@ impl Client {
                 Err(failure @ SessionError::Protocol(ProtocolError::Hello(_))) => {
                     warning!("The relay at {address} was not linked: {failure} :bangbang:");
                 }
+                // Any other refusal is the relay's reason, which only this line names.
+                Err(SessionError::HelloRefusedByPeer(refusal)) if due(&told, refusal.code()) => {
+                    let code = refusal.code();
+                    warning!(
+                        "The relay at {address} refused the link of validator {validator}: {code} :bangbang:"
+                    );
+                }
                 Err(_) => {}
             }
         });
@@ -593,6 +618,7 @@ impl Client {
             opened: Instant::now(),
             settled,
             accepted,
+            answered,
         })
     }
 
@@ -632,11 +658,16 @@ impl Client {
                     r#"Expected value which is "non-null and non-undefined""#,
                 ));
             }
-            links
-                .find(|link| link.session.is_ready())
-                .map(|l| l.session.clone())
+            // As the choice of the relay: a link whose hello is not yet answered and accepted
+            // refuses every request. One whose calls were answered comes first.
+            let ready: Vec<&Link> = (links)
+                .filter(|link| link.session.is_ready() && link.accepted.load(Ordering::Acquire))
+                .collect();
+            (ready.iter().find(|l| l.answered.load(Ordering::Acquire)))
+                .or(ready.first())
+                .map(|l| (l.session.clone(), Arc::clone(&l.answered)))
         };
-        let Some(session) = session else {
+        let Some((session, answered)) = session else {
             return Err(failed("Failed to send message - server disconnected"));
         };
         let timeout = deadline.remaining();
@@ -645,7 +676,10 @@ impl Client {
         }
         let request = session.request(route, payload, timeout, receive);
         match tokio::time::timeout_at(deadline.0, request).await {
-            Ok(Ok(answer)) => Ok(answer),
+            Ok(Ok(answer)) => {
+                answered.store(true, Ordering::Release);
+                Ok(answer)
+            }
             Ok(Err(failure)) => Err(failed(&message(&failure))),
             Err(_) => Err(failed("Request timed out")),
         }
@@ -699,6 +733,14 @@ impl Client {
             .map(drop)
             .map_err(|refused| self.refused(route, only, refused))
     }
+}
+
+/// Whether the relay address `address` is a loopback address of this machine: any of
+/// `127.0.0.0/8`, or `::1`, an IPv4 loopback address mapped into IPv6 included. The address is the
+/// parsed one, so its spelling does not matter (`0:0:0:0:0:0:0:1` is `::1`), and an address that
+/// merely contains `::1` in its text, such as `2001:db8::1`, is not one.
+pub fn is_local(address: IpAddr) -> bool {
+    address.to_canonical().is_loopback()
 }
 
 /// The height of the tip a relay states in its answer to `getStatus` on `session`, if it answers.
@@ -842,6 +884,25 @@ impl RelayLink for Client {
         ) else {
             return Ok(None);
         };
+        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            use heartwood_p2p_wire::codecs::history;
+            let headers = self
+                .headers
+                .as_ref()
+                .map_err(|error| self.refused(route, None, error))?;
+            let bad = || self.refused(route, None, "invalid history response");
+            let query = history::request(height, 1, headers).ok_or_else(bad)?;
+            let answer = self.emit(route, query, deadline, None).await?;
+            let page = history::Page::decode(&answer, &self.options.facts.chain, height, 1)
+                .ok_or_else(bad)?;
+            let block = page.blocks.into_iter().next().ok_or_else(bad)?;
+            // The relay cannot authorize an identical retry. Even an ostensibly
+            // full remote block supplies a bound only. Local full records still
+            // resend the exact bytes that this forger committed.
+            return crate::first_start::header_bound(&block)
+                .map(Some)
+                .ok_or_else(bad);
+        }
         let request = ClientRequest::GetBlocks {
             last_block_height: before,
             block_limit: limit,
@@ -906,10 +967,7 @@ impl RelayLink for Client {
     }
 
     fn emit_event(&self, event: ForgerEvent) -> impl Future<Output = ()> + Send {
-        let local = (self.options.relays.iter()).find(|host| {
-            let text = &host.hostname;
-            text.contains("127.0.0.1") || text.contains("::1")
-        });
+        let local = (self.options.relays.iter()).find(|host| is_local(host.address));
         if local.is_none() {
             error!("emitEvent: unable to find any local hosts :bangbang:");
         }
@@ -955,6 +1013,10 @@ impl RelayLink for Client {
 
     fn pass_over(&self) {
         self.demote(None);
+    }
+
+    fn relays(&self) -> usize {
+        self.options.relays.len()
     }
 
     fn relay_name(&self) -> Option<String> {
@@ -1006,5 +1068,30 @@ impl AttestLink for KeyLink {
         let route = RouteId::PostAttestation;
         let request = internal::encode(&AttestationPost { attestation });
         self.client.ignored(route, request, Some(self.key)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_host_is_any_loopback_address_however_it_is_written_and_only_one() {
+        let local = |text: &str| is_local(text.parse().unwrap());
+        for text in [
+            "127.0.0.1",
+            "127.0.0.10",
+            "127.1.0.11",
+            "127.13.0.31",
+            "::1",
+            "0:0:0:0:0:0:0:1",
+            "::ffff:127.0.0.1",
+            "::ffff:7f00:1",
+        ] {
+            assert!(local(text), "{text}");
+        }
+        for text in ["10.0.0.1", "192.168.1.127", "2001:db8::1", "::", "0.0.0.0"] {
+            assert!(!local(text), "{text}");
+        }
     }
 }

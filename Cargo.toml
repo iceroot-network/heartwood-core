@@ -33,7 +33,7 @@ members = [
 exclude = ["fuzz", "tools/mldsa-diff", "vendor"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.98"
 # AGPL-3.0-only is the default, so a new crate is AGPL unless it says otherwise. The standalone crates
@@ -94,8 +94,8 @@ crypto-common = "=0.2.2"
 digest = "=0.11.3"
 signature = "=3.0.0"
 cpufeatures = "=0.3.1"
-aws-lc-rs = "=1.18.1"
-aws-lc-sys = "=0.45.0"
+aws-lc-rs = "=1.18.2"
+aws-lc-sys = "=0.46.0"
 
 # Hashes and encodings. sha2 shares digest 0.11.
 sha2 = { version = "0.11", features = ["zeroize"] }

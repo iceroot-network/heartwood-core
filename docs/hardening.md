@@ -68,10 +68,18 @@ LoadCredentialEncrypted=key-passphrase:/etc/credstore.encrypted/key-passphrase.c
 ExecStart=/usr/local/bin/heartwood forger run --token=heartwood --network=NETWORK --passphrase-file=%d/key-passphrase
 ```
 
-`16M` is a generous figure, not a measured one: the lock is exact, a page for the passphrase and one for
-each key, so 1 MiB covers two hundred keys. Replace the generated `ExecStart` line with the one
+`16M` is a generous figure, not a measured one: the lock is exact, a page for the passphrase and two for
+each key (the forger holds one copy for signing and one for TLS), so 1 MiB covers more than a hundred keys. Replace the generated `ExecStart` line with the one
 here, which adds `--passphrase-file`. Under a unit the service manager's variables make `heartwood <role> status` report
 `online (systemd)`.
+
+For a system unit with `User=`, systemd hands the credential over as a file of root's, mode 0400, with an
+access control list entry that lets the service's user read it; `ls` and `stat` show it as 0440. A passphrase
+file of that form is accepted when all of these hold: it is owned by root and group root, it has no group
+write or execute bit and no bit for others, and it lies directly in the directory `$CREDENTIALS_DIRECTORY`
+names (`%d`), compared after both paths are resolved. Every other passphrase file, and every key file, must
+still be owned by the user the node runs as (or by root) with no group or other permission, and none may be
+a symbolic link.
 
 ## 3. Three layouts
 
@@ -156,8 +164,9 @@ what makes a block valid. Keys not named here keep the defaults of the operating
    private relay's firewall and add node ids where an address can change.
 6. **Check it.** From a host that is not a sentry, a peer list taken from a sentry (`p2p.peer.getPeers`) does
    not hold the private relay, and the sentry's `/network/status` answer has no `peers` field. `heartwood doctor` on the
-   private relay reports the forger's link, the relay's attestation of its forger and `remoteAccess`
-   (checks `forger.link`, `quorum.attestation`, `net.remote-access`). Measured live-network sentry validation
+   private relay reports `remoteAccess` (check `net.remote-access`); the forger's link and the relay's
+   attestation of its forger (checks `forger.link`, `quorum.attestation`) skip there, because no forger
+   runs on that host, and report on the forger's host. Measured live-network sentry validation
    results will be recorded here from public testnet telemetry.
 
 `pinnedPeers` is a separate tool: entries `<ip>@<node id>` that make a connection to or from that address
@@ -181,7 +190,7 @@ freeze them has not been run on the new formats.
 | Inbound sockets from all addresses together, and the part of them only known peers may use | 512 and 128 | `maxInboundConnections`, `reservedInboundConnections` |
 | Time an inbound session may make no request after its hello before it is closed, pings answered or not | 60 s | `idleAfterHelloSeconds` |
 | Requests per second to one peer; `postTransactions` per second | 100; 25 | `rateLimit`, `rateLimitPostTransactions` |
-| The score at which an address or a node id is banned; the decay | 100; 20 points a minute | fixed |
+| The score at which an address (an IPv6 address counts by its /64) or a node id is banned; the decay | 100; 20 points a minute | fixed |
 | The weights of an offence | 10 for an invalid signature or a request over the limit; 25 for a refusal or a failed handshake check | fixed |
 | The score at which a block of addresses (/24, IPv6 /64) is banned; the decay | 500; 100 points a minute | fixed |
 | How long a ban lasts | 10 seconds | `server.banSeconds` |

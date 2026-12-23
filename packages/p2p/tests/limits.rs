@@ -418,6 +418,51 @@ fn the_caps_hold_all_sockets_to_a_total_and_keep_a_share_for_known_peers() {
     );
 }
 
+#[test]
+fn only_an_attempt_every_other_cap_admits_waits_for_room_and_waiters_count_as_sockets() {
+    let limits = SubnetLimits {
+        per_address: 3,
+        handshakes: 5,
+        ..SubnetLimits::default()
+    };
+    let total = TotalLimit {
+        connections: 2,
+        reserved: 0,
+    };
+    let caps = InboundCaps::with_limits(2, limits).with_total(total);
+    assert_eq!(caps.admit_limited(far(1)), Ok(()));
+    assert_eq!(caps.admit_limited(far_block(1)), Ok(()));
+    assert_eq!(caps.admit_limited(far(1)), Err(CapRefusal::Total));
+    // The address holds one socket and may hold three: two attempts may wait, the third may not.
+    let first = caps.wait_for_room(far(1)).expect("within its cap");
+    let second = caps.wait_for_room(far(1)).expect("within its cap");
+    assert_eq!((first.in_subnet(), second.in_subnet()), (1, 2));
+    assert_eq!(
+        caps.wait_for_room(far(1)).map(|_| ()),
+        Err(CapRefusal::PerAddress)
+    );
+    // A waiting address counts toward its subnet's addresses: the third address finds no room.
+    let other = caps.wait_for_room(far(2)).expect("a second address");
+    assert_eq!(
+        caps.wait_for_room(far(3)).map(|_| ()),
+        Err(CapRefusal::Addresses)
+    );
+    // And the waiters count toward the subnet's handshakes: one in its handshake and three waiting.
+    let more = caps.wait_for_room(far(2)).expect("four of five");
+    assert_eq!(
+        caps.wait_for_room(far(2)).map(|_| ()),
+        Err(CapRefusal::Handshakes)
+    );
+    // An attempt that stops waiting makes room for another.
+    drop(first);
+    assert_eq!(caps.wait_for_room(far(1)).map(|_| ()), Ok(()));
+    drop((second, other, more));
+    // Nothing is left waiting: the subnet holds its one socket again, and a release empties it.
+    caps.handshaken(far(1));
+    caps.release(far(1));
+    assert_eq!(caps.admit_limited(far(1)), Ok(()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_server_holds_sockets_from_many_subnets_to_a_total() {
     let bench = Bench::with(ServerOptions {
@@ -652,6 +697,110 @@ async fn a_full_stranger_pool_makes_room_for_a_new_address() {
         "a /24 that holds as many as the biggest takes nothing"
     );
     assert!(!closed_socket_of(&bench, peer(2)));
+}
+
+/// Whether the server has already closed `client`, without waiting.
+fn already_closed(client: &mut tokio::io::DuplexStream) -> bool {
+    use futures_util::FutureExt;
+    use tokio::io::AsyncReadExt;
+    let mut byte = [0u8; 1];
+    matches!(client.read(&mut byte).now_or_never(), Some(Ok(0)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_from_one_address_evicts_no_more_sockets_than_the_address_may_hold() {
+    let bench = Bench::with(ServerOptions {
+        max_inbound_connections: 31,
+        reserved_inbound_connections: 1,
+        ..options()
+    })
+    .await;
+    // Thirty strangers' sockets of one /24 fill the part of the total strangers may use.
+    let mut held = Vec::new();
+    for last in 2..=31 {
+        held.push(bench.raw(peer(last)).await.expect("within the total"));
+    }
+    // One address of another /24 opens fifty sockets at once and says nothing on any of them.
+    let mut burst: Vec<_> = (0..50).map(|_| open_silent(&bench, far(9))).collect();
+    sleep(ms(1_000)).await;
+    let events = bench.fakes.events.events();
+    let evicted = events
+        .iter()
+        .filter(|(_, from, open)| !*open && *from != far(9))
+        .count();
+    let admitted: usize = (burst.iter_mut())
+        .map(|client| usize::from(!already_closed(client)))
+        .sum();
+    // The address may hold eight sockets: an attempt that would be refused anyway takes no place.
+    assert!(admitted >= 1, "the address still finds room");
+    assert!(admitted <= 8, "{admitted} sockets of one address");
+    assert!(
+        evicted <= admitted,
+        "{evicted} sockets evicted for {admitted} admitted"
+    );
+}
+
+/// A raw client from `ip` whose connection the server serves on a runtime of its own, on a thread
+/// of its own, so that newcomers wait and ask at the same moment as the sockets that close for
+/// them: whether the server admitted it.
+fn newcomer_on_a_thread(bench: &Bench, ip: IpAddr) -> std::thread::JoinHandle<bool> {
+    let server = std::sync::Arc::clone(&bench.server);
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async move {
+            let (client, served) = tokio::io::duplex(64 * 1024 * 1024);
+            server.accept(Box::new(served), ip);
+            let raw = Raw::open(client).await;
+            // The runtime serves the connection until every newcomer had its time.
+            sleep(ms(700)).await;
+            raw.is_some()
+        })
+    })
+}
+
+/// Four addresses, each alone in its /24, arrive at once at a pool that one /24 fills: how many
+/// of them are admitted, and how many sockets of the full /24 are closed.
+async fn four_newcomers_at_a_full_pool() -> (usize, usize) {
+    let bench = Bench::with(ServerOptions {
+        max_inbound_connections: 31,
+        reserved_inbound_connections: 1,
+        ..options()
+    })
+    .await;
+    let mut held = Vec::new();
+    for last in 2..=31 {
+        held.push(bench.raw(peer(last)).await.expect("within the total"));
+    }
+    let newcomers: Vec<_> = (1..=4)
+        .map(|n| newcomer_on_a_thread(&bench, far_block(n)))
+        .collect();
+    sleep(ms(900)).await;
+    let admitted = (newcomers.into_iter())
+        .filter(|newcomer| newcomer.is_finished())
+        .map(|newcomer| usize::from(newcomer.join().expect("the newcomer's thread")))
+        .sum();
+    let events = bench.fakes.events.events();
+    let evicted = (events.iter())
+        .filter(|(_, from, open)| !*open && (2..=31).any(|last| *from == peer(last)))
+        .count();
+    (admitted, evicted)
+}
+
+#[tokio::test]
+async fn newcomers_that_arrive_together_each_get_the_place_made_for_them() {
+    // The first socket that ends wakes every newcomer that waits; one that finds no room yet must
+    // wait for the socket closed for it, not be refused while that socket closes.
+    let mut runs = Vec::new();
+    for _ in 0..10 {
+        runs.push(four_newcomers_at_a_full_pool().await);
+    }
+    let for_nobody: usize = (runs.iter())
+        .map(|(admitted, evicted)| evicted.saturating_sub(*admitted))
+        .sum();
+    assert_eq!(for_nobody, 0, "(admitted, evicted) per run: {runs:?}");
 }
 
 #[tokio::test(start_paused = true)]

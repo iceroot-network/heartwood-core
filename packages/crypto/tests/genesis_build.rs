@@ -895,7 +895,9 @@ fn whole() -> Whole {
         scope,
         plain: plain_rules(),
     };
-    let (pool, members) = (fresh(), [fresh(), fresh(), fresh()]);
+    // The pool's key is fixed: the tests that need a key sorting after it ([`sorting_after`]) then
+    // find the same one on every run.
+    let (pool, members) = (seeded(0x50, 0x50), [fresh(), fresh(), fresh()]);
     let keys = members.each_ref().map(public_key_of);
     inputs.pool_conversions = vec![desk.signed(&pool, 1, 0, |b| {
         b.multisig_register(2, &keys).expect("a conversion")
@@ -1070,16 +1072,21 @@ fn a_key_that_is_still_an_account_key_or_a_member_stays_in_use() {
 
 // ---- a key that was converted away and is named again (operations.md, section 6) ---------------------
 
+/// The secret key of the seed of 32 bytes `fill` with `first` as its first byte.
+fn seeded(first: u8, fill: u8) -> AnySecretKey {
+    let mut seed = [fill; 32];
+    seed[0] = first;
+    AnySecretKey::MlDsa65(MlDsaSeed::from_bytes(zeroize::Zeroizing::new(seed)))
+}
+
 /// A secret key whose address sorts after `first`'s: its conversion follows the first one's. The
 /// keys come from fixed seeds counted upward, so the choice is the same on every run and the search
-/// is bounded (each try is after `first` with probability one half).
+/// is bounded. The search can only fail when `first` sorts after all sixty-four of them, which a
+/// random key does once in sixty-five runs: `first` is therefore a fixed key too (the pool of
+/// [`whole`]), and the answer is the same on every run.
 fn sorting_after(first: &AnySecretKey) -> AnySecretKey {
     (1u8..=64)
-        .map(|byte| {
-            let mut seed = [0x7a; 32];
-            seed[0] = byte;
-            AnySecretKey::MlDsa65(MlDsaSeed::from_bytes(zeroize::Zeroizing::new(seed)))
-        })
+        .map(|byte| seeded(byte, 0x7a))
         .find(|key| address_of(key) > address_of(first))
         .expect("one of sixty-four fixed seeds sorts after the key")
 }

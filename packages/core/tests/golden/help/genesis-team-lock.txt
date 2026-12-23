@@ -1,10 +1,11 @@
-Write or check the schedule of the team's time lock
+Build or verify the team lock schedule and draft an unsigned transfer
 
 Usage: heartwood genesis team-lock <COMMAND>
 
 Commands:
   build   Write the 16-tranche schedule for an epoch, a genesis date and a block time
   verify  Recompute a published schedule from its inputs and report every difference
+  draft   Verify the schedule and write one unsigned ROOT time-lock transfer offline
   help    Print this message or the help of the given subcommand(s)
 
 Options:

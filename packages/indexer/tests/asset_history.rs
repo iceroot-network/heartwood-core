@@ -188,6 +188,114 @@ fn the_holders_of_an_asset_are_ordered_by_balance_and_read_at_any_block() {
 }
 
 #[test]
+fn the_holders_are_paged_in_one_order_and_the_total_follows_the_tip() {
+    let mut w = world("history-holders-paged");
+    let gold = hex_of(&w.gold);
+    let page = |w: &World, limit: u64, offset: u64| {
+        let reply = w.fixture.ask(
+            "/asset/holders",
+            json!({ "asset_id": gold, "limit": limit, "offset": offset }),
+        );
+        answered(&reply).clone()
+    };
+    let whole = page(&w, 50, 0);
+    let all = whole["holders"].as_array().unwrap().clone();
+    assert_eq!(all.len(), 3);
+    assert_eq!(whole["total_count"], 3);
+    // Pages of two, from 0, 2 and 4: together they are the whole list, the total is the same on
+    // each, and `next_offset` is set only where more follows.
+    let mut together = Vec::new();
+    for offset in [0, 2, 4] {
+        let body = page(&w, 2, offset);
+        assert_eq!(body["total_count"], 3, "offset {offset}");
+        together.extend(body["holders"].as_array().unwrap().iter().cloned());
+        match offset {
+            0 => assert_eq!(body["next_offset"], 2),
+            _ => assert_eq!(body["next_offset"], Value::Null, "offset {offset}"),
+        }
+    }
+    assert_eq!(together, all);
+    // A request again at the same tip answers the same.
+    assert_eq!(page(&w, 2, 0), page(&w, 2, 0));
+    // A new block with a new holder: the total is counted again, and a read at the old block still
+    // gives the old total.
+    let newcomer = actor();
+    let sent = sign_assets(&w.creator, 2, 0, |b| {
+        b.transfer_asset(
+            AssetId::from_bytes(w.gold),
+            &[(newcomer.address, heartwood_primitives::Amount::new(5))],
+        )
+        .unwrap()
+    });
+    w.fixture
+        .push_assets(&BlockSpec::new(7, [0xee; 32], vec![sent]));
+    let body = page(&w, 2, 0);
+    assert_eq!(body["total_count"], 4);
+    assert_eq!(body["next_offset"], 2);
+    let reply = w.fixture.ask(
+        "/asset/holders",
+        json!({ "asset_id": gold, "block_identifier": { "index": 6 } }),
+    );
+    assert_eq!(answered(&reply)["total_count"], 3);
+}
+
+#[test]
+fn a_deep_offset_on_a_list_gives_an_empty_page_and_the_same_total() {
+    let w = world("history-deep-offset");
+    let gold = hex_of(&w.gold);
+    for (path, extra, list) in [
+        (
+            "/asset/transactions",
+            json!({ "asset_id": gold }),
+            "transactions",
+        ),
+        ("/lock/list", json!({}), "locks"),
+        ("/swap/list", json!({}), "swaps"),
+        ("/finality/rounds", json!({}), "rounds"),
+        (
+            "/account/received",
+            json!({ "account_identifier": { "address": text_of(&w.bob) } }),
+            "rows",
+        ),
+    ] {
+        let mut shallow = extra.clone();
+        shallow["offset"] = json!(0);
+        let mut deep = extra.clone();
+        deep["offset"] = json!(1_000);
+        let first = answered(&w.fixture.ask(path, shallow)).clone();
+        let last = answered(&w.fixture.ask(path, deep)).clone();
+        assert_eq!(last["total_count"], first["total_count"], "{path}");
+        assert_eq!(last[list], json!([]), "{path}");
+        assert_eq!(last["next_offset"], Value::Null, "{path}");
+    }
+}
+
+#[test]
+fn a_remembered_total_is_the_total_at_the_block_the_request_reads() {
+    let w = world("history-total-at-block");
+    let gold = hex_of(&w.gold);
+    let total = |request: Value| {
+        let reply = w.fixture.ask("/asset/transactions", request);
+        answered(&reply)["total_count"].as_u64().unwrap()
+    };
+    // The same request over and over, and then the same asset at an earlier block: each total is
+    // that of its own range.
+    for _ in 0..2 {
+        assert_eq!(total(json!({ "asset_id": gold })), 8);
+        assert_eq!(total(json!({ "asset_id": gold, "max_block": 3 })), 3);
+        assert_eq!(total(json!({ "asset_id": gold, "max_block": 2 })), 1);
+    }
+    let swaps = |request: Value| {
+        let reply = w.fixture.ask("/swap/list", request);
+        answered(&reply)["total_count"].as_u64().unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(swaps(json!({})), 1);
+        assert_eq!(swaps(json!({ "max_block": 4 })), 0);
+    }
+}
+
+#[test]
 fn the_history_of_an_asset_lists_the_transactions_that_name_or_move_it_newest_first() {
     let w = world("history-transactions");
     let gold = hex_of(&w.gold);
@@ -389,6 +497,26 @@ fn the_swap_list_shows_each_executed_swap_by_offer_id() {
     assert_eq!(by_offer(json!({ "min_block": 6 })), 0);
 }
 
+/// The swap list with `max_block` is stamped with that block, as if it were the tip, as
+/// `/asset/transactions` is; the received rows keep the indexed tip's stamp (`indexer.md` section 1).
+#[test]
+fn the_swap_list_is_stamped_with_its_max_block_and_the_received_rows_with_the_tip() {
+    let w = world("history-max-block");
+    let stamp = |path: &str, request: Value| {
+        let reply = w.fixture.ask(path, request);
+        answered(&reply)["block_identifier"]["index"].clone()
+    };
+    assert_eq!(stamp("/swap/list", json!({})), 6);
+    assert_eq!(stamp("/swap/list", json!({ "max_block": 4 })), 4);
+    let bob = json!({ "address": text_of(&w.bob) });
+    let received = json!({ "account_identifier": bob, "max_block": 3 });
+    assert_eq!(stamp("/account/received", received), 6);
+    assert_eq!(
+        stamp("/account/received", json!({ "account_identifier": bob })),
+        6
+    );
+}
+
 #[test]
 fn the_received_table_holds_the_asset_group_rows_with_the_currency_of_each_asset() {
     let w = world("history-received");
@@ -513,6 +641,58 @@ fn the_balances_list_every_asset_the_account_holds_and_judge_a_native_currency()
     refused(&reply, 400, "currency_mismatch");
 }
 
+/// `/account/all-balances` adds the locks of the account after `spendable`, read at the block the
+/// request names: at block 3 alice holds 140 GLD in two open locks and bob may claim the 40 of the
+/// hash lock (the time lock opens at slot 10); at block 5 one hash lock of 20 is open; at the tip
+/// every lock is closed and only `spendable` is written.
+#[test]
+fn all_balances_add_the_open_locks_of_the_account_at_the_block_read() {
+    let w = world("history-locked-balances");
+    let entries = |actor: &Actor, block: Option<u32>| -> Vec<Value> {
+        let mut request = json!({ "account_identifier": { "address": text_of(actor) } });
+        if let Some(index) = block {
+            request["block_identifier"] = json!({ "index": index });
+        }
+        let reply = w.fixture.ask("/account/all-balances", request);
+        answered(&reply)["account_balances"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let gold = |value: &str| {
+        json!([{
+            "value": value,
+            "currency": { "symbol": "GLD", "decimals": 6, "metadata": { "asset_id": hex_of(&w.gold) } },
+        }])
+    };
+    let sender = entries(&w.alice, Some(3));
+    assert_eq!(sender.len(), 2);
+    assert_eq!(sender[0]["balance_type"], "spendable");
+    assert_eq!(
+        sender[1],
+        json!({ "balance_type": "locked_as_sender", "balances": gold("140"), "metadata": {} })
+    );
+    let recipient = entries(&w.bob, Some(3));
+    assert_eq!(
+        recipient[1],
+        json!({
+            "balance_type": "locked_as_recipient",
+            "balances": gold("140"),
+            "metadata": { "claimable_now": gold("40") },
+        })
+    );
+    assert_eq!(entries(&w.alice, Some(5))[1]["balances"], gold("20"));
+    assert_eq!(
+        entries(&w.bob, Some(5))[1]["metadata"]["claimable_now"],
+        gold("20")
+    );
+    for actor in [&w.alice, &w.bob, &w.creator] {
+        let tip = entries(actor, None);
+        assert_eq!(tip.len(), 1, "{tip:?}");
+        assert_eq!(tip[0]["balance_type"], "spendable");
+    }
+}
+
 #[test]
 fn a_block_shows_the_operations_of_the_asset_group_with_their_metadata_and_totals() {
     let w = world("history-blocks");
@@ -634,4 +814,96 @@ fn a_balance_whose_milestone_values_cannot_be_read_is_an_internal_error() {
         500,
         "internal_error",
     );
+}
+
+/// A swap raises the maker's nonce and binds the key its offer carried, and a name claim raises the
+/// holder's nonce, although neither account sent the transaction: the indexer answers the nonce and
+/// the key the relay answers (`assets.md`, the swap and the claim; `api.md` 4.10).
+#[test]
+fn a_swap_and_a_name_claim_raise_the_nonce_of_the_maker_and_the_holder() {
+    use heartwood_crypto::transactions::MemberKey;
+    let mut fixture = Fixture::seedbed("nonce-of-holders");
+    let (creator, maker, taker, holder, claimer) = (actor(), actor(), actor(), actor(), actor());
+    let producer = [0xee; 32];
+    let issuance = genesis_transaction(&[
+        (&creator, 1_000_000),
+        (&taker, 1_000),
+        (&holder, 1_000),
+        (&claimer, 1_000),
+    ]);
+    fixture.push(&BlockSpec::new(1, producer, vec![issuance]));
+    // The maker only receives: GLD from its creator.
+    let created = sign_assets(&creator, 1, 10, |b| {
+        b.asset_create("Gold", "GLD", 6, 1_000, None, &[(maker.address, 300)])
+            .unwrap()
+    });
+    let gold =
+        AssetId::from_bytes(*native_asset_id(27_668, &[0x44; 32], &creator.address, 1).as_bytes());
+    let registered = sign(&holder, &holder.secret, 1, 10, "", |b| {
+        b.name_register("holdername").unwrap()
+    });
+    fixture.push_assets(&BlockSpec::new(2, producer, vec![created, registered]));
+    // The taker takes the maker's offer (bound to its nonce 0, carrying its key), and the claimer
+    // takes the holder's name with the holder's authorization (bound to its nonce 1).
+    let offer = SwapOffer::new(maker.address, gold, 10, AssetId::ROOT, 25, 500, 0).unwrap();
+    let swapped = sign_assets(&taker, 1, 0, |b| {
+        let witness = witness_of(b, &offer, &maker);
+        b.swap(offer, witness).unwrap()
+    });
+    let claimed = sign(&claimer, &claimer.secret, 1, 10, "", |b| {
+        let keys = [MemberKey {
+            member: 0,
+            secret: &holder.secret,
+        }];
+        let authorization = b
+            .authorize_name_claim("holdername", holder.address, 1, 500, &keys)
+            .unwrap();
+        b.name_claim("holdername", holder.address, 1, 500, authorization)
+            .unwrap()
+    });
+    fixture.push_assets(&BlockSpec::new(3, producer, vec![swapped, claimed]));
+
+    let nonce = |actor: &Actor| {
+        let reply = fixture.ask(
+            "/account/balance",
+            json!({ "account_identifier": { "address": text_of(actor) } }),
+        );
+        answered(&reply)["metadata"].clone()
+    };
+    assert_eq!(nonce(&maker), json!({ "nonce": "1", "exists": true }));
+    assert_eq!(nonce(&holder), json!({ "nonce": "2", "exists": true }));
+    // The senders: their own transactions give their nonces.
+    assert_eq!(nonce(&taker), json!({ "nonce": "1", "exists": true }));
+    assert_eq!(nonce(&claimer), json!({ "nonce": "1", "exists": true }));
+    // Read at the block before the swap, the maker's nonce is still 0.
+    let before = fixture.ask(
+        "/account/balance",
+        json!({ "account_identifier": { "address": text_of(&maker) },
+                "block_identifier": { "index": 2 } }),
+    );
+    assert_eq!(answered(&before)["metadata"]["nonce"], "0");
+
+    // The key the offer carried is the maker's key from the swap on.
+    let keys = fixture.ask(
+        "/account/keys",
+        json!({ "account_identifier": { "address": text_of(&maker) } }),
+    );
+    let body = answered(&keys);
+    let key_id = hex_of(
+        &heartwood_crypto::transactions::public_key_of(&maker.secret)
+            .key_id()
+            .0,
+    );
+    assert_eq!(body["authentication"]["state"], "key", "{body}");
+    assert_eq!(body["authentication"]["key_id"], key_id, "{body}");
+    let events = body["events"].as_array().expect("events");
+    assert_eq!(events.len(), 1, "{body}");
+    assert_eq!(events[0]["event"], "account_key_carried");
+    assert_eq!(events[0]["block_identifier"]["index"], 3);
+    // The taker carried its own key in its first transaction, as before.
+    let taker_keys = fixture.ask(
+        "/account/keys",
+        json!({ "account_identifier": { "address": text_of(&taker) } }),
+    );
+    assert_eq!(answered(&taker_keys)["authentication"]["state"], "key");
 }

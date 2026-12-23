@@ -649,6 +649,21 @@ fn the_committed_view_of_a_chain_by_slot_holds_the_key_tables_and_plans_the_next
     let replaced = public_key_of(&chain.rotated[&opener2]).key_id();
     assert_eq!(two.key_of(&opener2), Some(replaced));
     assert_eq!(four.key_of(&opener2), Some(replaced));
+    // Beside each table the view holds the key id of every registered validator in that round,
+    // the seated ones included, so a validator that waited for a seat has its key there too.
+    let listed: Vec<u32> = committed.registered_keys.iter().map(|(r, _)| *r).collect();
+    assert_eq!(listed, vec![2, 4]);
+    for (round, table) in [(2, two), (4, four)] {
+        for record in committed.validators.iter() {
+            let held =
+                (committed.registered_keys_in(round)).and_then(|t| t.key_of(&record.account));
+            assert_eq!(held, Some(record.keys.consensus.key_id()), "round {round}");
+            if let Some(seated) = table.key_of(&record.account) {
+                assert_eq!(held, Some(seated));
+            }
+        }
+    }
+    assert!(committed.registered_keys_in(3).is_none());
     assert!(committed.ranking().is_some());
     // The round planned is the one after, and a slot further on gives the same seated validators
     // in the order of its own number.
@@ -663,6 +678,58 @@ fn the_committed_view_of_a_chain_by_slot_holds_the_key_tables_and_plans_the_next
     assert_eq!(a, b);
     assert!(committed.round_for_slot(4).is_none());
     assert!(committed.validators.get(&opener2).is_some());
+}
+
+/// The registered keys of a round are shared by a commit that extends the tip inside the round and
+/// adds no validator (keys are enacted only at a round start), and made again when a registration
+/// adds one or when the commit does not extend the tip (a revert or a switch of branch).
+#[test]
+fn a_commit_that_adds_no_validator_shares_the_registered_keys_of_its_round() {
+    use std::sync::Arc;
+    let net = net();
+    let mut chain = Chain::new(&net);
+    let step = chain.forge(1, &[], None);
+    net.process(&mut chain.state, step.bytes, u32::MAX)
+        .expect("slot 1");
+    let view = Committed::from_state(&chain.state, &net.milestones, Vec::new()).expect("a view");
+    let held = |c: &Committed| Arc::clone(c.registered_keys_in(1).expect("round 1 is held"));
+    let step = chain.forge(2, &[], None);
+    let second = (net.process(&mut chain.state, step.bytes, u32::MAX)).expect("slot 2");
+    let stored = vec![Arc::new(second.block)];
+    let next = (view.advance(&chain.state, &net.milestones, stored, true)).expect("a view");
+    assert!(Arc::ptr_eq(&held(&view), &held(&next)));
+    let again = (view.advance(&chain.state, &net.milestones, Vec::new(), true)).expect("a view");
+    assert!(!Arc::ptr_eq(&held(&view), &held(&again)));
+    assert_eq!(held(&view), held(&again));
+    // A holder funded at the genesis block registers in slot 3, still in round 1.
+    let newcomer = &net.others[0];
+    let consensus = AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed"));
+    let node_key = AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed"));
+    let nonce = (chain.state.ledger().account(&newcomer.address)).map_or(0, |a| a.nonce()) + 1;
+    let proofs = Builder::new(
+        newcomer.address,
+        nonce,
+        Amount::ZERO,
+        &net.chain_scope,
+        &net.tx_rules,
+    );
+    let proof = proofs
+        .prove(KeyRole::Consensus, &consensus)
+        .expect("a proof");
+    let node_proof = proofs.prove(KeyRole::Node, &node_key).expect("a proof");
+    let register = net.signed(&chain.state, newcomer, &|b| {
+        b.validator_register(Some("newcomer"), proof.clone(), node_proof.clone())
+            .expect("a registration")
+    });
+    let step = chain.forge(3, &[register], None);
+    let third = (net.process(&mut chain.state, step.bytes, u32::MAX)).expect("slot 3");
+    let stored = vec![Arc::new(third.block)];
+    let after = (next.advance(&chain.state, &net.milestones, stored, true)).expect("a view");
+    assert_eq!(after.round.number(), 1);
+    assert_eq!(held(&after).len(), held(&next).len() + 1);
+    let id = public_key_of(&consensus).key_id();
+    assert_eq!(held(&after).key_of(&newcomer.address), Some(id));
+    assert_eq!(held(&next).key_of(&newcomer.address), None);
 }
 
 #[test]

@@ -11,7 +11,7 @@
 
 use heartwood_crypto::Params;
 use heartwood_crypto::transactions::TransactionId;
-use heartwood_pool::{AddError, BatchResult, Changes, Collated, Entry, Pool, PoolContext};
+use heartwood_pool::{AddError, BatchResult, Changes, Collated, Entry, Pool, PoolContext, Source};
 
 /// What the node thread asks of the pool.
 pub trait PoolSteps: Send {
@@ -24,6 +24,17 @@ pub trait PoolSteps: Send {
         entries: &[Entry],
         ctx: &mut PoolContext<'_>,
     ) -> Result<BatchResult, AddError>;
+
+    /// Admit a batch that came from `source`. A pool that does not tell sources apart (a double)
+    /// admits it as [`PoolSteps::add_batch`] does.
+    fn add_batch_from(
+        &mut self,
+        _source: Source,
+        entries: &[Entry],
+        ctx: &mut PoolContext<'_>,
+    ) -> Result<BatchResult, AddError> {
+        self.add_batch(entries, ctx)
+    }
 
     /// Choose the transactions of a block candidate, without those of `exclude`.
     fn collate(
@@ -70,6 +81,15 @@ impl PoolSteps for Pool {
         ctx: &mut PoolContext<'_>,
     ) -> Result<BatchResult, AddError> {
         Pool::add_batch(self, entries, ctx)
+    }
+
+    fn add_batch_from(
+        &mut self,
+        source: Source,
+        entries: &[Entry],
+        ctx: &mut PoolContext<'_>,
+    ) -> Result<BatchResult, AddError> {
+        Pool::add_batch_from(self, source, entries, ctx)
     }
 
     fn collate(

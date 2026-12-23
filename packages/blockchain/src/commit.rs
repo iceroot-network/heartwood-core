@@ -55,6 +55,15 @@ impl ChainStore {
         })
     }
 
+    /// A chain store for an explicitly configured history milestone.
+    pub fn open_sealing(settings: &Settings, height: u32) -> Result<Self, StoreError> {
+        Ok(Self {
+            database: Database::open_sealing(settings, height)?,
+            entries: Vec::new(),
+            by_slot: false,
+        })
+    }
+
     /// The digests of the configured milestone entries: a block whose height an entry starts at
     /// records that entry's digest in its chunk.
     pub fn set_milestone_entries(&mut self, entries: Vec<MilestoneEntryRow>) {
@@ -195,6 +204,7 @@ impl ChunkWriter<'_> {
     ) -> Result<(), StoreError> {
         self.within(|chunk, entries, by_slot| {
             chunk.put_block(block)?;
+            chunk.record_finality(state.finalized_height().unwrap_or(0))?;
             let rows = Transactions::Rows(&block.transactions);
             write_effects(chunk, entries, state, applied, rows, by_slot, true)
         })
@@ -258,6 +268,13 @@ impl ChunkWriter<'_> {
     /// Delete every applied milestone entry (a replay that adopts the configured ones).
     pub fn delete_milestone_entries(&mut self) -> Result<(), StoreError> {
         Ok(self.chunk.delete_milestone_entries()?)
+    }
+
+    pub(crate) fn history_at(
+        &self,
+        height: u32,
+    ) -> Result<Option<crate::sealing::HistoryBlock>, StoreError> {
+        Ok(self.chunk.history_at(height)?)
     }
 
     /// The block at `height`, as the chunk sees it (its own uncommitted rows included).

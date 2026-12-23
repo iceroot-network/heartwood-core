@@ -30,6 +30,7 @@ use crate::commands::relay::RelayRun;
 use crate::config::{Package, RelayConfig};
 use heartwood_cli::Role;
 
+mod activation;
 #[cfg(test)]
 mod digest;
 mod facts;
@@ -38,6 +39,7 @@ mod indexer;
 mod offline;
 mod posted;
 mod reseed;
+mod schedule;
 mod transactions;
 mod upkeep_reseed;
 
@@ -94,7 +96,11 @@ fn tree_shaped(name: &str, epoch: &str, shape: &Shape) -> (Tree, Address) {
 /// tree's forger holds the consensus key of every seat, because a forger forges only when its
 /// relay counts a quorum of the seated validators online, and its own are what it counts.
 fn tree_seated(name: &str, epoch: &str, shape: &Shape, seats: u8) -> (Tree, Address) {
-    let genesis = genesis_shaped(seats, epoch, shape);
+    tree_of(name, genesis_shaped(seats, epoch, shape))
+}
+
+/// The tree of `genesis`, as [`tree_seated`] makes it.
+fn tree_of(name: &str, genesis: super::testing::Genesis) -> (Tree, Address) {
     let tree = Tree::of(name, genesis);
     let order = tree.genesis.state.round().order().to_vec();
     let seated = *order.first().unwrap();
@@ -266,6 +272,25 @@ async fn a_relay_serves_a_forger_forges_and_the_node_thread_applies_and_commits_
 /// The attestation the forger posts over its link shows the validator online in the record the
 /// pool reads for `ERR_OFFLINE`, as an attestation a peer presents does: a node that hosts a
 /// validator's forger would otherwise refuse every vote for that validator.
+/// On a chain by slot a validator with no signing record and no block is refused until the
+/// operator states that it never signed: the core role's forger takes the statement of
+/// `core run` as `forger run` takes it, and forges the validator's first slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_core_role_signs_a_never_signed_validators_first_slot_on_a_chain_by_slot() {
+    let genesis = super::testing::genesis_by_slot(1, &iso(now_seconds() - 1));
+    let (tree, validator) = tree_of("loopback-core-never-signed", genesis);
+    let mut config = core_profile(&tree);
+    config.never_signed = Some(vec![validator.to_text(Hrp::Tice)]);
+    let (relay, plan) = serving(&config).await;
+    let attached = attach(plan, &relay).await;
+    reach(&relay, 2).await;
+    let view = relay.handle.committed();
+    let block = view.last_blocks.last().expect("the tip is kept");
+    assert_eq!(block.block.producer, *validator.as_bytes());
+    attached.stop().await;
+    relay.stop(Ok(())).await.expect("a clean stop");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_attestation_the_forger_posts_shows_its_validator_online_in_the_nodes_record() {
     let (tree, validator) = tree("loopback-online");

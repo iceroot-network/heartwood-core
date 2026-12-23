@@ -470,3 +470,80 @@ fn an_entry_of_a_chain_by_slot_has_the_fields_of_the_specification_s_example() {
         rows[0]["consensus_key_id"].as_str().unwrap().len()
     );
 }
+
+/// A by-slot chain of one-hour slots: a round of three slots opens at every day's start, so the
+/// snapshot of the round that opens day 3 (round 25, slot 72) is taken after the last block of
+/// day 2 (slot 71). `a` votes for `v0` early; `b`, with three times `a`'s balance, votes for it
+/// in that last block of day 2. `v0` shares all of its daily rewards.
+fn boundary_script() -> Script {
+    let funded = "400000000000000000000";
+    Script::read(&json!({
+        "name": "snapshot-at-day-boundary",
+        "seats": 3,
+        "block_time": 3600,
+        "rounds_by_slot": true,
+        "accounts": { "v0": funded, "v1": funded, "v2": funded, "p0": funded,
+            "a": "1000000000000000000000000", "b": "3000000000000000000000000",
+            "c": "6000000000000000000000000" },
+        "events": [
+            { "at": 3600, "kind": "vote", "who": "a", "entries": [["v0", 10000]], "memo": "" },
+            { "at": 10800, "kind": "declare", "validator": "v0", "bp": 10000, "days": 1,
+              "payout": "p0", "memo": "" },
+            { "at": 255_600, "kind": "vote", "who": "b", "entries": [["v0", 10000]], "memo": "" },
+        ],
+        "down": [],
+        "end": 270_000,
+    }))
+}
+
+#[test]
+fn reward_sharing_puts_a_round_snapshot_in_the_interval_of_its_parent_block() {
+    let mut world = World::new(boundary_script(), &vectors());
+    let mut node = Node::new(&world, "snapshot-boundary");
+    let mut run = Run::new(&world);
+    node.observer.restarted(&run.state);
+    use heartwood_blockchain::CommitObserver;
+    while let Some(made) = run.step(&mut world) {
+        node.saved(&run.state, &made.bytes, &made.processed);
+    }
+    let v0 = world.name_of("v0");
+    let b = text(&Address::from_bytes(*world.account("b").address.as_bytes()));
+    // The round history names the parent of the block that opened round 25: the last of day 2.
+    let rounds = node.ask(
+        "/validator/rounds",
+        json!({ "validator_identifier": { "name": v0 }, "limit": 100 }),
+    );
+    let round_25 = (rounds["rounds"].as_array().expect("rounds").iter())
+        .find(|row| row["round"] == 25)
+        .expect("round 25")
+        .clone();
+    assert_eq!(round_25["snapshot_time_seconds"], 255_600, "{round_25}");
+    // The measurement counts that snapshot in day 2 too, so `b` has a share of day 2: one
+    // snapshot of eight, in which it carries three quarters of the weight.
+    let sharing = node.ask(
+        "/validator/sharing",
+        json!({ "validator_identifier": { "name": v0 }, "voter": b, "limit": 100 }),
+    );
+    let day_2 = (sharing["intervals"].as_array().expect("intervals").iter())
+        .find(|interval| interval["start_seconds"] == 172_800)
+        .expect("the interval of day 2")
+        .clone();
+    assert_eq!(day_2["snapshots"], 8, "{day_2}");
+    let owed: u128 = day_2["owed"]
+        .as_str()
+        .expect("owed")
+        .parse()
+        .expect("a number");
+    let expected: u128 = day_2["voter"]["expected"]
+        .as_str()
+        .expect("expected")
+        .parse()
+        .expect("a number");
+    assert!(owed > 0, "{day_2}");
+    // About three quarters: both votes paid a fee, so the weights are not exactly one to three.
+    let share = owed * 3 / 32;
+    assert!(
+        expected > share - share / 1000 && expected < share + share / 1000,
+        "{day_2}"
+    );
+}

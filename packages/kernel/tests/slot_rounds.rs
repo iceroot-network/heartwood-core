@@ -391,8 +391,12 @@ fn a_later_entry_that_sets_the_key_off_is_refused_at_load_so_the_scheme_never_go
 #[test]
 fn the_round_length_is_the_seats_of_the_first_entry_for_every_rule() {
     let loaded = milestones(
-        r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8},{"height":20,"activeValidators":9}]}"#,
+        r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8},{"height":20,"activeValidators":6}]}"#,
     );
+    // A later entry may repeat the value only: another one is refused at load in every file.
+    let changed = r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8},{"height":20,"activeValidators":9}]}"#;
+    let error = Milestones::load(changed, Hrp::Tice).expect_err("refused");
+    assert_eq!(error.code(), "active_validators_changed");
     assert_eq!(loaded.seats(), 6);
     assert_eq!(RoundShape::active_validators(&loaded), 6);
     assert_eq!(RoundShape::block_time(&loaded), 8);

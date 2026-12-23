@@ -1,4 +1,4 @@
-//! `/asset/list` and `/asset` are the relay's routes (`docs/spec/indexer.md` section 1): the
+//! `/asset/list`, `/asset`, `/asset/exits`, `/lock` and `/account/locks` are the relay's routes (`docs/spec/indexer.md` section 1): the
 //! indexer answers them `not_supported` with `details.served_by` set to `relay`, on every network.
 //! Where a feature of the asset release is in force, `/network/options` and `/network/configuration`
 //! give the relay's answers: `lock_not_found` in `allow.errors` and the `seedbed` member.
@@ -50,6 +50,9 @@ fn the_asset_routes_are_the_relays_on_every_network() {
             ("/asset/list", json!({ "offset": 1, "limit": 10 })),
             ("/asset", json!({ "asset_id": "00".repeat(32) })),
             ("/asset", json!({})),
+            ("/asset/exits", json!({ "asset_id": "00".repeat(32) })),
+            ("/lock", json!({ "lock_id": "00".repeat(32) })),
+            ("/account/locks", json!({})),
         ] {
             let reply = fixture.ask(path, body);
             refused(&reply, 501, "not_supported");
@@ -57,7 +60,13 @@ fn the_asset_routes_are_the_relays_on_every_network() {
         }
         // The route table does not hold them, whatever the method.
         for method in ["POST", "GET"] {
-            for path in ["/asset", "/asset/list"] {
+            for path in [
+                "/asset",
+                "/asset/list",
+                "/asset/exits",
+                "/lock",
+                "/account/locks",
+            ] {
                 let found = heartwood_indexer::routes::find(path, method)
                     .err()
                     .expect("no route");

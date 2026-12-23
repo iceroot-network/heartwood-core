@@ -3,9 +3,8 @@
 //!
 //! In this release the doctor sees the quorum as the relay reports it to the forger: the forger
 //! logs a refusal (at debug level) at each of our slots where the relay's network state forbids
-//! forging. A relay
-//! attests only a forger that reaches it over loopback, and the forger does not poll a relay it
-//! does not reach over loopback at all, so that case shows only in the socket table.
+//! forging. The forger link is authenticated, so a relay attests a forger on another machine as it
+//! does one on the same machine: a relay off loopback is no finding of its own.
 
 use std::net::IpAddr;
 
@@ -18,9 +17,10 @@ use crate::doctor::report::Basis::{Log, Socket};
 use crate::doctor::report::Status::{Fail, Pass, Warn};
 use crate::doctor::report::{Fact, Finding, keys};
 use crate::doctor::seams::Subject;
-use crate::doctor::sources::logs::{LineKind as K, LogEvent};
+use crate::doctor::sources::logs::{LineKind as K, LogEvent, LogWindow};
+use crate::doctor::sources::patterns::written;
 use crate::doctor::sources::procfs::TcpState;
-use crate::doctor::view::View;
+use crate::doctor::view::{Source, View};
 use crate::seams::Role;
 
 /// The slot length assumed when the chain definition cannot be read.
@@ -77,13 +77,11 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
         let view = input.view;
         let mut findings = Vec::new();
         let hosts = &view.forger_config()?.hosts;
-        match linked(view, hosts)?.first() {
-            None => findings.push(out.to(Fail, Socket, "no-link", Vec::new())),
-            Some((_, host)) if !loopback(host.ip()) => {
-                let values = vec![("address", Fact::Address(host.ip()))];
-                findings.push(out.to(Warn, Socket, "remote-relay", values));
-            }
-            Some(_) => {}
+        // The sockets of a node that holds keys are hidden from its own user: the logs are read
+        // all the same, and the socket table's answer is the answer only when they give none.
+        let link = linked(view, hosts);
+        if link.as_ref().is_ok_and(Vec::is_empty) {
+            findings.push(out.to(Fail, Socket, "no-link", Vec::new()));
         }
         // The relay's log is needed only when a relay runs on this host: a forger may drive a
         // relay on another machine. A log that cannot be read leaves the socket table's findings;
@@ -99,7 +97,7 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
         });
         let (forger_log, relay_log) = match logs {
             Ok(logs) => logs,
-            Err(unknown) if findings.is_empty() => return Err(unknown),
+            Err(unknown) if findings.is_empty() => return Err(link.err().unwrap_or(unknown)),
             Err(_) => return Ok(findings),
         };
         let events = |role| match (role, relay_log) {
@@ -107,7 +105,8 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             (_, Some(relay_log)) => relay_log.events.as_slice(),
             (_, None) => &[][..],
         };
-        let refusing = |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. });
+        let refusing =
+            |e: &&LogEvent| matches!(e.kind, K::NotAttesting { .. } | K::AttestationNotSigned);
         let refused: Vec<&LogEvent> = events(Role::Forger).iter().filter(refusing).collect();
         if let Some(last) = refused.last() {
             let values = counted(refused.len(), last.at_ms);
@@ -129,6 +128,9 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             _ => None,
         });
         let relay = out.about(Subject::Relay);
+        if relay_log.is_some_and(unreached) {
+            findings.push(relay.to(Warn, Log, "unreached", Vec::new()));
+        }
         if let Some((a, b)) = turns {
             let values = vec![("first", Fact::Address(a)), ("second", Fact::Address(b))];
             findings.push(match both_connected(view, a, b) {
@@ -140,10 +142,20 @@ pub fn attestation(input: &CheckInput<'_>) -> Vec<Finding> {
             findings.push(relay.to(Warn, Log, "replaced", values));
         }
         if findings.is_empty() {
+            link?;
+            written(&["NotAttesting", "AttestationNotSigned"], Source::ForgerLog)?;
             findings.push(out.to(Pass, Socket, "attested", Vec::new()));
         }
         Ok(findings)
     })
+}
+
+/// Whether the relay's newest line about its status is its warning that no peer has asked for
+/// it: no other node holds the relay as a peer, so its attestations reach no other node.
+pub(super) fn unreached(log: &LogWindow) -> bool {
+    let status = |e: &&LogEvent| matches!(e.kind, K::StatusUnasked | K::StatusAskedAgain);
+    let newest = log.events.iter().rev().find(status);
+    newest.is_some_and(|e| e.kind == K::StatusUnasked)
 }
 
 /// Whether the socket table shows established connections from both loopback addresses `a` and

@@ -218,7 +218,7 @@ fn a_restart_whose_stored_block_differs_stops_and_names_the_height() {
     );
     assert_eq!(
         refused.to_string(),
-        "the stored chain differs from the release checkpoint at height 8: the start stops"
+        "the stored chain differs from the release checkpoint at height 8: the start stops. Roll back below height 8 (`heartwood snapshot rollback --height 8`) or resync: move <data>/database aside and start again"
     );
     assert_eq!(
         heartwood_blockchain::checkpoint::differs(8, &y_id, &x_id),

@@ -54,11 +54,9 @@ impl Out {
 
     /// A finding whose facts are its advice's values.
     pub fn to(self, status: Status, basis: Basis, key: &'static str, values: Values) -> Finding {
-        let mut advice = Advice::key(key);
-        advice.values = values.clone();
-        let mut finding = Finding::new(self.id, self.subject, status, basis, advice);
-        finding.facts = values;
-        finding
+        let mut out = Finding::new(self.id, self.subject, status, basis, Advice::key(key));
+        (out.facts, out.advice.values) = (values.clone(), values);
+        out
     }
 
     /// That finding alone.
@@ -85,10 +83,7 @@ pub(super) fn about(input: &CheckInput<'_>, body: impl FnOnce(Out) -> Found) -> 
     })
 }
 
-/// A count as a fact.
-pub(super) fn int(count: impl TryInto<i64>) -> Fact {
-    Fact::Int(count.try_into().unwrap_or(i64::MAX))
-}
+pub(super) use super::process::int;
 
 /// A count and the time of the latest.
 pub(super) fn counted(count: usize, at_ms: i64) -> Values {
@@ -141,7 +136,9 @@ pub(super) fn ours(view: &dyn View, options: &DoctorOptions) -> Ours {
     names.extend(options.validators.iter().filter(|n| valid(n)).cloned());
     if let Some(log) = view.log(Role::Forger).ok().filter(|_| names.is_empty()) {
         for event in log.roster.iter().chain(&log.events) {
-            names.extend(listed(&event.kind).iter().map(|id| id.as_str().to_owned()));
+            if let K::ValidatorsLoaded { names: ids, .. } = &event.kind {
+                names.extend(ids.iter().map(|id| id.as_str().to_owned()));
+            }
         }
     }
     let mut keys = Vec::new();
@@ -150,14 +147,6 @@ pub(super) fn ours(view: &dyn View, options: &DoctorOptions) -> Ours {
     }
     let names = names.into_iter().collect();
     Ours { names, keys }
-}
-
-/// The validators a "Loaded" line lists.
-fn listed(kind: &K) -> &[Id] {
-    match kind {
-        K::ValidatorsLoaded { names, .. } => names,
-        _ => &[],
-    }
 }
 
 /// The validator and height of a "forged a new block" line.
@@ -170,10 +159,9 @@ pub(super) fn forged(kind: &K) -> Option<(&str, u32)> {
 
 /// The chain definition: the relay's, else the forger's.
 pub(super) fn chain(view: &dyn View) -> Result<&ChainFacts, Unknown> {
-    match view.relay_config() {
-        Ok(relay) => Ok(&relay.chain),
-        Err(_) => view.forger_config().map(|forger| &forger.chain),
-    }
+    view.relay_config()
+        .map(|r| &r.chain)
+        .or_else(|_| view.forger_config().map(|f| &f.chain))
 }
 
 /// A slot's length in milliseconds.
@@ -221,20 +209,30 @@ pub fn active(input: &CheckInput<'_>) -> Vec<Finding> {
         if ours.names.is_empty() {
             return out.one(Status::Skipped, Log, "no-validators", Vec::new());
         }
-        let mut count = 0;
-        for validator in &ours.names {
-            // A validator of ours that forged a block in the window is active: the forger writes
-            // no line when a validator enters or leaves the active set, so a validator without
-            // such a line is not shown inactive.
-            let forged = log.events.iter().any(|event| match &event.kind {
-                K::Forged { name, .. } => name.as_str() == validator,
-                _ => false,
-            });
-            count += usize::from(forged);
+        // Only a logged block proves activity. Resolve explicit names against the local
+        // relay when the log names addresses, and count a name and its address only once.
+        let blocks = log.events.iter().filter_map(|e| forged(&e.kind));
+        let signed: BTreeSet<_> = blocks.map(|(name, _)| name).collect();
+        let mut unresolved = false;
+        let mut active = BTreeSet::new();
+        let explicit = !input.options.validators.is_empty();
+        for mut name in ours.names {
+            let lookup = explicit && Id::new(IdKind::ValidatorName, &name).is_some();
+            if lookup && !signed.contains(name.as_str()) {
+                let Some(address) = input.view.validator_address(&name) else {
+                    unresolved = true;
+                    continue;
+                };
+                name = address;
+            }
+            if signed.contains(name.as_str()) {
+                active.insert(name);
+            }
         }
-        match count {
+        match active.len() {
+            0 if unresolved => out.one(Status::Unknown, Log, "name-unresolved", Vec::new()),
             0 => out.one(Status::Unknown, Log, "no-evidence", Vec::new()),
-            _ => out.one(Pass, Log, "active", vec![("count", int(count))]),
+            n => out.one(Pass, Log, "active", vec![("count", int(n))]),
         }
     })
 }

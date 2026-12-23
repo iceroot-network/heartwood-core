@@ -141,7 +141,7 @@ impl PublishParts {
         let outside = self.links.outside_applied.load(Ordering::Acquire);
         let (synced, first) = sync_facts(driver.as_ref(), current, outside);
         if first {
-            let _ = self.links.first_synced.set(now);
+            let _ = self.links.first_synced.set(self.clock.monotonic_ms());
         }
         let facts = (ping, self.node.pool_size(), synced);
         assemble(committed, before, queue, facts)

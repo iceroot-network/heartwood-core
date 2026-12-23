@@ -165,6 +165,70 @@ fn show_prints_the_embedded_and_the_file_checkpoint() {
 }
 
 #[test]
+fn checkpoint_and_snapshot_discover_only_a_single_complete_network() {
+    use heartwood_cli::instance::CRYPTO_FILES;
+    use std::fs;
+
+    let scratch = Scratch::new("checkpoint-discovery");
+    let home = &scratch.dir;
+    fs::create_dir_all(home).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_heartwood"))
+            .args(args)
+            .current_dir(home)
+            .env_clear()
+            .env("HOME", home)
+            .env("TMPDIR", home)
+            .output()
+            .unwrap()
+    };
+    let show = ["checkpoint", "show", "--json"];
+    let snapshot = ["snapshot", "rollback", "--height", "101"];
+    let needs_network = || {
+        for args in [&show[..], &snapshot[..]] {
+            let out = run(args);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && error.contains("--network"),
+                "{args:?} {error}"
+            );
+        }
+    };
+    let root = home.join(".config/heartwood");
+    let profile = root.join("devnet");
+    let crypto = profile.join("crypto");
+    let publish = run(&["config", "publish", "--network", "devnet"]);
+    assert!(publish.status.success(), "{publish:?}");
+    fs::remove_file(profile.join("config.json")).unwrap();
+    fs::create_dir_all(&crypto).unwrap();
+    for file in CRYPTO_FILES {
+        if file != "milestones.json" {
+            fs::write(crypto.join(file), "{}").unwrap();
+        }
+    }
+    needs_network();
+    let selected = run(&["checkpoint", "show", "--json", "--network", "devnet"]);
+    assert!(selected.status.success(), "{selected:?}");
+    fs::write(crypto.join("milestones.json"), "{}").unwrap();
+    let discovered = run(&show);
+    assert!(discovered.status.success(), "{discovered:?}");
+    assert_eq!(discovered.stdout, selected.stdout);
+    let verify = run(&["checkpoint", "verify"]);
+    assert!(String::from_utf8_lossy(&verify.stderr).contains("no checkpoint for this network"));
+    let missing = run(&snapshot);
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("there is no store in"));
+
+    let second = root.join("other/crypto");
+    fs::create_dir_all(&second).unwrap();
+    for file in CRYPTO_FILES {
+        fs::write(second.join(file), "{}").unwrap();
+    }
+    needs_network();
+    fs::write(root.join("config.json"), r#"{"network":"devnet"}"#).unwrap();
+    assert_eq!(run(&show).stdout, selected.stdout);
+}
+
+#[test]
 fn the_command_line_names_show_and_verify() {
     let line = |text: &str| parse(text.split_whitespace().map(OsString::from).collect());
     assert_eq!(

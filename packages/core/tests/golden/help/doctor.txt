@@ -23,7 +23,7 @@ Options:
           - relay:   The relay
           - forger:  The forger
           - core:    The core role (a relay and its forger in one process)
-          - indexer: The indexer
+          - indexer: The indexer, including its running version with --check version.installed
           - all:     Every role present on this host
           
           [default: all]

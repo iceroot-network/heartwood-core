@@ -9,8 +9,8 @@ use crate::doctor::report::Status::{self, Fail, Pass, Warn};
 use crate::doctor::report::{Advice, Fact, Finding, keys};
 use crate::doctor::seams::Subject::{self, Host, Relay};
 use crate::doctor::seams::{RoleState, subject_of};
-use crate::doctor::sources::logs::{LineKind, StartError};
-use crate::doctor::view::{Reason, Source, Unknown, View};
+use crate::doctor::sources::logs::{CaptureWindow, LineKind, LogEvent, StartError};
+use crate::doctor::view::{ProcessFacts, Reason, Source, Unknown, View};
 use crate::seams::Role;
 
 /// The input of a check.
@@ -137,7 +137,6 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
         Err(cause) => return Finding::unknown(input.id(), subject, &cause),
     };
     let (row, mut all) = (&facts.row, vec![("role", Fact::Word(role.name()))]);
-    let recent = row.uptime.is_some_and(|up| up < RESTART_WINDOW);
     let verdict = match facts.state {
         RoleState::Errored => (Fail, "errored"),
         RoleState::Stopped => (Fail, "not-running"),
@@ -146,7 +145,7 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
             (Warn, "unsupervised-forger")
         }
         RoleState::Running { supervised: false } => (Warn, "unsupervised"),
-        RoleState::Running { .. } if row.restarts >= RESTARTS && recent => {
+        RoleState::Running { .. } if restarting(facts) => {
             let minutes = row.uptime.map_or(0, |up| up.as_secs() / 60);
             all.extend([("restarts", int(row.restarts)), ("minutes", int(minutes))]);
             (Warn, "restarting")
@@ -154,6 +153,60 @@ fn role_finding(input: In<'_>, role: Role) -> Finding {
         RoleState::Running { .. } => (Pass, "running"),
     };
     fin(input, subject, (Process, verdict, all))
+}
+
+/// Whether the role keeps restarting: [`RESTARTS`] or more, and it runs and has run for less than
+/// [`RESTART_WINDOW`], or it is starting (a role that fails at once is starting nearly all the
+/// time, between pauses of up to a minute).
+pub(super) fn restarting(facts: &ProcessFacts) -> bool {
+    let recent = facts.row.uptime.is_some_and(|up| up < RESTART_WINDOW);
+    let state = match facts.state {
+        RoleState::Running { .. } => recent,
+        RoleState::Starting => true,
+        _ => false,
+    };
+    state && facts.row.restarts >= RESTARTS
+}
+
+/// Whether `role` fails at its starts: it is stopped or errored, or it keeps restarting
+/// ([`restarting`]) and, when it runs, its log shows no line of a good start (`lines`: the role's
+/// start line and the line of its good start) after its newest start, by its supervisor's record
+/// and by its log's last start line.
+pub(super) fn failing(
+    view: &dyn View,
+    role: Role,
+    facts: &ProcessFacts,
+    lines: (LineKind, LineKind),
+) -> bool {
+    let (start, good) = lines;
+    let started_well = || {
+        let Ok(log) = view.log(role) else {
+            return false;
+        };
+        let since = facts.supervisor.as_ref().and_then(|s| s.started_at_ms);
+        let newest = log.events.iter().rposition(|e| e.kind == start);
+        let after = log.events.get(newest.map_or(0, |at| at + 1)..);
+        let good = |e: &&LogEvent| e.kind == good && since.is_none_or(|at| e.at_ms >= at);
+        (newest.is_some() || since.is_some()) && after.unwrap_or_default().iter().any(|e| good(&e))
+    };
+    match facts.state {
+        RoleState::Stopped | RoleState::Errored => true,
+        RoleState::Running { .. } => restarting(facts) && !started_well(),
+        _ => restarting(facts),
+    }
+}
+
+/// From when the error capture of the role with `facts` is read: its last start, and for a role
+/// that keeps restarting (3 restarts or more, and less than 10 minutes run or starting again) up
+/// to 10 minutes before it, since such a role writes its start error just before each start and is
+/// started again at once.
+pub fn capture_since(facts: &ProcessFacts) -> Option<i64> {
+    let started = facts.supervisor.as_ref()?.started_at_ms?;
+    let window = i64::try_from(RESTART_WINDOW.as_millis()).unwrap_or(i64::MAX);
+    Some(match restarting(facts) {
+        true => started.saturating_sub(window),
+        false => started,
+    })
 }
 
 /// `process.core-role`: the role is not in this release.
@@ -190,9 +243,19 @@ fn last_error(view: &dyn View) -> Result<Option<StartError>, Unknown> {
 pub fn relay_start_errors(input: &CheckInput<'_>) -> Vec<Finding> {
     on_relay(input, || {
         let view = input.view;
-        let state = view.process(Role::Relay)?.state;
-        let stopped = matches!(state, RoleState::Stopped | RoleState::Errored);
-        let error = if stopped { last_error(view)? } else { None };
+        let facts = view.process(Role::Relay)?;
+        // A relay that keeps restarting fails each start as a stopped one does.
+        let lines = (LineKind::RelayStarted, LineKind::RelayServing);
+        let stopped = failing(view, Role::Relay, facts, lines);
+        // A stopped relay whose capture holds only lines the doctor does not sort has an error.
+        let unread = |c: &CaptureWindow| c.errors.is_empty() && c.other_lines > 0;
+        let other =
+            || (view.error_capture(Role::Relay).is_ok_and(unread)).then_some(StartError::Other);
+        let error = if stopped {
+            last_error(view)?.or_else(other)
+        } else {
+            None
+        };
         let Some(error) = error else {
             let none = (Process, (Pass, "none"), Vec::new());
             return Ok(vec![fin(input, Relay, none)]);

@@ -34,7 +34,15 @@ pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
         return Err(ApiError::unavailable());
     }
     let sync = context.peers.sync();
-    let synced = sync.target_height.is_none_or(|target| tip.height >= target);
+    // Level with the peers is not enough: peers that left for an activation this node does not
+    // know leave only peers as stuck as it is, so the node's own word on its tip counts too.
+    let level = sync.target_height.is_none_or(|target| tip.height >= target);
+    // A node that holds for an activation its software does not know is not synced, whatever its
+    // peers say.
+    let held = sync
+        .unknown_activation
+        .is_some_and(|unknown| unknown.upgrade_required);
+    let synced = level && !sync.syncing && !held;
     let mut sync_status = Map::new();
     sync_status.insert("current_index".into(), json!(tip.height));
     if let Some(target) = sync.target_height {
@@ -42,7 +50,11 @@ pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
     }
     sync_status.insert(
         "stage".into(),
-        json!(if sync.syncing { "syncing" } else { "idle" }),
+        json!(match (held, sync.syncing) {
+            (true, _) => "upgrade_required",
+            (false, true) => "syncing",
+            (false, false) => "idle",
+        }),
     );
     sync_status.insert("synced".into(), json!(synced));
     let seats = context
@@ -81,6 +93,17 @@ pub async fn status(context: &ApiContext, fields: &Fields) -> Answer {
     // On a network that enforces finality: the finalized height of the tally at the stamped tip.
     if let (Some(finalized), Value::Object(map)) = (finalized, &mut metadata) {
         map.insert("finalized_height".into(), json!(finalized));
+    }
+    if let (Some(unknown), Value::Object(map)) = (sync.unknown_activation, &mut metadata) {
+        let announced = json!({
+            "height": unknown.height,
+            "protocol_version": unknown.protocol_version,
+            "seats": unknown.seats,
+            "of": unknown.of,
+            "quorum": unknown.quorum,
+            "upgrade_required": unknown.upgrade_required,
+        });
+        map.insert("unknown_activation".into(), announced);
     }
     answer.insert("metadata".into(), metadata);
     Ok(Reply::ok(answer))

@@ -25,5 +25,6 @@
 //! [`Proto::own_keys`](crate::Proto::own_keys) gives the spread object's key order.
 
 pub mod blocks;
+pub mod history;
 pub mod peer;
 pub mod transactions;

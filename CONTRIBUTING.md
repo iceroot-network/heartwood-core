@@ -22,7 +22,8 @@ Everything in this repository is licensed as the [README](README.md) says.
 - `prod` is the protected default branch. A change reaches it only through a pull request from this
   repository's `dev` branch. Do not push to `prod` directly. Never force-push production history.
 - `dev` is the development branch. Fork contributions and ordinary work target `dev`.
-- After a promotion, merge `prod` back into `dev`.
+- Just before each promotion pull request, fetch and merge `origin/prod` into `dev` with a merge
+  commit (no squash) so `dev` retains the production history. Do not merge during a freeze.
 - Signing credentials belong in GitHub secrets, never in source files, issues or pull request comments.
 
 While the testnet candidate is frozen, the freeze rules in

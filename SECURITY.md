@@ -36,3 +36,9 @@ If you are not sure that a bug has a security effect, report it privately first.
 See the [IceRoot security policy](https://iceroot.com/security-policy) for the disclosure window and
 the terms for good-faith research. See the [bounty programme](https://docs.iceroot.com/programs/bounties/)
 for eligibility and the provisional rewards.
+
+## Supported versions
+
+Security fixes go only to the latest release on `prod`. While the network is a testnet, only the
+latest testnet tag is supported. Node operators must upgrade to it. Older testnet tags retire when
+a new testnet tag is published. No backports.

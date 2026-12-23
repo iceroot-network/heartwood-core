@@ -691,10 +691,10 @@ async fn a_validator_reports_its_own_release_independently_of_the_serving_node()
     Arc::get_mut(&mut context).unwrap().release = Some("v0.2.0-testnet.1");
     let app = router(context);
     let (_, status) = call_on(app.clone(), "/network/status", json!({})).await;
-    assert_eq!(status["metadata"]["software_version"], "0.2.0");
+    assert_eq!(status["metadata"]["software_version"], "0.2.1");
     assert_eq!(status["metadata"]["release"], "v0.2.0-testnet.1");
     let (_, options) = call_on(app.clone(), "/network/options", json!({})).await;
-    assert_eq!(options["version"]["node_version"], "0.2.0");
+    assert_eq!(options["version"]["node_version"], "0.2.1");
     let (_, list) = call_on(app.clone(), "/validator/list", json!({})).await;
     let tagged = json!({ "round": 1, "software_version": "0.1.0", "release": "v0.1.0-testnet.7" });
     assert_eq!(list["validators"][0]["attestation"], tagged);

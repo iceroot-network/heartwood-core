@@ -2,8 +2,10 @@
 //!
 //! A JSON object: `name`, `status`, `supervisorPid`, `pid`, `argv` (the node's command line, the
 //! program first), `startedAt` (Unix milliseconds), `restarts`, `unstable`, `lastExit` and
-//! `version`. The supervisor rewrites it whole, through a temporary file and a rename, at every
-//! change; it is trusted only while the supervisor's lock is held, except for `errored`.
+//! `version` (of the program the node last started from). The supervisor rewrites it whole, through
+//! a temporary file synced before its rename, at every change; it is trusted only while the
+//! supervisor's lock is held, except for `errored`. An empty file, as a power cut can leave one, is
+//! read as none.
 
 use std::path::Path;
 
@@ -133,6 +135,20 @@ mod tests {
                 SupervisorState::read(&path),
                 Err(ProcessError::State { .. })
             ));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A state file that a power cut left empty, renamed before its data reached the disk, is no
+    /// state: every command answers as without one.
+    #[test]
+    fn an_empty_state_file_is_no_state() {
+        let dir = std::env::temp_dir().join(format!("hw-cli-state-empty-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("relay.state.json");
+        for empty in ["", "\n", "  \n"] {
+            fs::write(&path, empty).unwrap();
+            assert_eq!(SupervisorState::read(&path).unwrap(), None, "{empty:?}");
         }
         fs::remove_dir_all(dir).unwrap();
     }

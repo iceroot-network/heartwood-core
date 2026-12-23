@@ -22,9 +22,10 @@ use heartwood_crypto::Checkpoint;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_database::{ChainRead, Settings};
 use heartwood_kernel::Clock;
-use heartwood_pool::{BatchResult, Entry, ValidatorVersions};
+use heartwood_pool::{BatchResult, Entry, Source, ValidatorVersions};
 use tokio::sync::{oneshot, watch};
 
+use crate::activation_hold::ActivationHold;
 use crate::checkpoint::{ProbeLink, ProbeVerdict};
 use crate::commit::ChainStore;
 use crate::committed::{Committed, recent_blocks};
@@ -41,7 +42,7 @@ use crate::inbox::{Own, PoolFound, PoolQuery, PoolWork, Shared};
 use crate::pool_steps::PoolSteps;
 use crate::processor::{BlockProcess, IncomingBlock};
 use crate::queue::{QueueLimits, QueueStatus, QueuedBlock};
-use crate::restore::{RestorePath, restore};
+use crate::restore::{RestorePath, restore_for_node};
 use crate::rules::ChainRules;
 use crate::runtime::{READD_BYTES, Runtime, with_pool};
 use crate::shadow::{Shadow, ShadowReader};
@@ -108,6 +109,10 @@ pub struct NodeParts {
     /// The release checkpoint of the network ([`crate::checkpoint`]), judged at the start after the
     /// anchor and before each block at its height is written. `None` (the default): no checkpoint.
     pub checkpoint: Option<Checkpoint>,
+    /// The hold for an activation seated validators announce and the node's software does not know,
+    /// for a relay: while it holds, no block at or above its height is applied
+    /// ([`crate::ProcessError::HeldForActivation`]). `None` (the default) holds nothing.
+    pub activations: Option<Arc<dyn ActivationHold>>,
     /// Test seam: the node thread runs without the shadow recorder.
     #[cfg(feature = "recorder-switch")]
     without_recorder: bool,
@@ -126,6 +131,7 @@ impl NodeParts {
             online: Arc::default(),
             anchor_path: None,
             checkpoint: None,
+            activations: None,
             #[cfg(feature = "recorder-switch")]
             without_recorder: false,
         }
@@ -145,6 +151,7 @@ impl NodeParts {
 pub struct NodeHandle {
     shared: Arc<Shared>,
     checkpoint: Option<Checkpoint>,
+    activations: Option<Arc<dyn ActivationHold>>,
     committed: watch::Receiver<Arc<Committed>>,
     queue: watch::Receiver<QueueStatus>,
     shadow: Option<ShadowReader>,
@@ -208,9 +215,19 @@ impl NodeHandle {
             .push_block(QueuedBlock::new(block, from_forger).received_at(now))
     }
 
-    /// Admit a batch of transactions to the pool on the node thread.
+    /// Admit a batch of transactions to the pool on the node thread, as this node's own.
     pub async fn post_transactions(&self, entries: Vec<Entry>) -> Result<BatchResult, NodeError> {
-        stopped(self.post(entries)?.await)?
+        self.post_transactions_from(Source::Local, entries).await
+    }
+
+    /// As [`NodeHandle::post_transactions`], for a batch that came from `source`: the pool bounds
+    /// the checks it runs to refuse a peer's entries for each peer.
+    pub async fn post_transactions_from(
+        &self,
+        source: Source,
+        entries: Vec<Entry>,
+    ) -> Result<BatchResult, NodeError> {
+        stopped(self.post(source, entries)?.await)?
     }
 
     /// As [`NodeHandle::post_transactions`], blocking the calling thread (not for use on an async
@@ -219,15 +236,20 @@ impl NodeHandle {
         &self,
         entries: Vec<Entry>,
     ) -> Result<BatchResult, NodeError> {
-        stopped(self.post(entries)?.blocking_recv())?
+        stopped(self.post(Source::Local, entries)?.blocking_recv())?
     }
 
     fn post(
         &self,
+        source: Source,
         entries: Vec<Entry>,
     ) -> Result<oneshot::Receiver<Result<BatchResult, NodeError>>, NodeError> {
         let (reply, receiver) = oneshot::channel();
-        self.shared.push_pool(PoolWork::Post { entries, reply })?;
+        self.shared.push_pool(PoolWork::Post {
+            source,
+            entries,
+            reply,
+        })?;
         Ok(receiver)
     }
 
@@ -453,6 +475,14 @@ impl NodeHandle {
         self.shared.below_anchor()
     }
 
+    /// Whether the node holds the block after `tip` for an activation its software does not know
+    /// and enough seats announce: it holds, and that block is at or above the hold's height.
+    pub fn held_after(&self, tip: u32) -> bool {
+        (self.activations.as_ref())
+            .and_then(|hold| hold.hold_height())
+            .is_some_and(|height| tip.saturating_add(1) >= height)
+    }
+
     /// The local finalized height (the floor of the fork choice): the tally's finalized height,
     /// or the persisted finality anchor's height when the chain holds the anchored block and the
     /// tally finalizes less, or the height a marker of an owed anchor write held at the start
@@ -604,7 +634,9 @@ impl Node {
             &config.pinned,
             &config.genesis_bytes,
         )?;
-        let restored = restore(
+        // The start checked the store through `restore` a moment before: this is the node's own
+        // read, and its lines say so.
+        let restored = restore_for_node(
             &mut store,
             &config.rules,
             &config.pinned,
@@ -660,6 +692,9 @@ impl Node {
         let shadow_reader = shadow.reader();
         let finalized = state.tally().map_or(0, |tally| tally.finalized_height());
         let mut floor = Floor::seeded(enforced, finalized, &standing);
+        if store.database().activation().is_some() {
+            floor.raise_to(store.database().history_floor().map_err(StoreError::from)?);
+        }
         // A marker's owed height the stored chain holds: the start writes at least that height.
         if let Some(height) = owed {
             floor.raise_to(height);
@@ -672,6 +707,18 @@ impl Node {
         let committed = Arc::new(committed);
         let (published, committed_rx) = watch::channel(Arc::clone(&committed));
         let (fatal_tx, fatal) = watch::channel(None);
+        let maintenance = store
+            .database()
+            .activation()
+            .map(|_| {
+                crate::sealing::Maintenance::new(
+                    &config.rules,
+                    &config.pinned,
+                    &config.genesis_bytes,
+                )
+            })
+            .transpose()
+            .map_err(StartError::Identity)?;
         let mut runtime = Runtime {
             rules: config.rules,
             processor,
@@ -697,6 +744,7 @@ impl Node {
             floor,
             anchor,
             checkpoint: runtime_checkpoint,
+            activations: parts.activations.clone(),
             receipts: ReceiptFlags::default(),
             session: None,
             pairs: Pairs::default(),
@@ -723,7 +771,7 @@ impl Node {
         let join = std::thread::Builder::new()
             .name("node".to_owned())
             .spawn(move || {
-                let ended = runtime.run();
+                let ended = runtime.run(maintenance);
                 ending.finish(&ended);
                 ended
             })
@@ -734,6 +782,7 @@ impl Node {
             handle: NodeHandle {
                 shared,
                 checkpoint: runtime_checkpoint,
+                activations: parts.activations,
                 committed: committed_rx,
                 queue,
                 shadow: shadow_reader,

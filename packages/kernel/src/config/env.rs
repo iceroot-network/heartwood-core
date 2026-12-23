@@ -12,6 +12,10 @@
 //! JavaScript prints it (`0042` is `42`), `true` and `false` as themselves. A key whose dotted
 //! parts name `__proto__`, `prototype` or `constructor` is skipped, and any other key with a dot
 //! refuses the file, as the reference's nested assignment into the environment fails on it.
+//!
+//! A key the node sets itself before it reads the file (`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, ...:
+//! [`names::not_read_from_file`]) is not read from it, whatever the process holds; the load names
+//! each such line in [`Env::unread`], for the start's warnings.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +33,7 @@ const PROTOTYPE: [&str; 3] = ["__proto__", "prototype", "constructor"];
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
     vars: IndexMap<String, String>,
+    unread: Vec<String>,
 }
 
 /// The environment was refused: an `.env` file could not be read, or a variable has the name of
@@ -47,6 +52,7 @@ impl Env {
     pub fn from_vars(vars: impl IntoIterator<Item = (String, String)>) -> Env {
         Env {
             vars: vars.into_iter().collect(),
+            unread: Vec::new(),
         }
     }
 
@@ -58,6 +64,13 @@ impl Env {
     /// Whether `name` is set to a non-empty value.
     pub fn is_set(&self, name: &str) -> bool {
         self.get(name).is_some_and(|value| !value.is_empty())
+    }
+
+    /// The lines of the `.env` file under a name the node sets itself before it reads the file
+    /// ([`names::not_read_from_file`]), each saying where to set it instead: for the start's
+    /// warnings.
+    pub fn unread(&self) -> &[String] {
+        &self.unread
     }
 
     /// The environment as a lookup function, as the components' defaults read it.
@@ -79,42 +92,47 @@ pub fn load(
 ) -> Result<Env, EnvError> {
     // An earlier key file in the directory is refused with the name of its replacement, before the
     // start goes on to report the new file missing.
-    names::check_config_dir(config_dir).map_err(|old| EnvError {
-        path: config_dir.to_path_buf(),
+    let refused = |path: &Path, old: names::OldName| EnvError {
+        path: path.to_path_buf(),
         detail: old.to_string(),
-    })?;
-    let mut vars: IndexMap<String, String> = process.into_iter().collect();
-    let refused = |path: &Path, keys: &mut dyn Iterator<Item = &str>, file: bool| {
-        let checked = if file {
-            names::check_file_names(keys)
-        } else {
-            names::check_names(keys)
-        };
-        checked.map_err(|old| EnvError {
-            path: path.to_path_buf(),
-            detail: old.to_string(),
-        })
     };
-    refused(
-        Path::new("(environment)"),
-        &mut vars.keys().map(String::as_str),
-        false,
-    )?;
+    names::check_config_dir(config_dir).map_err(|old| refused(config_dir, old))?;
+    let mut vars: IndexMap<String, String> = process.into_iter().collect();
+    names::check_names(vars.keys().map(String::as_str))
+        .map_err(|old| refused(Path::new("(environment)"), old))?;
     let path = config_dir.join(".env");
     let fail = |detail: String| EnvError {
         path: path.clone(),
         detail,
     };
-    let text = std::fs::read(&path).map_err(|error| fail(format!("cannot be read: {error}")))?;
-    let pairs = dot_env::parse(&String::from_utf8_lossy(&text));
-    refused(&path, &mut pairs.iter().map(|(key, _)| key.as_str()), true)?;
-    for (key, value) in pairs {
-        let parts: Vec<&str> = key.split('.').collect();
-        if parts.iter().any(|part| PROTOTYPE.contains(part)) || vars.contains_key(&key) {
-            continue;
-        } else if parts.len() > 1 {
-            return Err(fail(format!("{key} cannot be set as a variable")));
+    let text = std::fs::read(&path).map_err(|error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return fail(format!("cannot be read: {error}"));
         }
+        let fresh = match config_dir.read_dir() {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        let hint = if fresh {
+            "Run heartwood config publish --network <network> to create the configuration."
+        } else {
+            "Check the selected network and restore .env from backup. Publishing with --force also replaces peers.json, app.json and config.json."
+        };
+        fail(format!("cannot be read: {error}. {hint}"))
+    })?;
+    let pairs = dot_env::parse(&String::from_utf8_lossy(&text));
+    names::check_file_names(pairs.iter().map(|(key, _)| key.as_str()))
+        .map_err(|old| refused(&path, old))?;
+    let mut unread = Vec::new();
+    for (key, value) in pairs {
+        if let Some(how) = names::not_read_from_file(&key) {
+            unread.push(format!("{key} in {} is not read: {how}", path.display()));
+            continue;
+        }
+        if skipped(&key) || vars.contains_key(&key) {
+            continue;
+        }
+        check_file_key(&key).map_err(fail)?;
         let text = match value {
             EnvValue::Number(number) => js::number_to_string(number),
             EnvValue::Bool(flag) => flag.to_string(),
@@ -122,7 +140,22 @@ pub fn load(
         };
         vars.insert(key, text);
     }
-    Ok(Env { vars })
+    Ok(Env { vars, unread })
+}
+
+/// Whether the node's load skips `key`, a key of its `.env` file: a dotted part of it names
+/// `__proto__`, `prototype` or `constructor`.
+pub fn skipped(key: &str) -> bool {
+    key.split('.').any(|part| PROTOTYPE.contains(&part))
+}
+
+/// The start's refusal of `key`, a key of its `.env` file that it does not skip ([`skipped`]):
+/// any key with a dot refuses the file. `env set` applies it to every key of the file it writes.
+pub fn check_file_key(key: &str) -> Result<(), String> {
+    match key.contains('.') && !skipped(key) {
+        true => Err(format!("{key} cannot be set as a variable")),
+        false => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +177,47 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_missing_env_distinguishes_a_new_configuration_from_a_partial_one() {
+        let root = scratch("missing");
+        let dir = root.join("config");
+        let error = || load(&dir, &root, "heartwood", []).unwrap_err();
+        for exists in [false, true] {
+            if exists {
+                fs::create_dir(&dir).unwrap();
+            }
+            let missing = error();
+            assert_eq!(missing.path, dir.join(".env"));
+            assert!(
+                missing
+                    .detail
+                    .contains("heartwood config publish --network")
+            );
+            assert!(!missing.detail.contains("--force"));
+        }
+        fs::write(dir.join("peers.json"), "custom").unwrap();
+        let partial = error().detail;
+        for word in [
+            "network",
+            "restore .env from backup",
+            "--force",
+            "peers.json",
+            "app.json",
+            "config.json",
+        ] {
+            assert!(partial.contains(word), "{partial}");
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("peers.json")).unwrap(),
+            "custom"
+        );
+        fs::create_dir(dir.join(".env")).unwrap();
+        let unreadable = error().detail;
+        assert!(unreadable.starts_with("cannot be read"));
+        assert!(!unreadable.contains("backup"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -301,13 +301,24 @@ fn record_of(value: &Value) -> Option<AnchorRecord> {
 /// followed) is created for the node's own user only, written, synced and renamed over `path`, and
 /// the directory is synced.
 pub fn write(path: &Path, record: &AnchorRecord) -> std::io::Result<()> {
-    write_bytes(path, record.text().as_bytes())
+    write_through(path, &temporary(path), record.text().as_bytes())
 }
 
-/// The durable write of `bytes` to `path` ([`write`]).
-fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = temporary(path);
-    match fs::remove_file(&temporary) {
+/// The durable write of `bytes` to `path` ([`write()`]) for a file that more than one thread may
+/// write at once, as the node's other files of its own are: the temporary file is named by the
+/// process and a count, so no two writes meet in one, and one that fails removes its own.
+pub fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tag = format!("{}.{count}", std::process::id());
+    let temporary = temporary(path).with_added_extension(tag);
+    write_through(path, &temporary, bytes).inspect_err(|_| drop(fs::remove_file(&temporary)))
+}
+
+/// The write of `bytes` to `path` through the file `temporary` beside it, which only one writer
+/// at a time may use.
+fn write_through(path: &Path, temporary: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match fs::remove_file(temporary) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
@@ -316,12 +327,12 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     step("started")?;
-    let mut file = options.open(&temporary)?;
+    let mut file = options.open(temporary)?;
     file.write_all(bytes)?;
     step("written")?;
     file.sync_all()?;
     step("synced")?;
-    fs::rename(&temporary, path)?;
+    fs::rename(temporary, path)?;
     step("renamed")?;
     let directory = path
         .parent()
@@ -352,7 +363,8 @@ fn make_marker(marker: &Path, height: u32) -> std::io::Result<()> {
     match owed_at(marker)? {
         Some(Owed::Height(held)) if held >= height => Ok(()),
         Some(Owed::Unknown) => Err(std::io::Error::other(NO_HEIGHT)),
-        _ => write_bytes(marker, format!("{height}\n").as_bytes()).inspect_err(|_| discard(marker)),
+        _ => write_through(marker, &temporary(marker), format!("{height}\n").as_bytes())
+            .inspect_err(|_| discard(marker)),
     }
 }
 

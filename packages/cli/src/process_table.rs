@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::errors::ProcessError;
-use crate::seams::StatusRow;
+use crate::seams::{OLDER, StatusRow};
 use crate::supervisor::{VERSION, at};
 
 /// The unit of the times in `/proc/<pid>/stat`: the kernel's `USER_HZ`, 100 on every
@@ -52,15 +52,42 @@ pub(crate) fn running_version(pid: u32, age: Duration, sampled_ms: i64) -> Optio
         .checked_mul(1000)?
         .checked_add(binary.ctime_nsec() / 1_000_000)?;
     let started_ms = sampled_ms.checked_sub(age.as_millis().try_into().ok()?)?;
-    (argv0.strip_suffix(b"\0")? == path && started_ms.checked_sub(changed_ms)? > 20)
-        .then_some(VERSION)
+    let since = started_ms.checked_sub(changed_ms)?;
+    (argv0.strip_suffix(b"\0")? == path).then(|| by_start(since))?
+}
+
+/// The version of a process that started `since` ms after its executable's file changed: this
+/// build when after, an earlier one when before, and none within the clocks' rounding.
+pub(crate) fn by_start(since: i64) -> Option<&'static str> {
+    match since {
+        21.. => Some(VERSION),
+        ..=-21 => Some(OLDER),
+        _ => None,
+    }
 }
 
 /// The resource use of `pid` from `/proc`: user and system time over the process's age, `VmRSS`,
-/// and the age itself (the system's uptime minus the process's start time). `/proc/<pid>/stat`
+/// and the age itself (the kernel boot clock minus the process's start time). `/proc/<pid>/stat`
 /// and `status` stay readable for a process that is not dumpable.
 pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
     let read = |path: String| at(Path::new(&path), fs::read_to_string(&path));
+    #[cfg(target_os = "linux")]
+    let boot_time = || {
+        nix::time::ClockId::CLOCK_BOOTTIME
+            .now()
+            .ok()
+            .map(Into::into)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let boot_time = || None;
+    sample_proc(pid, read, boot_time)
+}
+
+fn sample_proc(
+    pid: u32,
+    read: impl Fn(String) -> Result<String, ProcessError>,
+    boot_time: impl FnOnce() -> Option<Duration>,
+) -> Result<Sample, ProcessError> {
     let stat = read(format!("/proc/{pid}/stat"))?;
     // The fields after the command name, which is in parentheses and may hold anything; the
     // first of them is field 3.
@@ -69,16 +96,11 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
         .map(|(_, rest)| rest.split(' ').map(|f| f.parse().unwrap_or(0.0)).collect())
         .unwrap_or_default();
     let field = |n: usize| fields.get(n - 3).copied().unwrap_or(0.0) / USER_HZ;
-    let uptime = read("/proc/uptime".into())?;
-    let uptime = uptime
-        .split(' ')
-        .next()
-        .and_then(|up| up.parse::<f64>().ok())
-        .unwrap_or_default();
+    // lxcfs can report container uptime in /proc/uptime. Field 22 uses the kernel boot
+    // clock even there. Read that clock after stat so even a new process has a valid age.
     let start = field(22);
-    let age = uptime - start;
-    let known_age = Duration::try_from_secs_f64(age)
-        .ok()
+    let age = boot_time()
+        .and_then(|now| now.checked_sub(Duration::try_from_secs_f64(start).ok()?))
         .filter(|_| start > 0.0);
     let status = read(format!("/proc/{pid}/status"))?;
     let rss = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
@@ -86,13 +108,11 @@ pub fn from_proc(pid: u32) -> Result<Sample, ProcessError> {
         .and_then(|kb| kb.trim().trim_end_matches(" kB").parse().ok())
         .unwrap_or(0);
     Ok(Sample {
-        cpu_percent: if age > 0.0 {
-            (field(14) + field(15)) / age * 100.0
-        } else {
-            0.0
-        },
+        cpu_percent: age.filter(|age| !age.is_zero()).map_or(0.0, |age| {
+            (field(14) + field(15)) / age.as_secs_f64() * 100.0
+        }),
         rss_bytes: rss_kb.saturating_mul(1024),
-        age: known_age,
+        age,
     })
 }
 
@@ -185,5 +205,38 @@ fn pretty_bytes(bytes: u64) -> String {
     match unit {
         "B" => format!("{bytes} B"),
         _ => format!("{value:.1} {unit}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_started_before_its_file_was_replaced_runs_an_older_build() {
+        assert_eq!(by_start(60_000), Some(VERSION));
+        assert_eq!(by_start(-60_000), Some(OLDER));
+        // Within the clocks' rounding it cannot be told.
+        for since in [-20, 0, 20] {
+            assert_eq!(by_start(since), None, "{since}");
+        }
+    }
+
+    #[test]
+    fn container_uptime_can_be_shorter_than_the_process_start_time() {
+        let read = |path: String| {
+            Ok(match path.as_str() {
+                "/proc/42/stat" => format!("42 (a ) name) S {}12000 0", "0 ".repeat(18)),
+                "/proc/42/status" => "VmRSS: 8 kB".into(),
+                "/proc/uptime" => "3.00 0".into(),
+                _ => panic!("unexpected path {path}"),
+            })
+        };
+        let sample = sample_proc(42, read, || Some(Duration::from_secs(121))).unwrap();
+        assert_eq!(sample.age, Some(Duration::from_secs(1)));
+        assert_eq!(sample.rss_bytes, 8192);
+        for clock in [None, Some(Duration::from_secs(119))] {
+            assert_eq!(sample_proc(42, read, || clock).unwrap().age, None);
+        }
     }
 }

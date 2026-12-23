@@ -51,3 +51,46 @@ pub(crate) fn steps_of<T>(kill: Option<usize>, f: impl FnOnce() -> T) -> (T, Vec
     STEPS.with(|steps| steps.borrow_mut().1 = None);
     (result, passed)
 }
+
+/// Every path below `dir`, with its mode and, for a file, its bytes (a link: its target): the
+/// tree as a check found it, so that one that changes nothing can be told.
+pub(crate) fn tree_of(dir: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Vec<u8>)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut tree = std::collections::BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(found) = std::fs::symlink_metadata(&next) else {
+            continue;
+        };
+        let bytes = match found.file_type() {
+            kind if kind.is_dir() => {
+                let entries = std::fs::read_dir(&next).into_iter().flatten().flatten();
+                pending.extend(entries.map(|entry| entry.path()));
+                Vec::new()
+            }
+            kind if kind.is_symlink() => std::fs::read_link(&next)
+                .map(|target| target.into_os_string().into_encoded_bytes())
+                .unwrap_or_default(),
+            _ => std::fs::read(&next).unwrap_or_default(),
+        };
+        tree.insert(next, (found.permissions().mode(), bytes));
+    }
+    tree
+}
+
+/// Assert that `check` changes nothing under `dir` and answers as `open` (run after it) does in
+/// the state `name`: `good` when both accept the record.
+pub(crate) fn checks_as_opens<T>(
+    name: &str,
+    dir: &Path,
+    good: bool,
+    check: impl FnOnce() -> Result<(), crate::errors::RecordError>,
+    open: impl FnOnce() -> Result<T, crate::errors::RecordError>,
+) {
+    let before = tree_of(dir);
+    let checked = check().map_err(|error| error.to_string());
+    assert_eq!(tree_of(dir), before, "{name}: the check changed the record");
+    let opened = open().map(drop).map_err(|error| error.to_string());
+    assert_eq!(checked, opened, "{name}");
+    assert_eq!(checked.is_ok(), good, "{name}: {checked:?}");
+}

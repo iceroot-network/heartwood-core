@@ -83,33 +83,37 @@ pub struct PeerEntry {
 /// passes, as the relay's list does not name its peers by id yet ([`check_peer_entries`] is the
 /// strict form).
 pub fn check_peers(peers: &[Peer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-    check_list(peers, false).map(|entries| {
-        entries
-            .into_iter()
-            .map(|(address, _)| address)
-            .collect::<Vec<_>>()
-    })
+    Ok(check_candidates(peers)?
+        .into_iter()
+        .map(|entry| entry.address)
+        .collect())
 }
 
 /// The getPeers reply schema with the node id of every entry: each entry carries a 32-byte node id
 /// besides its address and port, and an entry without one is refused.
 pub fn check_peer_entries(peers: &[Peer]) -> Result<Vec<PeerEntry>, ReplyRefused> {
-    check_list(peers, true).and_then(|entries| {
-        entries
-            .into_iter()
-            .map(|(address, id)| {
-                id.map(|node_id| PeerEntry { address, node_id })
-                    .ok_or(ReplyRefused::Peer)
+    check_candidates(peers)?
+        .into_iter()
+        .map(|entry| {
+            Ok(PeerEntry {
+                address: entry.address,
+                node_id: entry.node_id.ok_or(ReplyRefused::Peer)?,
             })
-            .collect()
-    })
+        })
+        .collect()
 }
 
 /// An address and the node id its entry carried, when it carried a valid one.
-type Listed = (PeerAddress, Option<[u8; 32]>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryCandidate {
+    /// The address and port as listed.
+    pub address: PeerAddress,
+    /// An optional hint from this same entry.
+    pub node_id: Option<[u8; 32]>,
+}
 
 /// The entries of a getPeers reply: each address, and its node id when it has a valid one.
-fn check_list(peers: &[Peer], id_required: bool) -> Result<Vec<Listed>, ReplyRefused> {
+pub fn check_candidates(peers: &[Peer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
     if peers.len() > MAX_PEERS {
         return Err(ReplyRefused::Root);
     }
@@ -122,11 +126,13 @@ fn check_list(peers: &[Peer], id_required: bool) -> Result<Vec<Listed>, ReplyRef
                 return Err(ReplyRefused::Peer);
             }
             let node_id = match peer.node_id.as_deref() {
-                None if !id_required => None,
+                None => None,
                 Some(bytes) => Some(<[u8; 32]>::try_from(bytes).map_err(|_| ReplyRefused::Peer)?),
-                None => return Err(ReplyRefused::Peer),
             };
-            Ok((PeerAddress { ip, port }, node_id))
+            Ok(DiscoveryCandidate {
+                address: PeerAddress { ip, port },
+                node_id,
+            })
         })
         .collect()
 }

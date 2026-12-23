@@ -24,6 +24,10 @@ mldsa-deterministic = ["heartwood-primitives/mldsa-deterministic"]
 # and for nothing else. Only the drill's tests and the drill build enable it; a release build never
 # does.
 migration-drill = []
+# Test seam: a list text that replaces the shipped banned-word list of version 1 on the calling
+# thread (`validation::names::damage_list_for_tests`), so a test can show what a node does with a
+# damaged build. Only test code enables it; a release build never does.
+list-override = []
 
 [dependencies]
 heartwood-primitives.workspace = true

@@ -1,0 +1,116 @@
+{
+  "block_identifier": {
+    "index": 2,
+    "hash": "00000002b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+  },
+  "timestamp": 1767225608000,
+  "transactions": [
+    {
+      "block_identifier": {
+        "index": 2,
+        "hash": "00000002b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+      },
+      "transaction": {
+        "transaction_identifier": {
+          "hash": "e81c06515571a20413123535dc8ecbc503b8a3a5c1b3a50fc2d4013b5d28db72"
+        },
+        "operations": [
+          {
+            "operation_identifier": {
+              "index": 0
+            },
+            "type": "FEE",
+            "status": "SUCCESS",
+            "account": {
+              "address": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre"
+            },
+            "amount": {
+              "value": "-1",
+              "currency": {
+                "symbol": "ROOT",
+                "decimals": 18,
+                "metadata": {
+                  "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              }
+            }
+          },
+          {
+            "operation_identifier": {
+              "index": 1
+            },
+            "type": "TRANSFER",
+            "status": "SUCCESS",
+            "account": {
+              "address": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre"
+            },
+            "amount": {
+              "value": "-9",
+              "currency": {
+                "symbol": "ROOT",
+                "decimals": 18,
+                "metadata": {
+                  "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              }
+            }
+          },
+          {
+            "operation_identifier": {
+              "index": 2
+            },
+            "related_operations": [
+              {
+                "index": 1
+              }
+            ],
+            "type": "TRANSFER",
+            "status": "SUCCESS",
+            "account": {
+              "address": "tice1eq02cqu6lsr4u9kv3hwp0axpjleqfkj5dcwfxgvekxg7rr543qdsvctu2n"
+            },
+            "amount": {
+              "value": "9",
+              "currency": {
+                "symbol": "ROOT",
+                "decimals": 18,
+                "metadata": {
+                  "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              }
+            }
+          }
+        ],
+        "metadata": {
+          "kind": "transaction",
+          "position": 0,
+          "format": 1,
+          "type_group": 1,
+          "type": 6,
+          "type_name": "TRANSFER",
+          "nonce": "1",
+          "sender": "tice1ldzwhl2wm2ks82vnh74wt467cygnlrpz4zh2flpwvpylgk93e5zqu9mkre",
+          "fee": "1",
+          "memo": "",
+          "size": 5414,
+          "body": {
+            "asset_id": "0000000000000000000000000000000000000000000000000000000000000000",
+            "outputs": [
+              {
+                "amount": "9",
+                "recipient": "tice1eq02cqu6lsr4u9kv3hwp0axpjleqfkj5dcwfxgvekxg7rr543qdsvctu2n"
+              }
+            ]
+          },
+          "witness_status": "sealed",
+          "unsigned": "010100000006000100000000000000fb44ebfd4edaad03a993bfaae5d75ec1113f8c22a8aea4fc2e6049f458b1cd0401000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010009000000000000000000000000000000c81eac039afc075e16cc8ddc17f4c197f204da546e1c932199b191e18e95881b",
+          "witness_digest": "ab15d91886d2d1602368ed1b2085edb18f4fb17981aab1b6b01a3f1ece909aea",
+          "carried_key": "54004c659eebe682c4de62c985e1d0e2080267d1a8f05ef8257cda13ce5ff0d98a3b017210c4a50d56023a84749747ce86d04256dcc15a89e5a1f183801e0e586f7d9d469cc747e0eb2ec631775e1942209aee6fccfb658bec7c2be183ae07adadb805d954c27d7f741d624d2a85cf3e5dd6a5d9d1416d6d798e21999c0d1b17f75cc879514b2dd1248ff17e5ae9a4671c33b9b627e9b7c9ec515a0c71f8025956cf1adf7a202ea7e84b5da88fbb773940af7244484a93faeaaf0a406a8ea2bd3c95e5a73ae3a2d1e606fd78170f3750ab900cfcb13e4318cfbb234551eb5b677d6c39296a4dd74e36da8c6bfc013be19d435f5a2b85749e741cb97692f42ffac2620baae6a08ff1ee184c10ca27a2c9b23336e5deab0177cf6f0e6085c04dddd7d37d9473a98564776cb05dafac8e75e3f83f0ef83b308b9626bd6e5ae62bf3848d7657387bf2a82b45dacd24abdec09ce3e0709f283e82ea3144c1ae4e008ff5e9bbb2c63c3eace496d5531b728339e4afbf55f519c7d724bdb744a63344abb86b14d0602559722ff150da1a7ca4754436e4ec922322948f76769d8f4dffe0d4749a59ef69883921b5f1dbe7e5437d6c16b34664b0d5e224377f62479628fa900809e71fcdd24e971cf2a16b9a92c770cfbe94f1556da1fff5a3b902ec85688caf775f00c9d128dbe3314359f4d74798c7bf2843c09d1829c56b51f24716c9b2c77d4e4588e7c6fb7b3ee1a4dbc10bad197e95eb0766a97fb72b7f68e807ee8cccb0038bdbd9aa45c083a76342faf57072fd5ef1fe04874cb27cc125f450ff0ad30afd876ba7bdab32adf4019c338c587b33407966b101af6dc63b7c2f022890872e850f3d19dbde43c936072f28ead30f2333c60411f9ede27b8b970320a6ebce219dda6151db017888163aafac82c56945d35f4ab72ea33c5ac6ed0f2bfcdd4ccc0fd292c641fc46e362b4d8de9d150a1ac574f3a5932517fb31b1fe3cecfcd22bc3db6d814e85cc8f9e0baff424e43e861d72ed247952740d260becd313cbe2ff5ee58532ec95fee23dfce7695aaa62e3dace5ef5910e01e29674ad398516109c60fd5dc22154bd66f5aa12ab7dbfd3bd5d65dd8c742c79b93398fd7df926de279f1560127543b59adb0d4b79a82d976c7133edb5ab0a76dbeaf74ac374c8c16cb9dd1924a2128b8bd702d93f80eacef74ceedbda6a170fa59efee9ead25c6e4595bf0122505b7cacaec118d27e0d499cec5c8d6dd49950a5645769ff7eae538c756cc00362a2a9cd5ead5386558219f060e0e12388747410f27e5f5e6f26d235eb2ca8c10393effd790563804007f1d798bbc1de98cacf3a9dcabd971b91d0959279030b7ea2d1f2ca1f39a9c74d4a363ae8a607a9e404c312fc78280a025166d42e5c144fcd7c0d19c39a3d38ee48648f01222c6e388a4679aa3a483081a4f0a23ca936716313a54a8e1214af05f9f7a96341d0694932864cf49e58e4a4ed75abf8dc8ac122f2b170acb6a155fb8f1af239ad0c0b1511d77ad6f531c6cad8b2852fc957e76b546aeb9dcb12cf2b32654117f6d92ec30698cc4d3813e82e56484bf9818a856c5bd464b3baef769977ea7cfe394efdd772c2b1606d933232437fe0d9817aa7c897f9d787fa908dd305b0e9ca6f7e79e79992ec5fe53867d630b259656b9c050413d7775ff10e196d67d9e7541b61f90cd0c6f7c2be6dabe749f3e30996a05555247ec0292f231d06ee8df8f608934782c10ce49829159d6237354e1816a0ffe9f0e7866e515418450ea226a517f8fe3e6f94b890a4252ecb2bc590ebf4c0622a4516e2f42b60a80a846b0480c3349b7b23042f153430b986d19f2e78b50f7a3236f7c5473cff1c5abe7957ca5f50f7afccdbca3bdd9d0b44a084cd88cd70d0e1d136d98892d79fe4f1217d5ddd1f87cc5e57c62a7234fb112faa7056e023e007bc913693afdf3caaca52ad2e39ac0a0ab2435d5a852023731a60f94aeff2320b1dd08da89e362031cafd35516fa72285eee569eac149f8ac279f6c237922e4cf260bb20b0424a3cd996d16aee19e326830c37acdcbaffbd2a8e5e23a2e25491a374140910abe342847ff93ccb74b1c873010c776d4507da0990efb31b2a4020c7bcb3401e7bf021816d3766e7ba59ff3af654305e4e72656204754252c08953fd1400d2571379cf20cee8562d36517db5dd5d282b956274620deb27d4019e2d6e4e704a5cd3bb6499fc444b8b6fb1ea9c9c50a0c8f5ee5d18b5c285d52f94b38a5bde857dfe596e1c4086d807e25dca2774bc12143af1cc0906c901a7685c5bcc757a5e3e74025d99215255a3e11c20c5858b3d2121161bd18dea4da10dbdbffd5b09382865bef6e946ea0ef5b8d01287c222cfa4f0fc8742f296ea583e52a57085c2d05dbf53558d47df206d06e3562de29c18997c5a9e1ba9861916b4fef2cf739bbd79023acb5462f0bbbf926cc130910c177477741c44f7772d7aa7cd8028da7d52d529ab3042962a3d4dcc6038d16fdbb9bb6e622537edce2cb3af92a9764b390478c0a114ba25067323878bf2543835e6683d126bac1f1332e6378ea4c56fc8ca1019165207c704828b5838f271405d67b7eb92160f5a854e3d80b84236a56a256362dd30e8ae9021a3e86abb22dcbfe20a55c75b5db1f0515bac6def16f5c80eb7e86ff271beea2eb375428c856a4dc46feb70acd3e5f0a1c137be67f7ab2c6e7126b26aa585afbb9f1455068b0021e63ed2e0c",
+          "confirmations": 1,
+          "finalized": true
+        }
+      }
+    }
+  ],
+  "total_count": 1
+}

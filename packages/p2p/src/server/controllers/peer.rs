@@ -81,10 +81,14 @@ pub async fn get_common_blocks(
     ))
 }
 
-/// getStatus.
+/// getStatus. A peer's request (not a forger link's) is noted: it is how the relay knows that
+/// another node holds it as a peer.
 pub async fn get_status(
     parts: &ControllerParts,
-    _request: &ServerRequest,
+    request: &ServerRequest,
 ) -> Result<Vec<u8>, ServerRefusal> {
+    if !request.from_forger {
+        parts.status.asked_by_peer();
+    }
     parts.status.get_status().await
 }

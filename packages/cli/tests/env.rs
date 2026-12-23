@@ -119,7 +119,11 @@ fn set_writes_every_variable_as_envfile_does() {
 fn set_keeps_the_files_mode_and_the_stringify_rules() {
     let instance = with_env("mode", Some("A=1\n"));
     fs::set_permissions(file(&instance), fs::Permissions::from_mode(0o640)).unwrap();
-    set(&instance, "__proto__", "x").unwrap();
+    // `__proto__` would set nothing (the reference's object): it is refused, as the node skips it.
+    assert!(matches!(
+        set(&instance, "__proto__", "x"),
+        Err(EnvError::NotRead(_))
+    ));
     set(&instance, "B", "2").unwrap();
     let mode = fs::metadata(file(&instance)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
@@ -161,6 +165,29 @@ fn set_refuses_a_name_of_the_earlier_node_and_names_the_new_one() {
         get(&instance, "HEARTWOOD_P2P_PORT").unwrap().as_deref(),
         Some("7668")
     );
+}
+
+#[test]
+fn set_refuses_a_variable_the_node_sets_before_it_reads_the_file_and_says_where_it_goes() {
+    let instance = with_env("node-set", Some("A=1\n"));
+    for kind in ["DATA", "CONFIG", "CACHE", "LOG", "TEMP"] {
+        let key = format!("HEARTWOOD_PATH_{kind}");
+        let refused = set(&instance, &key, "/bigdisk").unwrap_err().to_string();
+        assert!(
+            refused.starts_with(&format!("{key} is not read from .env: ")),
+            "{refused}"
+        );
+        assert!(refused.contains("process's environment"), "{refused}");
+    }
+    for (key, flag) in [
+        ("HEARTWOOD_TOKEN", "--token"),
+        ("HEARTWOOD_NETWORK_NAME", "--network"),
+    ] {
+        let refused = set(&instance, key, "x").unwrap_err().to_string();
+        assert!(refused.contains(flag), "{refused}");
+    }
+    assert!(set(&instance, "HEARTWOOD_ENV", "test").is_err());
+    assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
 }
 
 #[test]
@@ -306,6 +333,27 @@ fn set_refuses_what_the_node_would_read_differently() {
             "{key:?} {value:?}: {refused:?}"
         );
         assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
+    }
+    // A key the node's load refuses (a dot) or skips (a part named as the prototype) is refused
+    // here too, and the file stays as it was.
+    for key in [
+        "a.b",
+        "constructor",
+        "prototype",
+        "a.constructor",
+        "__proto__.x",
+    ] {
+        let refused = set(&instance, key, "1").unwrap_err().to_string();
+        assert!(refused.starts_with(key), "{key:?}: {refused}");
+        assert_eq!(fs::read_to_string(file(&instance)).unwrap(), "A=1\n");
+    }
+    // A file that already holds a key the node's start refuses is not written again either.
+    for held in ["a.b=1", "CORE_P2P_PORT=1"] {
+        let poisoned = with_env("poisoned", Some(&format!("A=1\n{held}\n")));
+        let refused = set(&poisoned, "B", "2").unwrap_err().to_string();
+        assert!(refused.contains(&held[..held.len() - 2]), "{refused}");
+        let text = fs::read_to_string(file(&poisoned)).unwrap();
+        assert_eq!(text, format!("A=1\n{held}\n"));
     }
     // What survives the reader is written, and read back as it was set.
     set(&instance, "B", "two words").unwrap();

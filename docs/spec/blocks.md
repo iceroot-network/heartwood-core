@@ -277,8 +277,8 @@ block for round 1. The new round's first block is the next height. The start doe
    Fewer unresigned validators than seats cannot happen (a resignation that would leave fewer than
    `activeValidators` is refused, and the genesis block registers exactly that many); if it does
    the node stops with the refusal `round_start_failed`.
-3. Enact the pending consensus keys whose enactment round is this round (`operations.md`,
-   `VALIDATOR_UPDATE`): from this round the pending key is the validator's consensus key.
+3. Enact the pending consensus keys that are due at this round start (`operations.md`,
+   `VALIDATOR_UPDATE`, which gives the rule for rounds by height and for rounds by slot): from this round the pending key is the validator's consensus key.
 4. Compute the forging order: the shuffle of the seated validators, in rank order, for this round
    number.
 5. Start the round's count of produced blocks at zero.
@@ -311,8 +311,10 @@ are counted in blocks, an empty slot can make the same validator forge twice in 
 second and later blocks of the round pay the secondary reward (`economics.md`).
 
 The slots strictly between a block's slot and its parent's slot are the **missed slots** of the
-block, each charged to the validator scheduled for it (index `slot mod activeValidators` of the
-block's round). The genesis block is in slot 0, so the slots between it and the block of height 2
+block, each charged to the validator scheduled for it: on a network by height, index
+`slot mod activeValidators` of the block's round; on a network by slot, index
+`(slot − S0) mod activeValidators` (`S0` the origin slot) of the round the slot itself lies in
+(`docs/finality.md` section 3.2), which is not the block's round when the gap crosses a round boundary. The genesis block is in slot 0, so the slots between it and the block of height 2
 are missed slots like any other: a block of height 2 in slot 3 misses slots 1 and 2, and a block of
 height 2 in slot 1 misses none. `state.md` says what is kept.
 

@@ -92,10 +92,14 @@ pub enum LineKind {
     // The relay.
     /// "Heartwood Core `<version>`: a relay of `<token>` on `<network>`".
     RelayStarted,
+    /// "The relay is serving at A (node id N)": the relay's start went through.
+    RelayServing,
     /// "Blockchain 100% in sync".
     InSync,
     /// "Starting fork recovery".
     ForkRecoveryStarted,
+    /// "Switched to another branch after height H: ...": the fork choice of this tree.
+    BranchSwitched,
     /// "Fork detected - rolling back ... to fork at height H (...)".
     ForkDetected {
         /// The fork's height.
@@ -188,6 +192,11 @@ pub enum LineKind {
         /// The block's height.
         height: u32,
     },
+    /// "No peer has asked this relay for its status for N minutes, ...": no other node holds the
+    /// relay as a peer, so the attestations of its linked validators reach no other node.
+    StatusUnasked,
+    /// "A peer asked this relay for its status again: ...": the warning above no longer holds.
+    StatusAskedAgain,
     /// A `remoteAccess` entry that matches no address.
     RemoteAccessNoMatch,
     /// "remoteAccess is empty: no forger can reach this relay's internal routes".
@@ -241,6 +250,10 @@ pub enum LineKind {
         /// The refused slot is more than one away from the forger's clock.
         far_slot: bool,
     },
+    /// "The relay's round is for slot S, N slots from this forger's own clock ...".
+    RoundOffClock,
+    /// "Attestation for round N not signed: ...".
+    AttestationNotSigned,
     /// "The relay's quorum does not allow forging" (debug): the forger skips the slot.
     QuorumRefused,
     /// "The NetworkState height (A) and round height (B) are out of sync. ...".
@@ -438,6 +451,7 @@ pub fn carries_outside(kind: &LineKind) -> bool {
             | K::EmitFailed
             | K::NodeStops
             | K::NotAttesting { .. }
+            | K::AttestationNotSigned
             | K::NoStatusToAttest
             | K::AttestationsNotDelivered
             | K::NoOpenSocket
@@ -662,8 +676,15 @@ fn whole_lines(tail: &Tail) -> (String, u64) {
     )
 }
 
-/// The newest rotated file among `names`, by date then by number.
-fn newest_rotated(stem: &str, names: &[OsString]) -> Option<String> {
+/// The newest rotated file among `names`: of the newest date, the one written last by `modified`
+/// (its time in Unix milliseconds), and by number only between equal times. The logger takes the
+/// first number its pruning freed, so from the twelfth rotation of a day the newest archive can
+/// have the lowest number of its date.
+fn newest_rotated(
+    stem: &str,
+    names: &[OsString],
+    modified: &dyn Fn(&str) -> Option<i64>,
+) -> Option<String> {
     let key = |name: &str| -> Option<(String, u32)> {
         let middle = name
             .strip_prefix(stem)?
@@ -673,11 +694,15 @@ fn newest_rotated(stem: &str, names: &[OsString]) -> Option<String> {
         let dated = date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
         dated.then(|| Some((date.to_owned(), number.parse().ok()?)))?
     };
-    let rotated = (names.iter())
+    let rotated: Vec<(&str, (String, u32))> = (names.iter())
         .filter_map(|name| name.to_str())
-        .filter_map(|name| Some((name, key(name)?)));
-    let newest = rotated.max_by(|a, b| a.1.cmp(&b.1));
-    newest.map(|(name, _)| name.to_owned())
+        .filter_map(|name| Some((name, key(name)?)))
+        .collect();
+    let date = rotated.iter().map(|(_, (date, _))| date).max()?;
+    let newest = (rotated.iter())
+        .filter(|(_, (dated, _))| dated == date)
+        .max_by_key(|(name, (_, number))| (modified(name), *number));
+    newest.map(|(name, _)| (*name).to_owned())
 }
 
 /// The last [`MAX_TAIL`] bytes of what `bytes` inflate to, and how many came before them.
@@ -711,7 +736,11 @@ fn read_rotated(context: &LogContext<'_>, scan: &mut Scan) -> Option<()> {
     let source = source_of(context.role);
     let dir = readable(context, &context.files.dir, source).ok()?;
     let names = context.fs.list(&dir).ok()?;
-    let name = newest_rotated(&context.files.stem, &names)?;
+    let modified = |name: &str| {
+        let facts = context.fs.facts(&context.files.dir.join(name));
+        facts.ok().map(|facts| facts.own.modified_ms)
+    };
+    let name = newest_rotated(&context.files.stem, &names, &modified)?;
     let file = readable(context, &context.files.dir.join(name), source).ok()?;
     let size = context
         .fs
@@ -780,9 +809,10 @@ pub fn read_log(context: &LogContext<'_>) -> Result<LogWindow, Unknown> {
     })
 }
 
-/// The role's error capture from `since_ms` (its last start) on. The capture has no times: a
-/// file last written before the start holds nothing since it, and otherwise its end is read
-/// whole, so a start error of an earlier start may still be in it.
+/// The role's error capture from `since_ms` (its last start, or for a role that keeps restarting
+/// a while before it) on. The capture has no times: a file last written before that holds nothing
+/// since it, and otherwise its end is read whole, so a start error of an earlier start may still be
+/// in it.
 pub fn read_capture(
     context: &LogContext<'_>,
     since_ms: Option<i64>,

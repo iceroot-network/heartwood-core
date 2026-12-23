@@ -71,11 +71,15 @@ def parse_json(data, limit):
     if text.startswith("\ufeff"):
         raise Refusal("bom")
     try:
-        doc = json.loads(text, object_pairs_hook=_no_dupes, parse_constant=_reject_constant, parse_int=_int, parse_float=_float)
+        try:
+            doc = json.loads(text, object_pairs_hook=_no_dupes, parse_constant=_reject_constant, parse_int=_int,
+                             parse_float=_float)
+        except RecursionError:
+            # Only nesting exhausts the interpreter's recursion, and how deep it reaches depends on the interpreter:
+            # the text is read again without recursion, so its first failure in reading order is still the answer.
+            doc = _loads_iterative(text)
     except Refusal:
         raise
-    except RecursionError:
-        raise Refusal("too_deep") from None            # only nesting can exhaust the interpreter's recursion
     except ValueError:
         raise Refusal("not_json") from None
     if not isinstance(doc, dict):
@@ -83,6 +87,81 @@ def parse_json(data, limit):
     if _depth(doc) > MAX_DEPTH:
         raise Refusal("too_deep")
     return doc
+
+
+_WHITESPACE = " \t\n\r"
+_NUMBER = re.compile(r"(-?(?:0|[1-9][0-9]*))(\.[0-9]+)?([eE][-+]?[0-9]+)?")
+_LITERALS = (("null", None), ("true", True), ("false", False))
+
+
+def _loads_iterative(text):
+    """`json.loads` with parse_json's hooks, read with a stack instead of recursion: the same value, or the same refusal
+    at the same point in reading order (a member's hooks run as `json` runs them, an object's when it ends). A syntax
+    error raises ValueError."""
+    n = len(text)
+
+    def skip(i):
+        while i < n and text[i] in _WHITESPACE:
+            i += 1
+        return i
+
+    def expect(i, char):
+        if i >= n or text[i] != char:
+            raise ValueError("expected " + char)
+        return i + 1
+
+    def member_name(i):
+        """The name at `i` and the position of its value."""
+        name, i = json.decoder.scanstring(text, expect(i, '"'), True)
+        return name, skip(expect(skip(i), ":"))
+
+    stack = []                                        # the open containers: [is_object, members, current name]
+    i = skip(0)
+    while True:
+        if i >= n:
+            raise ValueError("expected a value")
+        char = text[i]
+        if char in "{[":
+            i = skip(i + 1)
+            if i < n and text[i] == ("}" if char == "{" else "]"):
+                value, i = (_no_dupes([]) if char == "{" else []), i + 1
+            else:
+                name = None
+                if char == "{":
+                    name, i = member_name(i)
+                stack.append([char == "{", [], name])
+                continue
+        elif char == '"':
+            value, i = json.decoder.scanstring(text, i + 1, True)
+        elif any(text.startswith(word, i) for word, _ in _LITERALS):
+            word, value = next(literal for literal in _LITERALS if text.startswith(literal[0], i))
+            i += len(word)
+        elif text.startswith(("NaN", "Infinity", "-Infinity"), i):
+            _reject_constant(text[i:i + 3])
+        else:
+            number = _NUMBER.match(text, i)
+            if number is None:
+                raise ValueError("expected a value")
+            integer, fraction, exponent = number.groups()
+            value = _float(integer + (fraction or "") + (exponent or "")) if fraction or exponent else _int(integer)
+            i = number.end()
+        while True:                                   # the value ends: it joins its container, which may end too
+            if not stack:
+                if skip(i) != n:
+                    raise ValueError("extra data")
+                return value
+            container = stack[-1]
+            is_object, members, name = container
+            members.append((name, value) if is_object else value)
+            i = skip(i)
+            if i < n and text[i] == ",":
+                i = skip(i + 1)
+                if is_object:
+                    container[2], i = member_name(i)
+                break
+            i = expect(i, "}" if is_object else "]")
+            stack.pop()
+            value = _no_dupes(members) if is_object else members
 
 
 def _depth(x):

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use heartwood_cli::Role;
 use heartwood_cli::doctor::sources::logs::carries_outside;
-use heartwood_cli::doctor::sources::patterns::{TEMPLATES, classify};
+use heartwood_cli::doctor::sources::patterns::{STALE, TEMPLATES, UNBUILT, classify};
 use heartwood_kernel::log::Level;
 
 /// The node's source files that hold the log calls the templates were written from.
@@ -16,6 +16,10 @@ const SOURCES: &[(&str, &str)] = &[
     (
         "packages/api/src/errors.rs",
         include_str!("../../../packages/api/src/errors.rs"),
+    ),
+    (
+        "packages/blockchain/src/branch.rs",
+        include_str!("../../../packages/blockchain/src/branch.rs"),
     ),
     (
         "packages/blockchain/src/runtime.rs",
@@ -58,8 +62,8 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../packages/forger/src/forger_service.rs"),
     ),
     (
-        "packages/forger/src/signing_record.rs",
-        include_str!("../../../packages/forger/src/signing_record.rs"),
+        "packages/forger/src/signing_record_by_key.rs",
+        include_str!("../../../packages/forger/src/signing_record_by_key.rs"),
     ),
     (
         "packages/kernel/src/config/floor.rs",
@@ -74,6 +78,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../packages/p2p/src/monitor.rs"),
     ),
     (
+        "packages/p2p/src/status_server.rs",
+        include_str!("../../../packages/p2p/src/status_server.rs"),
+    ),
+    (
         "packages/p2p/src/server/controllers/blocks.rs",
         include_str!("../../../packages/p2p/src/server/controllers/blocks.rs"),
     ),
@@ -85,52 +93,6 @@ const SOURCES: &[(&str, &str)] = &[
         "packages/p2p/src/server/mod.rs",
         include_str!("../../../packages/p2p/src/server/mod.rs"),
     ),
-];
-
-/// The files whose log calls the templates were written from and that this tree does not have: the
-/// groups that write them (the sync machine and the fork recovery of the follower, the node thread's
-/// discard and corruption lines, the double-forging detector) are not built. A template naming one
-/// of them is not checked until its file is back; the test below fails when a file listed here
-/// exists, so that its templates are judged again and the entry goes.
-const UNBUILT: &[&str] = &[
-    "packages/blockchain/src/blockchain.rs",
-    "packages/blockchain/src/forger_blocks.rs",
-    "packages/blockchain/src/fork_recovery.rs",
-    "packages/blockchain/src/process_blocks_job.rs",
-    "packages/blockchain/src/processor/unchained.rs",
-    "packages/blockchain/src/state_machine/actions/sync.rs",
-];
-
-/// Templates of lines the node of this tree no longer writes as they are: the start errors of the
-/// key file, the attestation session lines, the API's start lines and the signing-record timing
-/// line were rewritten or dropped for the IceRoot formats, and the peer-majority rollback's lines
-/// were dropped with the rollback (the fork choice of the finality release took its place); the
-/// doctor's templates for them were not brought to the new wording, so the doctor still reads the
-/// logs of earlier releases. They are not checked against the source; the test below fails
-/// when the source holds a listed template after all, so that the entry goes when the doctor is
-/// brought to the new wording. Until then the doctor reads these lines as other lines, and no
-/// check passes on the absence of a line that only a listed template could match.
-const STALE: &[&str] = &[
-    "StartErrorKeyFileMissing",
-    "StartErrorNoKeys",
-    "StartErrorKeyFileTooOpen",
-    "StartErrorKeyFileSecrets",
-    "StartErrorKeyFileInvalid",
-    "ApiDisabled",
-    "StartErrorApiHttps",
-    "ApiNotStarted",
-    "AttestationSessionReplaced",
-    "AttestationKeysRepeated",
-    "NotAttesting",
-    "NoStatusToAttest",
-    "AttestationsNotDelivered",
-    "PoolUnavailable",
-    "SigningRecordSlow",
-    "RelayHeightBeyondClock",
-    "StartErrorSigningRecordOtherNetwork",
-    "ForkDetected",
-    "NotEnoughPeersForHealth",
-    "NoVerifiedPeersForHealth",
 ];
 
 /// The emoji table of the logger: a code, a tab, its emoji.
@@ -582,6 +544,12 @@ const FORGER_READ: &[(&str, Level, &str, &str)] = &[
         "WaitingForHost",
     ),
     (
+        "The relay's round is for slot",
+        Level::Warning,
+        "The relay's round is for slot 9000, 450 slots from this forger's own clock (slot 8550): the next check is at most one slot away, and another relay is taken if one is ready",
+        "RoundOffClock",
+    ),
+    (
         "are out of sync",
         Level::Warning,
         "The NetworkState height (1300) and round height (1299) are out of sync. This indicates delayed blocks on the network",
@@ -602,7 +570,10 @@ const FORGER_NOT_READ: &[&str] = &[
     // a disagreement between the two reported heights.
     "Validator {address} skips slot {slot}: the relay does not report itself synced ({:?}); --never-signed requires a synced relay for the first signature",
     "The relay's round names no id for its last block",
-    "The relay's round is for slot",
+    // A relay that does not allow forging: the debug line of each attempt is the one read.
+    "does not allow forging now",
+    // The same relay passed over at the slot check, told once for each run.
+    "is passed over: its network state does not allow forging",
     "showed its latest block at height",
 ];
 
@@ -903,6 +874,11 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     (
+        "blockchain/src/restore.rs",
+        "Replaying the state from the genesis block over the {tip} stored blocks: {why}",
+        Class::Untyped,
+    ),
+    (
         "blockchain/src/evidence_observer.rs",
         "The blocks {} and {} are no evidence: {why}",
         Class::Untyped,
@@ -930,11 +906,6 @@ const CALLS: &[(&str, &str, Class)] = &[
     (
         "database/src/connection.rs",
         "The write-ahead log could not be checkpointed: {error}",
-        Class::Untyped,
-    ),
-    (
-        "indexer/src/routes/errors.rs",
-        "Indexer: the index could not be read: {error}",
         Class::Untyped,
     ),
     (
@@ -1021,12 +992,12 @@ const CALLS: &[(&str, &str, Class)] = &[
     (
         "forger/src/attestation.rs",
         "Attestation for round {round} not signed: {refusal}",
-        Class::Untyped,
+        Class::Carrier("AttestationNotSigned"),
     ),
     (
         "forger/src/attestation.rs",
         "Attestation for round {round} not signed: {refusal}",
-        Class::Untyped,
+        Class::Carrier("AttestationNotSigned"),
     ),
     (
         "forger/src/attestation.rs",
@@ -1105,6 +1076,16 @@ const CALLS: &[(&str, &str, Class)] = &[
         Class::Untyped,
     ),
     ("core/src/app/relay.rs", "{warning}", Class::Untyped),
+    (
+        "core/src/app/activation_file.rs",
+        "Could not write the record of announced activations to {}: {error}",
+        Class::Untyped,
+    ),
+    (
+        "core/src/app/activation_file.rs",
+        "Ignored the record of announced activations {}: {why}",
+        Class::Untyped,
+    ),
     // The start-up self-test's refusal: the name of a refused variable or the id of a failed
     // vector, both the node's own.
     ("core/src/selftest.rs", "{refusal}", Class::Untyped),
@@ -1319,4 +1300,58 @@ fn the_slot_refusals_the_reader_calls_far_are_the_node_s_own_messages() {
     // ("not attesting") are templates of the stale list above, which the doctor reads as other
     // lines until it is brought to the new wording.
     assert!(far.is_empty(), "{far:?}");
+}
+
+/// The check files that ask [`written`](heartwood_cli::doctor::sources::patterns::written) for the
+/// kinds whose absence they pass on.
+const CHECKS: &[&str] = &[
+    include_str!("../src/doctor/checks/clock.rs"),
+    include_str!("../src/doctor/checks/disk.rs"),
+    include_str!("../src/doctor/checks/quorum.rs"),
+    include_str!("../src/doctor/checks/sync.rs"),
+];
+
+#[test]
+fn every_kind_a_check_passes_on_the_absence_of_is_a_template_and_one_of_each_check_is_written() {
+    use heartwood_cli::doctor::sources::patterns::written;
+    use heartwood_cli::doctor::view::Source;
+    let mut asked = 0;
+    for source in CHECKS {
+        // The kind names near each call: the list it is given, or the list bound just before it.
+        for (at, _) in source.match_indices("written(") {
+            // From the start of the twelfth line above it, so that no literal is cut.
+            let lines = source[..at].match_indices('\n').rev().nth(11);
+            let from = lines.map_or(0, |(line, _)| line + 1);
+            let near = &source[from..source[at..].find(';').map_or(source.len(), |end| at + end)];
+            let camel = |name: &String| {
+                name.starts_with(|c: char| c.is_ascii_uppercase())
+                    && name.chars().all(|c| c.is_ascii_alphanumeric())
+            };
+            let names: Vec<String> = literals(near).into_iter().filter(camel).collect();
+            for name in &names {
+                assert!(
+                    TEMPLATES.iter().any(|t| t.kind == name),
+                    "{name} is no template"
+                );
+            }
+            assert!(!names.is_empty(), "a call of written with no kind near it");
+            asked += names.len();
+        }
+    }
+    assert!(asked >= 9, "{asked}");
+    // The relay's discard lines are not written by this tree; the other checks' lines are.
+    let discards = [
+        "DiscardedFutureSlot",
+        "DiscardedReceivedLate",
+        "DiscardedProcessedLate",
+    ];
+    assert!(written(&discards, Source::RelayLog).is_err());
+    for kinds in [
+        &["BranchSwitched"][..],
+        &["RoundOffClock"],
+        &["SigningRecordSlow"],
+        &["AttestationNotSigned"],
+    ] {
+        assert!(written(kinds, Source::RelayLog).is_ok(), "{kinds:?}");
+    }
 }

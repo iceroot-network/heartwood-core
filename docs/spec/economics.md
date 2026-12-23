@@ -4,7 +4,7 @@ ROOT's supply starts at 100,000,000 ROOT (10^26 base units) in the genesis block
 through block rewards, which add to it, and burns, which remove from it. This file gives the reward
 rule, the donations, the fee burn, the producer's payout, the economic-results hash that every
 header carries, the supply counters and the conservation rule. The vote threshold that reads the
-supply is in `state.md`.
+supply is in `votes.md` (sections 2 to 4).
 
 ROOT has 18 decimals: 1 ROOT is 10^18 base units. Every amount is an unsigned 128-bit integer in
 base units. Sums are computed in checked arithmetic and an overflow is `amount_overflow`, never a

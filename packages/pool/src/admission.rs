@@ -19,6 +19,7 @@ use heartwood_transactions::pool_query::{
     check_pool_entry,
 };
 
+use crate::check_budgets::Source;
 use crate::errors::{PoolCode, Refusal};
 use crate::evidence_checks::EvidenceChecks;
 use crate::pool::PoolFinality;
@@ -71,7 +72,8 @@ pub(crate) struct Judgement<'a> {
     /// Whether the sender has a key-changing transaction in the pool, which the view already
     /// holds: a signature judged on such a view counts against no one.
     pub(crate) key_change_pending: bool,
-    /// Whether the witness was verified before the view was built ([`witness_first`]).
+    /// Whether the witness was verified before the view was built ([`witness_first`]); the
+    /// sender's refusal budget is charged for no other transaction.
     pub(crate) witness_checked: bool,
 }
 
@@ -106,13 +108,17 @@ pub(crate) fn judge(judgement: &Judgement<'_>, ledger: &Ledger) -> Result<(), Re
 /// key the transaction carries, or has a key-changing transaction pending, which moves the keys the
 /// witness is judged under: the view judges it then), `Err` with the refusal of a witness that
 /// does not hold, which counts against whoever sent it when the nonce is the sender's next
-/// (`next_nonce`).
+/// (`next_nonce`). Only a transaction whose witness verified here is counted against its sender
+/// when the view refuses it at stage 3 or 4: a witness that was not verified first says nothing of
+/// who sent the bytes. `off_nonce_check` takes one of the checks the pool allows at a tip for a
+/// transaction whose nonce is not the next, and says whether one remained.
 pub(crate) fn witness_first(
     ctx: &ApplyContext<'_>,
     confirmed: &Ledger,
     transaction: &Transaction<Operation>,
     key_change_pending: bool,
     next_nonce: u64,
+    mut off_nonce_check: impl FnMut() -> bool,
 ) -> Result<bool, Refusal> {
     let Ok(env) = env_of(ctx, transaction) else {
         return Ok(false);
@@ -121,6 +127,12 @@ pub(crate) fn witness_first(
         .account(&env.sender)
         .is_some_and(|account| account.auth().authentication().is_some());
     if key_change_pending || !recorded {
+        return Ok(false);
+    }
+    // A nonce that is not the sender's next is refused at stage 4 on any view, so its witness is
+    // verified only while the pool's bound for such checks at this tip lasts: it is then refused
+    // on its nonce, as it would be after the check.
+    if transaction.unsigned().nonce != next_nonce && !off_nonce_check() {
         return Ok(false);
     }
     match check_witness(&env, confirmed) {
@@ -166,6 +178,26 @@ pub(crate) fn refusal_budget_spent() -> Refusal {
     )
 }
 
+/// The refusal of a peer that has had its share of views built at this tip for transactions whose
+/// witness was not verified first: no view is built.
+pub(crate) fn unchecked_views_spent() -> Refusal {
+    Refusal::new(
+        PoolCode::Retry,
+        "view_unavailable",
+        "view_unavailable: this peer's transactions needed too many views at this tip; send it again later",
+    )
+}
+
+/// The refusal of evidence from a peer whose verifications failed too often at this block: the
+/// witnesses are not verified.
+pub(crate) fn evidence_budget_spent() -> Refusal {
+    Refusal::new(
+        PoolCode::Retry,
+        "view_unavailable",
+        "view_unavailable: evidence from this peer failed verification too often at this block; send it again later",
+    )
+}
+
 /// The refusal of a judgement whose view cannot be built now.
 pub(crate) fn view_unavailable() -> Refusal {
     Refusal::new(
@@ -190,13 +222,16 @@ pub(crate) fn evidence_stage_three(
         transaction,
         |_| false,
         &mut EvidenceChecks::default(),
+        Source::Local,
     )
     .map(drop)
 }
 
 /// An `EVIDENCE` for the pool (`api.md` section 3): stage 3, then one per accused (`pending` tells
 /// whether one against the accused is held: `evidence_pending`), then stage 5. A pool on a chain
-/// that does not enforce finality judges none.
+/// that does not enforce finality judges none. The witnesses are verified last, and for a peer
+/// only while its failed verifications at this block are within `EVIDENCE_CHECK_BUDGET`: beyond
+/// it the answer is `view_unavailable` without a verification.
 pub(crate) fn judge_evidence(
     ctx: &ApplyContext<'_>,
     finality: Option<&PoolFinality<'_>>,
@@ -204,6 +239,7 @@ pub(crate) fn judge_evidence(
     transaction: &Transaction<Operation>,
     pending: impl Fn(&[u8; 32]) -> bool,
     checks: &mut EvidenceChecks,
+    source: Source,
 ) -> Result<(), Refusal> {
     let (Some(finality), Operation::Evidence(body)) = (finality, &transaction.unsigned().operation)
     else {
@@ -227,12 +263,18 @@ pub(crate) fn judge_evidence(
     if let Some(refusal) = checks.refusal(&id, ctx.height, finality.round) {
         return Err(refusal);
     }
+    if checks.budget_spent(source, ctx.height, finality.round) {
+        return Err(evidence_budget_spent());
+    }
     checks.count_verification();
     let error = match evidence::verify(ctx, &scope, ledger, &judged) {
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
     let refusal = of_error(&error, None);
+    if refusal.code != PoolCode::Retry {
+        checks.charge(source);
+    }
     // Only a witness that does not verify is kept: it is a verdict on the object itself.
     if refusal.reason == "evidence_signature" {
         checks.remember(id, refusal.clone(), ctx.height, finality.round);

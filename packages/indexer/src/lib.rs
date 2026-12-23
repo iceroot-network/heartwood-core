@@ -43,6 +43,9 @@
     clippy::cast_possible_truncation
 )]
 
+#[cfg(test)]
+extern crate self as heartwood_indexer;
+
 pub mod assets;
 pub mod budget;
 pub mod clients;
@@ -58,6 +61,7 @@ pub mod received;
 pub mod reliability;
 pub mod routes;
 pub mod schema;
+mod sealing;
 pub mod server;
 mod snapshots;
 pub mod source;

@@ -41,7 +41,7 @@ use heartwood_p2p_wire::limits;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{Common, GetCommonBlocksResponse, Peer as ListedPeer};
 use heartwood_p2p_wire::messages::transactions::GetUnconfirmedTransactionsResponse;
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress};
 use heartwood_p2p_wire::requests::ClientRequest;
 use peer_fakes::*;
 use tokio::time::Instant;
@@ -180,9 +180,12 @@ async fn each_route_sends_its_request_with_its_limit_and_timeout() {
     let addresses = client.get_peers(&peer, true).await.unwrap();
     assert_eq!(
         addresses,
-        [PeerAddress {
-            ip: "192.0.2.9".into(),
-            port: 4002
+        [DiscoveryCandidate {
+            address: PeerAddress {
+                ip: "192.0.2.9".into(),
+                port: 4002
+            },
+            node_id: None,
         }]
     );
     let expected = CommonBlock {
@@ -833,6 +836,25 @@ async fn a_ping_skips_ignored_and_recently_pinged_peers() {
         .transport
         .answer(RouteId::GetStatus, Answer::Bytes(status));
     assert!(ping(&recent, false).await.unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_moves_the_last_ping_neither_way() {
+    for step in [3_600_000, -3_600_000] {
+        let fixture = Fixture::new();
+        let client = &fixture.communicator;
+        let status = || Answer::Bytes(status_of(&block(10)));
+        let peer = stored(&fixture, 1);
+        let ping = |force| client.ping(&peer, Duration::from_secs(5), false, force, false);
+        fixture.transport.answer(RouteId::GetStatus, status());
+        assert!(ping(true).await.unwrap().is_some());
+        fixture.clock.step(step);
+        // Pinged a moment ago: not asked again before two minutes have passed.
+        fixture.transport.answer(RouteId::GetStatus, status());
+        assert_eq!(ping(false).await, Ok(None), "{step}");
+        fixture.clock.advance(120_000);
+        assert!(ping(false).await.unwrap().is_some(), "{step}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -16,6 +16,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::{Map, Value};
 
 use crate::schema::SCHEMA_VERSION;
+use crate::sealing::{self, SEALING_HEIGHT};
 use crate::writer::{IndexError, Status, Tip, status_of, tip_of};
 
 /// The most connections a reader keeps open at once.
@@ -36,10 +37,12 @@ const STEPS_PER_LOOK: i32 = 2_000;
 const COUNT_ENTRIES: usize = 256;
 
 /// The totals of searches at one indexed tip, so a repeated search counts its range once per block.
+/// A search is kept by the SHA-256 of its text, so a total holds the same few bytes however long
+/// the request was.
 #[derive(Debug, Default)]
 struct Counts {
     tip: Option<(u32, [u8; 32])>,
-    totals: HashMap<String, u64>,
+    totals: HashMap<[u8; 32], u64>,
 }
 
 /// The most computed answers a reader remembers.
@@ -59,6 +62,7 @@ struct Pool {
 /// Read-only connections on an index file.
 #[derive(Debug)]
 pub struct Reader {
+    pub(crate) activation: Option<u32>,
     path: PathBuf,
     pool: Mutex<Pool>,
     freed: Condvar,
@@ -66,6 +70,8 @@ pub struct Reader {
     limit: usize,
     /// How long one read may run.
     budget: Duration,
+    /// Registered names as of a few blocks, shared across pages, the most recently read first.
+    pub(crate) names: Mutex<crate::routes::names::Registries>,
     /// The totals counted at the newest tip seen.
     counts: Mutex<Counts>,
     /// The answers of routes that measure, by the block they were read at and the request.
@@ -87,12 +93,17 @@ pub fn check_existing(path: &Path) -> Result<(), IndexError> {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })? {
-        crate::writer::empty_index(&read_only(path)?, path)?;
+        let db = read_only(path)?;
+        let empty = crate::writer::empty_index(&db, path, SEALING_HEIGHT)?;
+        if let Some(activation) = SEALING_HEIGHT.filter(|_| !empty) {
+            sealing::primary_first(path, activation)?;
+            sealing::verify(&db, activation)?;
+        }
     }
     Ok(())
 }
 
-fn read_only(path: &Path) -> Result<Connection, IndexError> {
+pub(crate) fn read_only(path: &Path) -> Result<Connection, IndexError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_millis(5000))?;
@@ -101,14 +112,25 @@ fn read_only(path: &Path) -> Result<Connection, IndexError> {
 }
 
 /// A read-only connection to an existing index of this version.
-pub(crate) fn open_read_only(path: &Path) -> Result<Connection, IndexError> {
+pub(crate) fn open_read_only(
+    path: &Path,
+    activation: Option<u32>,
+) -> Result<Connection, IndexError> {
     let connection = read_only(path)?;
-    if crate::writer::empty_index(&connection, path)? {
+    if crate::writer::empty_index(&connection, path, activation)? {
         return Err(IndexError::SchemaVersion {
             file: path.to_path_buf(),
             found: "0".to_owned(),
-            expected: SCHEMA_VERSION,
+            expected: if activation.is_some() {
+                sealing::VERSION
+            } else {
+                SCHEMA_VERSION
+            },
         });
+    }
+    if let Some(activation) = activation {
+        sealing::check_height(&connection, activation)?;
+        sealing::attach_primary(&connection, path, activation)?;
     }
     Ok(connection)
 }
@@ -117,12 +139,22 @@ impl Reader {
     /// A reader of the index file at `path`, which must exist and hold the schema this indexer
     /// reads. At most `limit` connections (1 to [`MAX_CONNECTIONS`]) are open at once.
     pub fn open(path: &Path, limit: usize) -> Result<Reader, IndexError> {
+        Self::open_for(path, limit, SEALING_HEIGHT)
+    }
+
+    pub(crate) fn open_for(
+        path: &Path,
+        limit: usize,
+        activation: Option<u32>,
+    ) -> Result<Reader, IndexError> {
         let reader = Reader {
+            activation,
             path: path.to_path_buf(),
             pool: Mutex::new(Pool::default()),
             freed: Condvar::new(),
             limit: limit.clamp(1, MAX_CONNECTIONS),
             budget: READ_BUDGET,
+            names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
         };
@@ -158,20 +190,28 @@ impl Reader {
         count: impl FnOnce() -> Result<u64, E>,
     ) -> Result<u64, E> {
         let at = (tip.height, tip.id);
-        {
+        let key = heartwood_primitives::hash::sha256(key.as_bytes());
+        // The count runs with the lock released, also for an older tip: a count can take the
+        // whole read budget, and every other search (a remembered total too) takes the lock.
+        let older = {
             let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
             match counts.tip {
-                Some((height, _)) if height > at.0 => return count(),
+                Some((height, _)) if height > at.0 => true,
                 Some(current) if current == at => {
                     if let Some(total) = counts.totals.get(&key) {
                         return Ok(*total);
                     }
+                    false
                 }
                 _ => {
                     counts.tip = Some(at);
                     counts.totals.clear();
+                    false
                 }
             }
+        };
+        if older {
+            return count();
         }
         let total = count()?;
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -221,7 +261,7 @@ impl Reader {
     }
 
     fn connect(&self) -> Result<Connection, IndexError> {
-        open_read_only(&self.path)
+        open_read_only(&self.path, self.activation)
     }
 
     /// A connection: an idle one, a new one while the pool is below its limit, or one that comes
@@ -284,6 +324,11 @@ impl Reader {
         connection.progress_handler(STEPS_PER_LOOK, Some(move || started.elapsed() > budget))?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let tip = tip_of(&transaction)?;
+        if let Some(activation) = self.activation
+            && !sealing::matched(&transaction, activation, tip)?
+        {
+            return Ok(None);
+        }
         let snapshot = Snapshot {
             connection: &transaction,
             tip,
@@ -320,5 +365,125 @@ impl Drop for Lease<'_> {
         }
         drop(pool);
         self.reader.freed.notify_one();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::routes::MAX_BODY_BYTES;
+
+    /// How many totals `reader` remembers.
+    pub(crate) fn remembered(reader: &Reader) -> usize {
+        reader.counts.lock().unwrap().totals.len()
+    }
+
+    /// The bytes the remembered totals of `reader` hold: their slots and the bytes of each key
+    /// (a key held in its slot is counted twice).
+    fn held(reader: &Reader) -> usize {
+        fn slot<K>(_: &HashMap<K, u64>) -> usize {
+            std::mem::size_of::<(K, u64)>()
+        }
+        let counts = reader.counts.lock().unwrap();
+        let keys: usize = (counts.totals.keys())
+            .map(|key| AsRef::<[u8]>::as_ref(key).len())
+            .sum();
+        (counts.totals.capacity())
+            .saturating_mul(slot(&counts.totals))
+            .saturating_add(keys)
+    }
+
+    /// A search text as long as the largest body, ending in `tail`.
+    fn long_key(tail: usize) -> String {
+        let tail = format!("{tail:08}");
+        let mut key = "x".repeat(MAX_BODY_BYTES.saturating_sub(tail.len()));
+        key.push_str(&tail);
+        key
+    }
+
+    #[test]
+    fn the_totals_of_the_largest_searches_hold_little_memory() {
+        let reader = reader();
+        for i in 0..COUNT_ENTRIES {
+            let total: Result<u64, ()> = reader.cached_count(tip(2), long_key(i), || Ok(1));
+            assert_eq!(total, Ok(1));
+        }
+        assert_eq!(remembered(&reader), COUNT_ENTRIES);
+        assert!(held(&reader) < 64 * 1024, "{} bytes", held(&reader));
+    }
+
+    #[test]
+    fn an_equal_long_search_takes_the_remembered_total() {
+        let reader = reader();
+        let first: Result<u64, ()> = reader.cached_count(tip(2), long_key(1), || Ok(5));
+        assert_eq!(first, Ok(5));
+        let again: Result<u64, ()> =
+            reader.cached_count(tip(2), long_key(1), || panic!("counted twice"));
+        assert_eq!(again, Ok(5));
+    }
+
+    #[test]
+    fn searches_that_differ_late_in_a_long_text_have_their_own_totals() {
+        let reader = reader();
+        let first: Result<u64, ()> = reader.cached_count(tip(2), long_key(1), || Ok(5));
+        let second: Result<u64, ()> = reader.cached_count(tip(2), long_key(2), || Ok(9));
+        assert_eq!((first, second), (Ok(5), Ok(9)));
+        assert_eq!(remembered(&reader), 2);
+    }
+
+    fn reader() -> Reader {
+        Reader {
+            activation: None,
+            path: PathBuf::new(),
+            pool: Mutex::new(Pool::default()),
+            freed: Condvar::new(),
+            limit: 1,
+            budget: READ_BUDGET,
+            names: Mutex::default(),
+            counts: Mutex::new(Counts::default()),
+            answers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn tip(height: u32) -> Tip {
+        Tip {
+            height,
+            id: [u8::try_from(height).unwrap_or(u8::MAX); 32],
+            timestamp: height,
+        }
+    }
+
+    #[test]
+    fn a_count_at_an_older_tip_runs_without_the_count_lock() {
+        let reader = reader();
+        let warmed: Result<u64, ()> = reader.cached_count(tip(2), "search".to_owned(), || Ok(7));
+        assert_eq!(warmed, Ok(7));
+        // A read of an older tip counts every time; other searches must not wait on its count.
+        let older: Result<u64, ()> = reader.cached_count(tip(1), "search".to_owned(), || {
+            assert!(
+                reader.counts.try_lock().is_ok(),
+                "the count of an older tip ran while the count lock was held"
+            );
+            Ok(3)
+        });
+        assert_eq!(older, Ok(3));
+        // The older tip's total is not remembered, and the newer tip's total is still there.
+        let counts = reader.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(counts.tip, Some((2, tip(2).id)));
+        let key = heartwood_primitives::hash::sha256(b"search");
+        assert_eq!(counts.totals.get(&key), Some(&7));
+    }
+
+    #[test]
+    fn a_count_at_the_newest_tip_runs_without_the_count_lock() {
+        let reader = reader();
+        let total: Result<u64, ()> = reader.cached_count(tip(2), "search".to_owned(), || {
+            assert!(reader.counts.try_lock().is_ok());
+            Ok(7)
+        });
+        assert_eq!(total, Ok(7));
+        let again: Result<u64, ()> =
+            reader.cached_count(tip(2), "search".to_owned(), || panic!("counted twice"));
+        assert_eq!(again, Ok(7));
     }
 }

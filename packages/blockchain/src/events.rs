@@ -58,6 +58,11 @@ impl NodeListener for NoListener {
 
 /// Who sees every state change on the node thread.
 pub trait CommitObserver: Send {
+    /// One optional idle turn after publication. Derived cleanup must follow the primary.
+    fn idle(&mut self, _database: &heartwood_database::Database) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// A block was applied, and `applied` is what the apply found; `state` is the state after it.
     fn applied(&mut self, state: &State, block: &[u8], applied: &Applied);
 

@@ -62,6 +62,19 @@ pub async fn get_blocks(
     // The store can already contain the next commit. Never serve a block
     // above the observed tip under the previous protocol's request gate.
     let limit = limit.min(last_height.saturating_sub(from).saturating_add(1));
+    if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+        if heartwood_p2p_wire::codecs::history::negotiated(&request.payload, &asked)
+            .map_err(invalid)?
+        {
+            return parts
+                .node
+                .history_page(from, limit)
+                .map_err(|_| ServerRefusal::not_ready());
+        }
+        if parts.node.seal_cursor().map_err(internal)? >= from {
+            return Err(ServerRefusal::new(426, "History version 1 required"));
+        }
+    }
     let blocks = (parts.node.blocks_for_download(from, limit, false)).map_err(internal)?;
     // The reply ends at its count or its byte limit, whichever comes first; the limit follows the
     // largest block any milestone allows, so a whole block always has a reply of its own.

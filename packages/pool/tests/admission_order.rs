@@ -5,8 +5,9 @@
 mod common;
 
 use common::*;
+use heartwood_crypto::transactions::types::RotateTarget;
 use heartwood_pool::{PoolCode, REFUSAL_BUDGET};
-use heartwood_primitives::Amount;
+use heartwood_primitives::{Address, Amount, KeyRole};
 
 /// A transfer of `a` at `nonce` whose amount the account cannot cover, `n` apart from the others.
 fn unaffordable(
@@ -201,4 +202,98 @@ fn a_used_nonce_that_also_breaks_an_operation_rule_keeps_the_operation_answer() 
     let refused = post(&mut pool, &mut world, &vote).expect_err("an unknown validator");
     assert_eq!(refused.refusal.reason, "unknown_validator");
     assert!(!refused.refusal.attributable);
+}
+
+/// A transfer naming `sender` at `nonce`, signed by a key that is not the sender's, that the
+/// sender's balance cannot cover; `n` apart from the others.
+fn under_another_key(
+    world: &World,
+    sender: &Actor,
+    nonce: u64,
+    n: u128,
+) -> heartwood_crypto::transactions::Transaction<heartwood_crypto::transactions::types::Operation> {
+    let other = Actor::new();
+    world.make(
+        sender.address,
+        nonce,
+        &[(0, &other.secret)],
+        None,
+        &|builder| {
+            builder
+                .transfer(&[(
+                    Address::from_bytes([0xdd; 32]),
+                    Amount::new(1_000 * ONE_ROOT + n),
+                )])
+                .expect("a transfer")
+        },
+    )
+}
+
+#[test]
+fn refusals_of_a_witness_not_checked_first_are_not_counted_against_the_named_sender() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    // A funded account that has sent nothing: no authentication record yet.
+    world.fund(a.address, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-unchecked");
+    let mut pool = pool_in(&dir, |_| {});
+    for n in 0..REFUSAL_BUDGET as u128 + 2 {
+        let junk = under_another_key(&world, &a, 2, n);
+        let refused = post(&mut pool, &mut world, &junk).expect_err("not the next nonce");
+        assert_eq!(refused.refusal.reason, "bad_nonce", "refusal {n}");
+        assert!(!refused.refusal.attributable);
+    }
+    // The sender's own first transaction is judged as ever.
+    let first = world.transfer(&a, 1, b.address, ONE_ROOT);
+    post(&mut pool, &mut world, &first).expect("the sender's first transaction");
+}
+
+#[test]
+fn refusals_while_a_key_change_is_pending_are_not_counted_against_the_named_sender() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-key-change");
+    let mut pool = pool_in(&dir, |_| {});
+    let fresh = key();
+    let rotation = world.tx(&a, 2, &|builder| {
+        builder
+            .key_rotate(
+                RotateTarget::Account,
+                builder.prove(KeyRole::Account, &fresh).expect("proof"),
+            )
+            .expect("a rotation")
+    });
+    post(&mut pool, &mut world, &rotation).expect("a rotation");
+    // The witness cannot be judged before the view while the keys are moving: the refusals of
+    // other keys' transactions at the next nonce are the view's, and none is counted.
+    for n in 0..REFUSAL_BUDGET as u128 + 2 {
+        let junk = under_another_key(&world, &a, 3, n);
+        let refused = post(&mut pool, &mut world, &junk).expect_err("more than the balance");
+        assert!(!refused.refusal.attributable);
+        assert_ne!(refused.refusal.code, PoolCode::Retry, "refusal {n}");
+    }
+    let genuine = world.make(a.address, 3, &[(0, &fresh)], None, &|builder| {
+        builder
+            .transfer(&[(b.address, Amount::new(ONE_ROOT))])
+            .expect("a transfer")
+    });
+    post(&mut pool, &mut world, &genuine).expect("the sender's next transaction");
+}
+
+#[test]
+fn a_wrong_witness_at_the_next_nonce_stays_attributable_and_costs_the_sender_nothing() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-wrong-witness");
+    let mut pool = pool_in(&dir, |_| {});
+    for n in 0..REFUSAL_BUDGET as u128 + 2 {
+        let junk = under_another_key(&world, &a, 2, n);
+        let refused = post(&mut pool, &mut world, &junk).expect_err("a wrong witness");
+        assert_eq!(refused.refusal.code, PoolCode::BadWitness, "refusal {n}");
+        assert!(refused.refusal.attributable);
+    }
+    let genuine = world.transfer(&a, 2, b.address, ONE_ROOT);
+    post(&mut pool, &mut world, &genuine).expect("the sender's next transaction");
 }

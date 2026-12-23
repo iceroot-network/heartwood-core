@@ -12,17 +12,16 @@
         "the configuration"
       ],
       "rules": {
-        "pass": "The first relay is at a loopback address, so it attests the forger, and one or two more relays are listed for failover.",
-        "warn": "One relay only; more than 3; or the first relay not at a loopback address.",
+        "pass": "Two or three relays are listed, the first for the link and the others for failover; a relay may be on this host or on another, since a relay attests a forger on another machine as it does one on the same machine.",
+        "warn": "One relay only; or more than 3.",
         "unknown": "The forger's configuration cannot be read.",
         "skipped": "No forger runs on this host."
       },
       "advice": {
         "pass": "The forger lists {count} relays, the first on this host.",
-        "pass-remote": "The first relay is on this host. Relay {relay} is not on a loopback address. The forger's link to it crosses the network. While the forger is failed over to relay {relay}, check that the relay attests your validator: if it does not, pools refuse votes for your validator as offline and peers stop counting it toward their quorum.",
+        "pass-remote": "Relay {relay} is not on a loopback address: the forger's link to it crosses the network, authenticated, and the relay attests the forger as one on its own host.",
         "one-relay": "The forger lists {count} relay. Add a second so it can fail over.",
-        "too-many": "The forger lists {count} relays. Two or three are enough: each relay it sweeps past costs time in its slot.",
-        "first-not-loopback": "The forger's first relay ({address}) is not on a loopback address. The forger's link to it crosses the network. Check that the relay attests your validator: if it does not, pools refuse votes for your validator as offline and peers stop counting it toward their quorum. A relay on the forger's host is the simplest arrangement."
+        "too-many": "The forger lists {count} relays. Two or three are enough: each relay it sweeps past costs time in its slot."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#forger-hosts"
     },
@@ -117,7 +116,7 @@
       "advice": {
         "pass": "The signing record {path} is private and belongs to this chain.",
         "absent": "The forger has not signed a block yet, so it has no signing record.",
-        "validator-missing": "No validator signing record was found at {path}. Check the forger's data directory and follow the signing record recovery procedure in the operator guide.",
+        "validator-missing": "No validator signing record was found at {path}. Check the data directory. `confirm-record` requires an existing record. Proceed only if there are no earlier records, a synced relay shows no block, this validator has never signed on this chain (including unpublished blocks) and no other forger holds its key. If any check fails or you are unsure, stop and follow the signing record recovery procedure. For a first start, use `--never-signed ADDRESS`. If already set, wait for the first signature. Otherwise stop the forger and add the flag to your `heartwood service install --role forger`, `heartwood forger run` or `heartwood core run` command. Reload systemd and restart the unit if applicable. Remove the flag after the first signature. See https://docs.iceroot.com/validators/start/#6-start-one-forger",
         "wide-mode-validators": "The validator signing records at {path} are open to other users on this host (files' mode {mode}, directories' mode {dirMode}). Run `chmod 700` on {path} and its parent, and `chmod 600` on each record file.",
         "wide-mode": "The signing record {path} (files' mode {mode}, directories' mode {dirMode}) is open to other users on this host. Run `chmod 700` on its directory and on the key files' directory beside it, and `chmod 600` on {path} and on each key file.",
         "wide-mode-keys": "The signing record's key files beside {path}, which does not exist (files' mode {mode}, directories' mode {dirMode}), are open to other users on this host. Run `chmod 700` on the directory of {path} and on the key files' directory beside it, and `chmod 600` on each key file.",
@@ -136,12 +135,13 @@
       ],
       "sources": [
         "the error capture",
+        "the forger's log",
         "the process table"
       ],
       "rules": {
-        "pass": "No start error in the error capture since the forger's last start, or the forger runs.",
-        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored; or, while it is stopped or errored, lines in the error capture that the doctor does not read.",
-        "unknown": "The error capture or the process table cannot be read.",
+        "pass": "No start error in the error capture since the forger's last start, or the forger runs; after 3 restarts or more within 10 minutes, it runs and its log shows \"Forger Manager started\" after its newest start.",
+        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored or keeps restarting (3 restarts or more, and it is starting again, or it has run for less than 10 minutes and its log shows no \"Forger Manager started\" after its newest start); or, then, lines in the error capture that the doctor does not read.",
+        "unknown": "The error capture or the process table cannot be read, or the forger does not run and has no error capture: only the built-in supervisor writes one.",
         "skipped": "No forger runs on this host."
       },
       "advice": {
@@ -156,7 +156,8 @@
         "seedbed-not-supported": "The forger did not start: its milestones.json turns on a feature of the asset release (a `seedbed.*` switch) that this release does not apply. Use the network's milestones.json without the switch, or the release named in the announcement that applies it, then start the forger.",
         "option": "The forger did not start: one of its options is not valid. Read `heartwood forger log --error`.",
         "config": "The forger did not start: its configuration is refused. See config.load.",
-        "other": "The forger did not start, or its start error is not one the doctor knows. Read `heartwood forger log --error`."
+        "other": "The forger did not start, or its start error is not one the doctor knows. Read `heartwood forger log --error`.",
+        "no-capture": "The forger does not run, and there is no error capture: only the built-in supervisor writes one. A forger run by a systemd unit writes its start errors to the journal, and one run in a terminal to that terminal. Read `heartwood forger log --error`."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#forger-start-errors"
     }

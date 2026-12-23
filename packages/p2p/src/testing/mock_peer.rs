@@ -33,6 +33,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use crate::chain::ChainBlock;
+use crate::handshake::{HelloRefusal, refusal_answer};
 use crate::transport::{Dial, Stream};
 
 /// What the mock peer does with one request.
@@ -161,6 +162,8 @@ struct Behaviour {
     hello: Vec<u8>,
     /// A gate on the hello reply: while it holds `false` the reply is not sent.
     hello_gate: Option<watch::Receiver<bool>>,
+    /// The refusal every hello is answered with instead of the peer's own.
+    hello_refusal: Option<HelloRefusal>,
 }
 
 type Outbox = mpsc::UnboundedSender<Option<Frame>>;
@@ -179,6 +182,7 @@ impl MockPeer {
             answers: Answers::Script(Mutex::new(script.replies)),
             hello: Vec::new(),
             hello_gate: None,
+            hello_refusal: None,
         };
         MockPeer::start((ip, 0).into(), behaviour).await
     }
@@ -225,6 +229,20 @@ impl MockPeer {
             answers: Answers::Computed(answer),
             hello,
             hello_gate: Some(gate),
+            ..Behaviour::pinging()
+        };
+        MockPeer::start(address, behaviour).await
+    }
+
+    /// A peer that answers every hello with `refusal` (`docs/spec/wire.md`, "Refusal codes of this
+    /// file"): a node that refuses the dialer's hello, as for another chain or a key it does not
+    /// admit.
+    pub async fn refusing_hello(
+        address: SocketAddr,
+        refusal: HelloRefusal,
+    ) -> Result<MockPeer, MockPeerError> {
+        let behaviour = Behaviour {
+            hello_refusal: Some(refusal),
             ..Behaviour::pinging()
         };
         MockPeer::start(address, behaviour).await
@@ -322,6 +340,12 @@ where
         };
         match message.kind {
             Kind::Hello => {
+                if let Some(refused) = behaviour.hello_refusal {
+                    if let Some(answer) = refusal_answer(message.id, refused) {
+                        send(&outbox, &answer);
+                    }
+                    continue;
+                }
                 if let Some(gate) = &behaviour.hello_gate {
                     let mut gate = gate.clone();
                     if gate.wait_for(|open| *open).await.is_err() {
@@ -421,6 +445,7 @@ impl Behaviour {
             answers: Answers::Script(Mutex::default()),
             hello: Vec::new(),
             hello_gate: None,
+            hello_refusal: None,
         }
     }
 

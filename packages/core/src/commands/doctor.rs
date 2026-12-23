@@ -83,7 +83,7 @@ pub enum RoleArg {
     Forger,
     /// The core role (a relay and its forger in one process).
     Core,
-    /// The indexer.
+    /// The indexer, including its running version with --check version.installed.
     Indexer,
     /// Every role present on this host.
     #[default]
@@ -178,7 +178,7 @@ fn check_id(text: &str) -> Result<CheckId, String> {
 /// A window such as `90m` or `2h`, from 5 minutes to 24 hours.
 fn window(text: &str) -> Result<Duration, String> {
     let invalid = || format!("{text:?} is not a window from 5m to 24h, such as 60m or 2h");
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
+    let (number, unit) = text.split_at(text.char_indices().last().map_or(0, |(at, _)| at));
     let number: u64 = number.parse().map_err(|_| invalid())?;
     let seconds = match unit {
         "m" => number.checked_mul(60),
@@ -409,6 +409,8 @@ mod tests {
             "--window 4m",
             "--window 25h",
             "--window 60",
+            "--window 60\u{b5}",
+            "--window \u{b5}",
             "--role relays",
             "--fail-on unknown",
             "explain",

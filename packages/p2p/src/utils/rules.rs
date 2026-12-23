@@ -13,7 +13,7 @@ use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::errors::ReplyRefused;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{self, CommonBlock, PeerAddress, UnconfirmedReply};
+use heartwood_p2p_wire::replies::{self, CommonBlock, DiscoveryCandidate, UnconfirmedReply};
 use heartwood_p2p_wire::requests::{ClientRequest, Headers};
 use tokio::time::Instant;
 
@@ -76,8 +76,8 @@ impl PeerRules for Rules {
         request.encode(headers)
     }
 
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-        replies::check_peers(peers)
+    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
+        replies::check_candidates(peers)
     }
 
     fn check_common_blocks(

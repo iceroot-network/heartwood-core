@@ -1,0 +1,2 @@
+400 Bad Request {"content-type": "application/json; charset=utf-8", "content-length": "123"}
+{"code":1000,"message":"invalid_request","retriable":false,"details":{"refusal":"unknown_field","field":"history_version"}}

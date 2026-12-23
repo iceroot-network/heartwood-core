@@ -32,6 +32,8 @@ use crate::signing_record::{DIRECTORY, MAX_FILE};
 
 /// The format of a validator's record file.
 pub const RECORD_FORMAT: &str = "heartwood-signing-record-by-validator/1";
+/// A signed header retained as a lower bound only. Old clients refuse this format.
+const BOUND_FORMAT: &str = "heartwood-signing-record-by-validator/2";
 /// The directory of the record files, under the forger's directory in the data directory
 /// ([`crate::signing_record::DIRECTORY`]).
 pub const RECORD_DIRECTORY: &str = "signing-record-by-validator";
@@ -101,6 +103,38 @@ pub struct SigningRecordByValidator {
 }
 
 impl SigningRecordByValidator {
+    fn format(&self) -> &'static str {
+        if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some()
+            && self.last.bytes.starts_with(crate::first_start::BOUND)
+        {
+            BOUND_FORMAT
+        } else {
+            RECORD_FORMAT
+        }
+    }
+
+    fn check_bound(&self) -> Result<(), RecordRefusal> {
+        use heartwood_crypto::blocks::{BLOCK_WITNESS_LEN, HEADER_V1_LEN, decode_block_head};
+        let bytes = self
+            .last
+            .bytes
+            .strip_prefix(crate::first_start::BOUND)
+            .ok_or(RecordRefusal::BadBytes)?;
+        let head =
+            decode_block_head(bytes, |v, _| v == 1, true).map_err(|_| RecordRefusal::BadBytes)?;
+        if bytes.len() != HEADER_V1_LEN + BLOCK_WITNESS_LEN
+            || self.last.height < 2
+            || head.id != self.last.id
+            || head.header.height != self.last.height
+            || head.header.producer != *self.validator.as_bytes()
+            || head.header.max_height_previously_forged > self.max_height_previously_forged
+            || head.header.max_height_prevoted > self.max_height_prevoted
+        {
+            return Err(RecordRefusal::BadBytes);
+        }
+        Ok(())
+    }
+
     /// The record as the value of its file, every key of [`RECORD_KEYS`] once: numbers for the
     /// heights, the slot and the chain id, lowercase hexadecimal text for the hashes, the
     /// account, the key id and the block bytes, `null` for a record that was never confirmed.
@@ -108,7 +142,7 @@ impl SigningRecordByValidator {
     /// (`docs/finality.md`, record file); [`SigningRecordByValidator::to_text`] is the text.
     pub fn to_value(&self) -> Value {
         let fields = json!({
-            "format": RECORD_FORMAT,
+            "format": self.format(),
             "chainId": self.chain_id,
             "genesisHash": hex::encode(&self.genesis_hash),
             "validator": hex::encode(self.validator.as_bytes()),
@@ -171,7 +205,7 @@ impl SigningRecordByValidator {
             ),
             self.chain_id,
             confirmed,
-            RECORD_FORMAT,
+            self.format(),
             hex::encode(&self.genesis_hash),
             last.height,
             hex::encode(&self.key_id.0),
@@ -203,10 +237,19 @@ impl SigningRecordByValidator {
     /// The record a value read from a file holds, with every refusal of the specification's record
     /// check, in the order the reference checks them.
     pub fn from_value(value: &Value) -> Result<SigningRecordByValidator, RecordRefusal> {
+        Self::read_record(
+            value,
+            heartwood_crypto::managers::config::SEALING_HEIGHT.is_some(),
+        )
+    }
+
+    fn read_record(value: &Value, history: bool) -> Result<Self, RecordRefusal> {
         let object = value.as_object().ok_or(RecordRefusal::NotAnObject)?;
-        if object.get("format").and_then(Value::as_str) != Some(RECORD_FORMAT) {
-            return Err(RecordRefusal::Format);
-        }
+        let bound = match object.get("format").and_then(Value::as_str) {
+            Some(RECORD_FORMAT) => false,
+            Some(BOUND_FORMAT) if history => true,
+            _ => return Err(RecordRefusal::Format),
+        };
         let members = RECORD_KEYS.iter().all(|key| object.contains_key(*key));
         if !members || object.len() != RECORD_KEYS.len() {
             return Err(RecordRefusal::Fields);
@@ -249,7 +292,7 @@ impl SigningRecordByValidator {
         if confirmed_at.is_none() && forged > height {
             return Err(RecordRefusal::TripleAboveHeight);
         }
-        Ok(SigningRecordByValidator {
+        let record = SigningRecordByValidator {
             chain_id,
             genesis_hash,
             validator: Address::from_bytes(validator),
@@ -263,7 +306,13 @@ impl SigningRecordByValidator {
             max_height_previously_forged: forged,
             max_height_prevoted: prevoted,
             confirmed_at,
-        })
+        };
+        if bound {
+            record.check_bound()?;
+        } else if history && record.last.bytes.starts_with(crate::first_start::BOUND) {
+            return Err(RecordRefusal::Format);
+        }
+        Ok(record)
     }
 
     /// The record the text of a file holds: JSON, then [`SigningRecordByValidator::from_value`].
@@ -276,7 +325,11 @@ impl SigningRecordByValidator {
     /// with a slot outside 32 bits, a height of 0, empty bytes, a chain id of 2^53 or more, or a
     /// bound above its height that no confirmation set is not written.
     pub fn check(&self) -> Result<(), RecordRefusal> {
-        self.check_fields()
+        self.check_fields()?;
+        if self.format() == BOUND_FORMAT {
+            self.check_bound()?;
+        }
+        Ok(())
     }
 
     /// The reader's refusals of the fields, in the reader's order, without making the text: the

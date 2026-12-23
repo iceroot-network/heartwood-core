@@ -112,7 +112,7 @@ moves in exactly one way, `NAME_CLAIM` (`operations.md`):
 | transfer count | 4 | the number of claims; 0 at registration |
 | last claim height | 4 | the height of the latest claim; 0 if the name was never claimed |
 
-About 16 bytes beyond the name. The registry keeps these invariants after every transaction:
+44 bytes beyond the name's own field. The registry keeps these invariants after every transaction:
 
 1. each name is held by exactly one account, and each account holds at most one name;
 2. the holder recorded in the name record is the account that holds the name;

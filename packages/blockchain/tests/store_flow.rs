@@ -14,6 +14,7 @@ use heartwood_blockchain::{
     RollbackRefusal, StartError, StoreError, restore, rollback,
 };
 use heartwood_database::{ChainRead, ChainWrite};
+use heartwood_kernel::log::__private::tracing;
 use heartwood_state::State;
 use heartwood_state::persist::export_records;
 
@@ -218,6 +219,100 @@ fn state_clear_makes_the_next_start_replay_the_same_state_from_the_blocks() {
     let (_store, again) = start(&net, &scratch);
     assert_eq!(again.path, RestorePath::FromRecords);
     assert_eq!(again.state, state);
+}
+
+/// The messages the process logged, each with its thread: one subscriber for the whole test
+/// process, so that the interest of a call site another test reaches first stays on.
+static LINES: std::sync::Mutex<Vec<(std::thread::ThreadId, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+struct Capture;
+
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for Capture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        let thread = std::thread::current().id();
+        LINES.lock().expect("the lines").push((thread, message.0));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// The lines a start of the store of `scratch` logs about the stored chain on this thread.
+fn start_lines(net: &Net, scratch: &Scratch) -> Vec<String> {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(Capture).expect("the process's only subscriber");
+        tracing::callsite::rebuild_interest_cache();
+    });
+    let thread = std::thread::current().id();
+    LINES.lock().expect("the lines").clear();
+    drop(start(net, scratch));
+    let lines = LINES.lock().expect("the lines").clone();
+    (lines.into_iter())
+        .filter(|(by, _)| *by == thread)
+        .map(|(_, line)| line)
+        .filter(|line| line.contains("stored chain") || line.starts_with("Replaying"))
+        .collect()
+}
+
+/// A start says before its checks that it restores the stored chain (a large store takes
+/// minutes, and nothing else is logged meanwhile), says when it replays and why, and says at the
+/// end how it got its state, at which height and in how long.
+#[test]
+fn a_start_says_that_it_restores_the_stored_chain_and_how_it_got_the_state() {
+    let net = Net::new(3, 4, Limits::default());
+    let scratch = Scratch::new("restore-lines");
+    let (mut store, first) = start(&net, &scratch);
+    let mut state = first.state;
+    for n in 0..8 {
+        let skip = u64::try_from(n % 2).unwrap();
+        step(&net, &mut store, &mut state, n, skip);
+    }
+    rollback::clear_state(store.database_mut()).expect("the clear");
+    drop(store);
+    let lines = start_lines(&net, &scratch);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[0].starts_with("Restoring the stored chain: "),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1],
+        "Replaying the state from the genesis block over the 9 stored blocks: the store holds no \
+         saved state"
+    );
+    assert!(
+        lines[2].starts_with(
+            "Restored the stored chain (height 9) by a replay from the genesis block in "
+        ),
+        "{lines:?}"
+    );
+    let lines = start_lines(&net, &scratch);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[1].starts_with("Restored the stored chain (height 9) from its saved state in "),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -429,7 +524,21 @@ fn a_start_refuses_a_store_of_another_chain_and_a_changed_applied_milestone_entr
     };
     let error = restore(&mut store, &changed, &net.pinned, &net.genesis.bytes).unwrap_err();
     assert_eq!(error, StartError::Milestones { height: 1 });
+    assert!(!error.to_string().contains("snapshot rollback"));
     // The unchanged configuration still starts.
     let restored = restore(&mut store, &net, &net.pinned, &net.genesis.bytes).expect("a start");
     assert_eq!(restored.state, state);
+}
+
+#[test]
+fn startup_names_the_first_missed_activation_in_the_recovery_command() {
+    let error = StartError::Milestones { height: 36_000 }.to_string();
+    assert!(
+        error.contains("milestone entry at height 36000 differs"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`heartwood snapshot rollback --network <network> --height 36000`"),
+        "{error}"
+    );
 }

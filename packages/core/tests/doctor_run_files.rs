@@ -112,6 +112,30 @@ fn doctor_reads_per_validator_records_and_reports_a_named_missing_record() {
                 ..DoctorOptions::default()
             },
         );
+        let text = heartwood_cli::doctor::render::render_text(&report, false);
+        if report
+            .findings
+            .iter()
+            .any(|f| f.advice.key == "validator-missing")
+        {
+            for phrase in [
+                "requires an existing record",
+                "a synced relay shows no block",
+                "never signed on this chain",
+                "unpublished blocks",
+                "no other forger",
+                "heartwood service install --role forger",
+                "heartwood core run",
+                "--never-signed ADDRESS",
+                "If already set, wait for the first signature",
+                "unsure, stop",
+                "Remove the flag after the first signature",
+            ] {
+                assert!(text.contains(phrase), "{phrase} missing in {text}");
+            }
+        } else {
+            assert!(!text.contains("--never-signed"), "{text}");
+        }
         report
             .findings
             .iter()
@@ -192,7 +216,7 @@ fn doctor_reads_the_election_floor_by_entry_height_even_inside_a_round() {
     );
     assert_eq!(upgrade(), Some((at, "0.2.0".into())));
     let floor = |version, height| view.floor(&relay, version, height).unwrap();
-    assert_eq!(view.build().version, "0.2.0");
+    assert_eq!(view.build().version, "0.2.1");
     for old in ["0.1.0", "0.2.0-testnet.1"] {
         let before = floor(old, at - 1);
         assert!(!before.refused_now);
@@ -204,4 +228,66 @@ fn doctor_reads_the_election_floor_by_entry_height_even_inside_a_round() {
         assert!(!new.refused_now);
         assert!(new.refused_from.is_empty());
     }
+}
+
+#[test]
+fn doctor_reports_the_warnings_of_the_forger_s_configuration() {
+    use heartwood_cli::doctor::registry::CheckId;
+    use heartwood_cli::doctor::{DoctorOptions, DoctorScope, HostWorld, run};
+    use serde_json::json;
+    use std::fs;
+
+    let node = Node::new("forger-config-warnings", "");
+    node.write(
+        "crypto/network.json",
+        &json!({
+            "name": "devnet",
+            "chainId": 1,
+            "hrp": "tice",
+            "epoch": "2026-01-01T00:00:00Z",
+            "genesisHash": "06".repeat(32),
+        })
+        .to_string(),
+    );
+    node.write(
+        "crypto/milestones.json",
+        r#"{"milestones":[{"height":1,"activeValidators":6,"blockTime":8}]}"#,
+    );
+    node.write("crypto/genesisBlock.json", "{}");
+    node.write("crypto/exceptions.json", "{}");
+    // A mistyped option: the forger starts on the default and warns that it does not read it.
+    node.app(
+        json!([]),
+        json!({
+            "relays": [{"address": "127.0.0.1", "port": 6102, "nodeId": "01".repeat(32)}],
+            "localAdress": "127.0.0.1",
+        }),
+    );
+    node.write("validators.json", "unreadable as configuration");
+    let mut instance = node.instance(Role::Forger);
+    instance.network = "devnet".into();
+    fs::create_dir_all(instance.lock_path().parent().unwrap()).unwrap();
+    fs::write(instance.lock_path(), "").unwrap();
+    let view = node.view();
+    let scope = DoctorScope::of(&instance, None, None);
+    let world = HostWorld::new(&scope, &view);
+    let report = run(
+        &world,
+        &scope,
+        &DoctorOptions {
+            checks: vec![CheckId::parse("config.load").unwrap()],
+            ..DoctorOptions::default()
+        },
+    );
+    let forger: Vec<_> = (report.findings.iter())
+        .filter(|f| f.subject == heartwood_cli::doctor::seams::Subject::Forger)
+        .collect();
+    assert_eq!(forger.len(), 1, "{:#?}", report.findings);
+    assert_eq!(forger[0].advice.key, "warnings", "{:#?}", forger[0]);
+    let texts: Vec<&str> = forger[0]
+        .untrusted
+        .iter()
+        .map(|u| u.text.as_str())
+        .collect();
+    assert!(texts.iter().any(|t| t.contains("localAdress")), "{texts:?}");
 }

@@ -473,3 +473,113 @@ fn a_branch_block_below_its_producers_latest_block_on_the_branch_is_refused() {
         PREVIOUS_FORGED_HEIGHT_BELOW_LATEST,
     );
 }
+
+#[test]
+fn configured_store_yields_after_slow_idle_work_and_keeps_its_live_tip() {
+    use heartwood_blockchain::{ChainRules, CommitObserver};
+    use heartwood_database::{ChainRead, Database};
+    use heartwood_state::{State, machine::Applied};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    struct Network(Rules);
+    impl ChainRules for Network {
+        fn sealing_height(&self) -> Option<u32> {
+            Some(1)
+        }
+        fn history_volume(&self, _: &std::path::Path) -> Option<(u64, u64)> {
+            Some((2 << 40, 1 << 40))
+        }
+        fn milestones(&self) -> &Milestones {
+            self.0.milestones()
+        }
+        fn genesis_context(&self) -> heartwood_state::ApplyContext<'_> {
+            self.0.genesis_context()
+        }
+        fn block_context(&self, h: u32) -> heartwood_state::ApplyContext<'_> {
+            self.0.block_context(h)
+        }
+    }
+    struct Slow(Arc<AtomicU32>);
+    impl CommitObserver for Slow {
+        fn applied(&mut self, _: &State, _: &[u8], _: &Applied) {}
+        fn reverted(&mut self, _: &State) {}
+        fn restarted(&mut self, _: &State) {}
+        fn idle(&mut self, db: &Database) -> Result<bool, String> {
+            assert_eq!(db.activation(), Some(1));
+            assert_eq!(db.seal_cursor().unwrap(), Some(0));
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(65));
+            Ok(true)
+        }
+    }
+    let net = Arc::new(enforced_net());
+    let mut chain = Lifted::new(&net);
+    for slot in 1..=16 {
+        chain.accept(slot, &[]);
+    }
+    let dir = Scratch::new("configured-node");
+    let config = || NodeConfig {
+        rules: Network(Rules(net.clone())),
+        pinned: net.pinned.clone(),
+        genesis_bytes: net.genesis.bytes.clone(),
+        settings: dir.settings(),
+        epoch_seconds: 0,
+        limits: QueueLimits::default(),
+        journal_budget: 256 * 1024 * 1024,
+    };
+    let seen = Arc::new(AtomicU32::new(0));
+    let mut parts = NodeParts::new(Arc::new(ManualClock::new(10_000_000)));
+    parts.observer = Box::new(Slow(seen.clone()));
+    let node = Node::spawn(config(), parts, BlockProcessor).unwrap();
+    let handle = node.handle();
+    for bytes in &chain.blocks {
+        give(&handle, bytes);
+    }
+    wait_for("a live tip and an idle turn", || {
+        height_of(&handle) == 17 && seen.load(Ordering::SeqCst) > 0
+    });
+    std::thread::sleep(Duration::from_millis(180));
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
+    let finalized = handle
+        .committed()
+        .finality
+        .as_ref()
+        .unwrap()
+        .finalized_height;
+    assert!((2..17).contains(&finalized));
+    assert_eq!(
+        handle.remove_blocks_blocking(17 - finalized),
+        Ok(17 - finalized)
+    );
+    assert!(
+        handle
+            .committed()
+            .finality
+            .as_ref()
+            .unwrap()
+            .finalized_height
+            < finalized
+    );
+    node.stop().unwrap();
+    let parts = NodeParts::new(Arc::new(ManualClock::new(10_000_000)));
+    let restarted = Node::spawn(config(), parts, BlockProcessor).unwrap();
+    let handle = restarted.handle();
+    assert_eq!(
+        handle.remove_blocks_blocking(1),
+        Err(heartwood_blockchain::NodeError::Revert(
+            heartwood_blockchain::RevertRefusal::BelowFinalized { floor: finalized }
+        ))
+    );
+    for bytes in chain
+        .blocks
+        .iter()
+        .skip(usize::try_from(finalized - 1).unwrap())
+    {
+        give(&handle, bytes);
+    }
+    wait_for("the voting suffix again", || height_of(&handle) == 17);
+    restarted.stop().unwrap();
+    assert!(Database::open(&dir.settings()).is_err());
+    let db = Database::open_sealing(&dir.settings(), 1).unwrap();
+    assert_eq!(db.tip_height().unwrap(), Some(17));
+    assert!(db.integrity().unwrap().is_ok());
+}

@@ -260,6 +260,7 @@ fn peers_at(height: u32, syncing: bool, target: Option<u32>) -> Peers {
             syncing,
             target_height: target,
             far_behind: false,
+            unknown_activation: None,
         },
         peers: vec![peer(1), peer(2)],
     }

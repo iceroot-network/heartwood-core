@@ -202,6 +202,7 @@ fn a_node_behind_its_peers_and_listing_them_is_read_as_the_node_shows_it() {
             syncing: true,
             target_height: Some(40),
             far_behind: false,
+            unknown_activation: None,
         },
         peers: vec![
             PeerRecord {

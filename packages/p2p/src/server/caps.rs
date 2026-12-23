@@ -96,6 +96,16 @@ struct Held {
     connections: usize,
     /// The admitted sockets that have not finished their handshake.
     handshakes: usize,
+    /// The attempts of each address that wait for the room an eviction makes them (see
+    /// [`InboundCaps::wait_for_room`]).
+    waiting: HashMap<IpAddr, usize>,
+}
+
+impl Held {
+    /// Whether the subnet holds nothing and nobody of it waits: its entry may go.
+    fn is_empty(&self) -> bool {
+        self.addresses.is_empty() && self.handshakes == 0 && self.waiting.is_empty()
+    }
 }
 
 /// Who asks to be admitted: a stranger (with the limits on sockets and handshakes, or without),
@@ -259,8 +269,101 @@ impl InboundCaps {
                 held.addresses.remove(&ip);
             }
         }
-        if held.addresses.is_empty() && held.handshakes == 0 {
+        if held.is_empty() {
             subnets.remove(&key);
         }
+    }
+
+    /// Whether a stranger from `ip` that [`InboundCaps::admit_limited`] refused for
+    /// [`CapRefusal::Total`] may make room for itself by an eviction: only when every other cap
+    /// would admit it, counting the attempts of its address and subnet that already wait for room
+    /// as admitted. So one address makes room for no more sockets than it may hold, and an attempt
+    /// that would be refused anyway takes nobody's place. The attempt waits until the [`Waiting`]
+    /// is dropped; the total cap is not checked (it is why the attempt waits).
+    pub fn wait_for_room(&self, ip: IpAddr) -> Result<Waiting<'_>, CapRefusal> {
+        let ip = source(ip);
+        let key = subnet(ip);
+        let mut sockets = self.sockets.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = sockets.subnets.entry(key).or_default();
+        let refusal = self.refusal_of_a_waiter(held, ip);
+        if let Some(refusal) = refusal {
+            if held.is_empty() {
+                sockets.subnets.remove(&key);
+            }
+            return Err(refusal);
+        }
+        let count = held.waiting.entry(ip).or_default();
+        *count = count.saturating_add(1);
+        let in_subnet = held.waiting.values().sum();
+        Ok(Waiting {
+            caps: self,
+            ip,
+            in_subnet,
+        })
+    }
+
+    /// The cap other than the total that refuses one more attempt from `ip` (a source) in `held`,
+    /// counting the attempts that wait for room as admitted.
+    fn refusal_of_a_waiter(&self, held: &Held, ip: IpAddr) -> Option<CapRefusal> {
+        let waiting_here = held.waiting.get(&ip).copied().unwrap_or_default();
+        let waiting: usize = held.waiting.values().sum();
+        let waiting_only = held
+            .waiting
+            .keys()
+            .filter(|address| !held.addresses.contains_key(*address))
+            .count();
+        let known = held.addresses.contains_key(&ip) || waiting_here > 0;
+        let addresses = held.addresses.len().saturating_add(waiting_only);
+        let at_address = held.addresses.get(&ip).copied().unwrap_or_default();
+        if !known && addresses >= self.max_same_subnet {
+            Some(CapRefusal::Addresses)
+        } else if at_address.saturating_add(waiting_here) >= self.limits.per_address {
+            Some(CapRefusal::PerAddress)
+        } else if held.connections.saturating_add(waiting) >= self.limits.connections {
+            Some(CapRefusal::Connections)
+        } else if held.handshakes.saturating_add(waiting) >= self.limits.handshakes {
+            Some(CapRefusal::Handshakes)
+        } else {
+            None
+        }
+    }
+
+    fn done_waiting(&self, ip: IpAddr) {
+        let key = subnet(ip);
+        let mut sockets = self.sockets.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(held) = sockets.subnets.get_mut(&key) else {
+            return;
+        };
+        if let Some(count) = held.waiting.get_mut(&ip) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                held.waiting.remove(&ip);
+            }
+        }
+        if held.is_empty() {
+            sockets.subnets.remove(&key);
+        }
+    }
+}
+
+/// An attempt that waits for the room an eviction makes it (see [`InboundCaps::wait_for_room`]);
+/// it stops waiting when dropped.
+#[derive(Debug)]
+pub struct Waiting<'a> {
+    caps: &'a InboundCaps,
+    ip: IpAddr,
+    in_subnet: usize,
+}
+
+impl Waiting<'_> {
+    /// The attempts of the subnet that waited for room when this one began to, this one included.
+    pub fn in_subnet(&self) -> usize {
+        self.in_subnet
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.caps.done_waiting(self.ip);
     }
 }

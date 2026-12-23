@@ -1556,10 +1556,10 @@ fn listing(root: &Path) -> String {
 }
 
 /// SHA-256 of the five-validator devnet listing, including the version in `devnet.json`.
-/// For 0.2.0 only that manifest field changed in both listings. Restoring its previous value
-/// reproduces the two 0.1.0 digests.
+/// For 0.2.1 only that manifest field changed in both listings. Restoring its previous value
+/// reproduces the two 0.2.0 digests.
 const DEFAULT_DEVNET_LISTING_SHA256: &str =
-    "fa5ac7ae7351dde2240efb59d96838dc5452fb1cc08df23b35874ded69b92fe5";
+    "9b07ec4c8090e29e80847de4e1d44b52160092704b40f095519e01f209c031e3";
 
 #[test]
 fn the_default_devnet_is_byte_for_byte_the_one_it_always_was() {
@@ -1584,7 +1584,7 @@ fn the_default_devnet_is_byte_for_byte_the_one_it_always_was() {
 
 /// The same listing with only `--rounds-by-slot` enabled.
 const BY_SLOT_DEVNET_LISTING_SHA256: &str =
-    "236b66b1420ea4c58fe40de739106719a2ac4efd38e32c5c767eaba7757e3dce";
+    "a4ef9c524252dd2e70ba1d4c8de52635923fa8218cb1eefba4c935f1fd46219e";
 
 #[test]
 fn the_devnet_by_slot_without_the_fields_option_is_byte_for_byte_the_one_it_was() {
@@ -2147,7 +2147,7 @@ fn the_node_verbs_act_on_one_node_in_the_roles_order() {
         ["start node2-devnet-relay", "start node2-devnet-forger"]
     );
     bench
-        .with(|tools| devnet::restart_node(root, 3, None, tools))
+        .with(|tools| devnet::restart_node(root, 3, None, false, tools))
         .unwrap();
     let restart = ["stop node3-devnet-forger", "stop node3-devnet-relay"];
     let restart = restart
@@ -2155,7 +2155,7 @@ fn the_node_verbs_act_on_one_node_in_the_roles_order() {
         .chain(["start node3-devnet-relay", "start node3-devnet-forger"]);
     assert_eq!(bench.ops.calls(), restart.collect::<Vec<_>>());
     bench
-        .with(|tools| devnet::restart_node(root, 1, Some(Role::Relay), tools))
+        .with(|tools| devnet::restart_node(root, 1, Some(Role::Relay), false, tools))
         .unwrap();
     assert_eq!(
         bench.ops.calls(),
@@ -2165,13 +2165,13 @@ fn the_node_verbs_act_on_one_node_in_the_roles_order() {
     bench
         .ops
         .set("node1-devnet-forger", SupervisedStatus::Stopped);
-    let stopped = bench.with(|tools| devnet::restart_node(root, 1, None, tools));
+    let stopped = bench.with(|tools| devnet::restart_node(root, 1, None, false, tools));
     assert!(matches!(
         stopped,
         Err(DevnetError::Process(ProcessError::NotRunning { .. }))
     ));
     assert!(bench.ops.calls().is_empty());
-    let unknown = bench.with(|tools| devnet::restart_node(root, 9, None, tools));
+    let unknown = bench.with(|tools| devnet::restart_node(root, 9, None, false, tools));
     assert!(matches!(unknown, Err(DevnetError::NoNode(9))));
 }
 
@@ -2684,4 +2684,213 @@ fn a_released_node_passes_the_start_check_of_the_genesis_manifest() {
         let released = [1, 2].contains(&node.index);
         assert_eq!(files.milestones.entries().len(), 1 + usize::from(released));
     }
+}
+
+#[test]
+fn a_late_first_start_keeps_the_releases_and_the_devnet_starts_again() {
+    let (bench, _) = real_devnet("append-late-start");
+    let entry = entry_file(&bench, "entry.json", RELEASE_ENTRY);
+    devnet::milestone_append(&bench.root, &[1], &entry).unwrap();
+    bench.api.every(5, &["genesis"]);
+    let start = || {
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::start(&bench.root, &bench.all(), tools)
+        })
+    };
+    // 60 s after `init`, the epoch is past: the start makes the chain again with a new epoch.
+    bench.clock.set(T0 + 60_000);
+    start().unwrap();
+    let after = Manifest::read(&bench.root).unwrap();
+    assert_eq!(after.epoch, epoch(T0 + 90_000));
+    let text = bench.file("node1/config/crypto/milestones.json");
+    let release = after.releases.iter().find(|r| r.node == 1).unwrap();
+    assert_eq!(release.entries.len(), 1);
+    assert_eq!(release.milestones, hex::encode(&sha256(text.as_bytes())));
+    let crypto = after.node(1).unwrap().paths().config.join("crypto");
+    let files = heartwood_kernel::config::crypto::load(&crypto).unwrap();
+    assert_eq!(files.milestones.at(54).protocol_version, Some(2));
+    assert_eq!(files.network.epoch, epoch(T0 + 90_000));
+    assert!(
+        !bench
+            .file("node2/config/crypto/milestones.json")
+            .contains("protocolVersion\": 2")
+    );
+    // A stop and a start: the files are the manifest's, so the start passes its checks.
+    bench
+        .with(|tools| devnet::stop(&bench.root, &bench.all(), false, tools))
+        .unwrap();
+    start().unwrap();
+    assert_eq!(Manifest::read(&bench.root).unwrap(), after);
+}
+
+#[test]
+fn a_release_the_node_would_refuse_is_refused_and_writes_nothing() {
+    let (bench, _) = real_devnet("append-asset-rules");
+    // A key of the asset release that its own rules refuse, which the plain loader takes.
+    let text = r#"{"height": 54, "htlc.minLockBlocks": 5}"#;
+    let file = bench.file("node1/config/crypto/milestones.json");
+    let mut made: Value = serde_json::from_str(&file).unwrap();
+    let list = made["milestones"].as_array_mut().unwrap();
+    list.push(serde_json::from_str(text).unwrap());
+    let made = made.to_string();
+    let network =
+        heartwood_crypto::Network::load(&bench.file("node1/config/crypto/network.json")).unwrap();
+    assert!(heartwood_crypto::Milestones::load(&made, network.hrp).is_ok());
+    let node = heartwood_crypto::Milestones::load_seedbed(&made, network.hrp, network.chain_id);
+    assert!(node.is_err());
+    let entry = entry_file(&bench, "entry.json", text);
+    let before = listing(&bench.root);
+    let refused = devnet::milestone_append(&bench.root, &[1], &entry).unwrap_err();
+    assert!(refused.to_string().contains("loader refuses"), "{refused}");
+    assert_eq!(listing(&bench.root), before);
+}
+
+#[test]
+fn a_forced_init_whose_address_is_taken_leaves_the_old_devnet_whole() {
+    let bench = Bench::new("force-taken");
+    let old = bench.init(&options(2)).unwrap();
+    bench
+        .ops
+        .set("node1-devnet-relay", SupervisedStatus::Online);
+    let before = listing(&bench.root);
+    let held = TcpListener::bind(SocketAddr::new(ip(12), 27669)).unwrap();
+    let forced = InitOptions {
+        force: true,
+        ..options(2)
+    };
+    let refused = bench.init(&forced);
+    assert!(
+        matches!(refused, Err(DevnetError::Address { .. })),
+        "{refused:?}"
+    );
+    // The old devnet is stopped, then the address check fails: its files are all there.
+    assert_eq!(bench.ops.calls(), ["stop node1-devnet-relay"]);
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(Manifest::read(&bench.root).unwrap(), old);
+    drop(held);
+    assert_eq!(bench.init(&forced).unwrap().nodes.len(), 2);
+}
+
+#[test]
+fn a_forced_init_that_fails_to_build_leaves_the_old_devnet_whole() {
+    let (bench, old) = real_devnet("force-build-fails");
+    let before = listing(&bench.root);
+    let init = |options: InitOptions| {
+        let forced = InitOptions {
+            force: true,
+            ..options
+        };
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::init(&bench.root, &forced, &NetworkGenerator, tools)
+        })
+    };
+    // An entry the chain's loader refuses, and an epoch that is no time: both are judged once the
+    // old devnet's files are out of the way.
+    let unknown = InitOptions {
+        milestone_entries: vec!["54:noSuchKey=1".parse().expect("a setting")],
+        ..options(5)
+    };
+    let no_time = InitOptions {
+        epoch: Some("not a time".to_owned()),
+        ..options(5)
+    };
+    for refused in [unknown, no_time] {
+        assert!(init(refused).is_err());
+        assert_eq!(listing(&bench.root), before);
+        assert_eq!(Manifest::read(&bench.root).unwrap(), old);
+    }
+    // The files of an init that did not finish are not guessed about.
+    let left = bench.root.join(".init-aside");
+    fs::create_dir(&left).unwrap();
+    let refused = init(options(5)).unwrap_err();
+    assert!(refused.to_string().contains(".init-aside"), "{refused}");
+    fs::remove_dir(&left).unwrap();
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(init(options(5)).unwrap().nodes.len(), 5);
+    assert!(fs::symlink_metadata(&left).is_err());
+}
+
+/// A devnet whose recorded release names `entry` in place of the one it made: the node file still
+/// has the digest the manifest records, so a start's checks pass, and making the release again
+/// is refused.
+fn a_release_made_again_is_refused(bench: &Bench, entry: &str) -> Manifest {
+    let good = entry_file(bench, "entry.json", RELEASE_ENTRY);
+    devnet::milestone_append(&bench.root, &[1], &good).unwrap();
+    let path = bench.root.join("devnet.json");
+    let mut manifest: Value = serde_json::from_str(&bench.file("devnet.json")).unwrap();
+    manifest["releases"][0]["entries"] = json!([entry]);
+    fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    Manifest::read(&bench.root).unwrap()
+}
+
+#[test]
+fn a_late_first_start_whose_release_is_refused_is_refused_again() {
+    let (bench, _) = real_devnet("append-late-refused");
+    let recorded = a_release_made_again_is_refused(&bench, r#"{"height":54,"noSuchKey":2}"#);
+    bench.api.every(5, &["genesis"]);
+    let start = || {
+        bench.with_generator(&NetworkGenerator, |tools| {
+            devnet::start(&bench.root, &bench.all(), tools)
+        })
+    };
+    bench.clock.set(T0 + 60_000);
+    assert!(start().is_err());
+    // The manifest is the one before the start: the node files it made differ from it.
+    assert_eq!(Manifest::read(&bench.root).unwrap(), recorded);
+    let refused = start().unwrap_err().to_string();
+    assert!(refused.contains("differs from the manifest"), "{refused}");
+    assert!(
+        bench
+            .ops
+            .calls()
+            .iter()
+            .all(|call| !call.starts_with("start"))
+    );
+}
+
+#[test]
+fn a_regeneration_whose_release_is_refused_leaves_the_devnet_whole() {
+    let (bench, _) = real_devnet("append-regenerate-refused");
+    let recorded = a_release_made_again_is_refused(&bench, r#"{"height":54,"noSuchKey":2}"#);
+    let before = listing(&bench.root);
+    let regenerated = bench.with_generator(&NetworkGenerator, |tools| {
+        devnet::regenerate(&bench.root, None, tools)
+    });
+    assert!(regenerated.is_err());
+    assert_eq!(listing(&bench.root), before);
+    assert_eq!(Manifest::read(&bench.root).unwrap(), recorded);
+}
+
+#[test]
+fn a_restart_with_kill_kills() {
+    let bench = Bench::new("restart-kill");
+    bench.init(&options(2)).unwrap();
+    bench.api.every(2, &["genesis"]);
+    bench
+        .with(|tools| devnet::start(&bench.root, &bench.all(), tools))
+        .unwrap();
+    bench.ops.calls();
+    let root = &bench.root;
+    bench
+        .with(|tools| devnet::restart_node(root, 2, None, true, tools))
+        .unwrap();
+    assert_eq!(
+        bench.ops.calls(),
+        [
+            "kill node2-devnet-forger",
+            "kill node2-devnet-relay",
+            "start node2-devnet-relay",
+            "start node2-devnet-forger"
+        ]
+    );
+}
+
+#[test]
+fn a_node_named_twice_in_a_release_is_one_node() {
+    let (bench, _) = real_devnet("append-twice");
+    let entry = entry_file(&bench, "entry.json", RELEASE_ENTRY);
+    let reached = devnet::milestone_append(&bench.root, &[1, 1], &entry).unwrap();
+    assert_eq!(reached, 1);
+    let manifest = Manifest::read(&bench.root).unwrap();
+    assert_eq!(manifest.releases.len(), 1);
 }

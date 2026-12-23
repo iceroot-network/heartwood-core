@@ -239,3 +239,116 @@ impl Refetch for FollowerHandle {
         FollowerHandle::refetch(self);
     }
 }
+
+/// Verify history from a peer into an isolated state. The caller supplies the upper
+/// bound and the expected tip independently. No file or live view is replaced.
+/// Keep only the producer and id for each applied height, plus a single bounded page.
+/// The pinned genesis is always local, and the stream starts at its first child.
+pub async fn stage_history<T, S, R>(
+    client: &heartwood_p2p::Communicator<T, S, R>,
+    peer: &heartwood_p2p::SharedPeer,
+    files: &heartwood_kernel::config::crypto::CryptoFiles,
+    expected: heartwood_p2p_wire::codecs::history::Point,
+) -> Result<heartwood_blockchain::sealing::Stage, String>
+where
+    T: heartwood_p2p::seams::PeerTransport + 'static,
+    S: heartwood_p2p::seams::StateCheck + 'static,
+    R: PeerRules + 'static,
+{
+    use heartwood_blockchain::processor::finality_rules::ChainBlock as Producer;
+    use heartwood_blockchain::sealing::Stage;
+    use heartwood_p2p_wire::codecs::history;
+    let activation =
+        heartwood_crypto::managers::config::SEALING_HEIGHT.ok_or("history disabled")?;
+    let (pin, genesis) = super::network::pinned_genesis(files)?;
+    let rules = super::network::NetworkRules::new(files, &pin);
+    let preset = history::preset(&files.milestones, activation);
+    let mut stage = Stage::new(&rules, &pin, &genesis)?;
+    let mut blocks = vec![Producer {
+        id: pin.genesis_hash,
+        producer: [0; 32],
+    }];
+    // A page can be shorter than the distance to the cursor. Remember each
+    // distinct boundary until its id can be checked against replayed ancestry.
+    let mut boundaries = std::collections::BTreeMap::new();
+    let mut first_finalized = None;
+    let mut through = 0;
+    while stage.state().height() < expected.0 {
+        let tip = stage.state().tip();
+        let parent = (tip.height, *tip.id.as_bytes());
+        let count = expected.0.saturating_sub(parent.0).min(400);
+        let page = client
+            .history_page(peer, parent, count)
+            .await
+            .ok_or_else(|| format!("history unavailable after height {}", parent.0))?;
+        if page.preset != preset
+            || page.tip.0 < expected.0
+            || (first_finalized.is_none() && page.tip != expected)
+        {
+            return Err("history settings or endpoint mismatch".into());
+        }
+        let finalized = *first_finalized.get_or_insert(page.finalized);
+        let (line, id) = page.cursor;
+        if boundaries
+            .last_key_value()
+            .is_some_and(|(&h, &hash)| h > line || (h == line && hash != id))
+            || line
+                > finalized
+                    .0
+                    .saturating_sub(heartwood_database::sealing::MARGIN)
+            || page.finalized.0 < finalized.0
+            || (page.finalized.0 == finalized.0 && page.finalized != finalized)
+            || (page.tip.0 == expected.0 && (page.tip != expected || page.finalized != finalized))
+        {
+            return Err("history endpoints changed, retry".into());
+        }
+        boundaries.insert(line, id);
+        let sealed = parent.0 < line;
+        // The peer may seal rows already independently verified in full.
+        // A gap between two sealed segments needs a fresh contiguous pass.
+        if sealed && parent.0 > through.max(1) {
+            return Err(format!(
+                "history line overtook the full tail at {}, retry",
+                parent.0
+            ));
+        }
+        for bytes in page.blocks {
+            let lookup = |at: u32| -> Result<_, String> {
+                let index = usize::try_from(at).map_err(|_| "history index")?;
+                Ok(index.checked_sub(1).and_then(|i| blocks.get(i)).copied())
+            };
+            stage.push(&rules, &bytes, sealed, &lookup)?;
+            let header = heartwood_crypto::blocks::decode_block_head(&bytes, |v, _| v == 1, true)
+                .map_err(|err| err.to_string())?;
+            blocks
+                .try_reserve(1)
+                .map_err(|_| "history memory exhausted")?;
+            blocks.push(Producer {
+                id: *header.id.as_bytes(),
+                producer: header.header.producer,
+            });
+            if sealed {
+                through = header.header.height;
+            }
+        }
+        tokio::task::yield_now().await;
+    }
+    let finalized = first_finalized.ok_or("empty history")?;
+    let id = |height: u32| {
+        if height == 0 {
+            return Some(pin.ceremony_id);
+        }
+        let index = usize::try_from(height).ok()?.checked_sub(1)?;
+        blocks.get(index).map(|record| record.id)
+    };
+    if id(expected.0) != Some(expected.1)
+        || boundaries.into_iter().any(|(h, hash)| id(h) != Some(hash))
+        || id(finalized.0) != Some(finalized.1)
+        || stage.state().finalized_height().unwrap_or_default() != finalized.0
+        || (through > 1 && finalized.0 < activation)
+    {
+        return Err("history proof or endpoint mismatch".into());
+    }
+    stage.verify(through)?;
+    Ok(stage)
+}

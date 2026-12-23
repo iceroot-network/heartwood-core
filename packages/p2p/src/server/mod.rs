@@ -420,7 +420,7 @@ impl P2pServer {
         let ip = ip.to_canonical();
         self.shared
             .ban_hammer
-            .ban(ip, reason, self.shared.clock.now_ms());
+            .ban(ip, reason, self.shared.clock.monotonic_ms());
     }
 
     /// A block that `source` posted was refused by the node for a fault no honest peer makes
@@ -432,7 +432,7 @@ impl P2pServer {
     /// forger's addresses are never scored or banned. The caller need not be a peer the node
     /// holds.
     pub fn offend_refused_body(&self, source: &Source) -> Sanction {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         let offence = Offence::Refused;
         let reason = controllers::VALIDATION_FAILED;
         self.shared.ban_hammer.offend(source, offence, reason, now)
@@ -457,14 +457,14 @@ impl P2pServer {
     /// Ban the node `id` for `reason` from now: a connection whose handshake verifies its key is
     /// refused before the HTTP upgrade until the ban ends.
     pub fn ban_node(&self, id: [u8; 32], reason: &str) {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         self.shared.ban_hammer.ban_node_id(id, reason, now);
     }
 
     /// Ban the subnet of `ip` (its /24, or its /64 of IPv6) for `reason` from now: its new
     /// connections are refused at accept time until the ban ends.
     pub fn ban_subnet(&self, ip: IpAddr, reason: &str) {
-        let now = self.shared.clock.now_ms();
+        let now = self.shared.clock.monotonic_ms();
         (self.shared.ban_hammer).ban_subnet(ip.to_canonical(), reason, now);
     }
 
@@ -565,7 +565,7 @@ impl Shared {
             Some(wire) => {
                 let standing = |id| {
                     let conflict = self.conflicts.get().is_some_and(|c| c.refuses_session(id));
-                    match self.ban_hammer.node_banned(id, self.clock.now_ms()) {
+                    match self.ban_hammer.node_banned(id, self.clock.monotonic_ms()) {
                         true => Some(Refusal::Banned),
                         false => conflict.then_some(Refusal::FinalityConflict),
                     }
@@ -585,7 +585,7 @@ impl Shared {
                             let source = Source { ip, node_id: None };
                             let reason = code.unwrap_or("handshake_too_slow");
                             let offence = Offence::HandshakeRefused;
-                            let now = self.clock.now_ms();
+                            let now = self.clock.monotonic_ms();
                             self.ban_hammer.offend(&source, offence, reason, now);
                         }
                         return Upgrade::Failed;
@@ -596,7 +596,7 @@ impl Shared {
         };
         if !self.admitted_by_the_sentries(ip, id) {
             let source = Source { ip, node_id: id };
-            let now = self.clock.now_ms();
+            let now = self.clock.monotonic_ms();
             let reason = "Not a sentry of this relay";
             // Scored, not banned at once: the close adds no ban of its own.
             self.ban_hammer.refused(session);
@@ -694,24 +694,45 @@ impl Shared {
     /// may use is full, a new address whose /24 (or /48) holds at least two fewer strangers'
     /// sockets than the /24 holding the most takes the place of the newest socket of that /24:
     /// the pool cannot be held for good by the blocks that came first, and a block cannot make
-    /// room for itself by taking from blocks that hold no more than it does.
-    async fn admit_stranger(&self, ip: IpAddr) -> Result<(), CapRefusal> {
+    /// room for itself by taking from blocks that hold no more than it does. Only an address that
+    /// every other cap would admit takes a place, and its attempts that wait for room count as its
+    /// sockets: one address takes no more places than it may hold sockets, however many attempts
+    /// it opens at once. An attempt that takes a place is counted against the handshake limits
+    /// before the socket is told to end, so an address over them takes nobody's place; whether it
+    /// was counted.
+    async fn admit_stranger(&self, ip: IpAddr) -> Result<bool, CapRefusal> {
         let refused = match self.caps.admit_limited(ip) {
             Err(CapRefusal::Total) => CapRefusal::Total,
-            admitted => return admitted,
+            admitted => return admitted.map(|()| false),
         };
+        let waiting = self.caps.wait_for_room(ip)?;
         let mut released = std::pin::pin!(self.released.notified());
         released.as_mut().enable();
-        if !self.evict_for(ip) {
+        let now = self.clock.now_ms();
+        let handshake =
+            || (self.wire.as_ref()).is_none_or(|wire| wire.limiter().admit(ip, now).is_ok());
+        if !self.evict_for(ip, waiting.in_subnet(), handshake) {
             return Err(refused);
         }
-        let _ = tokio::time::timeout(EVICTION_WAIT, released).await;
-        self.caps.admit_limited(ip)
+        // Every socket that ends wakes every attempt that waits, and only one of them takes its
+        // place: an attempt that finds no room waits for the next, until the wait is over.
+        let mut over = std::pin::pin!(tokio::time::sleep(EVICTION_WAIT));
+        while tokio::select! { () = released.as_mut() => true, () = over.as_mut() => false } {
+            released.set(self.released.notified());
+            released.as_mut().enable();
+            match self.caps.admit_limited(ip) {
+                Err(CapRefusal::Total) => {}
+                admitted => return admitted.map(|()| true),
+            }
+        }
+        drop(waiting);
+        self.caps.admit_limited(ip).map(|()| true)
     }
 
     /// Tell the newest socket of the /24 (or /48) with the most strangers' sockets to end, when
-    /// that block holds at least two more than the block of `ip`; whether one was told.
-    fn evict_for(&self, ip: IpAddr) -> bool {
+    /// that block holds more than the block of `ip` would with its `waiting` attempts admitted
+    /// (one more at least) and `counted` admits the attempt; whether one was told.
+    fn evict_for(&self, ip: IpAddr, waiting: usize, counted: impl FnOnce() -> bool) -> bool {
         let block = |ip| crate::utils::subnet::prefix(ip, 3);
         let sessions = lock(&self.sessions);
         let mut evicted = lock(&self.evicted);
@@ -726,10 +747,11 @@ impl Shared {
         let biggest = blocks
             .iter()
             .max_by_key(|(block, ids)| (ids.len(), **block));
-        let Some((_, ids)) = biggest.filter(|(_, ids)| ids.len() > own.saturating_add(1)) else {
+        let after = own.saturating_add(waiting.max(1));
+        let Some((_, ids)) = biggest.filter(|(_, ids)| ids.len() > after) else {
             return false;
         };
-        let Some(victim) = ids.iter().max().copied() else {
+        let Some(victim) = ids.iter().max().copied().filter(|_| counted()) else {
             return false;
         };
         evicted.insert(victim);
@@ -742,7 +764,7 @@ impl Shared {
     /// handshake has proved the id, the session, and the bans when it closes. A connection that
     /// has not finished its handshake evicts nothing.
     async fn connection(self: Arc<Self>, stream: Box<dyn Stream>, ip: IpAddr) {
-        if self.ban_hammer.is_banned(ip, self.clock.now_ms()) {
+        if self.ban_hammer.is_banned(ip, self.clock.monotonic_ms()) {
             return;
         }
         // A devnet's deny file turns an address away before any work: no score, ban or cap.
@@ -761,16 +783,18 @@ impl Shared {
         // forger's addresses are counted and no cap refuses them.
         let forger = self.plugins.is_forger(ip);
         let trusted = !forger && self.peers.is_trusted(ip);
+        // A stranger that took a place was counted against the handshake limits as it did.
+        let mut counted = false;
         if forger {
             self.caps.admit_forger(ip);
         } else if let Err(cap) = match trusted {
             true => self.caps.admit_known(ip),
-            false => self.admit_stranger(ip).await,
+            false => (self.admit_stranger(ip).await).map(|took| counted = took),
         } {
             heartwood_kernel::debug!("Refused a connection from {ip}: {}", cap.as_str());
             return;
         }
-        if let Some(wire) = &self.wire {
+        if let Some(wire) = self.wire.as_ref().filter(|_| !counted) {
             // Before any TLS work: a source or a total over its limit costs the server nothing.
             // The forger's addresses have a ceiling of their own, ten times a source's.
             let now = self.clock.now_ms();
@@ -856,7 +880,7 @@ impl Shared {
             Upgrade::NotWebSocket => {
                 let reason = "Not a websocket connection";
                 self.ban_hammer
-                    .ban_session(ip, id, reason, self.clock.now_ms());
+                    .ban_session(ip, id, reason, self.clock.monotonic_ms());
                 SessionEnd::Handshake
             }
             Upgrade::Failed => SessionEnd::Handshake,
@@ -865,7 +889,7 @@ impl Shared {
         lock(&self.evicted).remove(&id);
         self.caps.release(ip);
         self.released.notify_waiters();
-        let (now, synced) = (self.clock.now_ms(), self.node.first_synced_ms());
+        let (now, synced) = (self.clock.monotonic_ms(), self.node.first_synced_ms());
         self.ban_hammer.closed(ip, id, &end, now, synced);
     }
 }

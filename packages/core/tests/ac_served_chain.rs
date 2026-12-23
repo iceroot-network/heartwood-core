@@ -935,6 +935,8 @@ async fn page_of(
     let query = AssetQuery {
         creator,
         symbol: symbol.map(str::to_owned),
+        holder: None,
+        pending: None,
         offset,
         limit,
     };
@@ -1056,5 +1058,115 @@ async fn the_node_cuts_the_asset_list_in_the_store_in_the_order_of_the_asset_id(
         [hex(by_id[1].as_bytes()), hex(by_id[2].as_bytes())],
         "{list}"
     );
+    check_authority_pages(&net, &served, &mut chain, [made[0], made[1]]).await;
     served.stop();
+}
+
+/// The proposed account neither issued nor received any units of these assets.
+async fn check_authority_pages(
+    net: &Net,
+    served: &Served,
+    chain: &mut Lifted<'_>,
+    mut pair: [(AssetId, usize, &str); 2],
+) {
+    let account = text(net, ANYONE);
+    pair.sort_by_key(|entry| entry.0);
+    for (id, issuer, _) in pair {
+        let proposal = signed(net, &chain.state, issuer, None, &|b| {
+            b.authority_propose(id, net.others[ANYONE].address).unwrap()
+        });
+        served.block(chain, &[proposal]).await;
+        assert_eq!(held(net, &chain.state, ANYONE, id), 0);
+    }
+    for (offset, (id, issuer, _)) in pair.iter().enumerate() {
+        let request = json!({"pending": account, "offset": offset, "limit": 1});
+        let page = served.ok("/asset/list", request).await;
+        assert_eq!(page["total_count"], 2);
+        assert_eq!(page["next_offset"].as_u64(), (offset == 0).then_some(1));
+        assert_eq!(page["assets"].as_array().unwrap().len(), 1);
+        let row = &page["assets"][0];
+        assert_eq!(row["currency"]["metadata"]["asset_id"], hex(id.as_bytes()));
+        assert_eq!(row["created"]["creator"], text(net, *issuer));
+        assert_eq!(row["authorities"]["asset"]["pending"], account);
+        assert_eq!(row["authorities"]["asset"]["holder"], text(net, *issuer));
+    }
+    for field in ["creator", "holder"] {
+        let page = served.ok("/asset/list", json!({field: account})).await;
+        assert_eq!(page["total_count"], 0);
+    }
+    let (accepted, issuer, symbol) = pair[0];
+    let accept = signed(net, &chain.state, ANYONE, None, &|b| {
+        b.authority_accept(accepted).unwrap()
+    });
+    served.block(chain, &[accept]).await;
+    assert_eq!(held(net, &chain.state, ANYONE, accepted), 0);
+    for (request, id) in [
+        (json!({"holder":account}), accepted),
+        (json!({"pending":account}), pair[1].0),
+        (
+            json!({"holder":account,"symbol":symbol,"creator":text(net,issuer)}),
+            accepted,
+        ),
+    ] {
+        let page = served.ok("/asset/list", request).await;
+        assert_eq!(page["total_count"], 1);
+        assert_eq!(
+            page["assets"][0]["currency"]["metadata"]["asset_id"],
+            hex(id.as_bytes())
+        );
+    }
+    let old = served
+        .ok("/asset/list", json!({"holder":text(net,issuer)}))
+        .await;
+    assert!(
+        old["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["currency"]["metadata"]["asset_id"] != hex(accepted.as_bytes()))
+    );
+    let cancel = signed(net, &chain.state, pair[1].1, None, &|b| {
+        b.authority_cancel(pair[1].0).unwrap()
+    });
+    served.block(chain, &[cancel]).await;
+    let pending = served.ok("/asset/list", json!({"pending":account})).await;
+    assert_eq!(pending["total_count"], 0);
+    // The current holder keeps the authority until the next account accepts.
+    let next = text(net, FIRST_TAKER);
+    let transfer = signed(net, &chain.state, ANYONE, None, &|b| {
+        b.authority_propose(accepted, net.others[FIRST_TAKER].address)
+            .unwrap()
+    });
+    served.block(chain, &[transfer]).await;
+    let offered = served
+        .ok("/asset/list", json!({"holder":account, "pending":next}))
+        .await;
+    assert_eq!(offered["total_count"], 1);
+    let take = signed(net, &chain.state, FIRST_TAKER, None, &|b| {
+        b.authority_accept(accepted).unwrap()
+    });
+    served.block(chain, &[take]).await;
+    for (request, count) in [
+        (json!({"holder":account}), 0),
+        (json!({"pending":next}), 0),
+        (json!({"holder":next}), 1),
+    ] {
+        let page = served.ok("/asset/list", request).await;
+        assert_eq!(page["total_count"], count);
+    }
+    assert_eq!(held(net, &chain.state, FIRST_TAKER, accepted), 0);
+    let renounce = signed(net, &chain.state, FIRST_TAKER, None, &|b| {
+        b.authority_renounce(accepted).unwrap()
+    });
+    served.block(chain, &[renounce]).await;
+    let managed = served.ok("/asset/list", json!({"holder": next})).await;
+    assert_eq!(managed["total_count"], 0);
+    let issued = served
+        .ok(
+            "/asset/list",
+            json!({"creator":text(net, issuer), "symbol":symbol}),
+        )
+        .await;
+    assert_eq!(issued["total_count"], 1);
+    assert_eq!(issued["assets"][0]["authorities"]["asset"], "renounced");
 }

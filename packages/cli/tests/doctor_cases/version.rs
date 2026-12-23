@@ -31,6 +31,7 @@ fn floored(verdict: Result<FloorFacts, Unknown>) -> FakeView {
         synced: true,
         now: 500,
         blocks_count: 0,
+        activation: None,
     });
     view.floors.insert((BUILD.into(), 500), verdict);
     view
@@ -105,6 +106,7 @@ fn election(reported: &str, height: u32, verdict: Result<FloorFacts, Unknown>) -
         synced: true,
         now: height,
         blocks_count: 0,
+        activation: None,
     });
     view.api_configuration = Ok(ApiConfiguration {
         core_version: Some(reported.to_owned()),
@@ -309,6 +311,13 @@ pub fn cases() -> Vec<Case> {
             "restart-pending",
         ),
         installed(
+            "installed: the forger started before the installed file was replaced",
+            running(same, Some("older")),
+            FORGER,
+            Status::Warn,
+            "started-before",
+        ),
+        installed(
             "installed: the relay still runs the first testnet build",
             running(testnet_1, None),
             RELAY,
@@ -447,6 +456,43 @@ pub fn cases() -> Vec<Case> {
             "skipped-absent",
         ),
     ]
+}
+
+#[test]
+fn installed_compares_the_indexer_process_and_leaves_a_relay_only_report_alone() {
+    let mut view = running(Some(BUILD), None);
+    let results = run("version.installed", &view);
+    let rows: Vec<_> = results.iter().map(|f| (f.subject, f.status)).collect();
+    assert_eq!(rows, [(RELAY, Status::Pass), (FORGER, Status::Skipped)]);
+
+    view.roles_present = Ok(RolePresence {
+        indexer: true,
+        ..RolePresence::default()
+    });
+    view.processes.clear();
+    for (version, expected, advice) in [
+        (BUILD, Status::Pass, "same"),
+        ("0.0.9", Status::Warn, "restart-pending"),
+        ("unknown", Status::Unknown, "indexer-unverified"),
+    ] {
+        let mut indexer = facts(SupervisedStatus::Online, 0, 3_600);
+        indexer.row.version = version.into();
+        view.processes.insert(Role::Indexer, Ok(indexer));
+        let results = run("version.installed", &view);
+        let finding = results
+            .iter()
+            .find(|f| f.subject == Subject::Indexer)
+            .unwrap();
+        assert_eq!((finding.status, finding.advice.key), (expected, advice));
+        if expected != Status::Unknown {
+            assert!(finding.facts.contains(&("role", Fact::Word("indexer"))));
+            for (key, value) in [("running", version), ("installed", BUILD)] {
+                assert!(finding.facts.iter().any(|(name, fact)| {
+                    *name == key && matches!(fact, Fact::Id(id) if id.as_str() == value)
+                }));
+            }
+        }
+    }
 }
 
 #[test]

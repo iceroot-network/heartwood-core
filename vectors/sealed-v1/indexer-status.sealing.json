@@ -1,0 +1,21 @@
+{
+  "chain_id": 27668,
+  "genesis_hash": "00000001b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+  "ceremony_id": "3333333333333333333333333333333333333333333333333333333333333333",
+  "software_version": "0.2.0",
+  "state": "catching_up",
+  "indexed_block_identifier": {
+    "index": 2,
+    "hash": "00000002b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+  },
+  "indexed_timestamp": 1767225608000,
+  "events": {
+    "oldest_id": 1,
+    "newest_id": 7
+  },
+  "sealing": {
+    "primary_cursor": 2,
+    "index_cursor": 2,
+    "lag": 0
+  }
+}

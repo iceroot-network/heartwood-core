@@ -37,7 +37,8 @@ use heartwood_database::MilestoneEntryRow;
 use heartwood_database::{ChainRead, StoredBlock};
 use heartwood_kernel::Clock;
 use heartwood_pool::{
-    AddError, BatchResult, Changes, Entry, Pool, PoolContext, PoolFinality, ValidatorVersions,
+    AddError, BatchResult, Changes, Entry, Pool, PoolContext, PoolFinality, Source,
+    ValidatorVersions,
 };
 use heartwood_state::dpos::rank_table;
 use heartwood_state::errors::RevertError;
@@ -51,6 +52,7 @@ use heartwood_state::undo::BlockUndo;
 use heartwood_state::{State, StateError};
 use tokio::sync::{oneshot, watch};
 
+use crate::activation_hold::ActivationHold;
 use crate::branch::{Session, chain_block};
 use crate::chain_state::{
     params_after_tip, params_at_round_start, pause_after_tip, pool_slots, round_after_tip,
@@ -118,6 +120,9 @@ pub(crate) struct Runtime<R: ChainRules, P: BlockProcess> {
     pub(crate) anchor: Option<finality_anchor::Writer>,
     /// The release checkpoint: a block of another id at its height is not written.
     pub(crate) checkpoint: Option<Checkpoint>,
+    /// The hold for an activation the node's software does not know: no block at or above its
+    /// height is applied.
+    pub(crate) activations: Option<Arc<dyn ActivationHold>>,
     /// Whether the node received each of its newest blocks in the block's own slot.
     pub(crate) receipts: ReceiptFlags,
     /// The candidate branch being replayed on its isolated copy of the state, at most one
@@ -228,6 +233,8 @@ pub(crate) struct Apply<'a, R, P> {
     pub(crate) anchor: Option<(u32, BlockId)>,
     /// The release checkpoint: a block of another id at its height is not applied.
     pub(crate) checkpoint: Option<Checkpoint>,
+    /// The hold for an activation the node's software does not know.
+    pub(crate) hold: Option<&'a dyn ActivationHold>,
 }
 
 impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
@@ -244,6 +251,13 @@ impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
     ) -> Result<Result<(), ProcessError>, NodeFatal> {
         let (rules, state) = (self.rules, &mut *self.state);
         let height = state.height().saturating_add(1);
+        // Held: the block is not judged, so nothing is taken back and nothing is held against it.
+        if self
+            .hold
+            .is_some_and(|hold| hold.holds_after(state.height()))
+        {
+            return Ok(Err(ProcessError::HeldForActivation { height }));
+        }
         // The chain the block extends, as the open chunk holds it, for header rule 3.
         let below = |at: u32| chain_block(chunk.producer_at(at));
         let ctx = ProcessContext::new(rules, height, now).with_chain(&below);
@@ -570,13 +584,26 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
     /// Run until asked to stop or until a fatal error. A stop that was asked for makes an owed
     /// persisted anchor write first, and ends on the fatal error of a floor that is then recorded
     /// nowhere ([`Runtime::anchor_at_stop`]).
-    pub(crate) fn run(&mut self) -> Result<(), NodeFatal> {
+    pub(crate) fn run(
+        &mut self,
+        maintenance: Option<crate::sealing::Maintenance>,
+    ) -> Result<(), NodeFatal> {
+        let mut idle = maintenance.map(crate::sealing::Idle::new);
         let clock = Arc::clone(&self.clock);
         let epoch = self.epoch_seconds;
         let shared = Arc::clone(&self.shared);
         let now = move || now_secs(clock.as_ref(), epoch);
         loop {
-            match shared.next(&now) {
+            let next = match &idle {
+                None => shared.next(&now),
+                Some(work) => shared.next_with_idle(&now, Some(work.due)),
+            };
+            match next {
+                Next::Idle => {
+                    if let Some(work) = &mut idle {
+                        work.run(self)?;
+                    }
+                }
                 Next::Stop => return self.anchor_at_stop(),
                 Next::Own(Own::Remove { count, reply }) => {
                     // A removal can leave a pair member as the tip: the demotion looks at the new
@@ -664,8 +691,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 let _ = reply.send(self.pool_read(&query));
                 Ok(())
             }
-            PoolWork::Post { entries, reply } => {
-                let result = self.post(&entries);
+            PoolWork::Post {
+                source,
+                entries,
+                reply,
+            } => {
+                let result = self.post(source, &entries);
                 answer_call(reply, result)
             }
             PoolWork::Collate {
@@ -700,6 +731,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
 
     pub(crate) fn post(
         &mut self,
+        source: Source,
         entries: &[Entry],
     ) -> Result<Result<BatchResult, NodeError>, NodeFatal> {
         let Runtime {
@@ -719,7 +751,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         };
         let now = now_secs(clock.as_ref(), *epoch_seconds);
         let result = soft(with_pool(rules, state, online, now, false, |ctx| {
-            pool.add_batch(entries, ctx)
+            pool.add_batch_from(source, entries, ctx)
         })?)?;
         if let Ok(batch) = &result {
             // A transaction the pool takes again is no longer dropped.
@@ -826,6 +858,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             receipts,
             pairs,
             checkpoint,
+            activations,
             ..
         } = self;
         let entries = entry_rows(rules.milestones());
@@ -845,6 +878,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 entries: &entries,
                 anchor,
                 checkpoint: *checkpoint,
+                hold: activations.as_deref(),
             };
             let mut blocks = job.into_iter().peekable();
             // A refusal ends nothing: the blocks behind it are judged too, so a duplicate or a
@@ -902,6 +936,8 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                             });
                         }
                     }
+                    // Held for an activation: the block waits for the software that knows it.
+                    Verdict::HeldForActivation => {}
                     Verdict::NotJudged => {
                         let mut again = queued;
                         if again.unjudged == 0 {

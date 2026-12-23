@@ -105,7 +105,7 @@ pub async fn post_transactions(
         .map_err(internal)?;
     // The node's forger is never scored, as it is never banned.
     if !posted.failures.is_empty() && !request.from_forger {
-        let now = parts.clock.now_ms();
+        let now = parts.clock.monotonic_ms();
         let source = Source {
             ip: request.ip,
             node_id: request.node_id,

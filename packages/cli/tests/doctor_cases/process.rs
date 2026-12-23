@@ -164,6 +164,20 @@ fn failed(error: StartError, configured: bool) -> FakeView {
     view
 }
 
+/// A relay in `status` after `restarts` restarts and 40 s run, whose P2P port was in use at its
+/// earlier starts, with a log of `kinds`.
+fn relay_restarting(status: SupervisedStatus, restarts: u32, kinds: Vec<LineKind>) -> FakeView {
+    let in_use = StartError::P2pCannotListen {
+        port: Some(4001),
+        in_use: true,
+    };
+    let mut view = failed(in_use, true);
+    view.processes
+        .insert(Role::Relay, Ok(facts(status, restarts, 40)));
+    view.logs.insert(Role::Relay, Ok(log(kinds)));
+    view
+}
+
 /// A case of `relay.start-errors` for `error`.
 fn start_error(
     name: &'static str,
@@ -208,6 +222,13 @@ pub fn cases() -> Vec<Case> {
     stopped_clean
         .captures
         .insert(Role::Relay, Ok(CaptureWindow::default()));
+    // An errored relay whose capture holds only an error the doctor does not sort (a cut app.json).
+    let mut unsorted = view(SupervisedStatus::Errored, None);
+    let unsorted_capture = CaptureWindow {
+        other_lines: 1,
+        ..CaptureWindow::default()
+    };
+    unsorted.captures.insert(Role::Relay, Ok(unsorted_capture));
     let mut from_log = view(SupervisedStatus::Errored, None);
     from_log.logs.insert(
         Role::Relay,
@@ -389,12 +410,70 @@ pub fn cases() -> Vec<Case> {
             "none",
         ),
         case(
+            "start: errored with an error the doctor does not sort",
+            "relay.start-errors",
+            unsorted,
+            RELAY,
+            Status::Fail,
+            "other",
+        ),
+        case(
             "start: an error only in the log",
             "relay.start-errors",
             from_log,
             RELAY,
             Status::Fail,
             "api-https",
+        ),
+        case(
+            "start: the relay keeps restarting, its P2P port in use",
+            "relay.start-errors",
+            {
+                let mut view = failed(
+                    StartError::P2pCannotListen {
+                        port: Some(4001),
+                        in_use: true,
+                    },
+                    true,
+                );
+                view.processes.insert(Role::Relay, Ok(facts(up, 13, 40)));
+                view
+            },
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
+        ),
+        case(
+            "start: the relay keeps failing, waiting to start again",
+            "relay.start-errors",
+            relay_restarting(SupervisedStatus::Launching, 5, Vec::new()),
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
+        ),
+        case(
+            "start: the relay restarted, its newest start served",
+            "relay.start-errors",
+            relay_restarting(up, 13, vec![LineKind::RelayStarted, LineKind::RelayServing]),
+            RELAY,
+            Status::Pass,
+            "none",
+        ),
+        case(
+            "start: the relay restarted, served before its newest start only",
+            "relay.start-errors",
+            relay_restarting(
+                up,
+                13,
+                vec![
+                    LineKind::RelayStarted,
+                    LineKind::RelayServing,
+                    LineKind::RelayStarted,
+                ],
+            ),
+            RELAY,
+            Status::Fail,
+            "p2p-in-use",
         ),
         case(
             "start: a failed start before the last good one",

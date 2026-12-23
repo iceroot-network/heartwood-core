@@ -15,7 +15,9 @@ weight.
 u8 n ‖ n × ( u8 name_len ‖ [name_len] name ‖ u16 basis_points )
 ```
 
-The milestone values in force at the block's height:
+The milestone values in force at the block's height. The four `vote.` keys below are the members of the one `vote` object of the
+milestone file (`config.md`), which carries all four; a milestone file that names one of them as a key of its own is refused
+(`unknown_key`).
 
 | Value | Key | At the fresh genesis | Unit |
 |---|---|---:|---|
@@ -24,6 +26,9 @@ The milestone values in force at the block's height:
 | most basis points for one validator | `vote.maxBasisPointsPerValidator` | 500 | basis points of the voter's weight |
 | most bytes of the body | `vote.maxContentBytes` | 1,280 | bytes |
 | share of the supply above which an account carries no weight | `voteWeight.supplyThresholdBasisPoints` | 500 | basis points of ROOT's supply |
+
+The public testnet milestones deliberately set `vote.minEntries` to 0 as a testnet exception.
+Mainnet uses 20 at the fresh genesis.
 
 ### 1.1 Decoding, in byte order
 

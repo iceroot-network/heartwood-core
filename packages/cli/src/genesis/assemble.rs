@@ -209,19 +209,14 @@ pub(crate) fn full_manifest(
     network_text: &str,
 ) -> GenesisManifest {
     let mut manifest = output.manifest.clone();
+    let entry = |name: &str, text: &str| ManifestEntry::new(name, &sha256(text.as_bytes()));
     for (name, text) in &published.texts {
-        manifest
-            .inputs
-            .push(ManifestEntry::new(name.clone(), &sha256(text.as_bytes())));
+        manifest.inputs.push(entry(name, text));
     }
-    manifest.outputs.push(ManifestEntry::new(
-        "file/genesisBlock.json",
-        &sha256(genesis_text.as_bytes()),
-    ));
-    manifest.outputs.push(ManifestEntry::new(
-        "file/network.json",
-        &sha256(network_text.as_bytes()),
-    ));
+    manifest.outputs.extend([
+        entry("file/genesisBlock.json", genesis_text),
+        entry("file/network.json", network_text),
+    ]);
     manifest
 }
 
@@ -230,10 +225,26 @@ pub(crate) fn full_manifest(
 pub(crate) fn genesis_document(
     inputs: &GenesisInputs,
     output: &GenesisOutput,
-    rules: &TxRules,
+    published: &Published,
 ) -> Result<String, GenesisCliError> {
-    let value = genesis_value(inputs, output, rules, Some(DRAFT))
+    let mut value = genesis_value(inputs, output, &published.loaded.context.rules, Some(DRAFT))
         .map_err(|code| GenesisCliError::input("genesis block", code))?;
+    if let heartwood_crypto::genesis::GenesisProfile::Distribution(spec) = &inputs.profile
+        && spec.lines.len() < published.plan.lines.len()
+    {
+        let mut sources = BTreeMap::<String, Vec<Value>>::new();
+        for (line, debit) in published.plan.lines.iter().enumerate() {
+            let who = Address::from_bytes(debit.recipient).to_text(inputs.network.hrp);
+            sources.entry(who).or_default().push(json!({
+                "line": line, "pool": debit.pool.key(), "amount": debit.amount.to_string()
+            }));
+        }
+        let view = value
+            .get_mut("view")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| GenesisCliError::input("genesis block", "missing view"))?;
+        view.insert("entitlements".into(), json!(sources));
+    }
     json_text(&value)
 }
 
@@ -245,7 +256,8 @@ pub(crate) fn genesis_value(
     rules: &TxRules,
     status: Option<&str>,
 ) -> Result<Value, String> {
-    let hrp = inputs.network.hrp;
+    let address = |bytes| Address::from_bytes(bytes).to_text(inputs.network.hrp);
+    let key_id = |key: &heartwood_primitives::AnyPublicKey| json!(hex::encode(&key.key_id().0));
     let listed = |version: u8, _height: u32| version == 1;
     let block = decode_genesis_block(&output.block.bytes, listed)
         .map_err(|error| error.code().to_owned())?;
@@ -255,59 +267,48 @@ pub(crate) fn genesis_value(
             Transaction::decode(bytes, rules).map_err(|error| error.code().to_owned())?;
         let unsigned = tx.unsigned();
         let mut view = Map::new();
-        view.insert("index".into(), json!(index));
-        view.insert("type".into(), json!(tx.type_name()));
-        view.insert("id".into(), json!(tx.id().to_hex()));
-        view.insert("length".into(), json!(tx.len()));
+        let mut add = |key: &str, value| {
+            view.insert(key.to_owned(), value);
+        };
+        add("index", json!(index));
+        add("type", json!(tx.type_name()));
+        add("id", json!(tx.id().to_hex()));
+        add("length", json!(tx.len()));
         if !matches!(unsigned.operation, Operation::GenesisIssue(_)) {
-            view.insert(
-                "sender".into(),
-                json!(Address::from_bytes(unsigned.sender).to_text(hrp)),
-            );
+            add("sender", json!(address(unsigned.sender)));
         }
         match &unsigned.operation {
             Operation::GenesisIssue(record) => {
-                let lines: Vec<Value> = record
+                let lines = record
                     .lines
                     .iter()
                     .map(|line| {
                         json!({
-                            "recipient": Address::from_bytes(line.recipient).to_text(hrp),
+                            "recipient": address(line.recipient),
                             "amount": line.amount.to_string(),
                         })
                     })
                     .collect();
-                view.insert("lines".into(), Value::Array(lines));
+                add("lines", lines);
             }
-            Operation::ValidatorRegister(registration) => {
-                view.insert("name".into(), json!(registration.name));
-                view.insert(
-                    "consensusKeyId".into(),
-                    json!(hex::encode(&registration.consensus.key.key_id().0)),
-                );
-                view.insert(
-                    "nodeKeyId".into(),
-                    json!(hex::encode(&registration.node.key.key_id().0)),
-                );
+            Operation::ValidatorRegister(reg) => {
+                add("name", json!(reg.name));
+                add("consensusKeyId", key_id(&reg.consensus.key));
+                add("nodeKeyId", key_id(&reg.node.key));
             }
-            Operation::MultisigRegister(registration) => {
-                view.insert("threshold".into(), json!(registration.threshold));
-                view.insert("members".into(), json!(registration.members.len()));
+            Operation::MultisigRegister(reg) => {
+                add("threshold", json!(reg.threshold));
+                add("members", json!(reg.members.len()));
             }
-            Operation::NameRegister(name) => {
-                view.insert("name".into(), json!(name));
-            }
+            Operation::NameRegister(name) => add("name", json!(name)),
             _ => {}
         }
         transactions.push(Value::Object(view));
     }
     let header = &block.header;
-    let mut document = Map::new();
-    document.insert("format".into(), json!(GENESIS_FORMAT));
-    if let Some(status) = status {
-        document.insert("status".into(), json!(status));
-    }
-    let rest = json!({
+    let mut document = json!({
+        "format": GENESIS_FORMAT,
+        "status": status,
         "id": hex::encode(&output.genesis_hash),
         "ceremonyId": hex::encode(&output.ceremony_id),
         "ceremonyNonce": hex::encode(&inputs.ceremony_nonce),
@@ -330,10 +331,10 @@ pub(crate) fn genesis_value(
             "transactions": transactions,
         },
     });
-    if let Value::Object(rest) = rest {
-        document.extend(rest);
+    if let (None, Value::Object(object)) = (status, &mut document) {
+        object.shift_remove("status");
     }
-    Ok(Value::Object(document))
+    Ok(document)
 }
 
 /// `network.json` with the genesis hash pinned.
@@ -401,7 +402,7 @@ pub fn assemble(
     let published = read_inputs(inputs_dir)?;
     let inputs = genesis_inputs(&published)?;
     let output = distribution::build_distribution(&inputs, &published.plan, &published.fixture)?;
-    let genesis_text = genesis_document(&inputs, &output, &published.loaded.context.rules)?;
+    let genesis_text = genesis_document(&inputs, &output, &published)?;
     let network_text = pinned_network(&inputs, output.genesis_hash)?;
     let mut manifest = full_manifest(&output, &published, &genesis_text, &network_text);
     manifest.builder_commit = builder_commit.to_owned();

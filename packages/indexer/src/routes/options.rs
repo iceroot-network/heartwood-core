@@ -70,5 +70,8 @@ pub fn options(context: &Context, fields: &Fields) -> Answer {
             "operations": operations,
         }),
     );
+    if context.reader.activation.is_some() {
+        answer.insert("history_versions".into(), json!([1]));
+    }
     Ok(answer)
 }

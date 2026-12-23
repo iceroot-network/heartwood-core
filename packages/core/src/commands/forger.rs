@@ -16,7 +16,7 @@ pub enum ForgerCommand {
     Run(ForgerRun),
     /// Start the forger under its supervisor.
     Start(ForgerStart),
-    /// Confirm a validator's signing record after it was lost or is older than the chain.
+    /// Raise the bounds of an existing validator signing record.
     ConfirmRecord(ForgerConfirmRecord),
     /// Stop, restart, show or tail a started forger.
     #[command(flatten)]
@@ -30,7 +30,7 @@ pub struct ForgerRun {
     #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
     /// The network.
-    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
+    #[arg(long, help = heartwood_cli::instance::RUN_NETWORK_HELP)]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -92,8 +92,7 @@ pub struct ForgerStart {
 }
 
 /// The arguments of `heartwood forger confirm-record` (`FIN-PLAN` section 3.9 and 5.8, "Restart"):
-/// the command that rewrites a validator's signing record from the chain after the record was lost
-/// or is below what the chain shows.
+/// the command that raises the bounds of an existing validator signing record.
 ///
 /// It writes `maxHeightPreviouslyForged` as the higher of the validator's latest block and the tip,
 /// and `maxHeightPrevoted` as the current expected value, or the operator's higher values, and
@@ -106,7 +105,10 @@ pub struct ForgerConfirmRecord {
     #[arg(long, help = heartwood_cli::instance::TOKEN_HELP)]
     pub token: Option<String>,
     /// The network.
-    #[arg(long, help = heartwood_cli::instance::NETWORK_HELP)]
+    #[arg(
+        long,
+        help = "The network, such as testnet (from config.json when not given)"
+    )]
     pub network: Option<String>,
     /// The environment's name.
     #[arg(long)]
@@ -205,12 +207,14 @@ pub fn run(command: ForgerCommand) -> ExitCode {
             }
             let flags = InstanceFlags { token, network };
             on_instance(Role::Forger, &flags, |i| -> Result<(), super::RoleError> {
-                super::core::refuse_running(i, &[Role::Core])?;
+                super::core::refuse_running(i, &Role::Forger.held_by())?;
                 heartwood_cli::process::RunningForger::refuse_start(i)?;
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
                 }
-                crate::app::forger::check_keys(i, passphrase_file.as_deref())?;
+                let flag = Some("--passphrase-file");
+                crate::app::forger::check_keys(i, passphrase_file.as_deref(), flag)?;
+                crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
                 Ok(super::start(i, args, start.daemon, start.quiet)?)
             })
         }

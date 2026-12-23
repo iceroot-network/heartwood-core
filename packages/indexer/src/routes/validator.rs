@@ -1,13 +1,12 @@
 //! `/validator/rounds` (`indexer.md` section 2.9): the round history of a validator.
 
-use heartwood_kernel::{RoundScheme, SlotOrigin};
 use serde_json::{Value, json};
 
 use super::errors::ApiError;
 use super::render::block_identifier;
 use super::request::{Fields, ValidatorKey};
 use super::search::{
-    ROUND_MAX, Where, blob, count, find_validator, finish_list, height_of, id32, page_rows,
+    ROUND_MAX, Where, blob, counted, find_validator, finish_list, height_of, id32, page_rows,
     round_value, start, u128_of,
 };
 use super::{Answer, Context, text};
@@ -21,7 +20,7 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
     let max_round = fields.number("max_round", 0, ROUND_MAX)?;
     let page = fields.paging()?;
     context.read_tip(|connection, tip| {
-        let (validator, _) = find_validator(connection, &key)?;
+        let (validator, _) = find_validator(connection, &key, tip.height)?;
         let mut filter = Where::default();
         filter.and("s.validator = ?", [blob(&validator)]);
         if let Some(round) = min_round {
@@ -30,7 +29,7 @@ pub fn rounds(context: &Context, fields: &Fields) -> Answer {
         if let Some(round) = max_round {
             filter.and("s.round <= ?", [round_value(round)]);
         }
-        let total = count(connection, "round_snapshots s", &filter)?;
+        let total = counted(context, tip, connection, "round_snapshots s", &filter)?;
         let sql = format!(
             "SELECT s.round, s.height, b.id, b.timestamp, s.rank, s.seated, s.vote_weight, s.voters,
                 s.consensus_key
@@ -114,6 +113,5 @@ fn snapshot_block(
 /// Whether the chain counts its rounds by slot at `height`.
 fn by_slot_at(context: &Context, height: i64) -> Result<bool, ApiError> {
     let at = u32::try_from(height).map_err(|_| ApiError::internal())?;
-    let scheme = RoundScheme::in_force(&context.milestones, at, SlotOrigin::FRESH_GENESIS);
-    Ok(matches!(scheme, RoundScheme::BySlot { .. }))
+    Ok(crate::source::counts_by_slot(&context.milestones, at))
 }

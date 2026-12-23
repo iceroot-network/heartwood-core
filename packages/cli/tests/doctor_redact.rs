@@ -190,6 +190,52 @@ fn control_characters_escape_sequences_and_bidirectional_marks_are_removed() {
 }
 
 #[test]
+fn a_path_keeps_the_parts_the_instance_names_when_the_user_or_the_host_is_named_alike() {
+    // A service account named like the default token, on a host named like the network.
+    let identity = HostIdentity {
+        home: Some(PathBuf::from("/users/heartwood")),
+        user: Some("heartwood".into()),
+        host_name: Some("testnet".into()),
+    };
+    let redactor = Redactor::new(&identity, true);
+    // Inside the home the user's name is already gone with `~`.
+    let paths = [
+        (
+            "/users/heartwood/.config/heartwood/testnet",
+            "~/.config/heartwood/testnet",
+        ),
+        (
+            "/users/heartwood/.local/state/heartwood/testnet/heartwood-testnet-relay-out.log",
+            "~/.local/state/heartwood/testnet/heartwood-testnet-relay-out.log",
+        ),
+    ];
+    for (path, expected) in paths {
+        assert_eq!(redactor.path(Path::new(path)), expected, "{path}");
+    }
+    // Outside it, the instance's own words stay: its token, its network and the roles.
+    let redactor = Redactor::new(&identity, true).instance("heartwood", "testnet");
+    let paths = [
+        (
+            "/var/lib/heartwood/testnet/relay",
+            "/var/lib/heartwood/testnet/relay",
+        ),
+        ("/srv/heartwood/data", "/srv/heartwood/data"),
+    ];
+    for (path, expected) in paths {
+        assert_eq!(redactor.path(Path::new(path)), expected, "{path}");
+    }
+    let other = HostIdentity {
+        user: Some("alice".into()),
+        ..identity
+    };
+    let redactor = Redactor::new(&other, true).instance("heartwood", "devnet");
+    assert_eq!(
+        redactor.path(Path::new("/srv/alice/testnet")),
+        "/srv/user/host"
+    );
+}
+
+#[test]
 fn the_home_directory_the_user_and_the_host_are_replaced() {
     let identity = identity();
     let redactor = Redactor::new(&identity, true);

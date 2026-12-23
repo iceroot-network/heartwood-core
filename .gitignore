@@ -4,3 +4,4 @@ target/
 local.mk
 __pycache__/
 *.pyc
+/.ops-doc-check*/

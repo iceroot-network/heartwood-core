@@ -375,7 +375,7 @@ impl ServerSession {
         // The forger link has its own next-block refusal with restart instructions.
         if let (Some(gate), Some(peer)) = (&self.parts.hello, &self.peer)
             && (gate.kind == crate::handshake::LinkKind::Peer || peer.validator.is_none())
-            && !crate::handshake::current(&*gate.node.chain(), peer)
+            && !crate::handshake::current(&*gate.node.chain(), peer, gate.kind)
         {
             heartwood_kernel::warning!(
                 "Peer {} needs a protocol upgrade (incompatible_protocol). Closing the old session",

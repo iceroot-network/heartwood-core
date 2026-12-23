@@ -110,7 +110,7 @@ impl NameRules {
     /// milestone and not per transaction.
     pub fn for_version(version: u32) -> Result<NameRules, RulesError> {
         let (reserved, text): (&'static [&'static str], &'static str) = match version {
-            1 => (&RESERVED_V1, BANNED_V1),
+            1 => (&RESERVED_V1, banned_v1()),
             _ => return Err(RulesError::UnknownVersion(version)),
         };
         let plain = text
@@ -156,6 +156,29 @@ pub fn list_is_well_formed(roots: &[&str]) -> bool {
                 .enumerate()
                 .all(|(j, b)| i == j || (a != b && !b.contains(a)))
         })
+}
+
+/// The shipped text of list version 1 (or, with the `list-override` test seam, the text a test
+/// put in its place on this thread).
+fn banned_v1() -> &'static str {
+    #[cfg(feature = "list-override")]
+    if let Some(text) = OVERRIDE.with(std::cell::Cell::get) {
+        return text;
+    }
+    BANNED_V1
+}
+
+#[cfg(feature = "list-override")]
+thread_local! {
+    static OVERRIDE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test seam (`list-override`): read `text` as the list of version 1 on the calling thread, as a
+/// build whose list file was changed (by a checkout that rewrote its line ends, say) would hold it.
+/// Other threads keep the shipped list. A release build has no such function.
+#[cfg(feature = "list-override")]
+pub fn damage_list_for_tests(text: &'static str) {
+    OVERRIDE.with(|cell| cell.set(Some(text)));
 }
 
 /// The roots of a list text: one per line, without blank lines and `#` comments.

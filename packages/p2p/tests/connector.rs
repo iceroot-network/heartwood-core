@@ -187,14 +187,11 @@ async fn the_last_error_is_kept_per_ip() {
 async fn the_transport_trait_emits_through_the_connector() {
     let a = peer(1, 1).await;
     let connector = Connector::with_dial(MockPeer::dial(&[&a]));
-    let answer = PeerTransport::emit(
-        &connector,
-        a.address(),
-        RouteId::GetStatus,
-        vec![1],
-        LONG,
-        0,
-    );
+    let peer = heartwood_p2p::SharedPeer::new(heartwood_p2p::Peer::new(
+        a.address().ip(),
+        a.address().port(),
+    ));
+    let answer = PeerTransport::emit(&connector, &peer, RouteId::GetStatus, vec![1], LONG, 0);
     assert_eq!(answer.await, Ok(vec![1]));
     assert_eq!(a.requests(), vec![(RouteId::GetStatus, vec![1])]);
 }

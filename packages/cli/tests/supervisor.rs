@@ -229,6 +229,64 @@ fn a_node_that_ran_a_second_or_more_is_restarted_at_once() {
     assert_eq!(node.state().status, SupervisedStatus::Stopped);
 }
 
+/// The node started from a copy of the test child at `program`, and its first pid.
+fn start_from(node: &Node, program: &Path) -> u32 {
+    let args: Vec<OsString> = vec![program.into(), "run".into()];
+    process::start(&node.0, &args, &Vec::new(), true).unwrap();
+    node.online()
+}
+
+/// The node is online again, with a pid other than `first`.
+fn online_again(node: &Node, first: u32) {
+    wait_for("the node online again", Duration::from_secs(10), || {
+        let state = node.state();
+        state.status == SupervisedStatus::Online && state.pid.is_some_and(|pid| pid != first)
+    });
+}
+
+/// A program that is missing when the node is started again is tried again after a pause, as a
+/// node that exits at once, and the node comes back once the program is there: one failed start
+/// does not end the supervision.
+#[test]
+fn a_program_missing_at_a_restart_is_tried_again_after_a_pause() {
+    let node = Node::new("missing-program");
+    let root = scratch("missing-program-files");
+    let (program, aside) = (root.join("program"), root.join("aside"));
+    fs::copy(CHILD, &program).unwrap();
+    let first = start_from(&node, &program);
+    fs::rename(&program, &aside).unwrap();
+    send(first, Signal::SIGKILL).unwrap();
+    wait_for("a failed start", Duration::from_secs(10), || {
+        node.out().contains("supervisor: the node did not start")
+    });
+    fs::rename(&aside, &program).unwrap();
+    online_again(&node, first);
+    process::stop(&node.0).unwrap();
+}
+
+/// After the program was replaced (an update without a restart), the node started again runs the
+/// new program, and `status` shows the version that program gives, not the supervisor's own.
+#[test]
+fn a_node_started_again_from_a_replaced_program_shows_that_programs_version() {
+    let node = Node::new("replaced-program");
+    let root = scratch("replaced-program-files");
+    let (program, new) = (root.join("program"), root.join("new"));
+    fs::copy(CHILD, &program).unwrap();
+    let first = start_from(&node, &program);
+    let version = heartwood_cli::supervisor::VERSION;
+    assert_eq!(process::status(&node.0).unwrap().version, version);
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = version ]; then echo 9.9.9-test; exit 0; fi\nexec {CHILD} \"$@\"\n"
+    );
+    fs::write(&new, script).unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&new, &program).unwrap();
+    send(first, Signal::SIGKILL).unwrap();
+    online_again(&node, first);
+    assert_eq!(process::status(&node.0).unwrap().version, "9.9.9-test");
+    process::stop(&node.0).unwrap();
+}
+
 #[test]
 fn a_run_is_timed_to_the_moment_its_node_exited_not_to_the_next_poll() {
     let node = Node::new("uptime");
@@ -547,6 +605,37 @@ fn capture_and_run_directories_are_narrowed_on_open() {
     assert_eq!(mode(&node.0.paths.log), 0o700);
     assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(&node.0.paths.data), 0o700);
+}
+
+#[test]
+fn a_failed_rotation_is_not_retried_on_each_line_and_the_lines_still_go_to_the_open_file() {
+    let dir = scratch("rotation-fails");
+    let path = dir.join("t-devnet-relay-out.log");
+    fs::write(&path, "x".repeat(97)).unwrap();
+    for k in 1..KEEP {
+        fs::write(Capture::rotated(&path, k), format!("archive {k}\n")).unwrap();
+    }
+    // The oldest rotated name is a directory with a file in it: no file can be moved onto it,
+    // so every rotation fails at its first step.
+    let stuck = Capture::rotated(&path, KEEP);
+    fs::create_dir(&stuck).unwrap();
+    fs::write(stuck.join("kept"), "").unwrap();
+    let mut capture = Capture::open(&path, 100).unwrap();
+    let line = |i: usize| format!("l{i:02}\n");
+    let written: Vec<bool> = (0..10)
+        .map(|i| capture.write(line(i).as_bytes()).is_ok())
+        .collect();
+    // The failure is told once, at the rotation, and not tried again on the next line; the line
+    // and the ones after it go on into the file the capture has open.
+    let mut once = vec![true; 10];
+    once[0] = false;
+    assert_eq!(written, once);
+    let lines: String = (0..10).map(line).collect();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "x".repeat(97) + &lines);
+    for k in 1..KEEP {
+        let text = fs::read_to_string(Capture::rotated(&path, k)).unwrap();
+        assert_eq!(text, format!("archive {k}\n"), "{k}");
+    }
 }
 
 #[test]

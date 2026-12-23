@@ -16,8 +16,8 @@
 //! - **[`start`]** checks the crypto files' hashes and the listeners, rebuilds the chain with a
 //!   new epoch when no node has a chain store, nothing of the devnet runs and the epoch is less
 //!   than 10 s away or past (the epoch is part of the genesis, so the genesis hash changes with
-//!   it), starts every relay, waits for their APIs (30 s at most), then starts the forgers (those
-//!   of a fresh devnet by slot with `--never-signed`, see `start`).
+//!   it), starts every relay, waits for their APIs (30 s at most), then starts the forgers (on a
+//!   devnet by slot, they and its core processes with `--never-signed`, see `start`).
 //!   **[`stop`]** stops the forgers before the relays; `kill` sends SIGKILL, waits for the exit,
 //!   then records the stop.
 //! - **[`status`]** reads the supervisors and each relay's node status, last block and peers,
@@ -39,6 +39,7 @@
 //!   listener to an address that is not loopback are refused.
 
 use std::fmt;
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -57,6 +58,7 @@ use heartwood_kernel::timestamp::UtcDateTime;
 use crate::devnet::chain::{Chain, NodeKey, Shape};
 use crate::devnet::files::{Settings, write_node};
 use crate::devnet::manifest::{hashes, io};
+use crate::devnet::release::replay;
 use crate::errors::DevnetError;
 use crate::seams::{ApiBlock, ApiNodeStatus, ChainGenerator};
 use crate::seams::{Instance, NodeApi, ProcessOps, Role, StatusRow};
@@ -515,16 +517,40 @@ pub struct DevnetStatus {
     pub online_validators: u32,
 }
 
+/// The directory, under the devnet's, that holds the old devnet's files while `init --force`
+/// makes the new one.
+const ASIDE: &str = ".init-aside";
+
 /// Create the devnet of `options` in `root`: its chain from `generator`, its epoch `epoch_delay`
-/// seconds after the clock's time. With `force`, the devnet the directory holds is replaced, its
-/// processes stopped first. A failed `init` leaves no devnet files behind.
+/// seconds after the clock's time. With `force`, the devnet the directory holds is replaced: its
+/// processes stop first, and once the listeners' addresses are found free its files are set
+/// aside, under `.init-aside`, while the new devnet is made; they are put back when that fails
+/// and removed when it succeeds. A failed `init` leaves no files of the new devnet behind. A
+/// directory that holds `.init-aside` (an `init` that did not finish) is refused.
 pub fn init(
     root: &Path,
     options: &InitOptions,
     generator: &dyn ChainGenerator,
     tools: &Tools<'_>,
 ) -> Result<Manifest> {
+    init_with(root, options, &[], generator, tools)
+}
+
+/// [`init`], with the releases `releases` made again on the new files before the manifest is
+/// written once: a release that is refused fails the `init`.
+pub(crate) fn init_with(
+    root: &Path,
+    options: &InitOptions,
+    releases: &[Release],
+    generator: &dyn ChainGenerator,
+    tools: &Tools<'_>,
+) -> Result<Manifest> {
     let root = std::path::absolute(root).map_err(io(root))?;
+    let aside = root.join(ASIDE);
+    if fs::symlink_metadata(&aside).is_ok() {
+        let text = format!("{} is left by an init that did not finish", aside.display());
+        return Err(guard(format!("{text}: put its files back or remove it")));
+    }
     if options.core && !options.failover.is_empty() {
         return Err(guard("a core devnet has no failover forger".to_owned()));
     }
@@ -563,19 +589,58 @@ pub fn init(
         &options.failover,
         options.core,
     )?;
-    manifest::clear(&root, options.force, tools.ops)?;
+    // The old devnet stops first, so that its listeners are free, and its files go only once the
+    // addresses are found free.
+    let old = manifest::clear(&root, options.force, tools.ops)?;
     let forger = |n: &ManifestNode| n.forger_address.filter(|a| *a != n.address);
     let spare = |n: &ManifestNode| forger(n).map(|a| SocketAddr::new(a, 0));
     let bind = |n: &ManifestNode| [Some(n.p2p()), Some(n.api()), spare(n)];
     test_bind(nodes.iter().flat_map(bind).flatten())?;
-    let built = build(&root, options, &mut nodes, generator, tools.clock);
+    set_aside(&aside, &old)?;
+    let built = build(&root, options, &mut nodes, generator, tools.clock).and_then(|mut made| {
+        replay(&mut made, releases)?;
+        made.write(&root)?;
+        Ok(made)
+    });
     if built.is_err() {
         manifest::remove_all(&root);
+        put_back(&root, &aside)?;
     }
+    manifest::remove(&aside)?;
     built
 }
 
-/// Generate the chain, write the nodes' files, then the manifest.
+/// Move the entries `old` into the new directory `aside`; one that fails puts the others back.
+fn set_aside(aside: &Path, old: &[PathBuf]) -> Result<()> {
+    if old.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir(aside).map_err(io(aside))?;
+    for path in old {
+        let to = aside.join(path.file_name().unwrap_or_default());
+        if let Err(error) = fs::rename(path, &to) {
+            put_back(aside.parent().unwrap_or(aside), aside)?;
+            manifest::remove(aside)?;
+            return Err(io(path)(error));
+        }
+    }
+    Ok(())
+}
+
+/// Move every entry of `aside`, when it exists, back into `root`.
+fn put_back(root: &Path, aside: &Path) -> Result<()> {
+    let Ok(entries) = fs::read_dir(aside) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let path = entry.map_err(io(aside))?.path();
+        let to = root.join(path.file_name().unwrap_or_default());
+        fs::rename(&path, &to).map_err(io(&path))?;
+    }
+    Ok(())
+}
+
+/// Generate the chain and write the nodes' files; the caller writes the manifest.
 fn build(
     root: &Path,
     options: &InitOptions,
@@ -666,7 +731,6 @@ fn build(
         crypto_hashes: hashes(&chain.files),
         nodes: nodes.to_vec(),
     };
-    manifest.write(root)?;
     Ok(manifest)
 }
 

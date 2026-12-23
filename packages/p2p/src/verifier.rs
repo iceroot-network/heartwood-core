@@ -410,7 +410,7 @@ impl PeerVerifier {
 
     /// Record a protocol violation of `peer` now.
     fn violation(&self, peer: &SharedPeer, violation: Violation) {
-        scoring::record(peer, violation, self.clock.now_ms());
+        scoring::record(peer, violation, self.clock.monotonic_ms());
     }
 
     /// `weHavePeersHighestBlock`: whether the claimed header is our block at its height.

@@ -151,6 +151,11 @@ pub enum Verdict {
     /// nothing is held against the block, and its sender has no score and no offence; a relay
     /// hands the sender to the finality conflict sanction.
     ConflictsWithFinality,
+    /// The node holds for an activation its software does not know and the finality supermajority
+    /// of the seats announce ([`crate::activation_hold`]): the block, at or above the activation's
+    /// height, is not applied. No fault: nothing is held against the block or its sender, and the
+    /// node takes the same block once it runs software that knows the activation.
+    HeldForActivation,
 }
 
 /// Why a block was not processed.
@@ -210,6 +215,12 @@ pub enum ProcessError {
         /// The anchor's height.
         height: u32,
     },
+    /// The node holds below `height` for an activation its software does not know.
+    #[error("held below height {height} for an activation this node's software does not know")]
+    HeldForActivation {
+        /// The activation's height: the first height the node does not apply.
+        height: u32,
+    },
 }
 
 impl ProcessError {
@@ -223,7 +234,8 @@ impl ProcessError {
             ProcessError::Later { .. }
             | ProcessError::NotJudged(_)
             | ProcessError::Internal(_)
-            | ProcessError::ConflictsWithFinality { .. } => None,
+            | ProcessError::ConflictsWithFinality { .. }
+            | ProcessError::HeldForActivation { .. } => None,
         }
     }
 
@@ -238,6 +250,7 @@ impl ProcessError {
             ProcessError::NotJudged(_) => Verdict::NotJudged,
             ProcessError::Conservation(_) | ProcessError::Internal(_) => Verdict::Stop,
             ProcessError::ConflictsWithFinality { .. } => Verdict::ConflictsWithFinality,
+            ProcessError::HeldForActivation { .. } => Verdict::HeldForActivation,
         }
     }
 }

@@ -295,6 +295,36 @@ fn a_leftover_temporary_file_is_not_read() {
     assert_eq!(read(&dir.file(), CHAIN, &GENESIS), Ok(Some(record(30))));
 }
 
+/// The durable write of a file that many threads write at once, as the relay's keeper does: every
+/// write goes through, none of them touches the temporary file of another, and what is left is
+/// one whole file and no temporary file.
+#[test]
+fn many_threads_writing_one_file_all_succeed_and_leave_one_whole_file() {
+    const THREADS: u8 = 8;
+    const WRITES: usize = 150;
+    let dir = Dir::new("threads");
+    let path = dir.file();
+    let failed = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for thread in 0..THREADS {
+            let (path, failed) = (&path, &failed);
+            scope.spawn(move || {
+                for _ in 0..WRITES {
+                    let text = vec![b'a' + thread; 8 * 1024];
+                    if super::write_bytes(path, &text).is_err() {
+                        failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(failed.into_inner(), 0, "writes that failed");
+    let found = fs::read(&path).expect("the file");
+    assert_eq!(found.len(), 8 * 1024);
+    assert!(found.iter().all(|byte| *byte == found[0]), "a whole file");
+    assert_eq!(entries(&dir.0), [FILE_NAME]);
+}
+
 #[test]
 fn the_file_is_never_lowered() {
     use super::Writer;

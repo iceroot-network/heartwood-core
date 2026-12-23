@@ -11,14 +11,16 @@
 //!   leftover is a validator moved to another machine: `start all` starts no forger, and no core
 //!   (which forges), unless asked ([`plan_start`] with `forger`). `restart all` starts again only
 //!   the roles it stopped itself, and a forger only after its relays are synced
-//!   ([`plan_restart`]). The running state the plan was made from is read again by each stop: a
+//!   ([`plan_restart`]). `update --restart` is the exception: it also starts the compatible stopped
+//!   roles, forgers included, as `start all --forger` does (`update_run::chosen`). The running state the plan was made from is read again by each stop: a
 //!   role found already stopped there (stopped by another hand since, such as a forger moved to
 //!   another machine) is not started, and no forger starts after a relay or core left so.
-//! - **Relay or core.** They never run together. When both have state and neither runs,
-//!   `start all` takes the one that stands (it has a unit, or its last run did not end `errored`)
-//!   when only one does, else the one started last; with no start time for either it refuses. A role that
-//!   cannot run beside the one taken (or the one running) is said and left: a split forger beside a
-//!   core, an indexer beside a relay or a core.
+//! - **Relay, core or indexer.** The relay and the roles that hold its lock ([`Role::held_by`]) never
+//!   run together. When more than one has state and none runs, `start all` takes the one that stands
+//!   (it has a unit, or its last run did not end `errored`) when only one does, else the one started
+//!   last; with no start time for any it refuses. A role that cannot run beside the one taken (or
+//!   the one running) is said and left: a split forger beside a core, the others of the three, and
+//!   a forger whose relay stays stopped beside an indexer. No plan waits for an indexer's sync.
 //! - Every start is checked before any role is stopped or started ([`Lifecycle::check_start`]):
 //!   a role that runs starts again only as its own `restart` would start it ([`start_argv`]), and a
 //!   failed step ends the run, naming the roles it left stopped.
@@ -44,6 +46,37 @@ pub const MAX_SYNC_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How often a sync wait reads the relay.
 pub const SYNC_POLL: Duration = Duration::from_secs(2);
 
+/// How many reads in a row, [`SYNC_POLL`] apart (a minute), a sync wait must find the relay level
+/// with its peers at one height on a tip too old to be synced before it takes the network as
+/// halted ([`Waited::Halted`]). A live network moves the relay's height or its peers' within it.
+pub const HALT_POLLS: u32 = 30;
+
+/// How a sync wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// The relay or core reports that it is synced.
+    Synced,
+    /// The network has halted: for [`HALT_POLLS`] reads the relay or core stood at `height`, its
+    /// tip too old to be synced, no peer above it and no activation held. Only the forgers can
+    /// move such a chain on, so the wait ends as a sync would; the relay's status stays unsynced.
+    Halted {
+        /// The height the relay stood at.
+        height: u32,
+    },
+}
+
+impl Waited {
+    /// The line a run says when the wait for `name` ends so.
+    pub fn line(self, name: &str) -> String {
+        match self {
+            Waited::Synced => format!("synced: {name}"),
+            Waited::Halted { height } => format!(
+                "halted network: {name} has stood level with its peers at height {height} for a minute, its tip too old to be synced; taken as caught up, so that its forgers can move the chain on"
+            ),
+        }
+    }
+}
+
 /// One known role: its instance, whether it runs, and when its supervisor last started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
@@ -56,6 +89,10 @@ pub struct Known {
     /// Whether it is a role that stands: it runs, has a unit, or its supervisor's last run did not
     /// end `errored`. The relay or core tie-break prefers one that stands.
     pub standing: bool,
+    /// For a running core or indexer: the roles of its token whose locks it holds and that have a
+    /// record of their own (a state file, a service manager's record or a unit; not the lock,
+    /// which it holds too). [`without_held`] takes them out; this keeps that the token has them.
+    pub holds: Vec<Role>,
 }
 
 /// One step of a plan.
@@ -74,13 +111,13 @@ pub enum Step {
 /// A plan that cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
-    /// A relay and a core of one token both have state, neither runs, and neither has a start
-    /// time.
+    /// Two or more of a token's relay, core and indexer have state, none runs, and none has a
+    /// start time.
     #[error("both {relay} and {core} have state and neither has a start time: name one")]
     RelayAndCore {
-        /// The relay's name.
+        /// The first one's name (the relay's, when it is one of them).
         relay: String,
-        /// The core's name.
+        /// The second one's name.
         core: String,
     },
     /// `--forger` without the sync wait.
@@ -135,8 +172,17 @@ pub trait Lifecycle {
     /// Whether the relay or core `instance` is synced; `Err` when it cannot be read (yet).
     fn synced(&self, instance: &Instance) -> Result<bool, String>;
 
-    /// Why the sync of `instance` can never be read (it serves no API), when that is so: a wait
-    /// for it then fails at once instead of at its timeout.
+    /// The height of the relay or core `instance` while it reports that it is not synced only
+    /// because its own tip is old: it is still catching up (stage `syncing`, no activation held)
+    /// and no target above its height (none of its peers' median, or no peer reports a height).
+    /// `None` otherwise, when it cannot be read, and by default.
+    fn level_on_old_tip(&self, _instance: &Instance) -> Option<u32> {
+        None
+    }
+
+    /// Why the sync of `instance` can never be read (it serves no API, or serves it on an address
+    /// that is not loopback), when that is so: a wait for it then fails at once instead of at its
+    /// timeout.
     fn sync_unreadable(&self, _instance: &Instance) -> Option<String> {
         None
     }
@@ -168,7 +214,7 @@ fn stop_rank(role: Role) -> u8 {
 }
 
 /// Whether `role` serves a chain that a forger needs synced.
-fn serves_chain(role: Role) -> bool {
+pub(crate) fn serves_chain(role: Role) -> bool {
     matches!(role, Role::Relay | Role::Core)
 }
 
@@ -326,11 +372,25 @@ pub fn stop_confirmed(instance: &Instance) -> Result<Stopped, ProcessError> {
 }
 
 /// The known roles of `token` and `network` among `instances` (the four roles of one instance),
-/// read from their run directories: [`known`] of each, [`without_held`].
+/// read from their run directories: [`known`] of each, [`without_held`], each running core or indexer
+/// with the roles it holds that have a record of their own ([`Known::holds`]).
 pub fn known_of(instances: &[Instance]) -> Result<Vec<Known>, ProcessError> {
     let mut found = Vec::new();
     for instance in instances {
         found.extend(known(instance)?);
+    }
+    for holder in found.iter_mut().filter(|k| k.running) {
+        let i = &holder.instance;
+        let held = |h: &&Instance| (&h.token, &h.network) == (&i.token, &i.network);
+        let held = instances.iter().filter(held);
+        let held = held.filter(|h| i.role.also_locks().contains(&h.role));
+        let mut holds = Vec::new();
+        for h in held {
+            if recorded(h)? {
+                holds.push(h.role);
+            }
+        }
+        holder.holds = holds;
     }
     Ok(without_held(&found))
 }
@@ -348,6 +408,13 @@ pub fn without_held(known: &[Known]) -> Vec<Known> {
         })
     };
     known.iter().filter(|k| !held(k)).cloned().collect()
+}
+
+/// Whether `instance` has a state file, a service manager's record or an installed unit.
+fn recorded(instance: &Instance) -> Result<bool, ProcessError> {
+    let state = SupervisorState::read(&instance.state_path())?.is_some();
+    let unit = || crate::service::installed_unit(instance).is_some();
+    Ok(state || instance.manager_path().exists() || unit())
 }
 
 /// `instance` as a known role, when it has a state file, a service manager's record or an
@@ -368,6 +435,7 @@ pub fn known(instance: &Instance) -> Result<Option<Known>, ProcessError> {
         running,
         started_at_ms,
         standing,
+        holds: Vec::new(),
     }))
 }
 
@@ -382,12 +450,14 @@ pub fn plan_stop(known: &[Known]) -> Vec<Step> {
 }
 
 /// `start all`: the stopped relay or core of each token, the wait for its sync when `wait`, then
-/// the stopped indexers, then, only when `forger` is given, the stopped forgers (a core, which
-/// forges, also only with `forger`). A role that runs is said to first, and so is one left stopped,
+/// the stopped indexers (one taken in place of its token's relay or core when it ran last), then,
+/// only when `forger` is given, the stopped forgers (a core, which forges, also only with
+/// `forger`). A role that runs is said to first, and so is one left stopped,
 /// after the relay or core starts and before the wait for its sync: a forger without `forger`, and
 /// a role that cannot run beside its token's relay or core (a split forger beside a core, an
-/// indexer beside either). A running relay or core is waited for only when a forger of its token
-/// starts after it.
+/// indexer beside either), and a forger whose token's relay stays stopped beside an indexer (a
+/// token with no relay keeps its forger). A running relay or core is waited for only when a forger
+/// of its token starts after it; an indexer, which serves no sync, never.
 pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>, PlanError> {
     if forger && !wait {
         return Err(PlanError::ForgerWithoutWait);
@@ -409,12 +479,14 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                 .iter()
                 .find(|k| k.instance.token == token && k.instance.role == role)
         };
-        let (relay, core) = (of(Role::Relay), of(Role::Core));
-        let running = [relay, core].into_iter().flatten().find(|k| k.running);
-        let picked = match (relay, core) {
-            _ if running.is_some() => None,
-            (Some(relay), Some(core)) => Some(last_started(relay, core)?),
-            (relay, core) => relay.or(core),
+        let relay = of(Role::Relay);
+        // The relay and the roles that hold its lock (a core, an indexer): one runs at a time.
+        let lock = std::iter::once(Role::Relay).chain(Role::Relay.held_by());
+        let holders: Vec<&Known> = lock.filter_map(of).collect();
+        let running = holders.iter().copied().find(|k| k.running);
+        let picked = match running {
+            Some(_) => None,
+            None => last_started(&holders)?,
         };
         let mut started = None;
         match picked {
@@ -427,6 +499,13 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
                 let why = "a core forges; pass --forger to start it";
                 left.push(Step::Note(format!("not started: {name}: {why}{relay}")));
             }
+            Some(ix) if ix.instance.role == Role::Indexer => {
+                for other in holders.iter().filter(|k| k.instance != ix.instance) {
+                    let (name, ix) = (other.instance.name(), ix.instance.name());
+                    let why = format!("it cannot run beside {ix}, started in its place");
+                    left.push(Step::Note(format!("not started: {name}: {why}")));
+                }
+            }
             Some(chain) => {
                 chains.push(Step::Start(chain.instance.clone()));
                 started = Some(chain);
@@ -436,6 +515,18 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
         // The role that holds this token's chain, running or picked: what a split forger and an
         // indexer must not run beside.
         let chain = running.or(picked);
+        // A relay that neither runs nor starts here (an indexer or a core holds its place): this
+        // token's forger would have nothing to link to on this host, so it is left. A token with no
+        // relay keeps its forger, which drives a relay elsewhere. A relay whose lock a running
+        // indexer holds is not in `known`: the indexer says that its token has one ([`Known::holds`]).
+        let idle_relay = relay.filter(|r| !r.running && started != Some(*r));
+        let idle_relay = idle_relay.map(|r| r.instance.clone()).or_else(|| {
+            let holds = running.filter(|k| k.holds.contains(&Role::Relay));
+            holds.map(|k| Instance {
+                role: Role::Relay,
+                ..k.instance.clone()
+            })
+        });
         let mut forger_starts = false;
         let stopped = |role: Role| {
             let of = move |k: &&Known| k.instance.token == token && k.instance.role == role;
@@ -443,26 +534,39 @@ pub fn plan_start(known: &[Known], forger: bool, wait: bool) -> Result<Vec<Step>
         };
         for k in stopped(Role::Indexer).chain(stopped(Role::Forger)) {
             let (name, role) = (k.instance.name(), k.instance.role);
-            let beside = chain.filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
-            match beside {
-                Some(c) => {
+            let other = |c: &&Known| c.instance != k.instance;
+            let beside = chain
+                .filter(other)
+                .filter(|c| role == Role::Indexer || c.instance.role == Role::Core);
+            let idle = idle_relay
+                .as_ref()
+                .zip(chain)
+                .filter(|_| role == Role::Forger);
+            match (beside, idle) {
+                (Some(c), _) => {
                     let c = c.instance.name();
                     left.push(Step::Note(format!(
                         "not started: {name}: it cannot run beside {c}"
                     )));
                 }
-                None if role == Role::Forger && !forger => {
+                (None, Some((r, c))) => {
+                    let (r, c) = (r.name(), c.instance.name());
+                    let why = format!("its relay {r} stays stopped beside {c}");
+                    left.push(Step::Note(format!("not started: {name}: {why}")));
+                }
+                (None, None) if role == Role::Forger && !forger => {
                     let why = "pass --forger to start it";
                     left.push(Step::Note(format!("forger not started: {name}: {why}")));
                 }
-                None if role == Role::Forger => {
+                (None, None) if role == Role::Forger => {
                     forgers.push(Step::Start(k.instance.clone()));
                     forger_starts = true;
                 }
-                None => indexers.push(Step::Start(k.instance.clone())),
+                (None, None) => indexers.push(Step::Start(k.instance.clone())),
             }
         }
-        let synced = started.or(running.filter(|_| forger_starts));
+        // Only a relay or a core serves the sync a forger waits for; never an indexer.
+        let synced = started.or(running.filter(|k| forger_starts && serves_chain(k.instance.role)));
         if let Some(chain) = synced.filter(|_| wait) {
             waits.push(Step::WaitSynced(chain.instance.clone()));
         }
@@ -480,16 +584,25 @@ pub fn plan_restart(known: &[Known]) -> Vec<Step> {
         .filter(|k| !k.running)
         .map(|k| Step::Note(format!("not running, left stopped: {}", k.instance.name())))
         .collect();
-    let mut stops: Vec<&Known> = running.clone();
+    steps.extend(relaunch(running));
+    steps
+}
+
+/// An update may also request starts for stopped roles. Only stop those that ran.
+pub(crate) fn relaunch(roles: Vec<&Known>) -> Vec<Step> {
+    let mut stops: Vec<_> = roles.iter().filter(|k| k.running).collect();
     stops.sort_by_key(|k| stop_rank(k.instance.role));
-    steps.extend(stops.iter().map(|k| Step::Stop(k.instance.clone())));
-    let chains = running.iter().filter(|k| serves_chain(k.instance.role));
+    let mut steps: Vec<_> = stops
+        .into_iter()
+        .map(|k| Step::Stop(k.instance.clone()))
+        .collect();
+    let chains = roles.iter().filter(|k| serves_chain(k.instance.role));
     steps.extend(chains.clone().map(|k| Step::Start(k.instance.clone())));
-    let forgers = running.iter().filter(|k| k.instance.role == Role::Forger);
+    let forgers = roles.iter().filter(|k| k.instance.role == Role::Forger);
     if forgers.clone().next().is_some() {
         steps.extend(chains.map(|k| Step::WaitSynced(k.instance.clone())));
     }
-    let indexers = running.iter().filter(|k| k.instance.role == Role::Indexer);
+    let indexers = roles.iter().filter(|k| k.instance.role == Role::Indexer);
     steps.extend(indexers.map(|k| Step::Start(k.instance.clone())));
     steps.extend(forgers.map(|k| Step::Start(k.instance.clone())));
     steps
@@ -506,22 +619,23 @@ fn tokens(known: &[Known]) -> Vec<String> {
     tokens
 }
 
-/// The one of `relay` and `core` that stands, when only one does (a record whose node never came up
-/// loses to a role with a unit); else the one started last; refused when neither has a start time.
-fn last_started<'a>(relay: &'a Known, core: &'a Known) -> Result<&'a Known, PlanError> {
-    match (relay.standing, core.standing) {
-        (true, false) => return Ok(relay),
-        (false, true) => return Ok(core),
-        _ => {}
-    }
-    match (relay.started_at_ms, core.started_at_ms) {
-        (None, None) => Err(PlanError::RelayAndCore {
-            relay: relay.instance.name(),
-            core: core.instance.name(),
-        }),
-        (Some(r), Some(c)) if c > r => Ok(core),
-        (None, Some(_)) => Ok(core),
-        _ => Ok(relay),
+/// The one of `roles` (a relay and the roles that hold its lock, none running) that stands, when
+/// only one does (a record whose node never came up loses to a role with a unit); else the one
+/// started last, the first of a tie; refused when none of them has a start time.
+fn last_started<'a>(roles: &[&'a Known]) -> Result<Option<&'a Known>, PlanError> {
+    let standing: Vec<&Known> = roles.iter().copied().filter(|k| k.standing).collect();
+    let pool = if standing.is_empty() {
+        roles
+    } else {
+        &standing
+    };
+    let last = pool.iter().rev().max_by_key(|k| k.started_at_ms).copied();
+    match pool {
+        [a, b, ..] if last.is_some_and(|k| k.started_at_ms.is_none()) => {
+            let (relay, core) = (a.instance.name(), b.instance.name());
+            Err(PlanError::RelayAndCore { relay, core })
+        }
+        _ => Ok(last),
     }
 }
 
@@ -542,6 +656,37 @@ pub fn check_wants(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), ProcessErr
             );
             return Err(ProcessError::Refused { name, reason });
         }
+    }
+    Ok(())
+}
+
+/// Refuse, before anything is stopped or started, a plan whose sync wait can never be read (the
+/// relay serves no API, or serves it on an address that is not loopback) when running it would leave a role behind: a plan that stops a role, or one
+/// that starts a forger after the wait. A plain `start all` is let through: the relay starts and
+/// the wait then fails at once, naming `--no-wait`.
+pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), String> {
+    let stops = steps.iter().any(|s| matches!(s, Step::Stop(_)));
+    for step in steps {
+        let Step::WaitSynced(instance) = step else {
+            continue;
+        };
+        let Some(why) = ops.sync_unreadable(instance) else {
+            continue;
+        };
+        let forger_follows = !steps_after(steps, step).is_empty();
+        if !stops && !forger_follows {
+            continue;
+        }
+        let name = instance.name();
+        let by_hand = match stops {
+            true => {
+                "To restart by hand, stop the forger, restart the relay, wait until it is synced, then start the forger."
+            }
+            false => "Start the relay by hand, wait until it is synced, then start the forger.",
+        };
+        return Err(format!(
+            "{name} cannot be waited for ({why}): nothing was stopped or started. {by_hand}"
+        ));
     }
     Ok(())
 }
@@ -567,6 +712,7 @@ pub fn execute(
     }
     check_wants(steps, ops)
         .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
+    check_sync_readable(steps, ops).map_err(|why| fail(why, &[]))?;
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {
@@ -601,7 +747,7 @@ pub fn execute(
                     true => Err(not_started_no_forger(&instance.name(), forger)),
                     false => wait_synced(instance, ops, sync_timeout, forger),
                 };
-                waited.map_err(|why| {
+                let waited = waited.map_err(|why| {
                     let rest = steps_after(steps, step);
                     let mut left = left.clone();
                     left.extend(
@@ -611,7 +757,7 @@ pub fn execute(
                     );
                     fail(why, &left)
                 })?;
-                say(format!("synced: {}", instance.name()));
+                say(waited.line(&instance.name()));
             }
         }
     }
@@ -635,12 +781,18 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 /// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
 /// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
 /// wait at once.
+///
+/// A network that has halted leaves every relay with a tip too old to be synced, and no relay
+/// becomes synced until a forger moves the chain on. The wait therefore also ends when the relay
+/// stands level with its peers at one height for [`HALT_POLLS`] reads in a row
+/// ([`Lifecycle::level_on_old_tip`]): a peer with blocks above it would have moved its height in
+/// that minute, and a live network would have moved its peers'.
 pub fn wait_synced(
     instance: &Instance,
     ops: &dyn Lifecycle,
     timeout: Duration,
     forger: bool,
-) -> Result<(), String> {
+) -> Result<Waited, String> {
     let name = instance.name();
     let after = match forger {
         true => ": no forger was started",
@@ -655,12 +807,26 @@ pub fn wait_synced(
     }
     // A timeout too long to add to the clock is waited for as long as the clock can count.
     let deadline = Instant::now().checked_add(timeout);
+    // The height the relay last stood level at on an old tip, and the reads in a row it did.
+    let mut level: Option<(u32, u32)> = None;
     loop {
         let last = match ops.synced(instance) {
-            Ok(true) => return Ok(()),
+            Ok(true) => return Ok(Waited::Synced),
             Ok(false) => "behind its peers".to_owned(),
             Err(why) => why,
         };
+        level = match (ops.level_on_old_tip(instance), level) {
+            (Some(height), Some((at, reads))) if height == at => {
+                Some((at, reads.saturating_add(1)))
+            }
+            (Some(height), _) => Some((height, 1)),
+            (None, _) => None,
+        };
+        if let Some((height, reads)) = level
+            && reads >= HALT_POLLS
+        {
+            return Ok(Waited::Halted { height });
+        }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let waited = pretty_duration(timeout);
             return Err(format!("{name} not synced after {waited} ({last}){after}"));

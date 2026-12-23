@@ -3,15 +3,13 @@
 
 use heartwood_kernel::utils::release::release_of;
 
-use crate::doctor::checks::process::{
-    Facts, absent, either, fin, guard, int, on_relay, relay, unknown_roles,
-};
+use crate::doctor::checks::process::{Facts, either, fin, int, on_relay, relay};
 use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::{Chain, Config, Process};
 use crate::doctor::report::Status::{self, Fail, Pass, Warn};
-use crate::doctor::report::{Fact, Finding, Id, IdKind, Untrusted, UntrustedSource};
+use crate::doctor::report::{Fact, Finding, Id, IdKind, Untrusted, UntrustedSource, keys};
+use crate::doctor::seams::RoleState;
 use crate::doctor::seams::Subject::{Host, Relay};
-use crate::doctor::seams::{RoleState, subject_of};
 use crate::doctor::view::{Reason, Source, Unknown, View};
 use crate::seams::Role;
 
@@ -105,39 +103,42 @@ pub fn floor(input: &CheckInput<'_>) -> Vec<Finding> {
     })
 }
 
-/// `version.installed`: each running role against the installed build. A relay and a forger that
-/// differ from each other differ from the build too, so the per-role comparison covers that.
+/// `version.installed`: only the relay can supply its version through the relay API.
 pub fn installed(input: &CheckInput<'_>) -> Vec<Finding> {
     let (view, installed) = (input.view, input.view.build().version);
-    let presence = match view.roles_present() {
-        Ok(presence) => presence,
-        Err(cause) => {
-            return unknown_roles(input, cause);
+    super::config::per_role(input, |role, subject| {
+        let unknown = |cause| Finding::unknown(input.id(), subject, &cause);
+        let process = match view.process(role) {
+            Ok(process) => process,
+            Err(cause) => return unknown(cause),
+        };
+        if process.state == RoleState::Stopped {
+            return Finding::skipped(input.id(), subject, keys::SKIPPED_ABSENT);
         }
-    };
-    let judge = |role: Role| {
-        let subject = subject_of(role);
-        guard(input, subject, || {
-            if !presence.has(role) {
-                return Ok(absent(input, subject));
+        let api = (role == Role::Relay).then(|| core_version(view)).flatten();
+        let text = api.as_deref().unwrap_or(&process.row.version);
+        // A process that started before the installed file was replaced runs an earlier build.
+        let older = text == crate::seams::OLDER;
+        let running = version(text);
+        if running.is_none() && !older {
+            if role == Role::Indexer {
+                let verdict = (Status::Unknown, "indexer-unverified");
+                return fin(input, subject, (Process, verdict, Facts::new()));
             }
-            let process = view.process(role)?;
-            if process.state == RoleState::Stopped {
-                return Ok(absent(input, subject));
-            }
-            let api = core_version(view).filter(|_| role == Role::Relay);
-            let text = api.unwrap_or_else(|| process.row.version.clone());
-            let bad = |source| Unknown::new(source, Reason::Unparsed);
-            let running = version(&text).ok_or(bad(Source::Process))?;
-            let latest = version(installed).ok_or(bad(Source::Build))?;
-            let verdict = either(text == installed, (Pass, "same"), (Warn, "restart-pending"));
-            let (role, running) = (Fact::Word(role.name()), Fact::Id(running));
-            let facts = vec![("role", role), ("running", running)];
-            let facts = [facts, vec![("installed", Fact::Id(latest))]].concat();
-            Ok(vec![fin(input, subject, (Process, verdict, facts))])
-        })
-    };
-    Role::SPLIT.into_iter().flat_map(judge).collect()
+            return unknown(Unknown::new(Source::Process, Reason::Unparsed));
+        }
+        let Some(latest) = version(installed) else {
+            return unknown(Unknown::new(Source::Build, Reason::Unparsed));
+        };
+        let verdict = match older {
+            true => (Warn, "started-before"),
+            false => either(text == installed, (Pass, "same"), (Warn, "restart-pending")),
+        };
+        let mut facts = vec![("role", Fact::Word(role.name()))];
+        facts.extend(running.map(|running| ("running", Fact::Id(running))));
+        facts.push(("installed", Fact::Id(latest)));
+        fin(input, subject, (Process, verdict, facts))
+    })
 }
 
 /// `version.build`: a build with test-only code fails; a devnet build is acceptable.

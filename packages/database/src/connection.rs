@@ -59,7 +59,7 @@ pub fn step_statements() -> &'static str {
 const STATEMENTS: usize = 64;
 
 /// How long a statement of the writer waits for a lock another connection holds.
-const WRITER_WAIT: Duration = Duration::from_millis(5000);
+pub(crate) const WRITER_WAIT: Duration = Duration::from_millis(5000);
 
 /// The log's pages (about 41 MB) above which a commit copies them into the database file. Each
 /// commit writes every page it changed to the log; a checkpoint copies each page once, however
@@ -131,6 +131,7 @@ impl Settings {
 #[derive(Debug)]
 pub struct Database {
     pub(crate) connection: Connection,
+    pub(crate) activation: Option<u32>,
     policy: LogPolicy,
     /// Chunks that may still start before the next checkpoint pass is tried.
     cooldown: u32,
@@ -145,6 +146,23 @@ impl Database {
 
     /// [`Database::open`] with a log policy other than the default.
     pub fn open_with(settings: &Settings, policy: LogPolicy) -> Result<Database, DatabaseError> {
+        Self::open_mode(
+            settings,
+            policy,
+            heartwood_crypto::managers::config::SEALING_HEIGHT,
+        )
+    }
+
+    /// Open a specifically configured history store. Refuses unconverted v4 files.
+    pub fn open_sealing(settings: &Settings, height: u32) -> Result<Self, DatabaseError> {
+        Self::open_mode(settings, LogPolicy::default(), Some(height))
+    }
+
+    fn open_mode(
+        settings: &Settings,
+        policy: LogPolicy,
+        activation: Option<u32>,
+    ) -> Result<Self, DatabaseError> {
         if let Some(dir) = settings
             .path
             .parent()
@@ -160,6 +178,13 @@ impl Database {
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let connection = Connection::open_with_flags(&settings.path, flags).map_err(open_error)?;
+        if activation.is_some()
+            && connection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| {
+                r.get::<_, u32>(0)
+            })? == 0
+        {
+            connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
         let mode = configure(&connection).map_err(open_error)?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(DatabaseError::Sqlite(format!(
@@ -170,10 +195,15 @@ impl Database {
         connection.set_prepared_statement_cache_capacity(STATEMENTS);
         let mut database = Database {
             connection,
+            activation,
             policy,
             cooldown: 0,
         };
-        database.check_schema()?;
+        if let Some(height) = activation {
+            crate::sealing::open(&mut database.connection, height)?;
+        } else {
+            database.check_schema()?;
+        }
         Ok(database)
     }
 
@@ -269,7 +299,10 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Ok(Chunk { transaction })
+        Ok(Chunk {
+            transaction,
+            activation: self.activation,
+        })
     }
 
     /// The size of the write-ahead log file now, in bytes (0 when there is none).
@@ -342,6 +375,12 @@ impl Database {
     /// Delete every row of every table, in one transaction: the store of a node that starts again
     /// from its genesis block, whose first start writes every table again, `meta` included.
     pub fn reset(&mut self) -> Result<(), DatabaseError> {
+        if self.activation.is_some() {
+            return Err(crate::values::invalid(
+                "blocks",
+                "cannot reset a configured history store",
+            ));
+        }
         let chunk = self.begin()?;
         chunk.transaction.execute_batch(
             "DELETE FROM undo; DELETE FROM transactions; DELETE FROM blocks; DELETE FROM rounds;
@@ -387,7 +426,7 @@ pub(crate) fn missing_table(connection: &Connection) -> rusqlite::Result<Option<
 }
 
 /// Set the connection's options; the journal mode it then has.
-fn configure(connection: &Connection) -> rusqlite::Result<String> {
+pub(crate) fn configure(connection: &Connection) -> rusqlite::Result<String> {
     connection.busy_timeout(WRITER_WAIT)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -418,6 +457,7 @@ fn open_error(error: rusqlite::Error) -> DatabaseError {
 /// once, when it is committed; dropping it rolls them back.
 #[derive(Debug)]
 pub struct Chunk<'d> {
+    pub(crate) activation: Option<u32>,
     pub(crate) transaction: rusqlite::Transaction<'d>,
 }
 

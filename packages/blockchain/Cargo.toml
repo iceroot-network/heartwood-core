@@ -17,6 +17,10 @@ workspace = true
 [features]
 default = []
 recorder-switch = []
+# Test seam: `heartwood-crypto/list-override`, a damaged name list on the test's thread, so a test
+# can show that the start refuses a damaged build. Only test code enables it; a release build never
+# does.
+list-override = ["heartwood-crypto/list-override"]
 
 [dependencies]
 heartwood-crypto.workspace = true

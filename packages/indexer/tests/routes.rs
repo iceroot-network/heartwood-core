@@ -581,7 +581,7 @@ fn the_status_and_the_block_event_log_are_read_from_the_index() {
     assert_eq!(body["ceremony_id"], "55".repeat(32));
     assert_eq!(body["indexed_block_identifier"]["index"], 4);
     assert_eq!(body["state"], "catching_up");
-    assert_eq!(body["software_version"], "0.2.0");
+    assert_eq!(body["software_version"], "0.2.1");
     assert_eq!(body["events"]["oldest_id"], 1);
     c.fixture.index.set_relay(4, true).expect("a relay tip");
     let status = c.fixture.ask("/indexer/status", json!({}));
@@ -905,11 +905,57 @@ fn a_read_that_spends_its_time_is_stopped_and_the_connection_serves_the_next_rea
 }
 
 #[test]
+fn a_validator_read_stopped_at_its_time_answers_unavailable() {
+    use heartwood_indexer::reader::Reader;
+    let mut fixture = Fixture::new("validator-budget");
+    let producer = actor();
+    let val = *producer.address.as_bytes();
+    let mut spec = BlockSpec::new(1, val, Vec::new());
+    // Enough registrations that listing them takes more than one look at the clock.
+    spec.registrations = (0..800_u32)
+        .map(|n| {
+            let mut address = [0_u8; 32];
+            address[..4].copy_from_slice(&n.to_be_bytes());
+            RegistrationRow {
+                position: n,
+                address,
+                name: format!("v{n:04}"),
+            }
+        })
+        .collect();
+    spec.rounds = vec![RoundRow {
+        round: 1,
+        validator: val,
+        rank: 1,
+        seated: true,
+        vote_weight: 0,
+        voters: 0,
+        consensus_key: None,
+        snapshot_height: 1,
+    }];
+    fixture.push(&spec);
+    // The control: with the default time the snapshot is read.
+    ok(&fixture.ask("/validator/snapshot", json!({})));
+    // With no time at all the read is stopped: `unavailable` (retriable), as on every other route.
+    fixture.context.reader = Reader::open(&fixture.path, 1)
+        .expect("a reader")
+        .with_budget(std::time::Duration::ZERO);
+    let stopped = fixture.ask("/validator/snapshot", json!({}));
+    assert_eq!(stopped.status, 503, "{}", stopped.body);
+    assert_eq!(stopped.body["code"], 6001, "{}", stopped.body);
+    assert_eq!(stopped.body["retriable"], true, "{}", stopped.body);
+}
+
+#[test]
 fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
     let c = chain("schema");
     let document: Value =
         serde_json::from_str(include_str!("../../api/assets/api.json")).expect("schema");
-    for (path, list) in [("/account/keys", "events"), ("/validator/rounds", "rounds")] {
+    for (path, list) in [
+        ("/account/keys", "events"),
+        ("/validator/rounds", "rounds"),
+        ("/name/list", "names"),
+    ] {
         let reference =
             document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
                 ["$ref"]
@@ -934,5 +980,55 @@ fn indexer_requests_built_from_required_schema_fields_reach_the_controller() {
         }
         let reply = c.fixture.call(path, &body);
         assert!(!listed(&reply, list).is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn a_search_at_an_earlier_block_does_not_find_a_validator_registered_after_it() {
+    let late = actor();
+    let val = *late.address.as_bytes();
+    // The same blocks, `late` registered in block 3: four of them, and only the first two.
+    let build = |name: &str, blocks: u32| {
+        let mut fixture = Fixture::new(name);
+        for height in 1..=blocks {
+            let mut spec = BlockSpec::new(height, val, Vec::new());
+            if height == 3 {
+                spec.registrations = vec![RegistrationRow {
+                    position: 0,
+                    address: val,
+                    name: "late".into(),
+                }];
+            }
+            fixture.push(&spec);
+        }
+        fixture
+    };
+    let (four, two) = (build("late-four", 4), build("late-two", 2));
+    let keys = [
+        json!({ "name": "late" }),
+        json!({ "address": text(&late.address) }),
+    ];
+    for path in ["/search/blocks", "/search/missed-slots", "/search/votes"] {
+        for key in &keys {
+            for max in [1, 2] {
+                let asked = json!({ "validator_identifier": key, "max_block": max });
+                let then = four.ask(path, asked.clone());
+                assert_eq!(
+                    refusal(&then),
+                    (404, "validator_not_found"),
+                    "{path} {key} {max}"
+                );
+                let tip = two.ask(path, asked);
+                assert_eq!(
+                    refusal(&tip),
+                    (404, "validator_not_found"),
+                    "{path} {key} {max}"
+                );
+            }
+            for max in [3, 4] {
+                let asked = json!({ "validator_identifier": key, "max_block": max });
+                ok(&four.ask(path, asked));
+            }
+        }
     }
 }

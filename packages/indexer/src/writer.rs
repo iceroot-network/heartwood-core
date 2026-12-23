@@ -26,7 +26,8 @@ use crate::assets::{LockFact, LockTerms};
 use crate::effects::{
     Credit, KeyRow, Op, RegistrationRow, RoundRow, Sign, StatusRow, TermsRow, VoteRow, WeightRow,
 };
-use crate::schema::{DERIVED, SCHEMA, SCHEMA_VERSION};
+use crate::schema::{DERIVED, HOLDERS_SCHEMA, HOLDERS_TIP_KEY, SCHEMA, SCHEMA_VERSION};
+use crate::sealing::{self, SEALING_HEIGHT};
 
 /// The index shared by the observer on the node thread, the sink and the process around them.
 pub type Shared = Arc<Mutex<Index>>;
@@ -45,9 +46,19 @@ pub struct ChainPin {
 /// What the writer could not do.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum IndexError {
+    /// The configured index has saved a chunk that the primary has yet to commit.
+    #[error("waiting for the primary commit")]
+    PrimaryPending,
+    /// Preserve the scheduler's busy signal when a reader pins the log.
+    #[error(transparent)]
+    Maintenance(#[from] heartwood_blockchain::sealing::DatabaseError),
     /// SQLite refused.
     #[error("the index database: {0}")]
     Sqlite(String),
+    /// SQLite stopped a read whose time was spent (`reader::READ_BUDGET`): the index is fine and
+    /// the same read may succeed later.
+    #[error("a read was stopped at its time budget")]
+    Interrupted,
     /// The directory of the file could not be made.
     #[error("{}: {detail}", path.display())]
     Directory {
@@ -57,7 +68,7 @@ pub enum IndexError {
         detail: String,
     },
     /// The file is not an index of this version.
-    #[error("{}: the index file has schema version {found}; this indexer reads {expected}{}", file.display(), way_out(.found, .file))]
+    #[error("{}: the index file has schema version {found}; this indexer reads {expected}{}", file.display(), way_out(.found, .file, .expected))]
     SchemaVersion {
         /// The index file.
         file: PathBuf,
@@ -107,6 +118,9 @@ pub enum IndexError {
 
 impl From<rusqlite::Error> for IndexError {
     fn from(error: rusqlite::Error) -> IndexError {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
+            return IndexError::Interrupted;
+        }
         IndexError::Sqlite(error.to_string())
     }
 }
@@ -189,6 +203,8 @@ pub struct BlockRecord {
     pub registrations: Vec<RegistrationRow>,
     /// The key events of the block's transactions, in order.
     pub keys: Vec<KeyRow>,
+    /// The nonces the block's transactions raised for accounts that did not send them.
+    pub nonces: Vec<crate::effects::NonceRow>,
     /// The ranking of the round the block started, when it started one (or is the genesis block).
     pub rounds: Vec<RoundRow>,
     /// Status changes at the round opening and in the block's `VALIDATOR_RESIGN` transactions.
@@ -290,7 +306,8 @@ pub struct Status {
 /// The index database, with its one writer connection.
 #[derive(Debug)]
 pub struct Index {
-    connection: Connection,
+    pub(crate) connection: Connection,
+    pub(crate) history: Option<sealing::Maintenance>,
     path: PathBuf,
     /// The newest id of the event stream (0 when it is empty), set after each commit that
     /// changed it: what a waiting stream wakes on.
@@ -335,6 +352,13 @@ impl Index {
     /// not exist or is empty. A file of another schema version, or one that is not an index, is
     /// refused.
     pub fn open(path: &Path) -> Result<Index, IndexError> {
+        Self::open_for(path, SEALING_HEIGHT)
+    }
+
+    pub(crate) fn open_for(path: &Path, activation: Option<u32>) -> Result<Index, IndexError> {
+        if let Some(height) = activation {
+            sealing::primary_first(path, height)?;
+        }
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|error| IndexError::Directory {
                 path: dir.to_path_buf(),
@@ -351,7 +375,13 @@ impl Index {
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
         // A file that is not an index is refused before anything is changed in it, the journal
         // mode included.
-        empty_index(&connection, path)?;
+        let fresh = empty_index(&connection, path, activation)?;
+        if activation.is_some() {
+            connection.pragma_update(None, "foreign_keys", true)?;
+            if fresh {
+                connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+            }
+        }
         let mode: String =
             connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -366,10 +396,14 @@ impl Index {
         let (newest_event, _) = watch::channel(0);
         let mut index = Index {
             connection,
+            history: activation.map(sealing::Maintenance::new),
             path: path.to_path_buf(),
             newest_event,
         };
-        index.check_schema()?;
+        index.check_schema(activation)?;
+        if let Some(activation) = activation {
+            sealing::verify(&index.connection, activation)?;
+        }
         let newest: Option<i64> =
             (index.connection)
                 .query_row("SELECT MAX(id) FROM stream_events", [], |row| row.get(0))?;
@@ -401,14 +435,27 @@ impl Index {
         });
     }
 
-    fn check_schema(&mut self) -> Result<(), IndexError> {
+    fn check_schema(&mut self, activation: Option<u32>) -> Result<(), IndexError> {
         // Repeat the check under the writer lock before initializing an empty file.
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if empty_index(&transaction, &self.path)? {
+        if empty_index(&transaction, &self.path, activation)? {
             transaction.execute_batch(SCHEMA)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            if let Some(activation) = activation {
+                sealing::install(&transaction, activation)?;
+            } else {
+                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+        } else if let Some(activation) = activation {
+            sealing::check_height(&transaction, activation)?;
+            epoch_of(&transaction)?;
+        }
+        // The holders table is added to a file that has none and rebuilt where it does not match
+        // the tip: a file written by an indexer that does not keep it, or a hand-edited one.
+        transaction.execute_batch(HOLDERS_SCHEMA)?;
+        if !holders_current(&transaction)? {
+            rebuild_holders(&transaction)?;
         }
         // The event stream's epoch (`indexer.md` section 4): chosen once for the file, kept
         // across restarts; SQLite draws it from the system's source of randomness.
@@ -565,7 +612,7 @@ impl Index {
         block: &BlockRecord,
         verify: impl FnOnce(&[Balance]) -> Result<(), String>,
     ) -> Result<(), IndexError> {
-        self.write_block(block, verify, false)
+        self.write_block(block, verify, false, None, false)
     }
 
     /// As [`Index::apply`], but a block the index holds at the same height is dealt with in the
@@ -576,15 +623,30 @@ impl Index {
         block: &BlockRecord,
         verify: impl FnOnce(&[Balance]) -> Result<(), String>,
     ) -> Result<(), IndexError> {
-        self.write_block(block, verify, true)
+        self.write_block(block, verify, true, None, false)
     }
 
-    fn write_block(
+    pub(crate) fn write_block(
         &mut self,
         block: &BlockRecord,
         verify: impl FnOnce(&[Balance]) -> Result<(), String>,
         replace: bool,
+        rules: Option<&heartwood_crypto::transactions::TxRules>,
+        sealed: bool,
     ) -> Result<(), IndexError> {
+        let split = match &self.history {
+            Some(_) if !sealed && block.height > 1 => {
+                let fallback;
+                let rules = if let Some(rules) = rules {
+                    rules
+                } else {
+                    fallback = heartwood_blockchain::sealing::storage_rules();
+                    &fallback
+                };
+                Some(sealing::split_block(block, rules)?)
+            }
+            _ => None,
+        };
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -593,6 +655,13 @@ impl Index {
             match id_of(&transaction, block.height)? {
                 Some(held) if held == block.id => return Ok(()),
                 Some(_) => {
+                    if let Some(history) = &self.history {
+                        sealing::guard_revert(
+                            &transaction,
+                            history.activation,
+                            block.height.saturating_sub(1),
+                        )?;
+                    }
                     revert_in(&transaction, block.height.saturating_sub(1), &mut cursor)?;
                 }
                 None => {}
@@ -612,8 +681,16 @@ impl Index {
                 parent_height: tip.height,
             });
         }
-        insert_block(&transaction, block)?;
+        insert_block(&transaction, block, split.as_ref())?;
+        if sealed {
+            let history = self
+                .history
+                .as_ref()
+                .ok_or_else(|| IndexError::Corrupt("no history configuration".into()))?;
+            sealing::write_replayed(&transaction, history.activation, block)?;
+        }
         let balances = insert_balances(&transaction, block)?;
+        set_holders_tip(&transaction, Some((block.height, &block.id)))?;
         verify(&balances).map_err(|detail| IndexError::Reconciliation {
             height: block.height,
             detail,
@@ -632,6 +709,9 @@ impl Index {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut cursor = Cursor::load(&transaction)?;
+        if let Some(history) = &self.history {
+            sealing::guard_revert(&transaction, history.activation, height)?;
+        }
         let removed = revert_in(&transaction, height, &mut cursor)?;
         if removed == 0 {
             return Ok(0);
@@ -687,7 +767,8 @@ impl Index {
 
     /// The number of rows of `table`: for tests and for the process's log line.
     pub fn count(&self, table: &str) -> Result<u64, IndexError> {
-        if !DERIVED.contains(&table) && !["meta", "block_events", "stream_events"].contains(&table)
+        if !DERIVED.contains(&table)
+            && !["meta", "block_events", "stream_events", "asset_holders"].contains(&table)
         {
             return Err(IndexError::Sqlite(format!(
                 "{table} is not a table of the index"
@@ -717,9 +798,14 @@ impl Drop for Index {
 /// What an operator does with an index file of an older schema version: the index is derived data
 /// and is not converted. The indexer's own copy of the chain lies beside the file and no longer
 /// fits an empty index (the start halts as `behind_store`), so both directories go. The data
-/// directory also holds the relay's store and the forger's signing record, which stay: the
-/// message names the two directories (`<data>/indexer`, `<data>/database`) and nothing else.
-fn way_out(found: &str, file: &Path) -> String {
+/// directory also holds the forger's signing record, which stays: the message names the two
+/// directories (`<data>/indexer`, `<data>/database`) and nothing else. The directories do not depend
+/// on the role, so a relay or core of the same token keeps its store in that `<data>/database`: the
+/// message says that the way out is only for an indexer whose token is its own.
+fn way_out(found: &str, file: &Path, expected: &u32) -> String {
+    if *expected == sealing::VERSION {
+        return ": stop the indexer and upgrade its primary database before the index".to_owned();
+    }
     match found.parse::<u32>() {
         Ok(version) if (1..SCHEMA_VERSION).contains(&version) => {
             let dirs = match file.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -738,7 +824,9 @@ fn way_out(found: &str, file: &Path) -> String {
             format!(
                 ": it is not converted; stop the indexer, delete {dirs} and nothing else in the data \
                  directory (the forger's signing record is kept there), and start it again to index \
-                 the chain from its relay"
+                 the chain from its relay. Do this only for an indexer whose token is its own: a \
+                 relay or core of the same token keeps its store in that same database directory, \
+                 and deleting it deletes that store too"
             )
         }
         Ok(_) => ": it was written by a newer indexer".to_owned(),
@@ -748,9 +836,18 @@ fn way_out(found: &str, file: &Path) -> String {
 
 /// True for an empty file, false for this version, an error for any other file.
 /// Check before selecting WAL mode and again before creating tables.
-pub(crate) fn empty_index(connection: &Connection, file: &Path) -> Result<bool, IndexError> {
+pub(crate) fn empty_index(
+    connection: &Connection,
+    file: &Path,
+    activation: Option<u32>,
+) -> Result<bool, IndexError> {
+    let expected = if activation.is_some() {
+        sealing::VERSION
+    } else {
+        SCHEMA_VERSION
+    };
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == i64::from(SCHEMA_VERSION) {
+    if version == i64::from(expected) {
         return Ok(false);
     }
     let found = if version == 0 {
@@ -766,7 +863,7 @@ pub(crate) fn empty_index(connection: &Connection, file: &Path) -> Result<bool, 
     Err(IndexError::SchemaVersion {
         file: file.to_path_buf(),
         found,
-        expected: SCHEMA_VERSION,
+        expected,
     })
 }
 
@@ -912,7 +1009,7 @@ pub(crate) fn tip_of(connection: &Connection) -> Result<Option<Tip>, IndexError>
     .transpose()
 }
 
-fn id_of(connection: &Connection, height: u32) -> Result<Option<[u8; 32]>, IndexError> {
+pub(crate) fn id_of(connection: &Connection, height: u32) -> Result<Option<[u8; 32]>, IndexError> {
     let id: Option<Vec<u8>> = connection
         .query_row(
             "SELECT id FROM blocks WHERE height = ?1",
@@ -940,6 +1037,16 @@ fn revert_in(
         at = at.saturating_sub(1);
     }
     if removed > 0 {
+        // The accounts the blocks taken back changed: their holder rows are put back from the
+        // balances that stay.
+        let touched = {
+            let mut statement = transaction
+                .prepare("SELECT DISTINCT address, asset FROM balances WHERE height > ?1")?;
+            let rows = statement.query_map([int(height)], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         for table in DERIVED {
             // The table names are this file's own constants.
             transaction.execute(
@@ -947,6 +1054,11 @@ fn revert_in(
                 [int(height)],
             )?;
         }
+        for (address, asset) in &touched {
+            restore_holder(transaction, address, asset)?;
+        }
+        let kept = tip_of(transaction)?;
+        set_holders_tip(transaction, kept.as_ref().map(|tip| (tip.height, &tip.id)))?;
     }
     Ok(removed)
 }
@@ -1010,7 +1122,11 @@ fn balance_before(
     row.map_or(Ok(0), |bytes| read16(&bytes))
 }
 
-fn insert_block(transaction: &Transaction<'_>, block: &BlockRecord) -> Result<(), IndexError> {
+fn insert_block(
+    transaction: &Transaction<'_>,
+    block: &BlockRecord,
+    split: Option<&heartwood_blockchain::sealing::Split>,
+) -> Result<(), IndexError> {
     let transactions = position(block.transactions.len());
     transaction.execute(
         "INSERT INTO blocks (height, id, previous, timestamp, version, producer, round,
@@ -1049,7 +1165,17 @@ fn insert_block(transaction: &Transaction<'_>, block: &BlockRecord) -> Result<()
             ],
         )?;
     }
+    if let Some(split) = split {
+        sealing::write_split(transaction, block.height, split)?;
+    }
     for (at, record) in block.transactions.iter().enumerate() {
+        let bytes = match split {
+            Some(split) => split
+                .rows
+                .get(at)
+                .ok_or_else(|| IndexError::Corrupt("missing permanent row".to_owned()))?,
+            None => &record.bytes,
+        };
         transaction.execute(
             "INSERT INTO transactions (height, position, id, type_group, type_id, type_name,
                 sender, nonce, fee, memo, size, bytes)
@@ -1066,7 +1192,7 @@ fn insert_block(transaction: &Transaction<'_>, block: &BlockRecord) -> Result<()
                 blob16(record.fee).as_slice(),
                 record.memo,
                 position(record.size),
-                record.bytes,
+                bytes,
             ],
         )?;
         insert_operations(transaction, block.height, position(at), &record.operations)?;
@@ -1176,6 +1302,17 @@ fn insert_block(transaction: &Transaction<'_>, block: &BlockRecord) -> Result<()
                 key.public_key,
                 key.threshold.map(i64::from),
                 members,
+            ],
+        )?;
+    }
+    for raised in &block.nonces {
+        transaction.execute(
+            "INSERT INTO account_nonces (height, position, account, nonce) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                int(block.height),
+                int(raised.position),
+                raised.account.as_slice(),
+                raised.nonce.to_be_bytes().as_slice(),
             ],
         )?;
     }
@@ -1350,6 +1487,7 @@ fn insert_balances(
                 blob16(after).as_slice()
             ],
         )?;
+        write_holder(transaction, &address, &asset, block.height, after)?;
         changed.push(Balance {
             address,
             asset,
@@ -1357,6 +1495,112 @@ fn insert_balances(
         });
     }
     Ok(changed)
+}
+
+/// Make the holder row of the account `address` for `asset` what the balance `after` says, as of
+/// the block at `height`: the row is there while the balance is above zero.
+fn write_holder(
+    connection: &Connection,
+    address: &[u8],
+    asset: &[u8],
+    height: u32,
+    after: u128,
+) -> Result<(), IndexError> {
+    if after == 0 {
+        connection
+            .prepare_cached("DELETE FROM asset_holders WHERE asset = ?1 AND address = ?2")?
+            .execute(params![asset, address])?;
+    } else {
+        connection
+            .prepare_cached(
+                "INSERT INTO asset_holders (asset, address, height, balance)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (asset, address)
+                 DO UPDATE SET height = excluded.height, balance = excluded.balance",
+            )?
+            .execute(params![
+                asset,
+                address,
+                int(height),
+                blob16(after).as_slice()
+            ])?;
+    }
+    Ok(())
+}
+
+/// Put the holder row of an account back from its newest row of `balances` (after a revert).
+fn restore_holder(connection: &Connection, address: &[u8], asset: &[u8]) -> Result<(), IndexError> {
+    let newest: Option<(i64, Vec<u8>)> = connection
+        .prepare_cached(
+            "SELECT height, balance FROM balances WHERE address = ?1 AND asset = ?2
+             ORDER BY height DESC LIMIT 1",
+        )?
+        .query_row(params![address, asset], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    match newest {
+        Some((height, balance)) => write_holder(
+            connection,
+            address,
+            asset,
+            height_of(height)?,
+            read16(&balance)?,
+        ),
+        None => write_holder(connection, address, asset, 0, 0),
+    }
+}
+
+/// Say which block the holders table is exact for (`None`: the index holds no block).
+fn set_holders_tip(
+    connection: &Connection,
+    tip: Option<(u32, &[u8; 32])>,
+) -> Result<(), IndexError> {
+    match tip {
+        Some((height, id)) => {
+            let mut value = height.to_be_bytes().to_vec();
+            value.extend_from_slice(id);
+            connection.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![HOLDERS_TIP_KEY, value],
+            )?;
+        }
+        None => {
+            connection.execute("DELETE FROM meta WHERE key = ?1", [HOLDERS_TIP_KEY])?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the holders table is exact for the indexed tip: the file's marker names it.
+pub(crate) fn holders_current(connection: &Connection) -> Result<bool, IndexError> {
+    let marker = meta_of(connection, HOLDERS_TIP_KEY)?;
+    Ok(match tip_of(connection)? {
+        Some(tip) => {
+            let mut expected = tip.height.to_be_bytes().to_vec();
+            expected.extend_from_slice(&tip.id);
+            marker.as_deref() == Some(expected.as_slice())
+        }
+        None => marker.is_none(),
+    })
+}
+
+/// Make the holders table what the balances at the indexed tip say, and name the tip; the number
+/// of rows. One pass over `balances`, only when the table does not match the tip.
+fn rebuild_holders(transaction: &Connection) -> Result<usize, IndexError> {
+    transaction.execute("DELETE FROM asset_holders", [])?;
+    let rows = transaction.execute(
+        "INSERT INTO asset_holders (asset, address, height, balance)
+         SELECT b.asset, b.address, b.height, b.balance FROM balances b
+         WHERE b.balance != X'00000000000000000000000000000000'
+           AND b.height = (SELECT MAX(c.height) FROM balances c
+                           WHERE c.address = b.address AND c.asset = b.asset)",
+        [],
+    )?;
+    let tip = tip_of(transaction)?;
+    set_holders_tip(transaction, tip.as_ref().map(|tip| (tip.height, &tip.id)))?;
+    Ok(rows)
 }
 
 /// A sum of amounts of a block: up to 2^256 - 1, so a block's gross credits or debits of one

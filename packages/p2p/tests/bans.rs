@@ -245,6 +245,25 @@ async fn refusals_below_499_add_up_to_a_ban_until_its_time_passes() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_step_of_the_wall_clock_neither_ends_a_ban_early_nor_makes_it_last() {
+    for step in [3_600_000, -3_600_000] {
+        let bench = Bench::new().await;
+        for _ in 0..4 {
+            refused_once(&bench, peer(2)).await;
+        }
+        bench.fakes.clock.step(step);
+        assert!(bench.raw(peer(2)).await.is_none(), "{step}: banned");
+        bench.fakes.clock.advance(9_999);
+        assert!(bench.raw(peer(2)).await.is_none(), "{step}: banned");
+        bench.fakes.clock.advance(1);
+        assert!(
+            bench.raw(peer(2)).await.is_some(),
+            "{step}: the ban is over"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn refusals_that_are_spread_over_time_decay_and_ban_nobody() {
     let bench = Bench::new().await;
     // 25 points a refusal and 20 a minute of decay: one refusal every two minutes never adds up.

@@ -4,7 +4,7 @@
 //! asset layer is not in force only ROOT exists, has a currency and is shown, with the members of the
 //! release before the layer. Where the state holds the layer ([`crate::views::StateView::asset_layer`]) every
 //! registered asset is shown with the members the layer adds, `/asset/list` takes the filters
-//! `creator` and `symbol`, and `/asset/exits` is served.
+//! `creator`, `symbol`, `holder` and `pending`, and `/asset/exits` is served.
 
 use heartwood_primitives::AssetId;
 use heartwood_state::assets::record::{AssetRecord, AuthoritySlot};
@@ -154,61 +154,64 @@ async fn asset_object(
     Ok(Some(Value::Object(object)))
 }
 
-/// The filters of `/asset/list`: the creator and the symbol the request names.
-struct Filters {
-    creator: Option<heartwood_primitives::Address>,
-    symbol: Option<String>,
-}
-
-impl Filters {
-    /// Read the filters; a malformed one is `invalid_request` with its code.
-    fn read(context: &ApiContext, fields: &Fields) -> Result<Filters, ApiError> {
-        let creator = fields
-            .text("creator")?
-            .map(|value| {
-                text::parse_address(value, context.network.hrp, &fields.path_of("creator"))
-            })
-            .transpose()?;
-        let symbol = match fields.text("symbol")? {
-            None => None,
-            Some(value) => {
-                heartwood_crypto::assets::AssetSymbol::parse(value.as_bytes()).map_err(
-                    |error| ApiError::invalid(error.code(), Some(&fields.path_of("symbol"))),
-                )?;
-                Some(value.to_owned())
-            }
-        };
-        Ok(Filters { creator, symbol })
-    }
-
-    fn none(&self) -> bool {
-        self.creator.is_none() && self.symbol.is_none()
-    }
-
-    /// Whether `asset` passes.
-    async fn keeps(
-        &self,
+impl AssetQuery {
+    fn read(
         context: &ApiContext,
-        asset: AssetId,
-        record: Option<&AssetRecord>,
-    ) -> Result<bool, ApiError> {
-        if let Some(wanted) = &self.symbol {
-            let symbol = match (asset.is_root(), record) {
-                (true, _) => response::ROOT_SYMBOL,
-                (false, Some(record)) => record.symbol.as_str(),
-                (false, None) => return Ok(false),
-            };
-            if symbol != wanted {
-                return Ok(false);
-            }
+        fields: &Fields,
+        (offset, limit): (usize, usize),
+    ) -> Result<Self, ApiError> {
+        let address = |field: &str| {
+            fields
+                .text(field)?
+                .map(|value| {
+                    text::parse_address(value, context.network.hrp, &fields.path_of(field))
+                })
+                .transpose()
+        };
+        let creator = address("creator")?;
+        let symbol = fields.text("symbol")?;
+        if let Some(value) = symbol {
+            heartwood_crypto::assets::AssetSymbol::parse(value.as_bytes()).map_err(|error| {
+                ApiError::invalid(error.code(), Some(&fields.path_of("symbol")))
+            })?;
         }
-        if let Some(wanted) = &self.creator {
-            let created = context.state.asset_created(asset).await?;
-            if created.is_none_or(|created| created.creator != *wanted) {
-                return Ok(false);
-            }
+        Ok(Self {
+            creator,
+            holder: address("holder")?,
+            pending: address("pending")?,
+            symbol: symbol.map(str::to_owned),
+            offset,
+            limit,
+        })
+    }
+
+    /// Whether the query needs the authority slot from the committed record.
+    pub fn filters_authority(&self) -> bool {
+        self.holder.is_some() || self.pending.is_some()
+    }
+
+    /// ROOT has protocol authority and no creator.
+    pub fn includes_root(&self) -> bool {
+        let symbol = self.symbol.as_deref().unwrap_or(response::ROOT_SYMBOL);
+        !self.filters_authority() && self.creator.is_none() && symbol == response::ROOT_SYMBOL
+    }
+
+    /// Match the symbol and authority. Creation history is held separately.
+    pub fn matches_record(&self, record: &AssetRecord) -> bool {
+        let symbol = record.symbol.as_str();
+        if self.symbol.as_deref().is_some_and(|s| s != symbol) {
+            return false;
         }
-        Ok(true)
+        if !self.filters_authority() {
+            return true;
+        }
+        match record.authorities.asset {
+            AuthoritySlot::Held { holder, pending } => {
+                self.holder.is_none_or(|a| a == holder)
+                    && self.pending.is_none_or(|a| Some(a) == pending)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -216,22 +219,32 @@ impl Filters {
 /// the filters. Used by a view that has no paged read.
 async fn scan(
     context: &ApiContext,
-    filters: &Filters,
+    query: &AssetQuery,
     layer: bool,
 ) -> Result<Vec<AssetId>, ApiError> {
     let mut candidates: Vec<AssetId> = context.state.assets().await?;
     candidates.sort();
     let mut shown: Vec<AssetId> = Vec::new();
     for asset in candidates {
-        if layer {
-            let record = context.state.asset_record(asset).await?;
-            if currency_of_record(&asset, record.as_ref()).is_none() {
-                continue;
+        if !layer || asset.is_root() {
+            if query.includes_root() && currency(&asset).is_some() {
+                shown.push(asset);
             }
-            if !filters.none() && !filters.keeps(context, asset, record.as_ref()).await? {
-                continue;
-            }
-        } else if currency(&asset).is_none() {
+            continue;
+        }
+        let Some(record) = context.state.asset_record(asset).await? else {
+            continue;
+        };
+        if !query.matches_record(&record) {
+            continue;
+        }
+        if let Some(who) = query.creator
+            && context
+                .state
+                .asset_created(asset)
+                .await?
+                .is_none_or(|row| row.creator != who)
+        {
             continue;
         }
         shown.push(asset);
@@ -244,34 +257,18 @@ pub async fn list(context: &ApiContext, fields: &Fields) -> Answer {
     let paging = fields.paging()?;
     at_one_tip(context, || async {
         let layer = context.state.asset_layer().await?;
-        if !layer && (fields.get("creator").is_some() || fields.get("symbol").is_some()) {
-            // The filters are fields of the request only where the layer is in force.
+        if !layer {
             fields.shape(&["network_identifier", "offset", "limit"], &[])?;
         }
-        let filters = match layer {
-            true => Filters::read(context, fields)?,
-            false => Filters {
-                creator: None,
-                symbol: None,
-            },
-        };
-        // A view that reads the page with the filters pushed into the read is asked for the page
-        // alone; any other is read asset by asset.
-        let (offset, limit) = paging.bounds();
-        let query = AssetQuery {
-            creator: filters.creator,
-            symbol: filters.symbol.clone(),
-            offset,
-            limit,
-        };
+        let query = AssetQuery::read(context, fields, paging.bounds())?;
         let paged = match layer {
-            true => context.state.asset_page(query).await?,
+            true => context.state.asset_page(query.clone()).await?,
             false => None,
         };
         let (window, total) = match paged {
             Some(page) => (page.assets, page.total),
             None => {
-                let shown = scan(context, &filters, layer).await?;
+                let shown = scan(context, &query, layer).await?;
                 let (start, end) = paging.window(shown.len());
                 let window = shown.get(start..end).unwrap_or_default().to_vec();
                 (window, shown.len())

@@ -428,7 +428,8 @@ fee_root = 125.04215625
 
 ## Refusal codes of this file
 
-`tx_too_large`, `format_unlisted`, `reserved_type`, `unknown_type`, `nonce_zero`, `nonce_zero_only`,
+`tx_too_large`, `format_unlisted`, `reserved_type`, `unknown_type`, `genesis_type_not_allowed` (in the
+genesis block, step 3 of the decoding order), `nonce_zero`, `nonce_zero_only`,
 `sender_not_zero`, `fee_not_zero`, `memo_not_empty`, `fee_too_low`, `bad_utf8`, `witness_count_unexpected`,
 `key_missing`, `key_not_allowed`, `key_address_mismatch`, `trailing_bytes`, `truncated`,
 `not_canonical` (a guard that no input reaches: every field has one encoding, so a transaction that

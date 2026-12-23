@@ -36,7 +36,7 @@ use heartwood_p2p_wire::codecs::blocks::{self, ListedBlock};
 use heartwood_p2p_wire::errors::ReplyRefused;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress, UnconfirmedReply};
 use heartwood_p2p_wire::requests::{ClientRequest, Headers};
 use peer_fakes::{Events, Online, START_MS, Verifier, options};
 use tokio::time::Instant;
@@ -74,7 +74,7 @@ struct Paced {
 impl PeerTransport for Paced {
     async fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
@@ -84,7 +84,7 @@ impl PeerTransport for Paced {
         let request = blocks::get_blocks_decode_request(&payload).expect("a getBlocks request");
         let from = request.last_block_height.unwrap_or(0);
         let limit = request.block_limit.unwrap_or(0);
-        let ip = address.ip();
+        let ip = peer.ip();
         self.asked
             .lock()
             .unwrap()
@@ -134,7 +134,7 @@ impl PeerRules for Lenient {
     fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8> {
         self.0.encode_request(request, headers)
     }
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
+    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
         self.0.check_peers(peers)
     }
     fn check_common_blocks(

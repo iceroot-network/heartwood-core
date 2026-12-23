@@ -321,6 +321,8 @@ pub fn database(entry: &Value) -> Result<u64, OptionsError> {
 /// other key allowed without a check. `missedBlocksLookback` has no rule in the reference's schema
 /// and no reader before the productivity tables; a value that is not a whole number keeps the
 /// default. A rewind bound above 2^32 - 1 is refused (the reference takes one up to 2^53 - 1).
+/// `snapshot rollback` reads `maxBlockRewind`; `steps` is accepted and checked, not read: a
+/// rollback is one transaction.
 pub fn blockchain(entry: &Value) -> Result<BlockchainOptions, OptionsError> {
     let (read, mut options) = (Reader::new(BLOCKCHAIN, entry), BlockchainOptions::default());
     read.object("databaseRollback")?;

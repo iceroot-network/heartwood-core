@@ -46,20 +46,41 @@ mixture of the two; and the event stream carries the reverted events, newest fir
 replacing blocks, oldest first, with ids that have no gap. PROVISIONAL (reorg-in-steps).
 
 **Chain pinning.** At its first block the indexer records the chain id, the genesis hash and the
-ceremony id. A relay of another chain is refused, and `/indexer/status` says so. A client holds an
-indexer to its chain by reading `/indexer/status` (and `/network/configuration`) the way it holds
-a relay.
+ceremony id. A relay of another chain is refused at the handshake, so the indexer does not follow
+it and `/indexer/status` stays `catching_up`; an index file of another chain stops the start. A
+client holds an indexer to its chain by reading `/indexer/status` (and `/network/configuration`)
+the way it holds a relay.
 
 **The index file and its schema version.** The file holds its schema version, and an indexer opens only
 a file of the version it reads. A file of another version is refused at the start, with a message that
-names the file's version and the version read. The index is derived data and is not converted: for a
-file of an older version the message gives the path of the file and says to stop the indexer, delete
+names the file's version and the version read. On a network without a sealing height, an older
+index must be rebuilt. The message gives the file path and says to stop the indexer, delete
 the two directories of the indexer, `<data>/indexer` (the index file) and `<data>/database` (the indexer's
 own copy of the chain, which an empty index would not fit), and nothing else in the data directory, and
 start it again, so that the chain is indexed again from the relay. The data directory is shared by the
 roles that run under one token and network: it also holds the forger's signing record and the validator
-records, which stay. A file of
-a newer version is the newer indexer's.
+records, which stay. A file of a newer version is the newer indexer's.
+
+**The holders table.** Beside the tables of its version the file holds `asset_holders`, one row for
+each account and asset whose balance at the indexed tip is above zero, and the `meta` key
+`holders_tip` that names the tip (height and block id) the table is exact for. The table is derived
+from `balances`: the writer updates it in the commit of every block and every revert, and when it
+opens a file whose table is missing or whose marker is not the indexed tip (a file an indexer
+without the table wrote to) it rebuilds the table in one pass over `balances` before it serves. The
+table has no schema version of its own, an indexer that does not know it ignores it, and it can be
+dropped at any time. The first start on a large existing file takes time proportional to the history
+of its balances, with the writer lock held.
+
+**Transaction history v1.** Sealing is **not active on any network**. A configured indexer
+requires a [stopped upgrade](../sealing.md#stopped-migration) of existing stores, first its own
+primary chain database from v4 to v5, then the index from v8 to v9. This in-place upgrade preserves
+the stream epoch. A newly built index gets a fresh epoch (section 4).
+
+Read the indexer's own `/network/options` independently of its relay. Only an indexer configured
+with a sealing height returns the top-level `"history_versions": [1]`. The
+[history v1 contract](api.md#transaction-history-v1) fixes the field names and refusal strings for
+`/block`, `/block/transaction` and `/search/transactions`. The indexer accepts `history_version`
+only on these three routes and only when configured.
 
 **Process and port.** The indexer listens on `ports.indexer` (`config.md`) and serves the base path
 `/api` with the same transport rules as the relay (`api.md`, section 1).
@@ -74,21 +95,25 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 | `/network/status` | The tip is the indexed tip. `metadata.software_version` and optional `metadata.release` describe the indexer itself (section 2.16). `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
 | `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
-| `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). A block above the indexed tip is `indexer_behind` |
+| `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). The lock entries of `/account/all-balances` (`api.md` 4.11) are the locks open after that block, from the index's lock tables, with `claimable_now` judged for the block after it, as if it were the tip. The nonce at that block is the newest of the nonce of the last transaction the account sent and the nonce a swap of its offer (the offer's nonce plus one, for the maker) or a claim of its name (the authorization's nonce plus one, for the holder) set, in block order; the account exists when it holds a balance above zero or its nonce is above zero. A block above the indexed tip is `indexer_behind` |
 | `/network/fees` | Read at the indexed tip |
 | `/network/status`, `/block` | `finalized_height` and `finalized` are those of the indexer's own tally at the indexed tip; in a search read at an earlier block (`max_block`), `finalized` is that of the tally after that block, as its confirmations are |
 
 The routes of `api.md` that read the pool or the live state (`/mempool`, `/mempool/transaction`,
 `/transaction/submit`, `/account/details`, `/validator/list`, `/validator`, `/validator/voters`,
-`/round/validators`, `/name`, `/asset/list`, `/asset`, `/finality/status`, `/finality/stall`, `/finality/validator`, `/finality/evidence`,
-`/finality/election`, `/finality/configuration`, `/finality/proof`) are not served by the indexer; it answers them with `not_supported`
-and `details.served_by` set to `relay`.
+`/round/validators`, `/name`, `/asset/list`, `/asset`, `/asset/exits`, `/lock`, `/account/locks`, `/finality/status`,
+`/finality/stall`, `/finality/validator`, `/finality/evidence`, `/finality/election`, `/finality/configuration`,
+`/finality/proof`) and the relay's document `GET /api.json` are not served by the indexer; it answers them with `not_supported`
+and `details.served_by` set to `relay`, on every network. The routes of Mesh that neither process serves (`/account/coins`,
+`/call`, `/construction/*`) are answered `not_supported` without `served_by`, as the relay answers them.
 
 **Stamp.** Every answer carries `block_identifier` and `timestamp` of the block it was read at.
 Searches and measurements are read at the indexed tip unless the request has `max_block` (searches)
-or a `block_identifier` (measurements) naming an earlier block, in which case the answer is
-computed as if that block were the tip. A request that names a block above the indexed tip is
-refused with `indexer_behind`.
+or a `block_identifier` (measurements and names) naming an earlier block, in which case the answer is
+computed as if that block were the tip. The searches are the `/search/*` routes, `/asset/transactions` and
+`/swap/list`. `/account/received`, `/account/keys` and `/lock/list` use `min_block` and `max_block` only to
+choose their rows and keep the indexed tip's stamp (a lock's state is its state at the indexed tip). A
+request that names a block above the indexed tip is refused with `indexer_behind`.
 
 **Filters common to searches.** `min_block` and `max_block` are heights (optional, inclusive). With
 neither, the whole indexed chain is searched. A search is ordered from the newest block to the
@@ -101,9 +126,13 @@ protocol value under the plain name with the suffix `_seconds`.
 
 ### Heavy reads
 
-Every request to `/validator/snapshot`, `/validator/sharing`, `/validator/funding` or
-`/validator/reliability` is a heavy read. Each search below is heavy if it names none of its key
-fields, its `offset` is at least 1,000, or it uses `operator: or`.
+Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding`,
+`/validator/reliability` or `/asset/holders` is a heavy read. The last is heavy whatever page it asks
+for, because a block below the indexed tip is read by scanning the whole history of the asset. A
+request to `/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`,
+`/validator/penalties`, `/validator/rounds` or `/account/received` is heavy if its `offset` is at
+least 1,000, because the rows before the page are read and dropped. Each search below is heavy if it
+names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
 
 | Search | Key fields |
 |---|---|
@@ -115,8 +144,14 @@ fields, its `offset` is at least 1,000, or it uses `operator: or`.
 Heavy reads use the shared pool of four read connections. After reading the request body, the
 indexer checks for one of two concurrent heavy read permits and, for a counted client, its one
 heavy read permit. If either required permit is unavailable, the indexer answers `unavailable`
-(503) immediately, before waiting for a reader. It remembers up to 256 search totals at the
-newest indexed tip.
+(503) immediately, before waiting for a reader. It remembers up to 256 totals of searches and lists
+(and of holders) at the newest indexed tip: the same request at the same tip is counted once.
+
+Three routes read every row of one subject and page the answer in memory: `/validator/terms` and
+`/validator/declarations` (the terms and the memos one validator sent) and `/account/keys` (the key
+events of one account, which a replay needs whole). Their cost is bounded by the number of
+transactions that validator or account paid fees for, so it grows with that subject's own use and not
+with the history of the chain; they are not heavy reads.
 
 ## 2. Routes
 
@@ -141,6 +176,7 @@ The Mesh transaction search, with added filters. Request:
 | `sender` | Optional address: the transaction's sender |
 | `recipient` | Optional address: the transaction credits the address, by the received table (section 3, transaction-borne kinds) |
 | `memo` | Optional text: the transaction's memo is exactly this text |
+| `history_version` | Optional integer `1` when the indexer's `history_versions` contains `1`. Selects the transaction representation without changing the filters or paging |
 
 **Matching.** A condition on the transaction (`transaction_identifier`, `sender`, `memo`) is tested
 on the transaction. A condition on an operation (`account_identifier`, `address`, `currency`,
@@ -153,10 +189,22 @@ independently. With no condition given, every transaction matches, the block-lev
 sub-account at present; if both are given, both must hold. A `sub_account` is refused
 (`sub_account_unknown`); `coin_identifier` is not a field (`unknown_field`).
 
-Response: `transactions`, a list of `{ "block_identifier", "transaction" }` with `transaction` as
-in `api.md` (view form, `confirmations` present); `total_count`; `next_offset`; and the stamp.
+The response contains `transactions`, a list of `{ "block_identifier", "transaction" }` with
+`transaction` as in `api.md` (view form), plus `total_count`, `next_offset` when more matches
+remain, and the stamp.
 
-Errors: `indexer_behind`, `sub_account_unknown`.
+With `history_version: 1`, a page can mix sealed and full transactions. Check each transaction's
+`metadata.witness_status` for `"sealed"` or `"full"`. Both forms carry `unsigned`, `witness_digest`
+and, for a first send that carries a key, `carried_key`. Sealed rows omit `witness` and omit `size`
+when the original length is ambiguous. Search never accepts `include_raw` or returns `raw`.
+Block-level credits keep their usual form. Read `confirmations` and `finalized` at the search
+height as in section 1.
+
+Errors include `indexer_behind` and `sub_account_unknown`. If the requested page contains a sealed
+transaction and the client omits `history_version`, the indexer refuses the entire page with
+`details.refusal` set to `history_version_required`. An unconfigured indexer refuses the field
+with `unknown_field`. Both return HTTP 400, code 1000, `invalid_request`, with
+`details.field = "history_version"`.
 
 ```json
 {
@@ -375,7 +423,7 @@ the stamp, as in `/account/details` of `api.md`) and `events`, in chronological 
 | Field | Value |
 |---|---|
 | `block_identifier`, `timestamp`, `transaction_identifier` | Where it happened |
-| `event` | `account_key_carried` (the key a nonce-1 transaction carried), `account_key_rotated`, `second_key_registered`, `second_key_rotated`, `multisig_registered` |
+| `event` | `account_key_carried` (the key a nonce-1 transaction or a swap offer carried; a swap's row is the maker's, at the swap's position), `account_key_rotated`, `second_key_registered`, `second_key_rotated`, `multisig_registered` |
 | `key_id` | The new key's id (not for `multisig_registered`) |
 | `replaced_key_id` | Optional: the key a rotation replaced |
 | `threshold`, `members` | For `multisig_registered`: the threshold and the member key ids |
@@ -749,11 +797,32 @@ Request: `network_identifier`. Response:
 |---|---|
 | `chain_id`, `genesis_hash`, `ceremony_id` | The chain the indexer is bound to |
 | `indexed_block_identifier`, `indexed_timestamp` | The indexed tip |
-| `state` | `following`, `catching_up`, `chain_mismatch` (the configured relay is of another chain) or `halted` (a block was refused by the state rules) |
+| `state` | `following`, `catching_up`, `chain_mismatch` (the index file belongs to another chain; the start refuses such a file, so a running indexer does not serve this state) or `halted` (a block was refused by the state rules) |
 | `relay` | `{ "tip_index": number, "synced": boolean }` from the configured relay in this run, absent until a fresh response and when stale |
 | `events` | `{ "oldest_id": number, "newest_id": number }`: the retained range of the event stream, absent while empty |
 | `software_version` | The indexer's software version |
 | `release` | Optional exact build stamp of the indexer, subject to the same limits as `metadata.release` in [api.md](api.md#42-networkstatus) |
+| `sealing` | Optional object `{ "primary_cursor", "index_cursor", "lag" }` of nonnegative integers. Present only with a configured sealing height |
+
+`primary_cursor` and `index_cursor` give the heights through which the primary and index have
+processed sealing, starting at zero. `lag` is `primary_cursor − index_cursor` in blocks. It is
+independent of `indexed_lag` in `/network/status`. While the index catches up, reads use the
+primary cursor to hide discarded witnesses, even if the index still holds their bytes.
+Sealing in place emits no events.
+
+During a pending rebuild, or if the indexed tip does not match the primary at that height,
+snapshot reads and new `GET /api/events` requests return HTTP 503, code 6001, `unavailable`.
+An open stream waits and retries without advancing its position. A positive sealing lag alone
+allows reads and streams to continue.
+
+While following, the indexer checks its configured relay on each 30-second peer discovery round,
+even if the relay answered recently. If the relay is missing, the indexer retries its configured
+seed even when it has other peers. If an inbound connection closes, the indexer can still
+reach the relay on its own connection. It gives a previously fresh relay up to 2.5 seconds to
+pass a full check. The indexer omits `relay` if the peer disappears, remains stale, has an
+outstanding request error or has no successful ping in the last 120 seconds.
+The state `following` requires a fresh relay answer, a synced follower and an indexed tip at
+least as high as the relay's reported tip.
 
 Errors: none beyond the common ones.
 
@@ -767,7 +836,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.0"
+  "software_version": "0.2.1"
 }
 ```
 
@@ -809,7 +878,12 @@ order of the chain (block, then position). Errors: `asset_not_found`, `indexer_b
 Served where the asset layer is in force. Request: `asset_id`, optional `block_identifier`, `offset`, `limit`.
 Response: the stamp, `asset_id`, `holders` (each `{ "address", "balance" }`, the accounts whose liquid balance of
 the asset is above zero, ordered by balance descending and then by the bytes of the address; units in escrow belong to
-no holder), `total_count` and `next_offset`. Errors: `asset_not_found`, `indexer_behind`.
+no holder), `total_count` and `next_offset`. Errors: `asset_not_found`, `indexer_behind`. A request is
+a heavy read (section 1, "Heavy reads"), and its `total_count` is remembered for the indexed tip.
+At the indexed tip the page is read from the holders table in the order of its index, so the work
+is the offset and the limit, not the history of the asset. A block below the tip is read by scanning
+the balances up to it, and so is a request on a file whose table does not match the tip; the answers
+are the same.
 
 ### 2.21 `/lock/list`
 
@@ -827,6 +901,32 @@ Served where `seedbed.swaps` is in force. Request: optional `offer_id` (64 hexad
 first: `offer_id`, `transaction_identifier`, `block_identifier`, `timestamp`, `maker`, `taker`, `gave`: the `Amount` the
 maker gave, `wanted`: the `Amount` the taker gave), `total_count` and `next_offset`. An offer id is used at most
 once on a chain, so a filter by `offer_id` returns at most one row. Errors: `indexer_behind`.
+
+### 2.23 `/name/list`
+
+List all registered names in ascending alphabetical order, one row per name. The request takes
+`network_identifier` and optionally `prefix`, `block_identifier`, `offset` and `limit`. A prefix is
+1 to 20 lowercase ASCII letters. Matching starts at the first letter and includes an exact match.
+Omit the prefix for the whole registry. An invalid string gives `invalid_request` with
+`details.refusal` set to `bad_name`.
+
+The default block is the indexed tip. Send the first response's `block_identifier` (both index and
+hash) with the remaining pages to keep the same view. A different hash at that height gives
+`block_identifier_conflict`. A height beyond the indexed tip gives `indexer_behind`.
+
+The response contains the stamp, `names`, `total_count` of matches before paging and `next_offset`
+when more matches remain. A page past the end has an empty array. Each row in `names` has these
+fields (see [the name registry](names.md#7-the-name-record-and-the-registry)).
+
+| Field | Meaning at the selected block |
+|---|---|
+| `name` | The registered name |
+| `holder` | The address that holds it after the last claim, or the original holder |
+| `registration_height` | Height of the first registration, unchanged by a claim or by registering as a validator with a held name |
+| `validator` | Whether the holder is a registered validator, including one that has resigned or has no seat |
+
+Use the relay's `/name` for the live record of one name, including its claim count and last claim
+height.
 
 ## 3. The received table
 
@@ -925,7 +1025,10 @@ The three numbers are the options `options.clients.maxConnections`, `maxStreams`
 `options.clients.trustLoopback` is on (it is off by default), so an indexer behind a proxy on the same
 machine sees one client, the proxy, for all its users. The indexer uses the connection's peer
 address even if the proxy sends a forwarded-client header. The proxy's users share the default
-three requests in flight. Use a separate indexer for an explorer or portal backend. Turn on
+three requests in flight and one heavy read, and one slow request makes the others of that proxy wait or
+be answered `unavailable`. The indexer has no request rate limit: whatever fronts it should limit
+the requests in flight per client address, not only their rate (`operating.md`, the indexer
+section). Use a separate indexer for an explorer or portal backend. Turn on
 `options.clients.trustLoopback` only where outside clients cannot reach the indexer through an
 exempt proxy. It exempts `127.0.0.1` and `::1` after IPv4-mapped addresses are treated as their
 IPv4 addresses.
@@ -1362,7 +1465,7 @@ beyond section 6, and its field names carry no judgement.
 
 | Marker | Where | Statement | Depends on |
 |---|---|---|---|
-| api-shape | The whole file | Routes, field names, the paging bounds, the event retention, the shape of `payouts` | Clients written against the interface; the route corpus |
+| api-shape | The whole file | Routes, field names outside history v1, the paging bounds, the event retention, the shape of `payouts` | Clients written against the interface; the route corpus |
 | api-shape | 2.15, 6.7 | `per_weight_ppb` and `weight_days` | The vote library's use of measured payouts |
 | release-entry | 2.19 to 2.22, 3 | The routes `/asset/transactions`, `/asset/holders`, `/lock/list` and `/swap/list`, the received kinds `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap`, and the indexer's table of native assets | `assets.md` section 16 and `api.md` section 9 |
 | api-shape | 2.10 to 2.12 | `block_identifier` on the terms, sharing and declarations routes | Clients that read a measurement as of a block |

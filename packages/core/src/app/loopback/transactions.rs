@@ -339,7 +339,13 @@ async fn a_transaction_posted_to_one_relays_api_reaches_the_other_relays_pool_an
             .all(|id| confirmed_at(&config_a, id).is_some())
     })
     .await;
-    let top = a.handle.committed().tip.height;
+    // The height comes from A's store, as the wait above does: A publishes its tip a moment after
+    // the block is in the store, so that tip can still be the one before.
+    let top = [api_id, pool_id]
+        .iter()
+        .filter_map(|id| confirmed_at(&config_a, id))
+        .max()
+        .expect("both are in A's chain");
     reach(&b, top).await;
     for id in [api_id, pool_id] {
         let (in_a, in_b) = (confirmed_at(&config_a, &id), confirmed_at(&config_b, &id));

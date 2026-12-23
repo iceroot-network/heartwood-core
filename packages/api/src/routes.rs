@@ -10,6 +10,7 @@ use crate::controllers::{
     validators, votes, wallets,
 };
 use crate::errors::{ApiCode, ApiError};
+use crate::plugins::rate_limit::ClientKey;
 use crate::request::{Fields, check_network};
 use crate::response::Answer;
 
@@ -316,12 +317,14 @@ pub const ROUTES: &[RouteSpec] = &[
         true
     ),
     post!("/name", Route::Name, [ID, "name"], [ID, "name"], true),
-    // `creator` and `symbol` are fields of the request only where the asset layer is in force:
+    // The list filters apply only where the asset layer is in force:
     // `assets::list` refuses them as unknown fields elsewhere.
     post!(
         "/asset/list",
         Route::AssetList,
-        [ID, PAGE[0], PAGE[1], "creator", "symbol"],
+        [
+            ID, PAGE[0], PAGE[1], "creator", "symbol", "holder", "pending"
+        ],
         [ID],
         true
     ),
@@ -387,9 +390,14 @@ pub const ROUTES: &[RouteSpec] = &[
     unsupported!(Method::Post, "/validator/funding", Served::Indexer),
     unsupported!(Method::Post, "/validator/reliability", Served::Indexer),
     unsupported!(Method::Post, "/validator/snapshot", Served::Indexer),
+    unsupported!(Method::Post, "/name/list", Served::Indexer),
     unsupported!(Method::Post, "/indexer/status", Served::Indexer),
     unsupported!(Method::Post, "/validator/penalties", Served::Indexer),
     unsupported!(Method::Post, "/finality/rounds", Served::Indexer),
+    unsupported!(Method::Post, "/asset/transactions", Served::Indexer),
+    unsupported!(Method::Post, "/asset/holders", Served::Indexer),
+    unsupported!(Method::Post, "/lock/list", Served::Indexer),
+    unsupported!(Method::Post, "/swap/list", Served::Indexer),
     unsupported!(Method::Get, "/events", Served::Indexer),
 ];
 
@@ -420,11 +428,24 @@ pub fn not_supported(served: Served) -> ApiError {
 
 /// Judge the shape of the request and its network, then call the route's controller. `fields` is
 /// the request object (an empty object for a `GET`).
-pub async fn dispatch(context: &ApiContext, spec: &RouteSpec, fields: &Fields) -> Answer {
+pub async fn dispatch(
+    context: &ApiContext,
+    spec: &RouteSpec,
+    fields: &Fields,
+    client: ClientKey,
+) -> Answer {
     if let Route::Unsupported(served) = spec.route {
         return Err(not_supported(served));
     }
-    fields.shape(spec.allowed, spec.required)?;
+    if context.chain.history_enabled()
+        && matches!(spec.route, Route::Block | Route::BlockTransaction)
+    {
+        let mut allowed = spec.allowed.to_vec();
+        allowed.push("history_version");
+        fields.shape(&allowed, spec.required)?;
+    } else {
+        fields.shape(spec.allowed, spec.required)?;
+    }
     if spec.network {
         check_network(context, fields)?;
     }
@@ -441,7 +462,7 @@ pub async fn dispatch(context: &ApiContext, spec: &RouteSpec, fields: &Fields) -
         Route::AccountBalance => wallets::balance(context, fields).await,
         Route::AccountAllBalances => wallets::all_balances(context, fields).await,
         Route::AccountDetails => wallets::details(context, fields).await,
-        Route::TransactionSubmit => transactions::submit(context, fields).await,
+        Route::TransactionSubmit => transactions::submit(context, fields, client).await,
         Route::ValidatorList => validators::list(context, fields).await,
         Route::Validator => validators::one(context, fields).await,
         Route::ValidatorVoters => votes::voters(context, fields).await,

@@ -45,9 +45,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "aws-lc-rs"
-version = "1.18.1"
+version = "1.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b281d307588d634de920874890732659e2e7672f72b5e10e81badc1a8a83621e"
+checksum = "faac5829c2b74c28f830747e7818ccfb684261b5f48a1118b1e2a13d36dfab13"
 dependencies = [
  "aws-lc-sys",
  "untrusted 0.7.1",
@@ -56,9 +56,9 @@ dependencies = [
 
 [[package]]
 name = "aws-lc-sys"
-version = "0.45.0"
+version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bff6c3b54fad79a2e60b8102caf565819711497c1f5f092f49508e2f5c31b27"
+checksum = "f1622d8446a2d4b2ce0c7eefc73dd43a99779028d5ee5c2dd8073a658ba8a2bc"
 dependencies = [
  "cc",
  "cmake",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "heartwood-crypto",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-crypto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-primitives",
  "indexmap",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-database"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-kernel",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-finality"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-forger"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-finality",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-kernel"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "indexmap",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-keystore"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-memlock"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "nix",
  "zeroize",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-p2p"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-util",
  "heartwood-crypto",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-p2p-wire"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-pool"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-kernel",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-primitives"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-state"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-finality",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-transactions"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",
@@ -1121,27 +1121,27 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",

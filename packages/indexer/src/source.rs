@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use heartwood_crypto::Milestones;
+use heartwood_kernel::{RoundScheme, SlotOrigin};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::declarations::{self, Declared};
@@ -217,26 +219,49 @@ pub struct Round {
     pub at: SnapshotAt,
 }
 
-/// The rounds whose snapshot is at or below `height`, oldest first.
-pub fn rounds(connection: &Connection, height: u32) -> Result<Vec<Round>, IndexError> {
+/// Whether the chain counts its rounds by slot at the height `at`: the rule the round history and
+/// the measurements share for a snapshot's block and time.
+pub fn counts_by_slot(milestones: &Milestones, at: u32) -> bool {
+    let scheme = RoundScheme::in_force(milestones, at, SlotOrigin::FRESH_GENESIS);
+    matches!(scheme, RoundScheme::BySlot { .. })
+}
+
+/// The rounds whose snapshot is at or below `height`, oldest first. The time of a snapshot is the time of the block
+/// after which it was taken (`indexer.md` sections 2.9 and 6.4): the block a row is stored with
+/// on a chain by height, and that block's parent on a chain by slot, where the row stays with the
+/// block that opened the round. The height stays the stored one, where the snapshot's voters are
+/// logged; the genesis block (round 1) has no parent and keeps its own time.
+pub fn rounds(
+    connection: &Connection,
+    height: u32,
+    milestones: &Milestones,
+) -> Result<Vec<Round>, IndexError> {
     let mut statement = connection.prepare(
-        "SELECT r.round, r.height, b.timestamp FROM snapshot_rounds r
-         JOIN blocks b ON b.height = r.height WHERE r.height <= ?1 ORDER BY r.round",
+        "SELECT r.round, r.height, b.timestamp, p.timestamp FROM snapshot_rounds r
+         JOIN blocks b ON b.height = r.height
+         LEFT JOIN blocks p ON p.height = r.height - 1
+         WHERE r.height <= ?1 ORDER BY r.round",
     )?;
     let rows = statement.query_map([i64::from(height)], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, i64>(2)?,
+            row.get::<_, Option<i64>>(3)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (round, at, time) = row?;
+        let (round, at, own, parent) = row?;
+        let at = small(at, "a height")?;
+        let time = match parent {
+            Some(parent) if at > 1 && counts_by_slot(milestones, at) => parent,
+            _ => own,
+        };
         out.push(Round {
             round: small(round, "a round")?,
             at: SnapshotAt {
-                height: small(at, "a height")?,
+                height: at,
                 time: seconds(time)?,
             },
         });

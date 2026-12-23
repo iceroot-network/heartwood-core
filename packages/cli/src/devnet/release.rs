@@ -42,7 +42,7 @@ pub fn check_development(name: &str) -> Result<()> {
 }
 
 /// The milestones file `text` with `entry` after its last entry, in the form the generator writes,
-/// judged by the loader under the address prefix of `network`.
+/// judged by the node's loader for `network` (the asset release's rules included).
 fn appended(text: &str, entry: &Value, network: &Network) -> Result<String> {
     let mut file: Value = serde_json::from_str(text).map_err(|e| refuse(e.to_string()))?;
     let list = file.get_mut("milestones").and_then(Value::as_array_mut);
@@ -50,7 +50,8 @@ fn appended(text: &str, entry: &Value, network: &Network) -> Result<String> {
         .push(entry.clone());
     let mut made = serde_json::to_string_pretty(&file).map_err(|e| refuse(e.to_string()))?;
     made.push('\n');
-    Milestones::load(&made, network.hrp).map_err(|e| refuse(format!("the loader refuses: {e}")))?;
+    let loaded = Milestones::load_seedbed(&made, network.hrp, network.chain_id);
+    loaded.map_err(|e| refuse(format!("the loader refuses: {e}")))?;
     Ok(made)
 }
 
@@ -84,8 +85,9 @@ fn append_all(manifest: &mut Manifest, items: &[(u32, Value)]) -> Result<()> {
     Ok(())
 }
 
-/// Add the entry in the file `entry` to the milestones file of each node of `nodes`.
-pub fn milestone_append(root: &Path, nodes: &[u32], entry: &Path) -> Result<()> {
+/// Add the entry in the file `entry` to the milestones file of each node of `nodes`, a node named
+/// twice once. Gives the number of nodes reached.
+pub fn milestone_append(root: &Path, nodes: &[u32], entry: &Path) -> Result<usize> {
     let root = std::path::absolute(root).map_err(io(root))?;
     let mut manifest = Manifest::read(&root)?;
     let entry = read_entry(&fs::read_to_string(entry).map_err(io(entry))?)?;
@@ -97,21 +99,20 @@ pub fn milestone_append(root: &Path, nodes: &[u32], entry: &Path) -> Result<()> 
     }
     let items: Vec<(u32, Value)> = picked.into_iter().map(|k| (k, entry.clone())).collect();
     append_all(&mut manifest, &items)?;
-    manifest.write(&root)
+    manifest.write(&root)?;
+    Ok(items.len())
 }
 
-/// Make the releases of an earlier devnet again on the devnet in `root`, node by node in order.
-pub(crate) fn replay(root: &Path, releases: &[Release]) -> Result<Manifest> {
-    let mut manifest = Manifest::read(root)?;
+/// Make the releases of an earlier devnet again on the node files of `manifest`, node by node in
+/// order, and record them in `manifest`, which the caller writes.
+pub(crate) fn replay(manifest: &mut Manifest, releases: &[Release]) -> Result<()> {
     let mut items = Vec::new();
     for release in releases {
         for text in &release.entries {
             items.push((release.node, read_entry(text)?));
         }
     }
-    append_all(&mut manifest, &items)?;
-    manifest.write(root)?;
-    Ok(manifest)
+    append_all(manifest, &items)
 }
 
 impl Manifest {

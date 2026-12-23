@@ -44,9 +44,10 @@ async fn round_of_block(context: &ApiContext, height: u32) -> Result<u32, ApiErr
     // A block of the tip's chain that is not there is a view caught between two commits.
     let block = context
         .chain
-        .block_at(height)
+        .history(height, None)
         .await?
-        .ok_or_else(ApiError::unavailable)?;
+        .ok_or_else(ApiError::unavailable)?
+        .0;
     round_of_timestamp(&context.milestones, block.block.timestamp).ok_or_else(ApiError::internal)
 }
 
@@ -101,9 +102,10 @@ async fn active_from_round(
     }
     let carrying = context
         .chain
-        .block_at(pending.since)
+        .history(pending.since, None)
         .await?
-        .ok_or_else(ApiError::unavailable)?;
+        .ok_or_else(ApiError::unavailable)?
+        .0;
     let timestamp = carrying.block.timestamp;
     let round =
         round_of_timestamp(&context.milestones, timestamp).ok_or_else(ApiError::internal)?;

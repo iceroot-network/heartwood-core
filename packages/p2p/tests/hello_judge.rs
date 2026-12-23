@@ -266,3 +266,152 @@ fn a_forger_link_presents_the_consensus_key_active_for_the_round_or_pending_for_
         Err(JudgeError::Refused(HelloRefusal::ValidatorKey))
     );
 }
+
+/// Judge `hello` over `chain` as an ordinary peer's, keeping what the acceptance gives.
+fn judged(
+    chain: &dyn ChainView,
+    hello: &Hello,
+    authenticated: &AnyPublicKey,
+) -> Result<heartwood_p2p::handshake::Accepted, JudgeError> {
+    let bytes = hello::encode(hello).unwrap();
+    let ours = identity_of(&key(1));
+    judge_hello(
+        &ours,
+        chain,
+        &bytes,
+        NodeId::of(authenticated),
+        LinkKind::Peer,
+    )
+}
+
+/// The testnet's schedule (protocol 2 from height 1, 3 from 36,000) and one more step to 4.
+const TESTNET_AND_ONE: [(u32, u16); 3] = [(1, 2), (36_000, 3), (200_000, 4)];
+/// Two steps ahead of a node at version 1.
+const TWO_STEPS: [(u32, u16); 3] = [(1, 1), (100, 2), (200, 3)];
+
+/// Whether the nodes at `a` and `b` on `table` accept each other's hello, each over its own chain
+/// (the inbound judgement runs the hello check and the recheck of an open session), and neither
+/// warns of the other's announced step, which both schedules hold.
+fn admitted_both_ways(table: &[(u32, u16)], a: u32, b: u32) -> bool {
+    let (peer_a, peer_b) = (key(2), key(3));
+    let (chain_a, chain_b) = (
+        KeyedChain::at_versions(a, table),
+        KeyedChain::at_versions(b, table),
+    );
+    let (hello_a, hello_b) = (hello_of(&chain_a, &peer_a), hello_of(&chain_b, &peer_b));
+    [
+        judged(&chain_a, &hello_b, &peer_b),
+        judged(&chain_b, &hello_a, &peer_a),
+    ]
+    .into_iter()
+    .all(|judged| judged.is_ok_and(|accepted| !accepted.unknown_activation))
+}
+
+#[test]
+fn a_node_syncing_from_genesis_is_admitted_by_peers_past_a_later_scheduled_step() {
+    // A new store states (2, next 36,000 -> 3); an up-to-date node (3, next 200,000 -> 4), and
+    // (4, none) after it. All run the same schedule: the new store is only earlier on it.
+    for synced in [36_000, 103_000, 199_999, 200_000, 250_000] {
+        for fresh in [1, 10, 35_999] {
+            assert!(
+                admitted_both_ways(&TESTNET_AND_ONE, fresh, synced),
+                "a node at {fresh} and one at {synced}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_tip_of_one_schedule_admits_every_other_tip_both_ways() {
+    let tips = [1, 50, 99, 100, 101, 150, 199, 200, 201, 300];
+    for a in tips {
+        for b in tips {
+            assert!(admitted_both_ways(&TWO_STEPS, a, b), "{a} and {b}");
+        }
+    }
+}
+
+#[test]
+fn a_protocol_state_the_schedule_does_not_hold_is_still_refused() {
+    let refused = Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol));
+    let peer = key(2);
+    let with = |chain: &KeyedChain, protocol_version, next| Hello {
+        protocol_version,
+        next,
+        ..hello_of(chain, &peer)
+    };
+    // A version the schedule never reaches, and a step at another height or of another version.
+    let foreign = [
+        (4, None),
+        (3, Some((300, 4))),
+        (2, Some((250, 3))),
+        (1, Some((100, 3))),
+    ];
+    for tip in [1, 99, 100, 150, 199, 200, 300] {
+        let chain = KeyedChain::at_versions(tip, &TWO_STEPS);
+        let own = hello_of(&chain, &peer);
+        for (protocol, next) in foreign {
+            let remote = with(&chain, protocol, next);
+            let judged = judge(&chain, &remote, &peer, LinkKind::Peer);
+            // The schedule adds nothing for them: what the hellos alone admit (equal versions, or
+            // one side about to pass the other's version) is admitted as before, the rest refused.
+            let alone = heartwood_p2p::handshake::compatible(&own, &remote);
+            let expected = if alone { Ok(()) } else { refused };
+            assert_eq!(judged, expected, "{tip}: ({protocol}, {next:?})");
+        }
+    }
+    // A release that never learned the step to 3 states (2, none): refused once this node is past
+    // the step, as before; an old release does not pass for a node that is only behind.
+    let past = KeyedChain::at_versions(250, &TWO_STEPS);
+    let old = KeyedChain::at_versions(250, &TWO_STEPS[..2]);
+    assert_eq!(
+        judge(&past, &hello_of(&old, &peer), &peer, LinkKind::Peer),
+        refused
+    );
+    assert_eq!(
+        judge(&old, &hello_of(&past, &peer), &peer, LinkKind::Peer),
+        refused
+    );
+    // Before the step the same old release still meets an up-to-date node: equal versions.
+    let before = KeyedChain::at_versions(150, &TWO_STEPS);
+    let old_before = KeyedChain::at_versions(150, &TWO_STEPS[..2]);
+    assert_eq!(
+        judge(
+            &before,
+            &hello_of(&old_before, &peer),
+            &peer,
+            LinkKind::Peer
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_forger_link_is_judged_by_the_two_hellos_alone() {
+    // A forger finds the relay's version from the refusal of its first guess, and its link has its
+    // own rule for the next block: the relay's milestones admit nothing more on that link.
+    let (relay, forger) = (
+        KeyedChain::at_versions(150, &TWO_STEPS),
+        KeyedChain::at_versions(50, &TWO_STEPS),
+    );
+    let link = key(2);
+    let guess = hello_of(&forger, &link);
+    assert_eq!(judge(&relay, &guess, &link, LinkKind::Peer), Ok(()));
+    assert_eq!(
+        judge(&relay, &guess, &link, LinkKind::ForgerLink),
+        Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol))
+    );
+}
+
+#[test]
+fn an_in_sync_pair_keeps_each_other_across_the_first_of_two_scheduled_steps() {
+    // At the first step the node that applied it states (2, next 200 -> 3) while its neighbour
+    // one block behind still states (1, next 100 -> 2): the block the neighbour needs is on the
+    // other side of that hello.
+    for (behind, ahead) in [(99, 100), (98, 101), (199, 200)] {
+        assert!(
+            admitted_both_ways(&TWO_STEPS, behind, ahead),
+            "a node at {behind} and one at {ahead}"
+        );
+    }
+}

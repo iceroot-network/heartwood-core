@@ -53,7 +53,7 @@ use heartwood_database::{BlockRow, ChainRead, StoredBlock};
 use heartwood_finality::cross_slot::{CROSS_KEPT, PER_PRODUCER_KEPT};
 use heartwood_finality::evidence::{Evidence, SignedHeader, StructureError};
 use heartwood_finality::penalty::{PenaltyRecord, barred};
-use heartwood_pool::Entry;
+use heartwood_pool::{Entry, Source};
 use heartwood_transactions::handlers::system::evidence::FIRST_ENFORCED_HEIGHT;
 use heartwood_transactions::pool_query::tx_rules;
 
@@ -352,9 +352,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         };
         let bytes = transaction.bytes().to_vec();
         let producer = short(&BlockId::from_bytes(*first.producer.as_bytes()));
-        let batch = match self.post(&[Entry {
-            bytes: bytes.clone(),
-        }])? {
+        let batch = match self.post(
+            Source::Local,
+            &[Entry {
+                bytes: bytes.clone(),
+            }],
+        )? {
             Ok(batch) => batch,
             Err(error) => {
                 heartwood_kernel::warning!(

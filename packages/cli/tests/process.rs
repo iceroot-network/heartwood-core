@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use heartwood_cli::process::{Supervisors, path_env, tail};
+use heartwood_cli::process::{Supervisors, follow_once, path_env, tail};
 use heartwood_cli::process_table::{self, render};
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
 use heartwood_cli::supervisor::signals::{
@@ -59,6 +59,32 @@ fn a_taken_lock_holds_no_stale_pid() {
     record_pid(&held, &path).unwrap();
     assert!(take_lock_in(&dir, &path).unwrap().is_none());
     assert_eq!(held_pid(&path).unwrap(), Some(std::process::id()));
+}
+
+/// A follower reads the old file to its end before it goes on with the new one, and reads a file
+/// cut short again from its start.
+#[test]
+fn a_follower_keeps_the_last_lines_before_a_rotation() {
+    use std::io::Write;
+    let dir = scratch("follow-rotation");
+    let path = dir.join("out.log");
+    fs::write(&path, "first\n").unwrap();
+    let mut file = fs::File::open(&path).unwrap();
+    let mut offset = 6;
+    let mut out = Vec::new();
+    // A line written just before the rotation, then a line in the new file.
+    let mut old = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    old.write_all(b"before\n").unwrap();
+    fs::rename(&path, dir.join("out.log.1")).unwrap();
+    fs::write(&path, "after\n").unwrap();
+    follow_once(&mut file, &path, &mut offset, &mut out).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out), "before\nafter\n");
+    assert_eq!(offset, 6);
+    // A file cut short is read from its start.
+    out.clear();
+    fs::write(&path, "cut\n").unwrap();
+    follow_once(&mut file, &path, &mut offset, &mut out).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out), "cut\n");
 }
 
 #[test]

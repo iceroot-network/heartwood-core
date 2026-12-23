@@ -407,8 +407,29 @@ fn symptoms() -> Vec<Case> {
         cases.push(case(name, id, view, vec![ex(subject, status, key)]));
     };
     let quiet = || symptoms_view(Vec::new(), Vec::new(), 8);
-    add("relay log clean", quiet(), RELAY, Status::Pass, "clean");
+    // The relay of this tree writes no line when it discards a block for its slot: its clean
+    // log says nothing either way.
+    add(
+        "relay log clean",
+        quiet(),
+        RELAY,
+        Status::Unknown,
+        "unknown",
+    );
     add("forger log clean", quiet(), FORGER, Status::Pass, "clean");
+    let off = "The relay's round is for slot 9000, 450 slots from this forger's own clock (slot 8550): the next check is at most one slot away, and another relay is taken if one is ready";
+    let off = super::classified(Role::Forger, Level::Warning, &[off]);
+    add(
+        "the relay's round far from the forger's clock",
+        symptoms_view(
+            Vec::new(),
+            off.into_iter().map(|k| (EPOCH_MS, k)).collect(),
+            8,
+        ),
+        FORGER,
+        Status::Fail,
+        "round-off",
+    );
     add(
         "one discard",
         symptoms_view(discards(1), Vec::new(), 8),

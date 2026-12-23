@@ -179,8 +179,8 @@ carries these fields:
 |---|---|
 | `chainId` | The network's chain id; a different value disconnects (`chain_id_mismatch`) |
 | `genesisHash` | The genesis hash; a different value disconnects (`genesis_mismatch`) |
-| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal, or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed. Otherwise `incompatible_protocol` |
-| `next` | Height and `protocolVersion` of the first milestone entry above the tip that sets one, or none; an unknown one is only a warning, never a disconnect |
+| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal; or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed; or when the peer's `protocolVersion` and `next` are exactly the pair the judging node's own milestones give at some tip at or above height 1 (the version at that tip and the first entry above it that sets one, or none above the last): the peer is only behind or ahead on the same schedule, such as a node syncing from genesis. Each side judges with its own milestones; the hello carries no tip height. This third case is for ordinary peers: a forger link is judged by the first two and by its own rule for the next block. Otherwise `incompatible_protocol` |
+| `next` | Height and `protocolVersion` of the first milestone entry above the tip that sets one, or none; an unknown one (not the node's own, above its version, and not an entry of its milestones) is only a warning, never a disconnect |
 | `nodeId` | Must equal the id of the key the transport authenticated (`node_id_mismatch`) |
 | `validator` | Optional: the validator address the peer claims (`validator_key_mismatch` if its node key is not the presented one) |
 | ports | The peer's listening ports: peer-to-peer, API, indexer |
@@ -232,12 +232,71 @@ The first hello has no validator, no scheduled activation, ports 27668 to 27670 
 1000 to protocol version 2, and has all three ports 0. Both use chain id 27668, the stand-in genesis
 hash of `README.md` and the node id of the key `alice` above.
 
-A node may also warn its operator when a peer announces an activation it does not know; it never
-halts or forges because of what peers claim. A separate minimum software version,
+A node may also warn its operator when a peer or a seat announces an activation it does not know.
+Fewer than the finality supermajority of the seats never make it halt or refuse to forge; at that
+supermajority a relay holds below the activation (see "Announced activations"). A separate
+minimum software version,
 `p2p.minimumVersions`, keeps known-bad software off the network (`config.md`).
 When the election entry is scheduled, advertise `next = (H, 3)` before H. From a local
 tip of H, require protocol 3 or a compatible announced transition and software
 `>=0.2.0`. A relay catching up on 0.2.0 with the matching announcement can still sync.
+
+### Announced activations
+
+A node warns its operator when a peer announces an activation `(H, v)` it does not know: the
+peer's `next` is not the node's own, `v` is above the node's `protocolVersion`, and no entry of the
+node's milestones sets `v` from `H`. The node counts
+such announcements in seats, not in peers. A seated validator of the node's round counts toward
+`(H, v)` when one of the node keys it registered (role 3) is the key the transport authenticated
+for a peer whose hello announces `(H, v)`, or who announced exactly `(H, v)` and has since crossed
+it (its hello states a `protocolVersion` of `v` or more, which the node refuses as
+`incompatible_protocol`). A seat counts only toward an activation it named: a peer that runs `v`
+or later without the node ever having heard it name `(H, v)` names no height and counts for
+nothing through its hello (its own attestation, below, carries the height). A relay that hosts
+several validators counts once for each of them; a peer whose key no seated validator registered
+counts for nothing. What a peer stated is kept after its session closes and is replaced by its
+next hello; once a peer has crossed the activation it announced, its hello names it no more (or
+names a later one) and the node keeps the crossed activation, up to four, the highest versions.
+The statements of keys that no seated validator registers any more are dropped.
+
+A seat also announces for itself, in the online attestation its consensus key signs (see "Online
+attestation, version 2"). A forger whose milestones schedule an activation names it in the version
+text: the entry above height 1 with the highest height that raises the protocol version, as
+`+at.H.v`. The text is the same every round and stays after `H`, so a seat that has crossed still
+names it. A seated validator of the node's round counts toward `(H, v)` when its own newest
+verified attestation names `(H, v)`, whichever peer carried it: only the validator's consensus key
+can make that signature, the signing message is bound to the chain id and genesis, and an
+attestation counts only in its round or the next. An attestation of a lower round than the one the
+node holds for the validator changes nothing; a newer one replaces it, so a seat whose newer
+attestation names nothing, or another activation, no longer counts toward `(H, v)`. A tag for an
+activation the node's milestones schedule, or with `v` at or below the node's own protocol version,
+is ignored, and so are the attestations of validators that hold no seat. A seat counts once,
+whether its relay's hello, its own attestation or both vouch for it. A relay that predates the
+tag verifies and forwards the attestation unchanged and shows its text as an opaque version.
+
+The warning, the relay's `/network/status` (`api.md`, section 4.2) and the doctor's `sync.state`
+name the activation with its count of seats.
+
+A relay holds when the seats that count toward one such activation `(H, v)` reach the finality
+supermajority of the network's seats (`threshold(seats)` of `finality.md`, 36 of 53), and never
+for fewer. Of the activations that reach it, the lowest `H` holds. While it holds:
+
+- it applies no block at or above `H`: a block there, or a branch that needs one, is refused
+  with no fault held against the block or its sender, and no block below `H` is taken back;
+- it refuses its forgers the round of every block at or above `H` (`upgrade_required`), and the
+  forger's network state reads as held;
+- `/network/status` reports `synced: false` with stage `upgrade_required` once its next block is at
+  or above `H` (the tip is at least `H - 1`); a relay held far below `H` still reports `idle` or
+  `syncing` as usual, and `metadata.unknown_activation` names the activation (`api.md`, section 4.2).
+
+A relay whose tip is already at or above `H` when it learns of the activation holds at its tip
+and says so; it takes nothing back by itself (`heartwood snapshot rollback --network <network>
+--height H` after the upgrade, if the new release refuses that store). The relay keeps what the peers stated and what
+the seats' attestations announce in its data directory (`activation-record.json`, readable by its
+own user only; a file of the earlier format, statements only, is still read), so a restart of the
+same software holds again before any peer speaks. The hold lifts when the relay runs software whose
+milestones schedule the activation, or when fewer seats announce it. The hold is the node's own
+policy, not a rule of the chain: to the network a held relay is a relay that is behind.
 A hello below the milestone floor is answered with `incompatible_protocol`, the same
 code as a protocol mismatch. Check existing sessions again when the protocol changes.
 A release stamp such as `v0.2.0-testnet.1` never replaces the plain `0.2.0` in the hello.
@@ -286,19 +345,33 @@ Each identifier contains one or more ASCII letters, digits or hyphens. The entir
 still fits in 32 bytes. A forger with no stamp, an invalid stamp or a combination that would be
 too long signs the software version alone. It never truncates a stamp.
 
+**Optional announced activation.** A forger whose milestones schedule a protocol activation
+(see "Announced activations") signs `software_version+at.H.v`, for example `0.3.0+at.36000.3`,
+with `H` and `v` written in decimal without leading zeros, neither 0. The release then follows in
+compact form when it fits: `.r` when the release is `v` followed by the software version, and
+`.r.pre` when it is `v`, the software version, `-` and the prerelease identifiers `pre`, for
+example `0.3.0+at.36000.3.r.testnet.1` (28 bytes) for the release `v0.3.0-testnet.1`. A reader
+rebuilds the release from the software version. A release of any other form, or one that would
+not fit, is left out: the activation comes first, and while a forger announces one its release
+label may be missing from the signed text. When `+at.H.v` itself would not fit, the forger signs
+the text without it (and so announces nothing) and logs that once at its start. A text with `+at.`
+that does not follow this form is an opaque software version that announces nothing.
+
 The length and all version bytes are signed together. A reader verifies the original bytes before
 interpreting the text for display. Any other printable version within the existing bounds remains
-an opaque software version with no release. Earlier relays verify and forward either form unchanged
-and may display the combined text. Appending bytes after the witness would invalidate the object.
+an opaque software version with no release. Earlier relays verify and forward any of these forms
+unchanged and may display the combined text: a relay from before the activation tag shows
+`0.3.0+at.36000.3.r.testnet.1` as the software version, with no release. Appending bytes after the witness would invalidate the object.
 The peer hello and the software version gate continue to use the plain software version.
 
 **Signer and validity.** The signature is made by the validator's consensus key that is active for
 `round` (a pending key signs only from the round in which it becomes active), by the forger when its
 relay asks over that validator's authenticated link. An attestation is valid while the verifying
 node's round is `round` or `round + 1`. A node verifies it with the consensus key its state holds
-as active for `round`; for an attestation of the previous round it does not count one signed with a
-key that was replaced at the start of the current round. The node's round for this window is the
-round of its tip. An attestation of the round that has just ended, made by a key enacted at the start
+as active for `round`. The key active for `round` is the validator's consensus key in that round
+whether it held a seat in it or waited for one. For an attestation of the previous round it does
+not count one signed with a key that was replaced at the start of the current round. The node's
+round for this window is the round of its tip. An attestation of the round that has just ended, made by a key enacted at the start
 of the next round, stops counting when the block that ends the round is applied; this does not shorten
 the window for a key that did not change. The attestation must name a registered
 validator, since otherwise no key can verify it; a node ignores an attestation it cannot verify
@@ -477,7 +550,7 @@ events, scores and tests. A refused hello is the one refusal that is also answer
 | `bad_hello` | The hello does not parse |
 | `chain_id_mismatch` | The hello's chain id differs |
 | `genesis_mismatch` | The hello's genesis hash differs |
-| `incompatible_protocol` | The protocols are neither equal nor related by an announced activation, or the hello misses the active coordinated software floor |
+| `incompatible_protocol` | The protocols are neither equal, nor related by an announced activation, nor a pair the node's own milestones give at some tip, or the hello misses the active coordinated software floor |
 | `node_id_mismatch` | The hello's node id is not the id of the key the transport authenticated |
 | `validator_key_mismatch` | The claimed validator's registered node key is not the presented key |
 | `bad_attestation` | An attestation object is malformed |

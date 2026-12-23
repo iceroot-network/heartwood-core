@@ -20,7 +20,9 @@
 //! A request that was read in full and is being served is not idle: the handler holds a [`Busy`]
 //! mark of its connection while it works, and an event stream holds one for as long as it is open.
 //! Neither the idle timer nor the life rule runs meanwhile, and the idle time starts again when the
-//! mark is released. The stream writes a keepalive comment well inside the idle time.
+//! mark is released. The stream writes a keepalive comment well inside the idle time. A write that
+//! makes no progress for the idle time fails all the same, so a client that reads nothing does not
+//! keep an open stream's place once the buffers are full.
 //!
 //! This is the same guarded connection as the relay's, written again here because the indexer's
 //! dependencies do not include the API crate.
@@ -184,6 +186,8 @@ pub struct Limited {
     /// The requests being served, and whether the last poll saw any.
     busy: Busy,
     was_busy: bool,
+    /// Since when a write of a busy connection has been waiting for the client.
+    write_since: Option<Instant>,
     /// When the connection was accepted and when it last made progress, and how long it may live.
     opened: Instant,
     last_progress: Instant,
@@ -210,6 +214,7 @@ impl Limited {
             timer: Box::pin(tokio::time::sleep_until(due)),
             busy: Busy::default(),
             was_busy: false,
+            write_since: None,
             opened: now,
             last_progress: now,
             max_age: times.max_age,
@@ -262,6 +267,23 @@ impl Limited {
         let next = self.last_progress.checked_add(self.idle).unwrap_or(now);
         self.timer.as_mut().reset(next);
         false
+    }
+
+    /// A write of a busy connection waits for the client: it fails once it has waited the idle time.
+    fn write_waits(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
+        let now = Instant::now();
+        let since = *self.write_since.get_or_insert(now);
+        let due = since.checked_add(self.idle).unwrap_or(now);
+        if now >= due {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the client read nothing for the idle time",
+            )));
+        }
+        self.was_busy = true;
+        self.timer.as_mut().reset(due);
+        let _ = self.timer.as_mut().poll(cx);
+        Poll::Pending
     }
 
     /// The result of one poll of the inner stream: a completed one is progress (`restart` false
@@ -334,6 +356,10 @@ impl AsyncWrite for Limited {
         let polled = Pin::new(&mut this.stream).poll_write(cx, data);
         // The answer has started: the request was read.
         this.request_started = None;
+        if polled.is_pending() && this.busy.active() {
+            return this.write_waits(cx);
+        }
+        this.write_since = None;
         this.step(cx, polled, true)
     }
 

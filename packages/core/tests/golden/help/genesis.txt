@@ -8,7 +8,7 @@ Commands:
   attach     Add a wallet's account signature to an unsigned validator registration
   assemble   Judge the inputs and build the genesis block and its manifest
   verify     Rebuild the genesis from the published inputs and compare it with the published files
-  team-lock  Write or check the schedule of the team's time lock
+  team-lock  Build or verify the team lock schedule and draft an unsigned transfer
   help       Print this message or the help of the given subcommand(s)
 
 Options:

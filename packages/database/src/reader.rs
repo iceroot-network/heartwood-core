@@ -99,6 +99,7 @@ const READER_CACHE_KIB: i64 = -4000;
 /// A read-only connection to the node's file.
 #[derive(Debug)]
 pub struct Reader {
+    pub(crate) activation: Option<u32>,
     connection: Connection,
     policy: SnapshotPolicy,
     /// When the snapshot that is open on the connection started, for the interrupt of a statement
@@ -144,22 +145,44 @@ impl Reader {
 
     /// [`Reader::open`] whose snapshots follow `policy`.
     pub fn open_with(settings: &Settings, policy: SnapshotPolicy) -> Result<Reader, DatabaseError> {
-        Self::open_schema(settings, policy, false)
+        Self::open_schema(
+            settings,
+            policy,
+            false,
+            heartwood_crypto::managers::config::SEALING_HEIGHT,
+        )
     }
 
     /// Read the chain identity, blocks and milestone entries before a possible upgrade. These
     /// reads use tables shared by versions 3 and 4. Serving readers still require version 4.
     pub fn for_recovery(settings: &Settings) -> Result<Reader, DatabaseError> {
-        Self::open_schema(settings, SnapshotPolicy::default(), true)
+        Self::open_schema(
+            settings,
+            SnapshotPolicy::default(),
+            true,
+            heartwood_crypto::managers::config::SEALING_HEIGHT,
+        )
+    }
+
+    /// Open only a v5 file configured for this activation.
+    pub fn open_sealing(settings: &Settings, height: u32) -> Result<Self, DatabaseError> {
+        Self::open_schema(settings, SnapshotPolicy::default(), false, Some(height))
     }
 
     fn open_schema(
         settings: &Settings,
         policy: SnapshotPolicy,
         recovery: bool,
+        activation: Option<u32>,
     ) -> Result<Reader, DatabaseError> {
         let (mut connection, version) = Self::read_only(settings)?;
-        let current = version == i64::from(SCHEMA_VERSION);
+        let expected = if let Some(height) = activation {
+            crate::sealing::check_schema(&connection, height)?;
+            crate::sealing::PRIMARY_VERSION
+        } else {
+            SCHEMA_VERSION
+        };
+        let current = version == i64::from(expected);
         if current || version == 3 {
             let node: Option<i64> = connection
                 .query_row(
@@ -201,6 +224,7 @@ impl Reader {
             }),
         )?;
         Ok(Reader {
+            activation,
             connection,
             policy,
             deadline,
@@ -229,6 +253,7 @@ impl Reader {
             .connection
             .transaction_with_behavior(TransactionBehavior::Deferred)?;
         let snapshot = Snapshot {
+            activation: self.activation,
             transaction,
             started,
             max_age: policy.max_age,
@@ -248,6 +273,7 @@ impl Reader {
 /// transaction.
 #[derive(Debug)]
 pub struct Snapshot<'r> {
+    pub(crate) activation: Option<u32>,
     transaction: rusqlite::Transaction<'r>,
     started: Started,
     max_age: Duration,

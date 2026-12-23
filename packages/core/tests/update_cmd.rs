@@ -174,6 +174,10 @@ impl Home {
 
     /// `heartwood update` with the release directory, the test key and `args`.
     fn update(&self, args: &[&str]) -> Output {
+        self.updater(args).output().unwrap()
+    }
+
+    fn updater(&self, args: &[&str]) -> Command {
         let (dir, key) = (self.release(), self.dir.join("key.der"));
         let mut all = vec!["update", "--network", "testnet", "--release-dir"];
         all.extend([
@@ -182,7 +186,7 @@ impl Home {
             key.to_str().unwrap(),
         ]);
         all.extend(args);
-        self.run(&all)
+        self.command(&all)
     }
 
     /// A channel file naming `newest`, issued `issued` seconds from now and valid for `days`.
@@ -238,13 +242,19 @@ impl Home {
     /// A node key for the test network, sealed with a passphrase file (a plain one is refused
     /// there); the passphrase file's path.
     fn sealed_node_key(&self) -> String {
+        self.sealed_node_key_of("heartwood")
+    }
+
+    /// [`Home::sealed_node_key`] of `token`.
+    fn sealed_node_key_of(&self, token: &str) -> String {
         let pass = self.dir.join("pass");
         fs::write(&pass, "a long enough passphrase").unwrap();
         fs::set_permissions(&pass, fs::Permissions::from_mode(0o600)).unwrap();
-        let config = self.dir.join("config/heartwood/testnet");
+        let config = self.dir.join("config").join(token).join("testnet");
         let (plain, sealed) = (config.join("node-key.json"), config.join("node.key"));
         let pass = pass.to_str().unwrap().to_owned();
-        ok(&self.run(&["config", "node-key", "--network", "testnet"]));
+        let at = ["--token", token, "--network", "testnet"];
+        ok(&self.run(&[&["config", "node-key"][..], &at].concat()));
         let (plain, sealed) = (plain.to_str().unwrap(), sealed.to_str().unwrap());
         ok(&self.run(&[
             "key",
@@ -259,15 +269,8 @@ impl Home {
             "--iterations",
             "2",
         ]));
-        ok(&self.run(&[
-            "config",
-            "node-key",
-            "--keystore",
-            "node.key",
-            "--force",
-            "--network",
-            "testnet",
-        ]));
+        let keystore = ["config", "node-key", "--keystore", "node.key", "--force"];
+        ok(&self.run(&[&keystore[..], &at].concat()));
         pass
     }
 
@@ -292,7 +295,20 @@ impl Home {
 
     /// Start `role` from the home's binary, as an operator does.
     fn start(&self, role: &str, pass: &str) {
-        let start = [role, "start", "-q", "--network", "testnet"];
+        self.start_of(role, "heartwood", pass);
+    }
+
+    /// [`Home::start`] of `token`.
+    fn start_of(&self, role: &str, token: &str, pass: &str) {
+        let start = [
+            role,
+            "start",
+            "-q",
+            "--token",
+            token,
+            "--network",
+            "testnet",
+        ];
         ok(&self.run(&[&start[..], &["--passphrase-file", pass]].concat()));
     }
 
@@ -329,10 +345,23 @@ impl Home {
 
     /// The pid of `role`'s node, as `status --json` gives it.
     fn pid(&self, role: &str) -> Option<u64> {
-        let status = [role, "status", "--json", "--network", "testnet"];
+        self.row(role, "heartwood")["pid"].as_u64()
+    }
+
+    /// The `status --json` row of `role` of `token` on the test network.
+    fn row(&self, role: &str, token: &str) -> serde_json::Value {
+        let status = [
+            role,
+            "status",
+            "--json",
+            "--token",
+            token,
+            "--network",
+            "testnet",
+        ];
         let out = self.built(&status).output().unwrap();
         let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        rows[0]["pid"].as_u64()
+        rows[0].clone()
     }
 
     fn inode(&self, path: &Path) -> u64 {
@@ -341,10 +370,10 @@ impl Home {
 
     /// The status of `role` on the test network, as `status --json` gives it.
     fn status(&self, role: &str) -> String {
-        let status = [role, "status", "--json", "--network", "testnet"];
-        let out = self.built(&status).output().unwrap();
-        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        rows[0]["status"].as_str().unwrap().to_owned()
+        self.row(role, "heartwood")["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
@@ -383,14 +412,15 @@ fn ok(out: &Output) -> String {
 }
 
 #[test]
-fn version_verbose_names_the_release_stamp_and_the_store_schema() {
+fn version_verbose_names_the_release_stamp_the_store_schema_and_the_index_schema() {
     let out = Command::new(BIN).args(["version", "--verbose"]).output();
     let stdout = ok(&out.unwrap());
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "0.2.0");
+    assert_eq!(lines[0], "0.2.1");
     assert_eq!(lines[1], "release: none (built without a release stamp)");
     assert!(lines[3].starts_with("features: ") && lines[3].contains("test-program"));
     assert!(lines[4].starts_with("store_schema: "), "{stdout}");
+    assert_eq!(lines[5], "index_schema: 8", "{stdout}");
 }
 
 #[test]
@@ -534,12 +564,18 @@ fn rollback_command(home: &Home, args: &[&str]) -> Command {
 /// `heartwood update` with `args` and the release directory and key of `home`, run by the built
 /// binary and told to replace the home's binary.
 fn built(home: &Home, args: &[&str]) -> Output {
+    built_updater(home, args).output().unwrap()
+}
+
+/// The command of [`built`]. A release's wrapper in place runs the built binary, which would
+/// otherwise take its own file for the one to replace.
+fn built_updater(home: &Home, args: &[&str]) -> Command {
     let (dir, key) = (home.release(), home.dir.join("key.der"));
     let (dir, key) = (dir.to_str().unwrap(), key.to_str().unwrap());
     let update = ["update", "--network", "testnet", "--release-dir", dir];
     let mut built = home.built(&[&update[..], &["--release-key", key], args].concat());
     built.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
-    built.output().unwrap()
+    built
 }
 
 #[test]
@@ -570,6 +606,30 @@ fn a_rollback_puts_the_previous_binary_back_once_and_only_when_it_matches_the_re
         "does not match the SHA-256 in installed.json",
     );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+}
+
+#[test]
+fn a_rollback_refuses_a_binary_put_in_place_after_the_update_and_keeps_it() {
+    let home = Home::new("rollback-hand-installed");
+    home.good_release();
+    let prev = home.dir.join("bin/heartwood.prev");
+    ok(&home.update(&["--yes"]));
+    // A binary installed by hand after the update, as a new file (write, then rename).
+    let hand = script_of("0.3.0", "v0.3.0-testnet.1", "none", "exit 0");
+    let temp = home.dir.join("bin/heartwood.new");
+    fs::write(&temp, &hand).unwrap();
+    fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&temp, home.bin()).unwrap();
+    let kept = home.inode(&prev);
+    let out = rollback(&home);
+    refused(&out, 1, "is not the binary update installed");
+    assert!(
+        !text(&out.stdout).contains("roll back"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), hand);
+    assert_eq!(home.inode(&prev), kept);
 }
 
 #[test]
@@ -802,6 +862,520 @@ fn a_store_that_cannot_be_checked_stops_installation_even_after_a_valid_profile(
     refused(&out, 1, "cannot check the store schema");
     assert_eq!(home.inode(&home.bin()), old);
     assert!(!home.update_dir().join("installed.json").exists());
+}
+
+/// `binary` (a release's script) that also states index schema `schema`, as a release since the
+/// check of the index does.
+fn stating_index(binary: &str, schema: u32) -> String {
+    let store = "store_schema: 4\\n";
+    binary.replace(store, &format!("{store}index_schema: {schema}\\n"))
+}
+
+/// An index of `version` for `token` on the test network, made by SQLite in WAL mode and closed
+/// (so checkpointed); its path.
+fn index_of(home: &Home, token: &str, version: u32) -> PathBuf {
+    let dir = home.dir.join("data").join(token).join("testnet/indexer");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("index.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE meta (key TEXT PRIMARY KEY);")
+        .unwrap();
+    db.pragma_update(None, "user_version", version).unwrap();
+    drop(db);
+    path
+}
+
+/// The lines of `out`'s standard error that name an index.
+fn index_lines(out: &Output) -> Vec<String> {
+    let stderr = text(&out.stderr);
+    let lines = stderr
+        .lines()
+        .filter(|s| s.contains("the index has schema"));
+    lines.map(str::to_owned).collect()
+}
+
+#[test]
+fn an_index_of_another_schema_is_named_before_anything_stops_and_a_matching_one_or_none_is_not() {
+    let home = Home::new("index-schemas");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let older = index_of(&home, "heartwood", 6);
+    index_of(&home, "west", 8);
+    let tokens = [
+        "--token",
+        "heartwood",
+        "--token",
+        "west",
+        "--token",
+        "middle",
+    ];
+    let update = |args: &[&str]| {
+        let mut update = home.updater(&[&tokens[..], args].concat());
+        update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+        update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+        update.output().unwrap()
+    };
+    // Without --yes: refused with the index named and the way out, before anything stops.
+    let out = update(&["--restart"]);
+    let named = format!(
+        "{}: the index has schema 6 and the new binary reads index schema 8",
+        older.display()
+    );
+    refused(&out, 1, &named);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for words in [
+        "no indexer of this token is known: if you run none, nothing is to be done; if you run \
+         one, read operating.md section 19 before you delete anything",
+        "pass --yes to go on",
+    ] {
+        assert!(lines[0].contains(words), "{lines:?}");
+    }
+    // A token shared with a relay gets no steps: a half step would leave an indexer halted as
+    // behind_store, and the relay's store is never named for deletion.
+    assert!(!lines[0].contains("stop it"), "{lines:?}");
+    assert!(
+        !text(&out.stdout).contains("stopped"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(!home.update_dir().join("installed.json").exists());
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+    // With --yes it is named as a warning; the matching index and the missing one give no line.
+    let out = update(&["--yes", "--no-restart"]);
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(&format!("warning: {named}")),
+        "{lines:?}"
+    );
+    assert!(!home.dir.join("data/middle/testnet/indexer").exists());
+}
+
+#[test]
+fn an_index_held_open_by_another_connection_is_read_without_locking_it() {
+    let home = Home::new("index-held");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let path = index_of(&home, "heartwood", 6);
+    // Another process's writer holding the file: an exclusive lock and a write transaction open,
+    // so that an SQLite reader of the file waits and then fails with "database is locked".
+    let held = rusqlite::Connection::open(&path).unwrap();
+    held.execute_batch(
+        "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO meta VALUES ('held');",
+    )
+    .unwrap();
+    let busy =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert!(
+        busy.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .is_err()
+    );
+    drop(busy);
+    let out = home.update(&["--yes", "--no-restart"]);
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("the index has schema 6"), "{lines:?}");
+    // The writer still holds its transaction and commits it.
+    held.execute_batch("COMMIT;").unwrap();
+    let count: i64 = held
+        .query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn a_binary_that_does_not_state_an_index_schema_is_judged_as_reading_index_schema_6() {
+    // The release's binary states no index schema, as one from before the statement, and reads
+    // index schema 6: an update to it (as with --to) says nothing of an index of 6; a rollback to
+    // this build, which states index schema 8, names it.
+    let home = Home::new("index-unstated");
+    home.good_release();
+    index_of(&home, "heartwood", 6);
+    let out = home.update(&["--yes", "--no-restart"]);
+    assert_eq!(index_lines(&out), Vec::<String>::new(), "{}", ok(&out));
+    let out = rollback_with(&home, &["--no-restart"]);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?} {}", ok(&out));
+    assert!(lines[0].contains("the index has schema 6 and the new binary reads index schema 8"));
+    // A rollback to a binary that states none says nothing of an index of 6 either.
+    let home = Home::new("index-unstated-rollback");
+    home.good_release();
+    let old = script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes", "--no-restart"]));
+    index_of(&home, "heartwood", 6);
+    let out = rollback_with(&home, &["--no-restart"]);
+    assert_eq!(index_lines(&out), Vec::<String>::new(), "{}", ok(&out));
+}
+
+/// An updater of the tokens `heartwood` and `west` from an installed `v0.1.0-testnet.3`, with a
+/// floor that refuses no version of these tests.
+fn of_two_tokens(home: &Home, args: &[&str]) -> Command {
+    let tokens = ["--token", "heartwood", "--token", "west"];
+    let mut update = home.updater(&[&tokens[..], args].concat());
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+    update
+}
+
+/// A relay of `heartwood` and an indexer of `west`, a token of its own, both started from the
+/// home's binary; the indexer's index of `version`, and the release's binary runs nodes and
+/// states index schema 8.
+fn relay_and_indexer(home: &Home, version: u32) -> PathBuf {
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_node_key_of("west");
+    home.start("relay", &pass);
+    home.start_of("indexer", "west", &pass);
+    index_of(home, "west", version)
+}
+
+#[test]
+fn an_update_restarts_the_other_roles_and_leaves_an_indexer_whose_index_the_new_binary_does_not_read()
+ {
+    let home = Home::new("index-left-running");
+    let index = relay_and_indexer(&home, 6);
+    let (relay, indexer) = (
+        home.pid("relay"),
+        home.row("indexer", "west")["pid"].clone(),
+    );
+    let out = of_two_tokens(&home, &["--yes", "--restart"])
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let named = format!("{}: the index has schema 6", index.display());
+    assert!(lines[0].contains(&named), "{lines:?}");
+    assert!(
+        lines[0].contains("west-testnet-indexer is left as it is"),
+        "{lines:?}"
+    );
+    // The relay is restarted on the new binary; the indexer runs on, as it was, and is named.
+    assert!(
+        stdout.contains("restart: heartwood-testnet-relay\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("stopped west-testnet-indexer"), "{stdout}");
+    assert!(
+        stdout.contains("still on the old binary: west-testnet-indexer"),
+        "{stdout}"
+    );
+    assert_ne!(home.pid("relay"), relay);
+    let row = home.row("indexer", "west");
+    assert_eq!(
+        (row["status"].as_str(), &row["pid"]),
+        (Some("online"), &indexer)
+    );
+}
+
+#[test]
+fn an_update_with_restart_leaves_a_stopped_indexer_whose_index_the_new_binary_does_not_read_stopped()
+ {
+    let home = Home::new("index-left-stopped");
+    relay_and_indexer(&home, 6);
+    let stop = ["indexer", "stop", "--token", "west", "--network", "testnet"];
+    ok(&home.run(&stop));
+    let out = of_two_tokens(&home, &["--yes", "--restart"])
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("west-testnet-indexer is left as it is"),
+        "{lines:?}"
+    );
+    assert!(!stdout.contains("started west-testnet-indexer"), "{stdout}");
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.row("indexer", "west")["status"], "stopped");
+}
+
+/// An indexer of `heartwood`, its token its own, started from the home's binary (which states
+/// index schema 8) and said to run an earlier build; its index of `version`.
+fn indexer_alone(home: &Home, version: u32) -> PathBuf {
+    let pass = home.sealed_node_key();
+    home.start("indexer", &pass);
+    runs_version(home, "indexer", "0.1.0");
+    index_of(home, "heartwood", version)
+}
+
+#[test]
+fn restart_indexer_on_the_current_release_leaves_an_indexer_whose_index_it_does_not_read() {
+    let home = Home::new("index-current");
+    home.channel(TAG, -86_400, 180);
+    let index = indexer_alone(&home, 6);
+    let pid = home.pid("indexer");
+    let mut update = home.updater(&["--yes", "--restart-indexer"]);
+    let out = update
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    assert!(stdout.contains("up to date"), "{stdout}");
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let named = format!(
+        "{}: the index has schema 6 and the new binary reads index schema 8",
+        index.display()
+    );
+    assert!(lines[0].contains(&named), "{lines:?}");
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-indexer"),
+        "{stdout}"
+    );
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn indexer_restart_looks_at_the_index_before_it_stops() {
+    let home = Home::new("index-restart");
+    let index = indexer_alone(&home, 6);
+    let pid = home.pid("indexer");
+    let out = home.run(&["indexer", "restart", "--network", "testnet"]);
+    let named = format!(
+        "{}: the index has schema 6 and {} reads index schema 8",
+        index.display(),
+        home.bin().display()
+    );
+    refused(&out, 1, &named);
+    assert!(
+        !text(&out.stdout).contains("restarted"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+    // An index of the schema the binary reads: restarted.
+    fs::remove_file(&index).unwrap();
+    index_of(&home, "heartwood", 8);
+    ok(&home.run(&["indexer", "restart", "--network", "testnet"]));
+    assert_ne!(home.pid("indexer"), pid);
+}
+
+#[test]
+fn a_rollback_to_a_binary_that_states_no_index_schema_judges_it_as_reading_6() {
+    // The binary put back states no index schema, as every release before the statement: it
+    // reads index schema 6, and the index of 8 that this build's indexer wrote is named.
+    let home = Home::new("index-rollback-unstated");
+    home.good_release();
+    let old = script_of("0.1.0", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes", "--no-restart"]));
+    let index = index_of(&home, "heartwood", 8);
+    let mut home = home;
+    home.supervise_built("indexer");
+    let pid = home.pid("indexer");
+    let named = format!(
+        "{}: the index has schema 8 and the new binary reads index schema 6",
+        index.display()
+    );
+    let mut without_yes = home.built(&["update", "--rollback", "--network", "testnet"]);
+    let out = without_yes
+        .args(["--restart"])
+        .env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin())
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9")
+        .output()
+        .unwrap();
+    refused(&out, 1, &named);
+    assert!(text(&out.stderr).contains("pass --yes to go on"));
+    let out = rollback_with(&home, &["--restart"]);
+    let stdout = ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(&format!("warning: {named}")),
+        "{lines:?}"
+    );
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert_eq!(
+        (home.status("indexer"), home.pid("indexer")),
+        ("online".into(), pid)
+    );
+}
+
+#[test]
+fn the_way_out_of_an_index_of_another_schema_comes_after_the_install_and_the_guide_says_the_same() {
+    let home = Home::new("index-order");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let index = indexer_alone(&home, 6);
+    let data = index.parent().unwrap().parent().unwrap();
+    let (dir, store) = (data.join("indexer"), data.join("database"));
+    let mut update = home.updater(&["--yes", "--no-restart"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    let out = update.output().unwrap();
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    // One order: the steps come once the binary that reads the index schema is in place.
+    let steps = format!(
+        "heartwood-testnet-indexer is left as it is: once the binary that reads index schema 8 is \
+         installed, stop it, delete {} and {} and nothing else in the data directory, and start \
+         it again",
+        dir.display(),
+        store.display()
+    );
+    assert!(lines[0].contains(&steps), "{lines:?}");
+    // Done as written after the install, the next update has nothing to say of the index.
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&store);
+    let pass = home.dir.join("pass");
+    home.start("indexer", pass.to_str().unwrap());
+    let mut again = built_updater(&home, &["--yes", "--restart-indexer"]);
+    let out = again
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap();
+    assert!(ok(&out).contains("up to date"));
+    assert_eq!(index_lines(&out), Vec::<String>::new());
+    // Section 19 of the guide gives the same order.
+    let guide = include_str!("../../../docs/operating.md");
+    let section = &guide[guide.find("## 19. ").unwrap()..];
+    let section = &section[..section.find("\n## 20. ").unwrap()];
+    let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        section.contains(
+            "once the binary that reads the index schema is installed, stop the indexer, delete"
+        ),
+        "section 19"
+    );
+}
+
+#[test]
+fn the_way_out_on_a_validator_never_names_the_relays_store_for_deletion() {
+    let home = Home::new("index-validator");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&script(TAG, "none"), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    store_on_disk(&home);
+    let index = index_of(&home, "heartwood", 6);
+    let data = index.parent().unwrap().parent().unwrap();
+    let (dir, store) = (data.join("indexer"), data.join("database"));
+    let mut update = home.updater(&["--yes", "--no-restart"]);
+    update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+    update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+    let out = update.output().unwrap();
+    ok(&out);
+    let lines = index_lines(&out);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(
+            "no indexer of this token is known: if you run none, nothing is to be done; if you \
+             run one, read operating.md section 19 before you delete anything"
+        ),
+        "{lines:?}"
+    );
+    assert!(
+        !lines[0].contains(&store.display().to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines[0].contains(&format!("and {} and nothing else", store.display())),
+        "{lines:?}"
+    );
+    assert!(
+        !lines[0].contains(&format!("delete {} and", dir.display())),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_index_that_cannot_be_read_never_stops_an_update_and_is_named_as_a_warning() {
+    let home = Home::new("index-unreadable");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&stating_index(&wrapper(TAG), 8), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let index = index_of(&home, "heartwood", 6);
+    // Run by the built binary: the release's wrapper, once in place, runs it.
+    let update = |args: &[&str]| {
+        let mut update = built_updater(&home, args);
+        update.env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.3");
+        update.env("HEARTWOOD_TEST_FLOOR_REFUSES", "0.0.9");
+        update.output().unwrap()
+    };
+    let warned = |out: &Output| {
+        let stderr = text(&out.stderr);
+        let line = format!("warning: {}: the index cannot be read", index.display());
+        assert!(stderr.contains(&line), "{stderr}");
+        assert!(
+            !stderr.contains("cannot check the index schema"),
+            "{stderr}"
+        );
+    };
+    let mut kinds: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("cut short", b"SQLite format 3\0\x10\0".to_vec()),
+        ("not a database", vec![7_u8; 4096]),
+    ];
+    kinds.push(("no permission", fs::read(&index).unwrap()));
+    for (kind, bytes) in kinds {
+        fs::write(&index, &bytes).unwrap();
+        let mode = if kind == "no permission" {
+            0o000
+        } else {
+            0o600
+        };
+        fs::set_permissions(&index, fs::Permissions::from_mode(mode)).unwrap();
+        if kind == "no permission" && fs::File::open(&index).is_ok() {
+            continue; // Run as root: no file is unreadable.
+        }
+        // Without --yes the update is not refused for the index: it asks its question, and there is
+        // no terminal to ask at.
+        let out = update(&["--no-restart"]);
+        refused(&out, 1, "no terminal to confirm on");
+        warned(&out);
+        let out = update(&["--yes", "--no-restart"]);
+        ok(&out);
+        warned(&out);
+        assert!(index.exists(), "{kind}");
+    }
+    // A validator's update with --yes --restart: the relay is restarted, with a warning.
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&index, b"").unwrap();
+    let pid = home.pid("relay");
+    let out = update(&["--yes", "--restart"]);
+    let stdout = ok(&out);
+    warned(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_ne!(home.pid("relay"), pid);
+    assert_eq!(fs::read(&index).unwrap(), b"");
 }
 
 #[test]
@@ -1219,7 +1793,7 @@ fn update_names_each_known_stopped_forger() {
     }
     let stdout = ok(&home.update(&[
         "--yes",
-        "--restart",
+        "--no-restart",
         "--token",
         "heartwood",
         "--token",
@@ -1239,14 +1813,8 @@ fn update_names_each_known_stopped_forger() {
     }
 }
 
-#[test]
-fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
-    let home = Home::new("api-disabled");
-    home.good_release();
-    let pass = home.sealed_node_key();
-    home.sealed_forger_key(&pass);
-    home.start("relay", &pass);
-    home.start("forger", &pass);
+/// The testnet relay's profile, with `http` as its API's `server.http` options.
+fn relay_api(home: &Home, http: serde_json::Value) {
     let profile = serde_json::json!({
         "core": {"plugins": []},
         "forger": {"plugins": []},
@@ -1257,7 +1825,7 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
             {"package": "heartwood-pool"},
             {"package": "heartwood-p2p"},
             {"package": "heartwood-blockchain"},
-            {"package": "heartwood-api", "options": {"server": {"http": {"enabled": false}}}}
+            {"package": "heartwood-api", "options": {"server": {"http": http}}}
         ]}
     });
     let config = home.dir.join("config/heartwood/testnet");
@@ -1268,6 +1836,17 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         fs::write(config.join("crypto").join(file), "{}").unwrap();
     }
     fs::write(config.join("app.json"), profile.to_string()).unwrap();
+}
+
+#[test]
+fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_binary_untouched() {
+    let home = Home::new("api-disabled");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"enabled": false}));
     let before = (
         home.pid("relay"),
         home.pid("forger"),
@@ -1298,6 +1877,147 @@ fn an_updater_restart_with_a_disabled_relay_api_leaves_both_processes_and_the_bi
         (before.0, before.1)
     );
     assert_ne!(home.inode(&home.bin()), before.2);
+}
+
+#[test]
+fn a_relay_api_on_a_private_address_is_refused_before_restart_all_or_update_stops_anything() {
+    let home = Home::new("api-private");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    relay_api(&home, serde_json::json!({"host": "10.11.12.13"}));
+    let before = (
+        home.pid("relay"),
+        home.pid("forger"),
+        home.inode(&home.bin()),
+    );
+    let why = "its API is on 10.11.12.13, not on a loopback address, so its sync cannot be read from here";
+    let out = home.run(&[
+        "restart",
+        "all",
+        "--network",
+        "testnet",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    refused(&out, 1, "nothing was stopped or started");
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    let out = home.update(&[
+        "--yes",
+        "--restart",
+        "--sync-timeout",
+        "1s",
+        "--passphrase-file",
+        &pass,
+    ]);
+    refused(&out, 1, why);
+    assert!(text(&out.stderr).contains("heartwood update --no-restart"));
+    assert!(!text(&out.stdout).contains("stopped heartwood-testnet-"));
+    assert_eq!(
+        (
+            home.pid("relay"),
+            home.pid("forger"),
+            home.inode(&home.bin())
+        ),
+        before
+    );
+    assert_eq!(home.status("forger"), "online");
+}
+
+/// Give the test network's signing record a file that any user may read, as a copy or a
+/// `chmod -R` leaves it, in the directory of each layout, so that a forger refuses to open it;
+/// with `wide` false, the files go and the empty directories stay: a record a forger opens.
+fn wide_record(home: &Home, wide: bool) {
+    let forger = home.dir.join("data/heartwood/testnet/forger");
+    for layout in ["signing-record-by-validator", "signing-record-by-key"] {
+        let dir = forger.join(layout);
+        let mut made = fs::DirBuilder::new();
+        made.recursive(true).mode(0o700).create(&dir).unwrap();
+        let file = dir.join(format!("{}.json", "00".repeat(32)));
+        let _ = fs::remove_file(&file);
+        if wide {
+            fs::write(&file, "{}").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_signing_record_that_does_not_read_is_refused_before_a_restart_or_an_update_stops_anything() {
+    let home = Home::new("record-unread");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    // The network's crypto files load (the test network's own two are stand-ins), so the record's
+    // chain is known.
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    for file in ["genesisBlock.json", "exceptions.json"] {
+        fs::write(crypto.join(file), "{}").unwrap();
+    }
+    home.start("forger", &pass);
+    let (forger, inode) = (home.pid("forger"), home.inode(&home.bin()));
+    wide_record(&home, true);
+    let (net, wide) = (["--network", "testnet"], "its mode is 644");
+    let with = |line: &[&'static str]| -> Vec<String> {
+        let flags = [&net[..], &["--passphrase-file"]].concat();
+        let mut all: Vec<String> = line.iter().chain(&flags).map(|w| (*w).to_owned()).collect();
+        all.push(pass.clone());
+        all
+    };
+    let run = |line: Vec<String>| {
+        home.command(&line.iter().map(String::as_str).collect::<Vec<_>>())
+            .output()
+            .unwrap()
+    };
+    refused(
+        &home.run(&["forger", "restart", "--network", "testnet"]),
+        1,
+        wide,
+    );
+    let all = run(with(&["restart", "all"]));
+    refused(&all, 1, wide);
+    refused(&all, 1, "nothing was stopped or started");
+    let update = home.update(&["--yes", "--restart-forger", "--passphrase-file", &pass]);
+    refused(&update, 1, wide);
+    refused(&update, 1, "nothing was stopped or replaced");
+    assert_eq!(
+        (home.pid("forger"), home.inode(&home.bin())),
+        (forger, inode)
+    );
+    assert_eq!(home.status("forger"), "online");
+    // A record that reads is not refused.
+    wide_record(&home, false);
+    ok(&home.run(&["forger", "restart", "-q", "--network", "testnet"]));
+    assert_ne!(home.pid("forger"), forger);
+    // A stopped forger is not started by `start all --forger`, and nothing else is.
+    ok(&home.run(&["forger", "stop", "-q", "--network", "testnet"]));
+    wide_record(&home, true);
+    let start = run(with(&["start", "all", "--forger", "--sync-timeout", "1s"]));
+    refused(&start, 1, wide);
+    refused(&start, 1, "nothing was stopped or started");
+    assert_eq!(
+        (home.status("forger"), home.status("relay")),
+        ("stopped".into(), "stopped".into())
+    );
+    // The core role's forger reads the same record.
+    wide_record(&home, false);
+    home.start("core", &pass);
+    let core = home.pid("core");
+    wide_record(&home, true);
+    refused(
+        &home.run(&["core", "restart", "--network", "testnet"]),
+        1,
+        wide,
+    );
+    refused(&run(with(&["restart", "all"])), 1, wide);
+    assert_eq!(home.pid("core"), core);
+    assert_eq!(home.status("core"), "online");
 }
 
 #[test]
@@ -1364,4 +2084,552 @@ fn a_rollback_to_a_binary_the_version_floor_refuses_is_refused_and_nothing_chang
     );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
     assert!(home.dir.join("bin/heartwood.prev").exists());
+}
+
+#[test]
+fn a_rollback_with_the_relay_stopped_is_not_refused_by_a_floor_that_is_only_scheduled() {
+    let home = Home::new("rollback-floor-scheduled");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // A floor scheduled from height 36,000 refuses 0.0.9, and no tip can be read (the relay is
+    // stopped): the floor in force is not known, so the rollback needs `--yes` and goes on with it.
+    let floor = ("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@36000");
+    let mut asked = home.built(&["update", "--rollback", "--network", "testnet"]);
+    asked.env("HEARTWOOD_TEST_UPDATE_TARGET", home.bin());
+    let out = asked.env(floor.0, floor.1).output().unwrap();
+    refused(&out, 1, "from height 36000");
+    refused(&out, 1, "pass --yes to go on");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    let stdout = ok(&rollback_command(&home, &[])
+        .env(floor.0, floor.1)
+        .output()
+        .unwrap());
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
+}
+
+/// The stopped testnet relay's store of `home`, with the plain blocks 1 to `tip` (no transactions).
+fn store_with_tip(home: &Home, tip: u32) {
+    use heartwood_database::{BlockRow, ChainWrite, Database, Settings, StoredBlock};
+    let settings = Settings::in_data_dir(&home.dir.join("data/heartwood/testnet"));
+    let mut store = Database::open(&settings).unwrap();
+    let mut chunk = store.begin().unwrap();
+    let id = |height: u32| {
+        let mut id = [0xB0; 32];
+        id[..4].copy_from_slice(&height.to_le_bytes());
+        id
+    };
+    for height in 1..=tip {
+        let block = BlockRow {
+            height,
+            id: id(height),
+            version: 1,
+            timestamp: height * 8,
+            previous_block: id(height - 1),
+            number_of_transactions: 0,
+            total_fee: 0,
+            reward: 0,
+            payload_length: 0,
+            payload_root: [0x11; 32],
+            witness_root: [0x12; 32],
+            economics_hash: [0x13; 32],
+            producer: [0x14; 32],
+            max_height_previously_forged: 0,
+            max_height_prevoted: 0,
+            validator_set_hash: [0; 32],
+            witness: vec![0, 0, 0],
+        };
+        let transactions = Vec::new();
+        chunk
+            .put_block(&StoredBlock {
+                block,
+                transactions,
+            })
+            .unwrap();
+    }
+    chunk.commit().unwrap();
+}
+
+#[test]
+fn a_rollback_with_the_relay_stopped_reads_the_tip_from_its_store_for_the_floor() {
+    let home = Home::new("rollback-floor-store-tip");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // The relay is stopped and serves no API; its store's tip is 12.
+    store_with_tip(&home, 12);
+    // A floor that refuses 0.0.9 from the tip or below is in force: refused, even with `--yes`.
+    for from in ["0.0.9@12", "0.0.9@5"] {
+        let out = rollback_command(&home, &[])
+            .env("HEARTWOOD_TEST_FLOOR_FROM", from)
+            .output()
+            .unwrap();
+        refused(
+            &out,
+            1,
+            "the version floor in force on testnet refuses version 0.0.9",
+        );
+        assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    }
+    // One scheduled above the tip is not in force: rolled back, with no word of an unknown tip.
+    let out = rollback_command(&home, &[])
+        .env("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@13")
+        .output()
+        .unwrap();
+    let stdout = ok(&out);
+    assert!(stdout.contains("rolled back to"), "{stdout}");
+    assert!(
+        !text(&out.stderr).contains("tip cannot be read"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
+}
+
+#[test]
+fn yes_restart_with_closed_stdin_starts_a_stopped_supervised_role() {
+    for role in ["relay", "forger"] {
+        let home = Home::new(&format!("restart-stopped-{role}"));
+        let pass = home.sealed_node_key();
+        if role == "forger" {
+            home.sealed_forger_key(&pass);
+        }
+        home.start(role, &pass);
+        ok(&home.run(&[role, "stop", "--network", "testnet"]));
+        assert_eq!(home.status(role), "stopped");
+        home.channel(TAG, -86_400, 180);
+        home.publish(&wrapper(TAG), &home.key);
+        let stdout = ok(&home.update(&["--yes", "--restart"]));
+        assert!(
+            !stdout.contains("go on?") && !stdout.contains("restart: nothing"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("started heartwood-testnet-{role}")),
+            "{stdout}"
+        );
+        assert_eq!(home.status(role), "online");
+    }
+}
+
+#[test]
+fn only_an_install_moves_the_selected_join_copies_and_keeps_every_byte() {
+    let home = Home::new("join-copies");
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    let milestone = crypto.join("milestones.json");
+    let network = crypto.join("network.json");
+    let extra = crypto.join("genesisBlock.json");
+    let other = home.dir.join("config/other/testnet/crypto");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("network.json"), "untouched").unwrap();
+    fs::write(&milestone, b"earlier milestones\n").unwrap();
+    fs::write(&network, b"earlier network\n").unwrap();
+    fs::write(&extra, b"genesis").unwrap();
+    home.good_release();
+    ok(&home.update(&["--check", "--yes", "--restart"]));
+    assert!(network.exists() && milestone.exists());
+    let refusal = home.update(&["--restart"]);
+    assert!(!refusal.status.success());
+    assert!(network.exists() && milestone.exists());
+    let out = home.update(&["--yes", "--restart"]);
+    ok(&out);
+    assert!(!network.exists() && !milestone.exists());
+    let saved = fs::read_dir(&crypto)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert!(text(&out.stderr).contains(saved.to_str().unwrap()));
+    assert_eq!(
+        fs::read(saved.join("network.json")).unwrap(),
+        b"earlier network\n"
+    );
+    assert_eq!(
+        fs::read(saved.join("milestones.json")).unwrap(),
+        b"earlier milestones\n"
+    );
+    fs::write(&network, b"another copy").unwrap();
+    ok(&rollback(&home));
+    assert!(!network.exists());
+    assert_eq!(
+        fs::read(saved.join("network.json")).unwrap(),
+        b"earlier network\n"
+    );
+    assert_eq!(fs::read(&extra).unwrap(), b"genesis");
+    assert_eq!(fs::read(other.join("network.json")).unwrap(), b"untouched");
+}
+
+#[test]
+fn a_non_file_in_the_join_bundle_refuses_the_swap_before_moving_any_copy() {
+    let home = Home::new("join-nonfile");
+    let crypto = home.dir.join("config/heartwood/testnet/crypto");
+    fs::create_dir_all(&crypto).unwrap();
+    let network = crypto.join("network.json");
+    fs::write(&network, "unchanged").unwrap();
+    std::os::unix::fs::symlink(&network, crypto.join("milestones.json")).unwrap();
+    home.good_release();
+    let before = home.inode(&home.bin());
+    refused(
+        &home.update(&["--yes", "--restart"]),
+        1,
+        "regular join bundle file",
+    );
+    assert_eq!(home.inode(&home.bin()), before);
+    assert_eq!(fs::read(network).unwrap(), b"unchanged");
+}
+
+#[test]
+fn restart_on_the_current_release_starts_a_stopped_relay_without_reinstalling() {
+    let home = Home::new("up-to-date-start");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    ok(&home.run(&["relay", "stop", "--network", "testnet"]));
+    let before = home.inode(&home.bin());
+    home.channel(TAG, -86_400, 180);
+    let restart = || {
+        let mut cmd = home.updater(&["--yes", "--restart"]);
+        ok(&cmd
+            .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap())
+    };
+    let out = restart();
+    assert!(out.contains("up to date"), "{out}");
+    assert!(out.contains("started heartwood-testnet-relay"), "{out}");
+    assert_eq!(home.status("relay"), "online");
+    let again = restart();
+    assert!(!again.contains("started"), "{again}");
+    assert_eq!(home.inode(&home.bin()), before);
+}
+
+#[test]
+fn a_role_flag_on_the_current_release_restarts_that_running_role_only_on_an_earlier_build() {
+    let home = Home::new("up-to-date-role");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    home.channel(TAG, -86_400, 180);
+    let update = |args: &[&str]| {
+        let mut cmd = home.updater(&[args, &["--sync-timeout", "2s"]].concat());
+        ok(&cmd
+            .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap())
+    };
+    let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
+    // Both run the installed release: as from a timer, no flag stops either, and each says so.
+    let before = (home.pid("relay"), home.pid("forger"));
+    for flag in ["--restart-relay", "--restart-forger"] {
+        let out = update(&["--yes", flag]);
+        assert!(!out.contains("stopped heartwood-testnet-"), "{out}");
+        assert!(out.contains("up to date"), "{out}");
+        let name = if flag == "--restart-relay" {
+            relay
+        } else {
+            forger
+        };
+        let left = format!("not restarted: {name}: it already runs the installed release");
+        assert!(out.contains(&left), "{out}");
+    }
+    assert_eq!((home.pid("relay"), home.pid("forger")), before);
+    // A relay an earlier release started is restarted, once: the second run has nothing to do.
+    ok(&home.run(&["forger", "stop", "--network", "testnet"]));
+    runs_version(&home, "relay", "0.1.0");
+    let before = home.pid("relay");
+    let out = update(&["--yes", "--restart-relay"]);
+    assert!(out.contains(&format!("restart: {relay}")), "{out}");
+    assert!(out.contains(&format!("stopped {relay}")), "{out}");
+    assert!(out.contains(&format!("started {relay}")), "{out}");
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), before);
+    let before = home.pid("relay");
+    let out = update(&["--yes", "--restart-relay"]);
+    assert!(!out.contains(&format!("stopped {relay}")), "{out}");
+    assert_eq!(home.pid("relay"), before);
+}
+
+#[test]
+fn restart_leaves_a_forger_whose_relay_an_indexer_replaced_and_says_why() {
+    let home = Home::new("indexer-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["stop", "all", "--network", "testnet"]));
+    // The indexer ran last on the token: `--restart` takes it in the relay's place.
+    std::thread::sleep(Duration::from_millis(20));
+    home.start("indexer", &pass);
+    ok(&home.run(&["indexer", "stop", "--network", "testnet"]));
+    home.channel(TAG, -86_400, 180);
+    let mut cmd = home.updater(&["--yes", "--restart", "--sync-timeout", "2s"]);
+    let cmd = cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    let out = ok(&cmd.output().unwrap());
+    assert!(out.contains("started heartwood-testnet-indexer"), "{out}");
+    let (forger, relay) = ("heartwood-testnet-forger", "heartwood-testnet-relay");
+    let note = format!("not started: {forger}: its relay {relay} stays stopped beside");
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+}
+
+#[test]
+fn with_its_indexer_running_start_all_and_restart_leave_a_forger_whose_relay_stays_stopped() {
+    let home = Home::new("indexer-runs-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["stop", "all", "--network", "testnet"]));
+    // The indexer runs, and holds the relay's lock: the relay reads as running.
+    home.start("indexer", &pass);
+    let (forger, relay) = ("heartwood-testnet-forger", "heartwood-testnet-relay");
+    let note = format!("not started: {forger}: its relay {relay} stays stopped beside");
+    let start = ["start", "all", "--forger", "--network", "testnet"];
+    let start = [
+        &start[..],
+        &["--sync-timeout", "2s", "--passphrase-file", &pass],
+    ]
+    .concat();
+    let out = ok(&home.run(&start));
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+    home.channel(TAG, -86_400, 180);
+    let mut cmd = home.updater(&["--yes", "--restart", "--sync-timeout", "2s"]);
+    let cmd = cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG);
+    let out = ok(&cmd.output().unwrap());
+    assert!(out.contains(&note), "{out}");
+    assert!(!out.contains(&format!("started {forger}")), "{out}");
+    assert_eq!(home.status("forger"), "stopped");
+    assert_eq!(home.status("indexer"), "online");
+}
+
+/// The supervisor of `role` says it runs `version`, as one an earlier release started says its own.
+fn runs_version(home: &Home, role: &str, version: &str) {
+    use heartwood_cli::supervisor::state::SupervisorState;
+    let state = home
+        .dir
+        .join(format!("data/heartwood/testnet/run/{role}.state.json"));
+    let mut recorded = SupervisorState::read(&state).unwrap().unwrap();
+    recorded.version = version.into();
+    recorded.write(&state).unwrap();
+}
+
+/// `heartwood update` with `args` at a terminal that answers `y` to its question.
+fn at_a_terminal(home: &Home, args: &[&str]) -> Output {
+    let update = home.updater(args);
+    let terminal = r#"import os, pty, sys
+master, slave = pty.openpty()
+os.dup2(slave, 0)
+os.set_inheritable(master, True)
+os.write(master, b"y\n")
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+    home.command_of(Path::new("python3"), &["-c", terminal])
+        .arg(update.get_program())
+        .args(update.get_args())
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_role_flag_at_a_terminal_on_the_current_release_restarts_a_running_relay_beside_its_store() {
+    let home = Home::new("current-terminal");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    store_on_disk(&home);
+    home.channel(TAG, -86_400, 180);
+    // A relay an earlier release started, so that the flag restarts it.
+    runs_version(&home, "relay", "0.1.0");
+    let before = home.pid("relay");
+    let out = at_a_terminal(&home, &["--restart-relay"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), before);
+}
+
+#[test]
+fn a_relay_or_forger_flag_on_the_current_release_waits_for_a_running_relay_before_it_stops_the_forger()
+ {
+    let home = Home::new("up-to-date-relay-old-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    home.channel(TAG, -86_400, 180);
+    let update = |flag: &str| {
+        let flags = ["--yes", flag, "--sync-timeout", "2s"];
+        let mut cmd = home.updater(&[&flags[..], &["--passphrase-file", &pass]].concat());
+        cmd.env("HEARTWOOD_TEST_INSTALLED_TAG", TAG)
+            .output()
+            .unwrap()
+    };
+    let (relay, forger) = ("heartwood-testnet-relay", "heartwood-testnet-forger");
+    // The relay runs the installed release and its forger an earlier one. The relay, left running,
+    // is waited for before the forger stops; the stub relay never gets in sync, so nothing stops.
+    runs_version(&home, "forger", "0.1.0");
+    let before = (home.pid("relay"), home.pid("forger"));
+    for flag in ["--restart-relay", "--restart-forger"] {
+        let out = update(flag);
+        refused(&out, 1, &format!("{relay} not synced after 2s"));
+        refused(&out, 1, "nothing was stopped");
+        let stdout = text(&out.stdout);
+        if flag == "--restart-relay" {
+            let left = format!("not restarted: {relay}: it already runs the installed release");
+            assert!(stdout.contains(&left), "{stdout}");
+        }
+        assert!(stdout.contains(&format!("restart: {forger}")), "{stdout}");
+        assert!(!stdout.contains(&format!("stopped {forger}")), "{stdout}");
+        assert!(
+            !text(&out.stderr).contains("left stopped"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert_eq!((home.pid("relay"), home.pid("forger")), before);
+        assert_eq!(home.status("forger"), "online");
+    }
+    // A relay that is restarted itself stops its forger first, as on a new release; the forger it
+    // leaves stopped is named with the command that starts it.
+    runs_version(&home, "relay", "0.1.0");
+    let out = update("--restart-relay");
+    refused(&out, 1, &format!("left stopped: {forger}"));
+    let start = format!(
+        "start the forger with `heartwood forger start --token heartwood --network testnet --passphrase-file {pass}`"
+    );
+    refused(&out, 1, &start);
+    let stdout = text(&out.stdout);
+    assert!(at(&stdout, &format!("stopped {forger}")) < at(&stdout, &format!("stopped {relay}")));
+    assert_eq!(home.status("forger"), "stopped");
+    // The next run finds the forger that run left stopped, and names it.
+    let out = update("--restart-relay");
+    let stdout = ok(&out);
+    assert!(stdout.contains("up to date"), "{stdout}");
+    let stopped = format!("{forger} is not running: update leaves it stopped");
+    assert!(stdout.contains(&stopped), "{stdout}");
+}
+
+/// A store on disk for the test network's relay, core and indexer.
+fn store_on_disk(home: &Home) {
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+}
+
+#[test]
+fn restart_at_a_terminal_on_the_current_release_starts_a_stopped_relay_beside_its_running_forger() {
+    let home = Home::new("current-terminal-forger");
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    home.start("relay", &pass);
+    home.start("forger", &pass);
+    ok(&home.run(&["relay", "stop", "-q", "--network", "testnet"]));
+    store_on_disk(&home);
+    home.channel(TAG, -86_400, 180);
+    let forger = home.pid("forger");
+    // The forger runs and holds its lock: no question about the store's history is asked.
+    let out = at_a_terminal(&home, &["--restart", "--sync-timeout", "2s"]);
+    let stdout = ok(&out);
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.status("relay"), "online");
+    assert_eq!(home.pid("forger"), forger);
+}
+
+#[test]
+fn yes_on_a_terminal_skips_role_selection_and_never_prompts_for_data_changes() {
+    use std::io::IsTerminal;
+
+    let home = Home::new("yes-terminal");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let tty = fs::File::open("/dev/ptmx").unwrap();
+    assert!(tty.is_terminal());
+    let out = home.updater(&["--yes"]).stdin(tty).output().unwrap();
+    let stdout = ok(&out);
+    assert!(!stdout.contains("(y/N)"), "{stdout}");
+    assert!(stdout.contains("restart: nothing"), "{stdout}");
+    assert_eq!(home.status("relay"), "online");
+}
+
+#[test]
+fn the_candidate_refuses_to_offer_chain_changes_without_a_terminal() {
+    let home = Home::new("offer-terminal");
+    let out = home.run(&[
+        "internal",
+        "offer-rollback",
+        "--token",
+        "heartwood",
+        "--network",
+        "testnet",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn a_refused_offer_from_the_staged_release_restores_the_original_relay_before_swap() {
+    let home = Home::new("offer-declined");
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let before = home.inode(&home.bin());
+    let old_pid = home.pid("relay");
+    let dir = home.dir.join("data/heartwood/testnet/database");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("blockchain.db")).unwrap();
+    db.pragma_update(None, "user_version", 4).unwrap();
+    drop(db);
+    home.channel(TAG, -86_400, 180);
+    let release = wrapper(TAG).replace(
+        "case \"$1 $2\" in",
+        "case \"$1 $2\" in\n  \"internal offer-rollback\") echo \"$*\" > \"$HOME/offer\"; exit 1 ;;",
+    );
+    home.publish(&release, &home.key);
+    // Answer only the install question on a terminal. The candidate refuses recovery.
+    let update = home.updater(&["--restart"]);
+    let terminal = r#"import os, pty, sys
+master, slave = pty.openpty()
+os.dup2(slave, 0)
+os.set_inheritable(master, True)
+os.write(master, b"y\n")
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+    let out = home
+        .command_of(Path::new("python3"), &["-c", terminal])
+        .arg(update.get_program())
+        .args(update.get_args())
+        .env("HEARTWOOD_TEST_INSTALLED_TAG", "v0.1.0-testnet.7")
+        .env("HEARTWOOD_TEST_FLOOR_REFUSES", "none")
+        .output()
+        .unwrap();
+    refused(&out, 1, "chain recovery did not complete");
+    let args = fs::read_to_string(home.dir.join("offer")).unwrap();
+    assert_eq!(
+        args.trim(),
+        "internal offer-rollback --token heartwood --network testnet"
+    );
+    assert_eq!(home.inode(&home.bin()), before);
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), old_pid);
 }

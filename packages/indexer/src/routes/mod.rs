@@ -36,6 +36,7 @@ pub mod facts;
 pub mod fees;
 pub mod finality;
 pub mod history;
+pub(crate) mod names;
 pub mod network;
 pub mod options;
 pub mod render;
@@ -130,6 +131,9 @@ pub struct RouteSpec {
 }
 
 const ID: &str = "network_identifier";
+const BLOCK: &str = "block_identifier";
+const VALIDATOR: &str = "validator_identifier";
+const ACCOUNT: &str = "account_identifier";
 
 macro_rules! post {
     ($path:expr, [$($allowed:expr),*], [$($required:expr),*], $controller:expr) => {
@@ -140,6 +144,13 @@ macro_rules! post {
             controller: $controller,
             network: true,
         }
+    };
+}
+
+// Paged routes use the same two optional fields and the same limits (Fields::paging).
+macro_rules! paged {
+    ($path:expr, [$($allowed:expr),*], $required:tt, $controller:expr) => {
+        post!($path, [$($allowed,)* "offset", "limit"], $required, $controller)
     };
 }
 
@@ -157,43 +168,38 @@ pub const ROUTES: &[RouteSpec] = &[
     post!("/network/options", ["metadata"], [], options::options),
     post!("/network/configuration", [], [], network::configuration),
     post!("/network/fees", ["estimates"], [], fees::fees),
-    post!(
-        "/block",
-        ["block_identifier", "include_raw"],
-        ["block_identifier"],
-        blocks::block
-    ),
+    post!("/block", [BLOCK, "include_raw"], [BLOCK], blocks::block),
     post!(
         "/block/transaction",
-        ["block_identifier", "transaction_identifier", "include_raw"],
-        ["block_identifier", "transaction_identifier"],
+        [BLOCK, "transaction_identifier", "include_raw"],
+        [BLOCK, "transaction_identifier"],
         blocks::transaction
     ),
     post!(
         "/account/balance",
-        ["account_identifier", "block_identifier", "currencies"],
-        ["account_identifier"],
+        [ACCOUNT, BLOCK, "currencies"],
+        [ACCOUNT],
         balances::balance
     ),
     post!(
         "/account/all-balances",
-        ["account_identifier", "block_identifier", "currencies"],
-        ["account_identifier"],
+        [ACCOUNT, BLOCK, "currencies"],
+        [ACCOUNT],
         balances::all_balances
     ),
-    post!(
+    paged!(
         "/asset/transactions",
-        ["asset_id", "min_block", "max_block", "offset", "limit"],
+        ["asset_id", "min_block", "max_block"],
         ["asset_id"],
         history::asset_transactions
     ),
-    post!(
+    paged!(
         "/asset/holders",
-        ["asset_id", "block_identifier", "offset", "limit"],
+        ["asset_id", BLOCK],
         ["asset_id"],
         history::asset_holders
     ),
-    post!(
+    paged!(
         "/lock/list",
         [
             "asset_id",
@@ -202,37 +208,25 @@ pub const ROUTES: &[RouteSpec] = &[
             "kind",
             "state",
             "min_block",
-            "max_block",
-            "offset",
-            "limit"
+            "max_block"
         ],
         [],
         history::lock_list
     ),
-    post!(
+    paged!(
         "/swap/list",
-        [
-            "offer_id",
-            "maker",
-            "taker",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
+        ["offer_id", "maker", "taker", "min_block", "max_block"],
         [],
         history::swap_list
     ),
-    post!(
+    paged!(
         "/search/transactions",
         [
             "operator",
             "max_block",
             "min_block",
-            "offset",
-            "limit",
             "transaction_identifier",
-            "account_identifier",
+            ACCOUNT,
             "address",
             "currency",
             "status",
@@ -245,165 +239,106 @@ pub const ROUTES: &[RouteSpec] = &[
         [],
         search::transactions
     ),
-    post!(
-        "/events/blocks",
-        ["offset", "limit"],
-        [],
-        status::block_events
-    ),
-    post!(
+    paged!("/events/blocks", [], [], status::block_events),
+    paged!(
         "/search/blocks",
         [
-            "validator_identifier",
+            VALIDATOR,
             "min_block",
             "max_block",
             "min_time_ms",
-            "max_time_ms",
-            "offset",
-            "limit"
+            "max_time_ms"
         ],
         [],
         search::blocks
     ),
-    post!(
+    paged!(
         "/search/missed-slots",
         [
-            "validator_identifier",
+            VALIDATOR,
             "min_block",
             "max_block",
             "min_time_ms",
-            "max_time_ms",
-            "offset",
-            "limit"
+            "max_time_ms"
         ],
         [],
         search::missed_slots
     ),
-    post!(
+    paged!(
         "/search/votes",
-        [
-            "voter",
-            "validator_identifier",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
+        ["voter", VALIDATOR, "min_block", "max_block"],
         [],
         search::votes
     ),
-    post!(
+    paged!(
         "/account/received",
-        [
-            "account_identifier",
-            "kinds",
-            "currency",
-            "min_block",
-            "max_block",
-            "offset",
-            "limit"
-        ],
-        ["account_identifier"],
+        [ACCOUNT, "kinds", "currency", "min_block", "max_block"],
+        [ACCOUNT],
         account::received
     ),
     post!(
         "/account/keys",
-        [
-            "account_identifier",
-            "include_keys",
-            "min_block",
-            "max_block"
-        ],
-        ["account_identifier"],
+        [ACCOUNT, "include_keys", "min_block", "max_block"],
+        [ACCOUNT],
         account::keys
     ),
-    post!(
+    paged!(
         "/validator/rounds",
-        [
-            "validator_identifier",
-            "min_round",
-            "max_round",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, "min_round", "max_round"],
+        [VALIDATOR],
         validator::rounds
     ),
-    post!(
+    paged!(
         "/validator/terms",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         terms::terms
     ),
-    post!(
+    paged!(
         "/validator/sharing",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "voter",
-            "window_days",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK, "voter", "window_days"],
+        [VALIDATOR],
         sharing::sharing
     ),
-    post!(
+    paged!(
         "/validator/declarations",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         declarations::declarations
     ),
     post!(
         "/validator/funding",
-        ["validator_identifier", "block_identifier"],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         sharing::funding
     ),
     post!(
         "/validator/reliability",
-        ["validator_identifier", "block_identifier", "windows"],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK, "windows"],
+        [VALIDATOR],
         sharing::reliability
     ),
-    post!(
-        "/validator/snapshot",
-        ["block_identifier", "offset", "limit"],
-        [],
-        snapshot::snapshot
-    ),
+    paged!("/validator/snapshot", [BLOCK], [], snapshot::snapshot),
+    paged!("/name/list", ["prefix", BLOCK], [], names::list),
     post!("/indexer/status", [], [], status::indexer_status),
-    post!(
+    paged!(
         "/validator/penalties",
-        [
-            "validator_identifier",
-            "block_identifier",
-            "offset",
-            "limit"
-        ],
-        ["validator_identifier"],
+        [VALIDATOR, BLOCK],
+        [VALIDATOR],
         finality::penalties
     ),
-    post!(
+    paged!(
         "/finality/rounds",
-        ["min_round", "max_round", "offset", "limit"],
+        ["min_round", "max_round"],
         [],
         finality::rounds
     ),
 ];
 
-/// The routes of `api.md` that read the pool or the live state: the relay serves them and the
-/// indexer answers `not_supported` with `details.served_by` set to `relay` (`indexer.md` section 1).
+/// The routes of `api.md` that read the pool or the live state, and the relay's document: the relay
+/// serves them and the indexer answers `not_supported` with `details.served_by` set to `relay`
+/// (`indexer.md` section 1), on every network (the relay's asset release routes are served only
+/// where their feature is in force).
 pub const RELAY_ONLY: &[&str] = &[
     "/mempool",
     "/mempool/transaction",
@@ -423,6 +358,25 @@ pub const RELAY_ONLY: &[&str] = &[
     "/finality/election",
     "/finality/configuration",
     "/finality/proof",
+    "/asset/exits",
+    "/lock",
+    "/account/locks",
+    "/api.json",
+];
+
+/// The routes of Mesh that neither process serves: the indexer answers them as the relay does, with
+/// `not_supported` and no `served_by` (`api.md` section 7.1).
+pub const NOT_SERVED: &[&str] = &[
+    "/account/coins",
+    "/call",
+    "/construction/derive",
+    "/construction/preprocess",
+    "/construction/metadata",
+    "/construction/payloads",
+    "/construction/combine",
+    "/construction/parse",
+    "/construction/hash",
+    "/construction/submit",
 ];
 
 /// An answer as plain values.
@@ -466,7 +420,7 @@ pub fn is_json_content_type(value: &str) -> bool {
 }
 
 /// The route a request names: `route_not_found` for another path (`not_supported` for a route of
-/// the relay), `method_not_allowed` for another method.
+/// the relay or of Mesh), `method_not_allowed` for another method.
 pub fn find(path: &str, method: &str) -> Result<&'static RouteSpec, ApiError> {
     // The event stream is `GET`; the server answers it before this, so a request that gets here
     // for it has another method.
@@ -476,6 +430,8 @@ pub fn find(path: &str, method: &str) -> Result<&'static RouteSpec, ApiError> {
     let Some(spec) = ROUTES.iter().find(|spec| spec.path == path) else {
         return Err(if RELAY_ONLY.contains(&path) {
             ApiError::new(ApiCode::NotSupported).with("served_by", "relay")
+        } else if NOT_SERVED.contains(&path) {
+            ApiError::new(ApiCode::NotSupported)
         } else {
             ApiError::new(ApiCode::RouteNotFound)
         });
@@ -516,23 +472,50 @@ pub fn run(context: &Context, spec: &RouteSpec, content_type: Option<&str>, body
         return Err(ApiError::new(ApiCode::PayloadTooLarge));
     }
     let fields = Fields::from_body(body)?;
-    fields.shape(spec.allowed, spec.required)?;
+    if context.reader.activation.is_some()
+        && matches!(
+            spec.path,
+            "/block" | "/block/transaction" | "/search/transactions"
+        )
+    {
+        let mut allowed = spec.allowed.to_vec();
+        allowed.push("history_version");
+        fields.shape(&allowed, spec.required)?;
+        fields.number("history_version", 1, 1)?;
+    } else {
+        fields.shape(spec.allowed, spec.required)?;
+    }
     if spec.network {
         check_network(context, &fields)?;
     }
     (spec.controller)(context, &fields)
 }
 
-/// The offset from which a search is a heavy read whatever it is narrowed by: the page is found by
+/// The offset from which a page is a heavy read whatever it is narrowed by: the page is found by
 /// reading and dropping that many rows.
 pub const HEAVY_OFFSET: u64 = 1_000;
 
-/// The routes that measure the history of validators: every request is a heavy read.
-const MEASURING: &[&str] = &[
+/// The routes that read the registry, read the whole history of an asset or measure validator
+/// history: every request is a heavy read.
+const ALWAYS_HEAVY: &[&str] = &[
+    "/name/list",
+    "/asset/holders",
     "/validator/snapshot",
     "/validator/sharing",
     "/validator/funding",
     "/validator/reliability",
+];
+
+/// The list routes that are cheap while the page is near the start and read (and drop) every row
+/// before it otherwise: a request from [`HEAVY_OFFSET`] on is a heavy read.
+const DEEP_PAGED: &[&str] = &[
+    "/asset/transactions",
+    "/lock/list",
+    "/swap/list",
+    "/finality/rounds",
+    "/validator/penalties",
+    "/validator/rounds",
+    "/account/received",
 ];
 
 /// The search routes and the fields of each that narrow it to one key: a request of the route
@@ -542,31 +525,34 @@ const NARROWED_BY: &[(&str, &[&str])] = &[
         "/search/transactions",
         &[
             "transaction_identifier",
-            "account_identifier",
+            ACCOUNT,
             "address",
             "sender",
             "recipient",
             "memo",
         ],
     ),
-    ("/search/blocks", &["validator_identifier"]),
-    ("/search/missed-slots", &["validator_identifier"]),
-    ("/search/votes", &["voter", "validator_identifier"]),
+    ("/search/blocks", &[VALIDATOR]),
+    ("/search/missed-slots", &[VALIDATOR]),
+    ("/search/votes", &["voter", VALIDATOR]),
 ];
 
-/// Whether the request `body` to `spec` is a heavy read: a request to a route that measures the
-/// history of validators, or to a search route that is not narrowed by a key or asks for a page
-/// from [`HEAVY_OFFSET`] on (or joins its conditions with `or`). A body that is not a JSON
-/// object is not heavy: the request is refused before it reads anything. The server lets a few
-/// heavy reads run at once and a client one, and keeps the other connections of the index for the
-/// rest.
+/// Whether the request `body` to `spec` is a heavy read: a request for the name registry, the
+/// holders of an asset or validator measurements, to a list route for a page from
+/// [`HEAVY_OFFSET`] on, or to a search route that is not narrowed by a key, asks for a page from
+/// [`HEAVY_OFFSET`] on, or joins its conditions with `or`. A body that is not a JSON object is
+/// not heavy unless its route always is: the request is refused before it reads anything. The
+/// server lets a few heavy reads run at once and a client one, and keeps the other connections of
+/// the index for the rest.
 pub fn is_heavy(spec: &RouteSpec, body: &[u8]) -> bool {
-    if MEASURING.contains(&spec.path) {
+    if ALWAYS_HEAVY.contains(&spec.path) {
         return true;
     }
-    let Some((_, narrowing)) = NARROWED_BY.iter().find(|(path, _)| *path == spec.path) else {
+    let paged = DEEP_PAGED.contains(&spec.path);
+    let narrowing = NARROWED_BY.iter().find(|(path, _)| *path == spec.path);
+    if !paged && narrowing.is_none() {
         return false;
-    };
+    }
     let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(body) else {
         return false;
     };
@@ -574,6 +560,9 @@ pub fn is_heavy(spec: &RouteSpec, body: &[u8]) -> bool {
         .get("offset")
         .and_then(Value::as_u64)
         .is_some_and(|offset| offset >= HEAVY_OFFSET);
+    let Some((_, narrowing)) = narrowing else {
+        return deep;
+    };
     let either = map.get("operator").and_then(Value::as_str) == Some("or");
     deep || either || !narrowing.iter().any(|name| map.get(*name).is_some())
 }
@@ -612,6 +601,7 @@ mod heavy_tests {
         assert!(heavy("/search/transactions", &json!({ "limit": 5 })));
         assert!(heavy("/search/votes", &json!({ "min_block": 3 })));
         assert!(heavy("/validator/snapshot", &id));
+        assert!(heavy("/name/list", &json!({"prefix": "ab"})));
         assert!(heavy(
             "/validator/funding",
             &json!({ "validator_identifier": {} })
@@ -635,6 +625,8 @@ mod heavy_tests {
         ));
         // Other routes, and a body that is no object, are not heavy.
         assert!(!heavy("/block", &id));
+        assert!(!heavy("/account/keys", &id));
+        assert!(!heavy("/account/balance", &id));
         assert!(!heavy("/indexer/status", &id));
         let spec = ROUTES
             .iter()
@@ -642,5 +634,47 @@ mod heavy_tests {
             .expect("a route");
         assert!(!is_heavy(spec, b"[1]"));
         assert!(!is_heavy(spec, b"not json"));
+    }
+
+    #[test]
+    fn asset_holders_are_always_heavy() {
+        let spec = ROUTES
+            .iter()
+            .find(|spec| spec.path == "/asset/holders")
+            .expect("a route");
+        assert!(is_heavy(spec, b"{}"));
+        assert!(is_heavy(
+            spec,
+            json!({ "asset_id": "00" }).to_string().as_bytes()
+        ));
+        assert!(is_heavy(
+            spec,
+            json!({ "asset_id": "00", "limit": 1, "offset": 0, "block_identifier": {} })
+                .to_string()
+                .as_bytes()
+        ));
+        assert!(is_heavy(spec, b"[1]"));
+        assert!(is_heavy(spec, b"not json"));
+    }
+
+    #[test]
+    fn lists_are_heavy_from_the_deep_offset_on() {
+        for path in DEEP_PAGED {
+            assert!(!heavy(path, &json!({})), "{path}");
+            assert!(!heavy(path, &json!({ "limit": 50 })), "{path}");
+            assert!(!heavy(path, &json!({ "offset": 0 })), "{path}");
+            assert!(
+                !heavy(path, &json!({ "offset": HEAVY_OFFSET - 1 })),
+                "{path}"
+            );
+            assert!(heavy(path, &json!({ "offset": HEAVY_OFFSET })), "{path}");
+            assert!(heavy(path, &json!({ "offset": 1_000_000 })), "{path}");
+            let spec = ROUTES
+                .iter()
+                .find(|spec| spec.path == *path)
+                .expect("a route");
+            assert!(!is_heavy(spec, b"[1]"), "{path}");
+            assert!(!is_heavy(spec, b"not json"), "{path}");
+        }
     }
 }

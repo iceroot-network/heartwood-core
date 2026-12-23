@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -68,6 +69,57 @@ class Metadata(unittest.TestCase):
         self.assertTrue(docs.badge(d, "ab" * 32, "Gold", "GLD")["verified"])
         self.assertFalse(docs.badge(d, "cd" * 32, "Gold", "GLD")["verified"])
         self.assertFalse(docs.badge(d, "ab" * 32, "Other", "GLD")["name_matches"])
+
+
+class DeepNesting(unittest.TestCase):
+    """Past the interpreter's recursion, the text is read again without recursion: the first failure in reading order
+    is still the answer (asset-metadata.md, the JSON stage), whatever the interpreter's limit."""
+
+    CASES = (
+        (b"[" * 2000 + b"]" * 2000, "not_an_object"),
+        (b"[" * 2000, "not_json"),
+        (b'{"schema":1,"a":' + b"[" * 2000 + b"]" * 2000 + b',"a":1}', "duplicate_key"),
+        (b'{"a":' + b"[" * 2000 + b"]" * 2000 + b",}", "not_json"),
+        (b'{"a":' + b"[" * 2000 + b"1" * 65 + b"]" * 2000 + b"}", "bad_number"),
+        (b'{"a":' + b"[" * 2000 + b"NaN" + b"]" * 2000 + b"}", "not_json"),
+        (b'{"a":' + b"[" * 2000 + b"]" * 2000 + b"}", "too_deep"),
+        (b"[" * 50 + b"]" * 50, "not_an_object"),
+    )
+
+    def test_the_first_failure_in_reading_order_is_the_answer(self):
+        for data, want in self.CASES:
+            self.assertEqual(code(docs.parse_json, data, docs.MAX_METADATA_BYTES), want, data[:24])
+            with unittest.mock.patch.object(docs.json, "loads", side_effect=RecursionError):
+                self.assertEqual(code(docs.parse_json, data, docs.MAX_METADATA_BYTES), want, data[:24])
+
+    def test_the_reading_without_recursion_answers_every_vector_as_json_does(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../vectors/ac/ac-docs.jsonl")
+        texts = [b"", b" ", b"[]", b"{}", b" {} ", b"{}x", b"[1,]", b"[01]", b"[-0.5e+3, 1E2, -1]", rb'"\u00e9"',
+                 rb'{"a":"\x"}', rb'{"a":"\n\u0000\ud800"}', b'{"a":"\t"}', b"[true,false,null,nullx]", b"[-Infinity]",
+                 b"[Infinity]", b'{"a" : [ 1 , { } , [ ] ] }', b'{"a":1 "b":2}', b"\t\n\r[\n]\r", b"\x0c{}"]
+        with open(path) as vectors:
+            for line in vectors:
+                record = json.loads(line)
+                if "text" in record.get("input", {}):
+                    texts.append(record["input"]["text"].encode())
+        for data in texts:
+            plain = code(docs.parse_json, data, docs.MAX_LIST_BYTES)
+            with unittest.mock.patch.object(docs.json, "loads", side_effect=RecursionError):
+                again = code(docs.parse_json, data, docs.MAX_LIST_BYTES)
+            self.assertEqual(again, plain, data[:60])
+            if plain is None:
+                with unittest.mock.patch.object(docs.json, "loads", side_effect=RecursionError):
+                    value = docs.parse_json(data, docs.MAX_LIST_BYTES)
+                self.assertEqual(_plain(value), _plain(docs.parse_json(data, docs.MAX_LIST_BYTES)), data[:60])
+
+
+def _plain(x):
+    """A parsed value with each number as its token, to compare two readings."""
+    if isinstance(x, dict):
+        return {k: _plain(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_plain(v) for v in x]
+    return ("number", x.token) if isinstance(x, docs._Number) else x
 
 
 if __name__ == "__main__":

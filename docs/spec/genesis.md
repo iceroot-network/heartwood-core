@@ -298,14 +298,25 @@ participation pool, which is issued as lines bound to participants and has no ac
 | Long-term reserve | `reserve` | 10,000,000, plus the participation pool's remainder | yes | no |
 | Community and ambassadors | `community` | 5,000,000 | yes | no |
 
-**Bound lines.** A bound line is an issuance line to a participant's or a hunter's address that is charged to a
+**Bound lines.** A bound line is an entitlement of a participant's or a hunter's address that is charged to a
 pool. Only the participation, security and developer pools take bound lines; a line charged to another pool is
 `pool_not_chargeable`. A line of amount 0 is `amount_zero`. The issuance of a pool account is the pool's
 allocation less the lines charged to it; the reserve also takes what the participation pool does not issue
 (the allocation less its lines). Lines charged to one pool whose amounts sum beyond a `u128` are
 `amount_overflow`. A pool that is charged more than it holds is `pool_overdrawn`. A pool
 charged in full (its allocation less its lines is 0) gets no issuance line for its account, because every
-amount of a record is above 0; its account is still converted (below).
+amount of a record is above 0. Its account is still converted (below).
+
+Charge each bound line to its own pool. Combine earnings within a pool before listing them.
+A second line with the same pool and recipient, or a line to a pool account, is refused
+(`not_increasing`). When a recipient earns from several pools, sum the charges with checked
+arithmetic and issue one credit in the usual address order. In this case the offline
+`genesisBlock.json` includes `view.entitlements` for every bound recipient. Its keys are the
+addresses used in the decoded issuance. Each value lists the zero-based `line` in
+`distribution.json`, the source `pool` and the decimal base-unit `amount` for each charge.
+Their sum must equal that recipient's single issuance amount. The manifest covers both files,
+and `genesis verify` recomputes the mapping. Plans with no shared recipients retain their
+existing output.
 
 **The accounts.** The six pools that hold an account name one address each: a missing one is
 `pool_account_missing`, one given twice, or two pools sharing an address, is `pool_account_duplicate`, and an
@@ -422,7 +433,15 @@ docstring is the authoritative wording.
    `bad_block_time`, `genesis_before_epoch`, `slot_overflow` and `amount_overflow` (a profile whose tranches
    sum beyond a `u128`; not reachable with the DRAFT constants).
 
-The schedule has no transactions yet: see Open points.
+6. **Unsigned rehearsal.** `heartwood genesis team-lock draft` verifies this same file against
+   the supplied inputs before constructing one ROOT `TIME_LOCK_TRANSFER` with an empty memo.
+   The caller supplies a sender, recipient, next nonce and fee in base units. The offline
+   `heartwood-team-lock-draft/1` file records those fields, the schedule inputs and total,
+   the unsigned bytes, transaction ID and the amount, unlock slot and escrow ID for every
+   tranche. Addresses and IDs are 32 bytes in hexadecimal. Tranche 1 corresponds to entry 0
+   in the [escrow ID calculation](assets.md). Only the unsigned transaction is encoded.
+   Signers must separately confirm the chain, active time-lock rules (including capacity for
+   16 entries), account, nonce, available balance and fee before use.
 
 ## Example: an issuance record
 
@@ -530,8 +549,4 @@ valid block whatever these say. The codes are stable names for tools to compare.
   not decided by the block rules, which accept both when the request is signed by the multisig members after
   the conversion. PROVISIONAL (pool-account-registrations): the distribution profile refuses both
   (`protocol_account_registration`, above). No command makes such a request.
-- The team lock's transactions are not drafted: they wait for the time-locked transfer type of the asset
-  operations and for ROOT's asset id, neither of which this specification defines yet. When they land, the
-  schedule file gains a section of drafts (one transaction of 16 entries while the time-lock entry limit is at
-  least 16, several otherwise) and the verifier and the reference check it.
 - The allocation, amount and tranche constants of the distribution profile and of the team lock are DRAFT, not final.

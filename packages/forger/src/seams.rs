@@ -179,8 +179,8 @@ pub trait RelayLink: Send + Sync {
     /// that finds no ready host is returned, as it leaves the reference's slot check.
     fn sync_with_network(&self) -> impl Future<Output = Result<(), RelayError>> + Send;
 
-    /// `emitEvent`, sent only when some host's address text contains `127.0.0.1` or `::1` (the
-    /// reference's substring test), to the selected host; otherwise, and on a failure, an error
+    /// `emitEvent`, sent only when some host's address is a loopback address of this machine
+    /// ([`crate::client::is_local`]), to the selected host; otherwise, and on a failure, an error
     /// line is logged.
     fn emit_event(&self, event: ForgerEvent) -> impl Future<Output = ()> + Send;
 
@@ -196,6 +196,12 @@ pub trait RelayLink: Send + Sync {
     /// forger's clock, or its answers leave every attempt out of sync): the next selection takes
     /// the next relay that is ready for a while. Nothing to do by default.
     fn pass_over(&self) {}
+
+    /// How many relays the link holds. One by default: the slot loop then reads a relay's network
+    /// state in the validators' own slots alone.
+    fn relays(&self) -> usize {
+        1
+    }
 
     /// The relay last selected, as the operator knows it (`host:port`), for the lines that say
     /// where an answer came from. Unknown by default.

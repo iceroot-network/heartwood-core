@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use heartwood_api::ApiConfig;
 use heartwood_api::routes::{ROUTES, Route, Served as ServedBy};
-use heartwood_api::views::{PeerRecord, SyncView};
+use heartwood_api::views::{PeerRecord, SyncView, UnknownActivation};
 use heartwood_blockchain::ChainRules;
 use heartwood_crypto::transactions::json::to_submit_json;
 use heartwood_crypto::transactions::registry::OperationKind;
@@ -66,7 +66,7 @@ async fn the_list_and_the_options_name_the_network_and_what_it_allows() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body["version"],
-        json!({ "api_version": "2", "node_version": "0.2.0" })
+        json!({ "api_version": "2", "node_version": "0.2.1" })
     );
     let allow = &body["allow"];
     let types: Vec<&str> = allow["operation_types"]
@@ -120,7 +120,7 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     assert_eq!(
         body["metadata"],
         json!({
-            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.0",
+            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.1",
             "round": 4, "seats": 1,
         })
     );
@@ -133,6 +133,7 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
         syncing: true,
         target_height: Some(9),
         far_behind: false,
+        unknown_activation: None,
     });
     let (_, body) = served
         .ask("/network/status", json!({ "metadata": {} }))
@@ -140,6 +141,63 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     assert_eq!(
         body["sync_status"],
         json!({ "current_index": 4, "target_index": 9, "stage": "syncing", "synced": false })
+    );
+
+    // Level with the peers that are left, while the node's own tip is not current: peers that
+    // left for an activation this node does not know leave only peers as stuck as it is. Not
+    // synced, and the activation the seats announce is named with its count.
+    served.peers.set_sync(SyncView {
+        syncing: true,
+        target_height: Some(4),
+        far_behind: false,
+        unknown_activation: Some(UnknownActivation {
+            height: 36_000,
+            protocol_version: 3,
+            seats: 40,
+            of: 53,
+            quorum: 36,
+            upgrade_required: false,
+        }),
+    });
+    let (_, body) = served
+        .ask("/network/status", json!({ "metadata": {} }))
+        .await;
+    assert_eq!(
+        body["sync_status"],
+        json!({ "current_index": 4, "target_index": 4, "stage": "syncing", "synced": false })
+    );
+    assert_eq!(
+        body["metadata"]["unknown_activation"],
+        json!({
+            "height": 36_000, "protocol_version": 3, "seats": 40, "of": 53, "quorum": 36,
+            "upgrade_required": false,
+        })
+    );
+
+    // Held for it: not synced and stage `upgrade_required`, even level with the peers and idle.
+    served.peers.set_sync(SyncView {
+        syncing: false,
+        target_height: Some(4),
+        far_behind: false,
+        unknown_activation: Some(UnknownActivation {
+            height: 5,
+            protocol_version: 3,
+            seats: 36,
+            of: 53,
+            quorum: 36,
+            upgrade_required: true,
+        }),
+    });
+    let (_, body) = served
+        .ask("/network/status", json!({ "metadata": {} }))
+        .await;
+    assert_eq!(
+        body["sync_status"],
+        json!({ "current_index": 4, "target_index": 4, "stage": "upgrade_required", "synced": false })
+    );
+    assert_eq!(
+        body["metadata"]["unknown_activation"]["upgrade_required"],
+        json!(true)
     );
     served.node.stop().expect("a clean stop");
 }
@@ -335,7 +393,22 @@ async fn the_fees_are_those_of_the_next_block_and_the_estimates_follow_the_floor
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_fee_estimates_refuse_an_unknown_operation_a_large_size_and_too_many_entries() {
     let served = Served::start("fees-refused", Setup::new(1)).await;
+    for signatures in [5, 6, 7] {
+        let estimates =
+            json!([{ "operation": "NAME_CLAIM", "size": 28000, "signatures": signatures }]);
+        let (status, body) = served
+            .ask("/network/fees", json!({ "estimates": estimates }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["estimates"][0]["signatures"], signatures);
+        assert!(body["estimates"][0]["fee"].is_string());
+    }
     let cases = [
+        (
+            json!([{ "operation": "NAME_CLAIM", "size": 28000, "signatures": 8 }]),
+            "bad_number",
+            "estimates[0].signatures",
+        ),
         (
             json!([{ "operation": "SWAP", "size": 100, "signatures": 1 }]),
             "unknown_type",
@@ -1104,6 +1177,7 @@ async fn a_submission_over_the_pools_count_or_to_a_node_far_behind_is_refused_wh
         syncing: true,
         target_height: Some(500),
         far_behind: true,
+        unknown_activation: None,
     });
     let (status, body) = served
         .ask("/transaction/submit", json!({ "transactions": [entry] }))
@@ -1320,4 +1394,160 @@ async fn the_openapi_document_describes_every_relay_route_and_marks_history_rout
         (StatusCode::NOT_IMPLEMENTED, json!(5003), json!("indexer"))
     );
     served.node.stop().expect("a clean stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_requires_negotiation_and_never_presents_a_projection_as_signed_bytes() {
+    use heartwood_crypto::blocks::merkle::witness_leaf;
+    use heartwood_crypto::transactions::Transaction;
+    use heartwood_crypto::transactions::types::Operation;
+    let off = Served::start("unconfigured-history", Setup::new(1)).await;
+    let (_, options) = off.ask("/network/options", json!({})).await;
+    assert!(options.get("history_versions").is_none());
+    let query = json!({"block_identifier":{"index":2},"include_raw":true,"history_version":1});
+    let (_, rejected) = off.ask("/block", query.clone()).await;
+    assert_eq!(refusal(&rejected), ("unknown_field", "history_version"));
+    let (_, full) = off
+        .ask(
+            "/block",
+            json!({"block_identifier":{"index":2},"include_raw":true}),
+        )
+        .await;
+    let before = &full["block"]["transactions"][0]["metadata"];
+    assert!(before.get("raw").is_some() && before.get("witness_status").is_none());
+    off.node.stop().unwrap();
+
+    let mut setup = Setup::new(2);
+    setup.history = Some(2);
+    let served = Served::start("history", setup).await;
+    let (_, options) = served.ask("/network/options", json!({})).await;
+    assert_eq!(options["history_versions"], json!([1]));
+    let (_, rejected) = served
+        .ask("/block", json!({"block_identifier":{"index":2}}))
+        .await;
+    assert_eq!(
+        refusal(&rejected),
+        ("history_version_required", "history_version")
+    );
+    let (status, answer) = served.ask("/block", query).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let block = &answer["block"];
+    let tx = &block["transactions"][0];
+    let metadata = &tx["metadata"];
+    assert!(metadata.get("raw").is_none() && metadata.get("witness").is_none());
+    assert_eq!(metadata["witness_status"], "sealed");
+    let view = served.handle.committed();
+    let original = view
+        .last_blocks
+        .iter()
+        .find(|b| b.block.height == 2)
+        .unwrap();
+    let signed =
+        Transaction::<Operation>::decode(&original.transactions[0].bytes, &served.net.tx_rules)
+            .unwrap();
+    assert_eq!(metadata["unsigned"], hex::encode(signed.unsigned_bytes()));
+    assert_eq!(
+        metadata["witness_digest"],
+        hex::encode(&witness_leaf(signed.witness_bytes()))
+    );
+    assert_eq!(metadata["size"], signed.len());
+    assert_eq!(
+        metadata["carried_key"],
+        hex::encode(signed.carried_key().unwrap().as_bytes())
+    );
+    assert_eq!(
+        block["metadata"]["size"],
+        heartwood_api::render::block_size(original)
+    );
+    let unversioned = |id: &Value| {
+        json!({
+            "block_identifier": block["block_identifier"],
+            "transaction_identifier":{"hash":id}
+        })
+    };
+    let (_, unavailable) = served
+        .ask(
+            "/block/transaction",
+            unversioned(&tx["transaction_identifier"]["hash"]),
+        )
+        .await;
+    assert_eq!(
+        refusal(&unavailable),
+        ("history_version_required", "history_version")
+    );
+    let (_, missing) = served
+        .ask("/block/transaction", unversioned(&json!(ROOT)))
+        .await;
+    assert_eq!(missing["code"], 2001);
+    let (status, credit) = served
+        .ask(
+            "/block/transaction",
+            unversioned(&block["block_identifier"]["hash"]),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        credit["transaction"]["transaction_identifier"]["hash"],
+        block["block_identifier"]["hash"]
+    );
+    for item in block["transactions"].as_array().unwrap() {
+        let (_, lookup) = served
+            .ask(
+                "/block/transaction",
+                json!({
+                    "block_identifier": block["block_identifier"],
+                    "transaction_identifier": item["transaction_identifier"],
+                    "include_raw":true, "history_version":1
+                }),
+            )
+            .await;
+        assert_eq!(&lookup["transaction"], item);
+    }
+    let (_, full) = served
+        .ask(
+            "/block",
+            json!({"history_version":1,"include_raw":true,"block_identifier":{"index":3}}),
+        )
+        .await;
+    let metadata = &full["block"]["transactions"][0]["metadata"];
+    assert_eq!(metadata["witness_status"], "full");
+    assert!(metadata.get("raw").is_some() && metadata.get("witness").is_some());
+    served.node.stop().unwrap();
+}
+
+#[test]
+fn original_lengths_need_one_feasible_result_per_row() {
+    use heartwood_crypto::transactions::codec::{MAX_WITNESS_ENTRIES, WITNESS_SIGNATURE_LEN};
+    use heartwood_database::sealing::signed_sizes;
+    let net = Net::new(1, 2, Limits::default());
+    let rows: Vec<_> = (1..=3)
+        .map(|nonce| net.transfer_paying(0, nonce, 10_000, net.others[1].address, 10))
+        .collect();
+    let entry = 6 + WITNESS_SIGNATURE_LEN;
+    let most = (usize::from(MAX_WITNESS_ENTRIES) - 1) * entry;
+    let least: usize = rows.iter().map(|tx| tx.len()).sum();
+    let sizes = |total| signed_sizes(&rows, u32::try_from(total).unwrap());
+    assert_eq!(
+        sizes(least).unwrap(),
+        [
+            Some(rows[0].len()),
+            Some(rows[1].len()),
+            Some(rows[2].len())
+        ]
+    );
+    assert_eq!(
+        sizes(least + entry).unwrap(),
+        [Some(rows[0].len()), None, None]
+    );
+    assert_eq!(
+        sizes(least + 2 * most).unwrap(),
+        [
+            Some(rows[0].len()),
+            Some(rows[1].len() + most),
+            Some(rows[2].len() + most)
+        ]
+    );
+    for impossible in [least - 1, least + 1, least + 2 * most + entry] {
+        assert!(sizes(impossible).is_err());
+    }
 }

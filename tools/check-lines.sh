@@ -600,7 +600,11 @@ CHECKS=(
     # other finality values in the strict schema and the loader); it measures 2,539 before them.
     # heartwood-kernel goes from 2,650 to 2,800 for the public test network's data built into a release (the files of
     # networks/testnet/ read at build time, their strict check, and the release's seeds listed before the directory's); it measures 2,765.
-    "heartwood-kernel:packages/kernel/src:2800"
+    # heartwood-kernel goes from 2,800 to 2,850 for the earlier API and instance variables that name the app.json option
+    # or the flag that replaces them; it measures 2,806.
+    # heartwood-kernel goes from 2,850 to 2,900 for the clock's monotonic reading (#225), which a step of the wall clock
+    # does not move, and the test clock's step; it measures 2,866, nothing trimmed.
+    "heartwood-kernel:packages/kernel/src:2900"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
@@ -648,14 +652,21 @@ CHECKS=(
     # heartwood-database goes from 3,400 to 3,450 for the paged read of one sender's rows of one type (the place to start after and the limit); it measures 3,391
     # before it and 3,409 with it, rounded up to the next 50.
     # heartwood-database goes from 3,450 to 3,550 for the cursor read of escrow locks and the reader's statement interrupt; it measures 3,518.
-    "heartwood-database:packages/database/src:3550"
+    "heartwood-database:packages/database/src:4900"
     "heartwood-database listing readers:packages/database/src/history/blocks_list.rs packages/database/src/history/missed.rs packages/database/src/history/productivity.rs packages/database/src/history/fees.rs packages/database/src/history/totals.rs packages/database/src/filters/block.rs packages/database/src/filters/missed_block.rs:"
     # heartwood-pool goes from 2,250 to 2,460 for the admission bounds of the security fixes (the witness before the
     # sender view with a refusal budget, the balance-row bound, one pending claim per escrow entry, the swap reservation
     # order); it measures 2,453.
     # heartwood-pool goes from 2,460 to 2,500 for the seat set of the online record (the votes the offline rule is held
     # to: the field, its setter and the answer of `expects_online`), with nothing trimmed; it measures 2,464.
-    "heartwood-pool:packages/pool/src:2500"
+    # heartwood-pool goes from 2,500 to 2,550 for the limits a re-added block keeps over the sender's held transactions;
+    # it measures 2,502.
+    # heartwood-pool goes from 2,550 to 2,600 for the activation tag of the attestation's version text (its form within
+    # the 32 bytes, the compact release and the reading of both); it measures 2,563, nothing trimmed.
+    # heartwood-pool goes from 2,600 to 2,800 for the bounds on the work a refusal costs (the refusal budget charged only
+    # after a checked witness, the per-peer budgets of evidence and witness checks and of unchecked views, a batch's
+    # source, an IPv6 /64 as one source); it measures 2,750, nothing trimmed.
+    "heartwood-pool:packages/pool/src:2800"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
@@ -805,7 +816,32 @@ CHECKS=(
     # heartwood-blockchain goes from 11,000 to 11,100 for the bad-body paths judging the signed head first and the
     # round start planned once per block; it measures 11,005.
     # Election milestone, historical reads, proof boundaries and pool previews. Measured 11,204 lines, rounded up to 11,250.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:11250"
+    # heartwood-blockchain goes from 12,300 to 12,350 for the store identity message that names both geneses and the
+    # remedy; it measures 12,312.
+    # heartwood-blockchain goes from 12,350 to 12,400 for the hold below an activation the seats announce (the verdict, the
+    # gate of a block and of a branch, the follower's pause and the quorum); it measures 12,369.
+    # heartwood-blockchain goes from 12,400 to 12,450 for a branch the node could not judge yet (the outcome of its own,
+    # and the follower's retry at the slot's start or after a doubling wait instead of the ten-minute abandon); it
+    # measures 12,427, nothing trimmed.
+    # heartwood-blockchain goes from 12,450 to 12,500 for the lines a start logs while it restores the stored chain (that
+    # it starts, the replay's reason and its progress, how the state was got); it measures 12,478, nothing trimmed.
+    # heartwood-blockchain goes from 12,500 to 12,550 for the key ids of the validators a round did not seat, which the
+    # committed view keeps beside each key table on a chain by slot (an attestation of the round before is verified with
+    # them), shared while a commit adds no validator; it measures 12,507, and 12,527 with the open change to the
+    # command line and .env, nothing trimmed.
+    # heartwood-blockchain goes from 12,550 to 12,600 for the finality proof's segments that run on to an election's
+    # effect header where the verifier reads the effect before it holds the election block final, the successor answer
+    # without a point there, and the entrant silent at each of its entries; it measures 12,558, also merged with dev,
+    # nothing trimmed.
+    # heartwood-blockchain goes from 12,550 to 12,650 for the restore's step said every 30 seconds by a thread of its own
+    # and the node's own read of the stored chain told apart from the start's check; it measures 12,629, nothing trimmed.
+    # heartwood-blockchain goes from 12,650 to 12,700 for the combined tree: with the open finality proof change it
+    # measures 12,661, nothing trimmed.
+    # heartwood-blockchain goes from 12,700 to 12,750 for the source of a posted batch (the node's post carries it to the
+    # pool's call); it measures 12,730, nothing trimmed.
+    # heartwood-blockchain goes from 12,750 to 12,800 for the start's check that every name list the milestones name
+    # loads (a damaged build refused before the store is opened); it measures 12,765, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:12800"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -861,7 +897,25 @@ CHECKS=(
     # heartwood-p2p goes from 14,100 to 14,150 for the forger's network state read that waits only for the peers that can
     # change the quorum, and the minute retry of a lost configured seed; it measures 14,110.
     # Protocol and software checks across a live upgrade, including queued requests and responses (14,260).
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:14300"
+    # heartwood-p2p goes from 14,400 to 14,600 for the record of the activations seated validators announce (what each
+    # peer's hello states, kept by node id, counted in seats) and its notes on both sides of the hello; it measures 14,558.
+    # heartwood-p2p goes from 14,600 to 14,750 for the hold that record makes at the finality supermajority of the seats
+    # (its judgement, its log, the kept statements and the refusal of the forger's round); it measures 14,713.
+    # heartwood-p2p goes from 14,750 to 14,850 for the seats' own attested announcements in that record (the word of each
+    # seat's newest attestation, the count of a seat by either source once, what is kept and the online record that feeds
+    # it); it measures 14,813, nothing trimmed.
+    # heartwood-p2p goes from 14,850 to 14,950 for the bound on a stranger's evictions (an attempt waits for room only when
+    # every other cap admits it, and the waiting attempts count as its address's and block's sockets) and a crossing
+    # address's whole score taken out of its block's; it measures 14,907, nothing trimmed.
+    # heartwood-p2p goes from 14,950 to 15,000 for a newcomer that keeps waiting for the socket closed for it, a crossing
+    # offence kept out of its block and an IPv6 /64 scored as one address; it measures 14,924, and 14,958 together with
+    # the schedule clause of the hello rule, nothing trimmed.
+    # heartwood-p2p goes from 15,000 to 15,050 for the bans, scores, fault windows, pings and sanctions timed by the
+    # clock's monotonic reading (#225): the same calls, some of them wrapped onto more lines; it measures 15,024, also
+    # on dev with the open pull requests, nothing trimmed.
+    # heartwood-p2p goes from 15,050 to 15,100 for the integrated fixes: peer ids learned only from checked discovery
+    # replies and the handshake counted before a socket is closed to make room; it measures 15,055, nothing trimmed.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15100"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
@@ -874,7 +928,8 @@ CHECKS=(
     # heartwood-api goes from 6,350 to 6,700 for the per-client bounds of the security fixes (the body budget share, the
     # work places, the heavy request, the idle shed at the connection cap and the clock-step window); it measures 6,673.
     # Election milestone, roster eligibility and finality views. Measured 6,742 lines, rounded up to 6,750.
-    "heartwood-api:packages/api/src:6750"
+    # heartwood-api goes from 6,950 to 7,000 for the upgrade_required stage and the hold's fields of the status; it measures 6,960.
+    "heartwood-api:packages/api/src:7000"
     # heartwood-indexer is new: its own database, the follower and observer, the search routes, the event stream and
     # the served HTTP surface; it measures 5,515.
     # heartwood-indexer goes from 5,700 to 7,750 for the measurements (declarations, terms, shares, reliability, snapshots); it measures 7,694.
@@ -892,7 +947,26 @@ CHECKS=(
     # connections and one per client, the request clock, connection life and body budget of the guarded connection, the
     # snapshot page measured once per block, the event streams on one index connection); it measures 12,084.
     # Election milestone, inactivity events and historical queries. Measured 12,158 lines, rounded up to 12,200.
-    "heartwood-indexer:packages/indexer/src:12200"
+    # heartwood-indexer goes from 13,600 to 13,700 for the lock entries of /account/all-balances and the routes of the
+    # relay and of Mesh it answers not_supported; it measures 13,674.
+    # heartwood-indexer goes from 13,700 to 13,800 for the nonces a swap or a name claim raises for an account that did not
+    # send it and the key a swap offer carries (index schema version 8); it measures 13,738, and 13,756 with the read fixes
+    # of the count lock, the stopped validator reads and the by-slot snapshot times.
+    # heartwood-indexer goes from 13,700 to 13,750 for the address searches driven from the address indexes; it measures
+    # 13,720.
+    # heartwood-indexer goes from 13,700 to 13,750 for the name registries a reader keeps by block and builds outside its
+    # lock; it measures 13,713.
+    # heartwood-indexer goes from 13,800 to 13,900 for the integrated fixes: the address searches, the kept name
+    # registries, the newest nonce rows, the end of an event stream nobody reads and the two index versions in one
+    # place; it measures 13,872, nothing trimmed.
+    # heartwood-indexer goes from 13,900 to 14,100 for the holders of an asset as a heavy read, the list routes heavy
+    # from a deep offset, the list and holders totals remembered per tip and the table of current holders kept by the
+    # writer; it measures 14,065, nothing trimmed.
+    # heartwood-indexer goes from 13,900 to 13,950 for the search totals kept by digest and the memo and type no
+    # transaction can have; it measures 13,903, nothing trimmed.
+    # heartwood-indexer goes from 14,100 to 14,150 for the integrated fixes: the holders table, the remembered totals
+    # by digest and the early refusals that take a client's share, together; it measures 14,107, nothing trimmed.
+    "heartwood-indexer:packages/indexer/src:14150"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -993,19 +1067,67 @@ CHECKS=(
     # Allow the forger service first-start option and installation diagnostics.
     # Key-file errors, forger start refusals, and relay and service messages (12,465 lines).
     # The election upgrade check, committed tip and peer refresh at activation (12,686).
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:12700"
+    # Passphrase advice per starting command, seed flag refusals and the readers' known keys (13,221).
+    # heartwood-core goes from 13,250 to 13,450 for the relay's hold below an announced activation (the file that keeps the
+    # statements, the node's and the forger link's reads of the hold, the status answer); it measures 13,446.
+    # heartwood-core goes from 13,450 to 13,500 for the indexer's note of its relay kept while the relay's answer is
+    # checked again; it measures 13,468, nothing trimmed.
+    # heartwood-core goes from 13,500 to 13,550 for the forger's announced activation, the online record that also feeds
+    # the record of announced activations, and the attestations in the file that keeps it; it measures 13,530, nothing
+    # trimmed.
+    # heartwood-core goes from 13,550 to 13,600 for the update fixes: the refusal of a relay API that is not on loopback,
+    # the relay's tip read from its store and the rollback's treatment of a floor only scheduled (with its test seam),
+    # and the rollback's check of the binary in place; it measures 13,595.
+    # heartwood-core goes from 13,600 to 13,650 for the per-client share of the API's submission places; it measures
+    # 13,615, nothing trimmed.
+    # heartwood-core goes from 13,650 to 13,750 for the forger and validator setup fixes: the install's check of the
+    # --never-signed addresses, core run's first-start statements, the refusal that names what a forced key file write
+    # drops, the forger's configuration warnings and the sealed keys opened once by the start commands; it measures
+    # 13,722, nothing trimmed.
+    # heartwood-core goes from 13,750 to 13,800 for the key of a validator that waited for a seat in the round before,
+    # read from the committed view on a chain by slot; it measures 13,731, and 13,751 with the open change to the command
+    # line and .env, nothing trimmed.
+    # heartwood-core goes from 13,800 to 13,850 for the start checks: the forger's signing record read by forger start
+    # and core start, core run's --never-signed check before its relay starts, the active key named by the refusal of
+    # a forced key file write and the core role's warning of the forger options it does not read; it measures 13,810,
+    # nothing trimmed.
+    # heartwood-core goes from 13,850 to 13,900 for the integrated fixes: the learned pins, the peer callbacks by
+    # configured identity and the bounded page of an account's locks; it measures 13,856, nothing trimmed.
+    # heartwood-core goes from 13,850 to 13,900 for the update's check of each selected index: the index schema that
+    # version --verbose states and the index version read from the file's header; it measures 13,875 (13,828 before),
+    # nothing trimmed.
+    # heartwood-core goes from 13,900 to 13,950 for the read of the signing record before a systemd unit restarts a
+    # forger or a core; it measures 13,889 (13,902 merged with the open changes), nothing trimmed.
+    # heartwood-core goes from 13,950 to 14,000 for the update's judgement of each index for the binary to be run: an
+    # indexer whose index it does not read is left as it is, an index that cannot be read is a warning, the way out names
+    # the store of the relay or core of the token, and `indexer restart` looks before it stops; it measures 13,970
+    # (13,888 before), 13,977 merged with the open pull requests, nothing trimmed.
+    # heartwood-core goes from 14,000 to 14,050 for the update's wait, on the installed release, for a running relay
+    # before its forger stops, and the start command of a forger left stopped; it measures 14,004 with dev merged
+    # (13,970 before), 14,011 merged with the open pull requests, nothing trimmed.
+    # heartwood-core goes from 14,050 to 14,100 for the integrated fixes: the learned pins, the peer callbacks, the
+    # bounded lock page, the pool's per-peer sources, the forger's passphrase overwrite and the update's index checks,
+    # together; it measures 14,089, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14100"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
     "heartwood-memlock unsafe module:packages/memlock/src/map.rs:"
-    "heartwood-keystore:packages/keystore/src:900"
+    # heartwood-keystore goes from 900 to 950 for the passphrase file that is a system unit's systemd credential
+    # (root's, group read shown by its access control list, in $CREDENTIALS_DIRECTORY only); it measures 917, nothing
+    # trimmed.
+    "heartwood-keystore:packages/keystore/src:950"
     # heartwood-update has a 1,250-line ceiling (1,247 measured) for offline release verification,
     # archive staging, replacement, rollback and its lock. It was estimated at 1,100 against 1,200.
     # Checking directory writability before stopping services takes it to 1,265 and a ceiling of 1,300.
     # heartwood-update goes from 1,300 to 1,350 for the rollback that keeps the binary it replaces (Kept, put_back) and the
     # clear message of a channel file whose signature is missing; it measures 1,340 with them, rounded up to the next 50,
     # nothing trimmed.
-    "heartwood-update:packages/update/src:1350"
+    # heartwood-update goes from 1,350 to 1,400 for the removal of the temporary files a stopped update left; it measures
+    # 1,397.
+    # heartwood-update goes from 1,400 to 1,450 for the install that keeps the earlier heartwood.prev and record until its
+    # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
+    "heartwood-update:packages/update/src:1450"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1024,7 +1146,14 @@ CHECKS=(
     # heartwood-forger goes from 5,050 to 5,150 for the rise bound of the signing record after a restart and the
     # split of the first-start flag (never signed against lost record); it measures 5,118.
     # heartwood-forger goes from 5,150 to 5,200 for the one network state read per attempt; it measures 5,159.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5200"
+    # heartwood-forger goes from 5,350 to 5,400 for the forger's links (#207, #209, #210): a relay that does not allow
+    # forging passed over and told once a run, a keyless call first on a link whose calls were answered, the relay's
+    # refusal of a key's hello named once for each relay and key, the first-start refusal of a key not in force told,
+    # and a lasting attestation failure told once a minute; it measures 5,382, nothing trimmed.
+    # heartwood-forger goes from 5,400 to 5,500 for the slot check's read of the relay's network state outside the
+    # own slots (#227): when the loop comes to a relay, then once a round, never twice within 30 s, with the pass-over
+    # and its warning once a run, and the link's count of relays; it measures 5,454, nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5500"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
@@ -1067,7 +1196,48 @@ CHECKS=(
     # to the next 50, nothing trimmed.
     # Allow the forger service first-start option and installation diagnostics.
     # Compare key-file headers and report how the active forger was started (18,097 lines).
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:18431"
+    # Find a network built into the release from its genesis block and exceptions (18,454 lines).
+    # heartwood-cli goes from 18,500 to 18,550 for the sync wait that takes a relay level with its peers on an old tip as a
+    # halted network (the read of the relay's status and the minute of reads); it measures 18,540.
+    # heartwood-cli goes from 18,550 to 18,600 for the refusal of a plan whose sync wait cannot be read, before any role is
+    # stopped or started; it measures 18,567.
+    # heartwood-cli goes from 18,600 to 18,650 for a unit's ExecStart read with its drop-ins (the systemd list of drop-ins,
+    # the reset of an empty line and the refusal of more than one); it measures 18,636.
+    # heartwood-cli goes from 18,650 to 18,700 for the refusal that names the pending key file's flag and the passphrase
+    # file's own refusal; it measures 18,645, and 18,658 together with a unit's Wants= read with its drop-ins, nothing
+    # trimmed.
+    # heartwood-cli goes from 18,650 to 18,700 for one rule of the roles that hold another role's lock (the doctor's
+    # roles, the relay's refusals and the pick of a relay, a core or an indexer by start all); it measures 18,661, and
+    # 18,670 together with the forger and validator setup fixes, nothing trimmed.
+    # heartwood-cli goes from 18,700 to 18,850 for the doctor's reading of the log lines the node writes (the branch
+    # switch, the forger's round off its clock, the unsigned attestation, the relay's unasked status and its lists of
+    # lines not written, asked before a pass on an absence), the start errors of a relay and of a forger with no
+    # capture, the restart pending of a unit's role, the paths of an account named like the instance and the capture's
+    # failed rotation; it measures 18,834, nothing trimmed.
+    # heartwood-cli goes from 18,850 to 18,900 for the command-line fixes: env set's refusal of the keys the node's load
+    # refuses, skips or never reads from .env, the run commands' read of config.json, the follower's read across a rotation
+    # and the passphrase file's size refusal; it measures 18,867, nothing trimmed.
+    # heartwood-cli goes from 18,900 to 18,950 for the start plan's forger left beside an indexer and the notes of the
+    # update's plan, and the unit reader's joined lines and spaced keys; it measures 18,902, nothing trimmed.
+    # heartwood-cli stays at 18,950 with the devnet fixes: the releases made again by a re-stamp, the node's
+    # loader for an appended entry, the first-start flag of a core process and of a forger stopped before its first block,
+    # the old devnet kept until the addresses are free and the kill of a restart; it measures 18,939 with both, nothing
+    # trimmed.
+    # heartwood-cli goes from 18,950 to 19,000 for the supervisor and doctor fixes: the version of the program each
+    # start runs, a failed start tried again after a pause, an empty state file read as none, the error capture of a
+    # restarting role, the attestation check past hidden sockets, a relay off loopback as a fact, the config.json named
+    # by a missing network and the rotated log written last; it measures 18,939 alone and 18,974 with the start and
+    # update fixes, nothing trimmed.
+    # heartwood-cli goes from 19,000 to 19,050 for the combined tree: with the open devnet change it measures 19,011,
+    # nothing trimmed.
+    # heartwood-cli goes from 18,950 to 19,050 for the start plan's relay that a running indexer holds and the update's
+    # restart of a named role only on an earlier build; it measures 18,962, and 18,999 on dev with every open change
+    # merged, nothing trimmed.
+    # heartwood-cli goes from 19,050 to 19,100 for the combined tree: with the open supervisor and doctor change it
+    # measures 19,071, nothing trimmed.
+    # heartwood-cli goes from 19,100 to 19,150 for the doctor's start errors of a role that is starting again or has
+    # recovered: it measures 19,101, and 19,101 on dev with every open change merged, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19150"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

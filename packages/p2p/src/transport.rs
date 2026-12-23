@@ -143,10 +143,13 @@ pub async fn open(
     let reader = Reader {
         half,
         buffer,
+        taken: 0,
         frame,
         message,
         fragmented,
         total,
+        #[cfg(test)]
+        drains: 0,
     };
     Ok((reader, Writer::spawn(write)))
 }
@@ -158,7 +161,9 @@ const KEPT_BUFFER: usize = 64 * 1024;
 /// The receiving side of a connection.
 pub struct Reader {
     half: ReadHalf<Box<dyn Stream>>,
+    /// The bytes read; those before `taken` belong to frames already taken.
     buffer: Vec<u8>,
+    taken: usize,
     /// The frame whose header was read and checked, and its payload length.
     frame: Option<(FrameHeader, usize)>,
     /// The payloads of the current message's frames so far.
@@ -167,6 +172,9 @@ pub struct Reader {
     fragmented: Option<Data>,
     /// The declared lengths of the current message's frames so far.
     total: u64,
+    /// How often the buffer's front was drained, for the tests.
+    #[cfg(test)]
+    drains: u32,
 }
 
 impl Reader {
@@ -175,13 +183,13 @@ impl Reader {
     pub async fn next(&mut self, limit: usize) -> Received {
         loop {
             if self.frame.is_none() {
-                let mut cursor = Cursor::new(self.buffer.as_slice());
+                let mut cursor = Cursor::new(self.pending());
                 match FrameHeader::parse(&mut cursor) {
                     Err(_) => return PROTOCOL,
                     Ok(None) => {}
                     Ok(Some((header, length))) => {
                         let used = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
-                        self.buffer.drain(..used.min(self.buffer.len()));
+                        self.taken = self.taken.saturating_add(used).min(self.buffer.len());
                         match self.check(&header, length, limit) {
                             Ok(length) => self.frame = Some((header, length)),
                             Err(failed) => return failed,
@@ -189,17 +197,41 @@ impl Reader {
                     }
                 }
             }
-            if let Some((header, length)) = self.frame.take_if(|(_, n)| *n <= self.buffer.len()) {
-                let payload: Vec<u8> = self.buffer.drain(..length).collect();
-                self.buffer.shrink_to(KEPT_BUFFER);
+            let pending = self.pending().len();
+            if let Some((header, length)) = self.frame.take_if(|(_, n)| *n <= pending) {
+                let payload = self.pending().get(..length).unwrap_or_default().to_vec();
+                self.taken = self.taken.saturating_add(length);
+                self.compact();
                 if let Some(received) = self.complete(&header, payload) {
                     return received;
                 }
                 continue;
             }
+            self.compact();
             if matches!(self.half.read_buf(&mut self.buffer).await, Ok(0) | Err(_)) {
                 return Received::Closed(None);
             }
+        }
+    }
+
+    /// The bytes read and not yet taken as frames.
+    fn pending(&self) -> &[u8] {
+        self.buffer.get(self.taken..).unwrap_or_default()
+    }
+
+    /// Drop the bytes of the frames taken once they are half the buffer or more, as the server's
+    /// reader does, so that the bytes moved are never more than those taken: a run of small frames
+    /// costs no more than their bytes. The buffer is also cut back to [`KEPT_BUFFER`] when a large
+    /// message leaves it larger.
+    fn compact(&mut self) {
+        if self.taken > 0 && self.taken.saturating_mul(2) >= self.buffer.len() {
+            #[cfg(test)]
+            {
+                self.drains += 1;
+            }
+            self.buffer.drain(..self.taken);
+            self.taken = 0;
+            self.buffer.shrink_to(KEPT_BUFFER);
         }
     }
 
@@ -338,18 +370,26 @@ impl Writer {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_large_message_leaves_no_large_buffer_behind() {
-        let (client, mut server) = tokio::io::duplex(64 * 1024);
+    /// A reader over one end of an in-memory pipe, and the other end.
+    fn reader() -> (Reader, tokio::io::DuplexStream) {
+        let (client, server) = tokio::io::duplex(64 * 1024);
         let (half, _write) = tokio::io::split(Box::new(client) as Box<dyn Stream>);
-        let mut reader = Reader {
+        let reader = Reader {
             half,
             buffer: Vec::new(),
+            taken: 0,
             frame: None,
             message: Vec::new(),
             fragmented: None,
             total: 0,
+            drains: 0,
         };
+        (reader, server)
+    }
+
+    #[tokio::test]
+    async fn a_large_message_leaves_no_large_buffer_behind() {
+        let (mut reader, mut server) = reader();
         let length = 4 * 1024 * 1024;
         tokio::spawn(async move {
             let mut header = vec![0x82, 127];
@@ -372,6 +412,25 @@ mod tests {
         assert_eq!(
             reader.next(8 * 1024 * 1024).await,
             Received::Binary(vec![9])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_of_empty_fragments_is_parsed_with_few_compactions_of_the_buffer() {
+        let (mut reader, _server) = reader();
+        // A first fragment, 10,000 empty continuation frames and a final one, all in the buffer
+        // at once, as one read of a connection can bring a part of them: as on the server.
+        let mut bytes = vec![0x02, 3, 7, 7, 7];
+        for _ in 0..10_000 {
+            bytes.extend_from_slice(&[0x00, 0x00]);
+        }
+        bytes.extend_from_slice(&[0x80, 1, 9]);
+        reader.buffer = bytes;
+        assert_eq!(reader.next(1024).await, Received::Binary(vec![7, 7, 7, 9]));
+        assert!(
+            reader.drains <= 32,
+            "the front of the buffer was drained {} times",
+            reader.drains
         );
     }
 }

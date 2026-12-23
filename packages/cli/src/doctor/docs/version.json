@@ -40,7 +40,8 @@
       "area": "version",
       "subjects": [
         "relay",
-        "forger"
+        "forger",
+        "indexer"
       ],
       "sources": [
         "the process table",
@@ -54,7 +55,9 @@
         "skipped": "The role is not running here."
       },
       "advice": {
+        "indexer-unverified": "The running indexer's version is unavailable. Check software_version and release on /indexer/status.",
         "same": "The {role} runs {running}, the installed version.",
+        "started-before": "The {role}'s binary, or its owner or mode, was changed after the {role} started, so it may run an earlier binary than {installed}, the one installed now. If the binary was replaced, restart it with `heartwood {role} restart`; a chmod, a chown or a new hard link alone changes nothing. See https://docs.iceroot.com/validators/doctor/#version-installed.",
         "restart-pending": "The {role} still runs {running} while {installed} is installed. Restart it with `heartwood {role} restart`. See https://docs.iceroot.com/validators/doctor/#version-installed."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#version-installed"

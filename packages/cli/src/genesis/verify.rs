@@ -15,9 +15,9 @@ use serde_json::Value;
 
 use super::GenesisCliError;
 use super::assemble::{
-    Published, full_manifest, genesis_document, genesis_inputs, pinned_network, read_inputs,
+    full_manifest, genesis_document, genesis_inputs, pinned_network, read_inputs,
 };
-use super::files::{hex32, parse_json, read_text};
+use super::files::{check_format, hex32, parse_json, read_text, text_member};
 
 /// What `genesis verify` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,43 +37,27 @@ fn differs(what: &str) -> GenesisCliError {
 }
 
 fn entries(value: &Value, key: &str, file: &str) -> Result<Vec<ManifestEntry>, GenesisCliError> {
-    let bad = |reason: &str| GenesisCliError::input(file, format!("{key}: {reason}"));
-    value
+    let mut entries = Vec::new();
+    let items = value
         .get(key)
         .and_then(Value::as_array)
-        .ok_or_else(|| bad("a list"))?
-        .iter()
-        .map(|item| {
-            let name = item.get("name").and_then(Value::as_str);
-            let digest = item.get("sha256").and_then(Value::as_str);
-            let (Some(name), Some(digest)) = (name, digest) else {
-                return Err(bad("entries with a name and a sha256"));
-            };
-            let digest = hex32(digest, "sha256", file)?;
-            Ok(ManifestEntry::new(name, &digest))
-        })
-        .collect()
+        .ok_or_else(|| GenesisCliError::input(file, format!("{key}: a list")))?;
+    for item in items {
+        let name = text_member(item, "name", file)?;
+        let digest = hex32(text_member(item, "sha256", file)?, "sha256", file)?;
+        entries.push(ManifestEntry::new(name, &digest));
+    }
+    Ok(entries)
 }
 
 fn read_manifest(text: &str, file: &str) -> Result<GenesisManifest, GenesisCliError> {
     let value = parse_json(text, file)?;
-    if value.get("format").and_then(Value::as_str)
-        != Some(heartwood_crypto::genesis::manifest::FORMAT)
-    {
-        return Err(GenesisCliError::input(file, "not a genesis manifest"));
-    }
-    let nonce = value
-        .get("ceremonyNonce")
-        .and_then(Value::as_str)
-        .ok_or_else(|| GenesisCliError::input(file, "ceremonyNonce: text"))?;
+    check_format(&value, heartwood_crypto::genesis::manifest::FORMAT, file)?;
+    let nonce = text_member(&value, "ceremonyNonce", file)?;
     Ok(GenesisManifest {
         ceremony_nonce: hex32(nonce, "ceremonyNonce", file)?,
         inputs: entries(&value, "inputs", file)?,
-        builder_commit: value
-            .get("builderCommit")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        builder_commit: text_member(&value, "builderCommit", file)?.to_owned(),
         outputs: entries(&value, "outputs", file)?,
     })
 }
@@ -86,12 +70,7 @@ fn published_output(
 ) -> Result<GenesisOutput, GenesisCliError> {
     let file = "genesisBlock.json";
     let value = parse_json(genesis_text, file)?;
-    let text = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .ok_or_else(|| GenesisCliError::input(file, format!("{key}: text")))
-    };
+    let text = |key: &str| text_member(&value, key, file);
     let bytes = hex::decode(text("block")?)
         .map_err(|_| GenesisCliError::input(file, "block: hexadecimal digits"))?;
     let listed = |version: u8, _height: u32| version == 1;
@@ -114,34 +93,6 @@ fn published_output(
     })
 }
 
-fn check_files(
-    published: &Published,
-    rebuilt: &GenesisManifest,
-    stated: &GenesisManifest,
-) -> Result<(), GenesisCliError> {
-    let file_entries = |manifest: &GenesisManifest| -> Vec<ManifestEntry> {
-        manifest
-            .inputs
-            .iter()
-            .chain(&manifest.outputs)
-            .filter(|entry| entry.name.starts_with("file/"))
-            .cloned()
-            .collect()
-    };
-    let (rebuilt_files, stated_files) = (file_entries(rebuilt), file_entries(stated));
-    if rebuilt_files != stated_files {
-        let missing = published
-            .texts
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .find(|name| !stated_files.iter().any(|entry| entry.name == *name));
-        return Err(differs(
-            missing.unwrap_or("the hashes of the files in the manifest"),
-        ));
-    }
-    Ok(())
-}
-
 /// `genesis verify`: the genesis in `genesis_dir` (`genesisBlock.json`, `genesis-manifest.json`,
 /// `network.json`) against a rebuild from the inputs in `inputs_dir`.
 pub fn verify(inputs_dir: &Path, genesis_dir: &Path) -> Result<Verified, GenesisCliError> {
@@ -155,14 +106,24 @@ pub fn verify(inputs_dir: &Path, genesis_dir: &Path) -> Result<Verified, Genesis
     distribution::verify_distribution(&output, &inputs, &published.plan, &published.fixture)?;
     // The published block equals the rebuild (verified above), so the files the rebuild would write
     // are written from it.
-    if genesis_document(&inputs, &output, &published.loaded.context.rules)? != genesis_text {
+    if genesis_document(&inputs, &output, &published)? != genesis_text {
         return Err(differs("genesisBlock.json"));
     }
     if pinned_network(&inputs, output.genesis_hash)? != network_text {
         return Err(differs("network.json"));
     }
     let mut full = full_manifest(&output, &published, &genesis_text, &network_text);
-    check_files(&published, &full, &stated)?;
+    // Compare both lists in order, including every file entry in its original list.
+    if !full.same_as(&stated) {
+        let missing = published
+            .texts
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .find(|name| !stated.inputs.iter().any(|entry| entry.name == *name));
+        return Err(differs(
+            missing.unwrap_or("the hashes of the files in the manifest"),
+        ));
+    }
     // The manifest file is what the rebuild writes, member for member and byte for byte; the
     // builder's own commit is the one thing it does not fix.
     full.builder_commit.clone_from(&stated.builder_commit);

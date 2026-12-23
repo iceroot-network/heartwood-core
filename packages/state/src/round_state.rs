@@ -460,4 +460,26 @@ mod tests {
         plan_round(&ledger, 3, &params(5)).unwrap();
         assert_eq!(ledger, before);
     }
+
+    /// Evidence for a by-height file whose later entry changes `activeValidators` (53 then 10 at
+    /// height 54): the round length is the first entry's, so the seats of a round must be too.
+    #[test]
+    fn a_later_active_validators_entry_does_not_change_the_seats_of_a_round_by_height() {
+        let file = "{\"milestones\":[{\"height\":1,\"activeValidators\":53,\"blockTime\":8,\
+              \"reward.tiers\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"reward.secondary\":\"6\",\
+              \"voteWeight.supplyThresholdBasisPoints\":500},\
+              {\"height\":54,\"activeValidators\":10}]}";
+        let Ok(milestones) = Milestones::load(file, Hrp::Tice) else {
+            return; // a loader that refuses the file leaves no such round
+        };
+        let ledger = ledger_of(53, |_| ValidatorStatus::Active);
+        let seats = milestones.seats();
+        // Round 3 starts after height 106, under the entry of height 54.
+        let round = plan_round(&ledger, 3, milestones.at(107)).unwrap();
+        assert_eq!(round.seated().len(), usize::try_from(seats).unwrap());
+        let length = u8::try_from(seats).unwrap();
+        assert_eq!(enactment_round(100, length).unwrap(), 3);
+        let merged = milestones.at(107).active_validators.unwrap();
+        assert_eq!(enactment_round(100, merged).unwrap(), 3);
+    }
 }

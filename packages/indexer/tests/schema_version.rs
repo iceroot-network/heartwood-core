@@ -1,11 +1,12 @@
 //! The schema version of the index file: a file of an earlier version is refused with a message
 //! that names both versions and the way out, a file of this version opens again, the round
-//! snapshots hold the seat's consensus key, version 5 holds the finality tables and version 6 the
-//! tables of the asset release.
+//! snapshots hold the seat's consensus key, version 5 holds the finality tables, version 6 the
+//! tables of the asset release and version 8 the nonces a swap or a name claim raised. Version 7
+//! is the mark of a version-6 index with sealed history, so a plain index skips it.
 //!
 //! The files of the earlier versions are made by running those schemas' statements
-//! (`example/schema_v3.sql`, `example/schema_v4.sql` and `example/schema_v5.sql`, the texts of
-//! versions 3, 4 and 5 as they were) and stamping the version; nothing in them is damaged.
+//! (`example/schema_v3.sql` to `example/schema_v6.sql`, the texts of versions 3 to 6 as they were)
+//! and stamping the version; nothing in them is damaged.
 
 mod common;
 
@@ -15,7 +16,7 @@ use heartwood_indexer::schema::SCHEMA_VERSION;
 use heartwood_indexer::sse::EventReader;
 use heartwood_indexer::{Index, IndexError};
 
-/// The index file an earlier schema (`version` 3 or 4) made, with no block in it, where a node keeps
+/// The index file an earlier schema (`version` 3 to 6) made, with no block in it, where a node keeps
 /// it: `<data>/indexer/index.sqlite`.
 fn previous_file(scratch: &Scratch, version: u32) -> std::path::PathBuf {
     let file = scratch.0.join("data").join("indexer").join("index.sqlite");
@@ -24,7 +25,8 @@ fn previous_file(scratch: &Scratch, version: u32) -> std::path::PathBuf {
     let statements = match version {
         3 => include_str!("example/schema_v3.sql"),
         4 => include_str!("example/schema_v4.sql"),
-        _ => include_str!("example/schema_v5.sql"),
+        5 => include_str!("example/schema_v5.sql"),
+        _ => include_str!("example/schema_v6.sql"),
     };
     connection.execute_batch(statements).unwrap();
     connection
@@ -42,8 +44,8 @@ fn version_of(file: &std::path::Path) -> i64 {
 
 #[test]
 fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
-    assert_eq!(SCHEMA_VERSION, 6);
-    for version in [5, 4, 3] {
+    assert_eq!(SCHEMA_VERSION, 8);
+    for version in [6, 5, 4, 3] {
         let scratch = Scratch::new(&format!("schema-previous-{version}"));
         let file = previous_file(&scratch, version);
         let journal_mode = || {
@@ -64,14 +66,14 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
             let error = error.expect("a file of an earlier version is refused");
             assert!(matches!(
                 error,
-                IndexError::SchemaVersion { expected: 6, .. }
+                IndexError::SchemaVersion { expected: 8, .. }
             ));
             let message = error.to_string();
             assert!(
                 message.contains(&format!("schema version {version}")),
                 "{message}"
             );
-            assert!(message.contains("reads 6"), "{message}");
+            assert!(message.contains("reads 8"), "{message}");
             assert!(message.contains("not converted"), "{message}");
             // The way out names the two directories of the indexer and keeps the rest of the data
             // directory (the forger's signing record lies there), and gives the real paths.
@@ -90,6 +92,17 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
             );
             assert!(message.contains("signing record"), "{message}");
             assert!(!message.contains("delete its data directory"), "{message}");
+            // A relay or core of the same token keeps its store in that database directory, as
+            // sections 12 and 19 of the operator guide say: the way out is only for an indexer
+            // whose token is its own.
+            assert!(
+                message.contains("only for an indexer whose token is its own"),
+                "{message}"
+            );
+            assert!(
+                message.contains("a relay or core of the same token keeps its store in"),
+                "{message}"
+            );
         }
         assert_eq!(version_of(&file), i64::from(version));
         assert_eq!(journal_mode(), "delete");
@@ -98,11 +111,48 @@ fn an_index_file_of_an_earlier_version_is_refused_and_left_as_it_was() {
 }
 
 #[test]
+fn a_version_6_index_with_sealed_history_is_refused_and_told_to_rebuild() {
+    // A sealed index of version 6 is stamped 7 (the sealed history's own tables over version 6):
+    // the indexer of version 8 does not read it as its own and gives the way out of any older file.
+    let scratch = Scratch::new("schema-sealed-7");
+    let file = previous_file(&scratch, 7);
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(heartwood_blockchain::sealing::INDEX_SCHEMA_STEP)
+        .unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let refused = [
+        heartwood_indexer::reader::check_existing(&file).err(),
+        Index::open(&file).err(),
+        Reader::open(&file, 2).err(),
+        EventReader::open(&file).err(),
+    ];
+    for error in refused {
+        let error = error.expect("a sealed file of version 6 is refused");
+        assert!(matches!(
+            error,
+            IndexError::SchemaVersion { expected: 8, .. }
+        ));
+        let message = error.to_string();
+        assert!(message.contains("schema version 7"), "{message}");
+        assert!(message.contains("reads 8"), "{message}");
+        assert!(message.contains("not converted"), "{message}");
+        let indexer = scratch.0.join("data").join("indexer");
+        assert!(
+            message.contains(&format!("delete {}", indexer.display())),
+            "{message}"
+        );
+    }
+    assert_eq!(version_of(&file), 7);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
 fn an_index_file_of_this_version_opens_again_and_holds_the_seat_key_column() {
     let scratch = Scratch::new("schema-current");
     std::fs::create_dir_all(&scratch.0).unwrap();
     drop(Index::open(&scratch.file()).unwrap());
-    assert_eq!(version_of(&scratch.file()), 6);
+    assert_eq!(version_of(&scratch.file()), 8);
     drop(Index::open(&scratch.file()).unwrap());
     let connection = rusqlite::Connection::open(scratch.file()).unwrap();
     let kind: String = connection
@@ -133,14 +183,16 @@ fn an_index_file_of_this_version_opens_again_and_holds_the_seat_key_column() {
             "{table}"
         );
     }
-    // The tables of version 6 (the asset release), each with the height of the block that derived
-    // its rows, so a revert takes its rows back.
+    // The tables of versions 6 (the asset release) and 8, each with the height of the block that
+    // derived its rows, so a revert takes its rows back.
     for table in [
         "native_assets",
         "asset_transactions",
         "locks",
         "lock_closures",
         "swaps",
+        // version 8: the nonces a swap or a name claim raised for an account that did not send it
+        "account_nonces",
     ] {
         let height: i64 = connection
             .query_row(
@@ -161,8 +213,8 @@ fn an_index_file_of_this_version_opens_again_and_holds_the_seat_key_column() {
 fn a_file_of_a_newer_version_is_not_told_to_be_deleted() {
     let newer = IndexError::SchemaVersion {
         file: std::path::PathBuf::from("/data/indexer/index.sqlite"),
-        found: "7".to_owned(),
-        expected: 6,
+        found: "9".to_owned(),
+        expected: 8,
     };
     let message = newer.to_string();
     assert!(message.contains("newer indexer"), "{message}");

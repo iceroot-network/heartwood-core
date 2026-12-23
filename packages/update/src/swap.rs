@@ -10,7 +10,13 @@
 //! 4. rename the new file over the path and sync the directory.
 //!
 //! A process running from the old file keeps running: its inode lives on as `.prev`. A rollback
-//! renames `.prev` back over the path, after checking its SHA-256 against the record.
+//! renames `.prev` back over the path, after checking its SHA-256 against the record. An install
+//! keeps the `.prev` it replaces and the earlier record until its run ends ([`install_keeping`]),
+//! so that undoing it after a failed restart leaves the earlier rollback in place.
+//!
+//! The temporary files are named after the process. An install or rollback, which runs under the
+//! update lock, first removes those that an earlier update stopped before its end left behind
+//! ([`sweep`]).
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -20,16 +26,6 @@ use std::path::{Path, PathBuf};
 use crate::error::At;
 use crate::record::{InstalledRecord, sync_dir};
 use crate::{ReleaseTag, UpdateError, hex, sha256_file};
-
-/// The directories of the system's package manager: a binary there is updated by it.
-const SYSTEM_DIRS: [&str; 6] = [
-    "/usr/bin",
-    "/usr/sbin",
-    "/bin",
-    "/sbin",
-    "/usr/lib",
-    "/usr/libexec",
-];
 
 /// How the old binary is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +40,18 @@ pub enum KeepOld {
 /// that was deleted or replaced since it started (` (deleted)`), a path that is not a regular file,
 /// and a binary in a directory of the system's package manager.
 pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
+    let dirs = [
+        "/usr/bin",
+        "/usr/sbin",
+        "/bin",
+        "/sbin",
+        "/usr/lib",
+        "/usr/libexec",
+    ];
+    resolve_in(exe, &dirs.map(Path::new))
+}
+
+fn resolve_in(exe: &Path, system_dirs: &[&Path]) -> Result<PathBuf, UpdateError> {
     if exe.to_string_lossy().ends_with(" (deleted)") {
         return Err(UpdateError::unsafe_path(
             exe,
@@ -54,8 +62,7 @@ pub fn resolve_target(exe: &Path) -> Result<PathBuf, UpdateError> {
     if !fs::metadata(&path).at(&path)?.is_file() {
         return Err(UpdateError::unsafe_path(&path, "not a regular file"));
     }
-    let dir = parent(&path)?;
-    if SYSTEM_DIRS.iter().any(|name| dir == Path::new(name)) {
+    if system_dirs.contains(&parent(&path)?) {
         return Err(UpdateError::unsafe_path(
             &path,
             "installed by the system's package manager: update it with that, not heartwood update",
@@ -76,9 +83,8 @@ fn sibling(target: &Path, what: &str) -> PathBuf {
 }
 
 fn parent(target: &Path) -> Result<&Path, UpdateError> {
-    target
-        .parent()
-        .ok_or_else(|| UpdateError::unsafe_path(target, "has no directory"))
+    let missing = || UpdateError::unsafe_path(target, "has no directory");
+    target.parent().ok_or_else(missing)
 }
 
 /// The refusal of a binary whose directory this user cannot write in, given the error of a write
@@ -133,7 +139,8 @@ fn write_new(staged: &Path, temp: &Path, dir: &Path) -> Result<(), UpdateError> 
 }
 
 /// Keep `target` as `prev`: a hard link where `keep` allows and it works, else a copy; then
-/// renamed into place, so an old `.prev` is replaced whole.
+/// renamed into place, so an old `.prev` is replaced whole. The temporary name is removed in every
+/// case: a rename between two links of one file changes nothing and leaves it.
 fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
     let temp = sibling(target, "prev");
     let _ = fs::remove_file(&temp);
@@ -144,9 +151,63 @@ fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
         }
         fs::rename(&temp, prev)
     };
-    prepare().inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    let kept = prepare();
+    let _ = fs::remove_file(&temp);
+    kept
+}
+
+/// The temporary files beside `target` (`.<name>.<what>.<pid>`, [`sibling`]), and those of `.prev`.
+const TEMPORARY: [&str; 6] = ["new", "prev", "saved", "undo", "probe", "prev.prev"];
+
+/// Remove the temporary files beside `target` that another process left: an update stopped before
+/// its end (a kill, a power loss). The caller holds the update lock, so no other update is using
+/// them. A `.saved` file is the `.prev` an install had set aside: when `.prev` is not the binary
+/// `installed.json` names as the previous one and the saved file is, it is put back as `.prev`; a
+/// saved file that cannot be judged is left.
+pub fn sweep(target: &Path, update_dir: &Path) {
+    let (Ok(dir), Some(name)) = (parent(target), target.file_name()) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{}.", name.to_string_lossy());
+    let own = std::process::id().to_string();
+    let wanted = InstalledRecord::read(update_dir).ok().flatten();
+    let wanted = wanted.and_then(|record| record.prev_sha256);
+    let matches = |path: &Path| {
+        let digest = sha256_file(path).ok().map(|digest| hex(&digest));
+        wanted.is_some() && digest == wanted
+    };
+    let prev = prev_path(target);
+    let mut saved = Vec::new();
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let Some(rest) = file.to_str().and_then(|file| file.strip_prefix(&prefix)) else {
+            continue;
+        };
+        let Some((what, pid)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        let stale = pid != own && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+        let regular = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if !stale || !regular || !TEMPORARY.contains(&what) {
+            continue;
+        }
+        if what == "saved" {
+            saved.push(entry.path());
+        } else {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    for file in saved {
+        if prev.is_file() && matches(&prev) {
+            let _ = fs::remove_file(&file);
+        } else if matches(&file) {
+            let _ = fs::rename(&file, &prev);
+        }
+    }
+    let _ = sync_dir(dir);
 }
 
 /// What is to be recorded about an install.
@@ -172,7 +233,16 @@ pub fn install(
     request: &InstallRequest<'_>,
     keep: KeepOld,
 ) -> Result<InstalledRecord, UpdateError> {
+    install_keeping(request, keep).map(|installed| installed.after.clone())
+}
+
+/// [`install`], keeping the earlier `.prev` and record until the run ends ([`Installed`]).
+pub fn install_keeping(
+    request: &InstallRequest<'_>,
+    keep: KeepOld,
+) -> Result<Installed, UpdateError> {
     let target = request.target;
+    sweep(target, request.update_dir);
     let temp = sibling(target, "new");
     write_new(request.staged, &temp, parent(target)?)?;
     swap(request, keep, &temp).inspect_err(|_| {
@@ -180,11 +250,58 @@ pub fn install(
     })
 }
 
+/// An install whose undo keeps what came before it: the `.prev` it replaced, set aside as
+/// `.saved` (removed when this is dropped), and the record it replaced.
+#[derive(Debug)]
+pub struct Installed {
+    target: PathBuf,
+    saved: Option<PathBuf>,
+    before: Option<InstalledRecord>,
+    /// The record the install wrote.
+    pub after: InstalledRecord,
+}
+
+impl Installed {
+    /// Undo the install: the binary it replaced is at the target again, the earlier `.prev` is
+    /// `.prev` again and `installed.json` is what it was.
+    pub fn put_back(&self, update_dir: &Path) -> Result<(), UpdateError> {
+        let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+        let (target, prev) = (&self.target, prev_path(&self.target));
+        if hex(&sha256_file(target)?) != self.after.sha256 {
+            return Err(refuse("the binary in place is not the one installed"));
+        }
+        if Some(hex(&sha256_file(&prev)?)) != self.after.prev_sha256 {
+            return Err(refuse(
+                "heartwood.prev is not the binary the install replaced",
+            ));
+        }
+        match &self.before {
+            Some(before) => replace_with_record(update_dir, before, &prev, target)?,
+            None => {
+                fs::rename(&prev, target).at(target)?;
+                let _ = fs::remove_file(crate::record::record_path(update_dir));
+            }
+        }
+        if let Some(saved) = &self.saved {
+            fs::rename(saved, &prev).at(&prev)?;
+        }
+        sync_parent(target)
+    }
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        if let Some(saved) = &self.saved {
+            let _ = fs::remove_file(saved);
+        }
+    }
+}
+
 fn swap(
     request: &InstallRequest<'_>,
     keep: KeepOld,
     temp: &Path,
-) -> Result<InstalledRecord, UpdateError> {
+) -> Result<Installed, UpdateError> {
     let target = request.target;
     let owner = |path: &Path| fs::metadata(path).map(|meta| meta.uid()).at(path);
     if owner(temp)? != owner(target)? {
@@ -198,6 +315,7 @@ fn swap(
         prev_sha256: Some(hex(&old_sha)),
         time: request.now,
     };
+    let before = InstalledRecord::read(request.update_dir)?;
     let prev = prev_path(target);
     let saved = sibling(target, "saved");
     let had_prev = prev.is_file();
@@ -214,15 +332,18 @@ fn swap(
         }
         replace_with_record(request.update_dir, &record, temp, target)
     })();
-    if had_prev {
-        if result.is_err() {
-            fs::rename(&saved, &prev).at(&prev)?;
-        }
-        let _ = fs::remove_file(saved);
+    if had_prev && result.is_err() {
+        fs::rename(&saved, &prev).at(&prev)?;
     }
+    let installed = Installed {
+        target: target.to_path_buf(),
+        saved: had_prev.then_some(saved),
+        before,
+        after: record,
+    };
     // A failed sync after a successful rename must not rewind the backup.
     sync_parent(target)?;
-    result.map(|()| record)
+    result.map(|()| installed)
 }
 
 fn sync_parent(target: &Path) -> Result<(), UpdateError> {
@@ -290,8 +411,8 @@ impl Drop for Kept {
     }
 }
 
-/// Put `.prev` back over `target`, if it is the binary `installed.json` recorded, and return the
-/// new record (no `.prev` is left, so a second rollback is refused).
+/// Put `.prev` back over `target`, if it is the binary `installed.json` recorded and `target` is
+/// the binary it records as installed, and return the new record (no `.prev` is left, so a second rollback is refused).
 pub fn rollback(
     target: &Path,
     update_dir: &Path,
@@ -303,6 +424,7 @@ pub fn rollback(
 /// [`rollback`], keeping the binary it replaces ([`Kept`]).
 pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Kept, UpdateError> {
     let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
+    sweep(target, update_dir);
     let record = InstalledRecord::read(update_dir)?
         .ok_or_else(|| refuse("there is no installed.json: update has installed nothing here"))?;
     let prev = prev_path(target);
@@ -325,6 +447,11 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
         prev_sha256: None,
         time: now,
     };
+    // The binary in place must be the one the record names, or the rollback would replace (and
+    // then delete) a binary that update never installed.
+    if hex(&sha256_file(target)?) != record.sha256 {
+        return Err(refuse("the binary in place is not the one recorded"));
+    }
     let file = sibling(target, "undo");
     let _ = fs::remove_file(&file);
     keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
@@ -338,4 +465,32 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
     replace_with_record(update_dir, &kept.after, &prev, target)?;
     sync_parent(target)?;
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_binary_in_a_package_directory_is_refused_after_resolving_links() {
+        let root = std::env::temp_dir().join(format!("managed-bin-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let target = bin.join("heartwood");
+        fs::write(&target, b"fixture").unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            resolve_target(&link).unwrap(),
+            target.canonicalize().unwrap()
+        );
+        let managed = bin.canonicalize().unwrap();
+        for file in [&target, &link] {
+            assert!(
+                matches!(resolve_in(file, &[&managed]), Err(UpdateError::Unsafe { reason, .. }) if reason.contains("package manager"))
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

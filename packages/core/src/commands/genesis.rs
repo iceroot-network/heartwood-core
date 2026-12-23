@@ -26,7 +26,7 @@ pub enum GenesisCommand {
     Assemble(Assemble),
     /// Rebuild the genesis from the published inputs and compare it with the published files.
     Verify(Verify),
-    /// Write or check the schedule of the team's time lock.
+    /// Build or verify the team lock schedule and draft an unsigned transfer.
     TeamLock {
         /// Which team-lock command.
         #[command(subcommand)]

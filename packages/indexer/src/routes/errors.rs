@@ -217,7 +217,14 @@ impl ApiCode {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(error: rusqlite::Error) -> ApiError {
-        if interrupted(&error) {
+        // One rule for both: a read stopped at its time budget is `unavailable` however it failed.
+        ApiError::from(crate::writer::IndexError::from(error))
+    }
+}
+
+impl From<crate::writer::IndexError> for ApiError {
+    fn from(error: crate::writer::IndexError) -> ApiError {
+        if error == crate::writer::IndexError::Interrupted {
             // The read spent its time budget (`reader::READ_BUDGET`): retriable, not a fault.
             heartwood_kernel::warning!("Indexer: a read was stopped at its time budget");
             return ApiError::unavailable();
@@ -225,22 +232,6 @@ impl From<rusqlite::Error> for ApiError {
         heartwood_kernel::error!("Indexer: the index could not be read: {error}");
         ApiError::internal()
     }
-}
-
-impl From<crate::writer::IndexError> for ApiError {
-    fn from(error: crate::writer::IndexError) -> ApiError {
-        heartwood_kernel::error!("Indexer: the index could not be read: {error}");
-        ApiError::internal()
-    }
-}
-
-/// Whether SQLite stopped the statement because the read's time was spent.
-fn interrupted(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(failure, _)
-            if failure.code == rusqlite::ErrorCode::OperationInterrupted
-    )
 }
 
 /// The row of `lock_not_found` (`api.md` section 3): the same row as the relay's. It is not in
@@ -388,6 +379,25 @@ mod tests {
         assert_eq!(body["retriable"], false);
         assert_eq!(body["details"]["refusal"], "bad_hex");
         assert_eq!(body["details"]["field"], "asset_id");
+    }
+
+    #[test]
+    fn a_read_stopped_at_its_time_is_unavailable_also_through_an_index_error() {
+        let stopped = || {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
+                Some("interrupted".into()),
+            )
+        };
+        assert_eq!(ApiError::from(stopped()).code, ApiCode::Unavailable);
+        let through = crate::writer::IndexError::from(stopped());
+        assert_eq!(ApiError::from(through).code, ApiCode::Unavailable);
+        // Any other failure of the file stays an internal error.
+        let other = crate::writer::IndexError::from(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            None,
+        ));
+        assert_eq!(ApiError::from(other).code, ApiCode::InternalError);
     }
 
     #[test]

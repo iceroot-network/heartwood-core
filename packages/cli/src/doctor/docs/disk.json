@@ -118,7 +118,7 @@
         "pass": "No write of the signing record took 250 ms or more.",
         "warn": "The slowest took 250 to 999 ms.",
         "fail": "The slowest took 1,000 ms or more.",
-        "unknown": "The forger's log could not be read, or its level hides the lines needed.",
+        "unknown": "The forger's log or its configuration could not be read, or its level hides the lines needed, or the forger keeps its signing records by validator, which it writes with no timing line.",
         "skipped": "The forger does not run on this host, or its log shows no slow write while it does not run."
       },
       "advice": {

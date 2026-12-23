@@ -302,13 +302,21 @@ pub fn hello_frame(epoch: u64, oldest: u64, newest: u64) -> String {
 #[derive(Debug)]
 pub struct EventReader {
     connection: Connection,
+    activation: Option<u32>,
 }
 
 impl EventReader {
     /// Open the index file at `path` for reading. A file that is not an index of this version is
     /// refused.
     pub fn open(path: &Path) -> Result<EventReader, IndexError> {
-        let connection = crate::reader::open_read_only(path)?;
+        Self::open_for(path, crate::sealing::SEALING_HEIGHT)
+    }
+
+    pub(crate) fn open_for(
+        path: &Path,
+        activation: Option<u32>,
+    ) -> Result<EventReader, IndexError> {
+        let connection = crate::reader::open_read_only(path, activation)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let tables: i64 = connection.query_row(
             "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table'
@@ -320,10 +328,29 @@ impl EventReader {
             return Err(IndexError::SchemaVersion {
                 file: path.to_path_buf(),
                 found: format!("{version} (without the tables of an index)"),
-                expected: SCHEMA_VERSION,
+                expected: if activation.is_some() {
+                    crate::sealing::VERSION
+                } else {
+                    SCHEMA_VERSION
+                },
             });
         }
-        Ok(EventReader { connection })
+        Ok(EventReader {
+            connection,
+            activation,
+        })
+    }
+
+    fn snapshot(&self) -> Result<Option<rusqlite::Transaction<'_>>, IndexError> {
+        let Some(activation) = self.activation else {
+            return Ok(None);
+        };
+        let tx = self.connection.unchecked_transaction()?;
+        let tip = crate::writer::tip_of(&tx)?;
+        if !crate::sealing::matched(&tx, activation, tip)? {
+            return Err(IndexError::PrimaryPending);
+        }
+        Ok(Some(tx))
     }
 
     /// The file's stream epoch.
@@ -333,6 +360,7 @@ impl EventReader {
 
     /// The oldest and the newest id the log holds, or `None` when it is empty.
     pub fn range(&self) -> Result<Option<(u64, u64)>, IndexError> {
+        let _snapshot = self.snapshot()?;
         let range: Option<(Option<i64>, Option<i64>)> = self
             .connection
             .query_row("SELECT MIN(id), MAX(id) FROM stream_events", [], |row| {
@@ -349,6 +377,7 @@ impl EventReader {
 
     /// Up to `limit` events with an id above `after`, oldest first.
     pub fn after(&self, after: u64, limit: usize) -> Result<Vec<Event>, IndexError> {
+        let _snapshot = self.snapshot()?;
         let after = i64::try_from(after).unwrap_or(i64::MAX);
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare_cached(
@@ -716,7 +745,18 @@ impl Subscription {
             .unwrap_or(now);
         loop {
             // A change after this point is seen by `changed` below, so no save is missed.
-            let frames = self.poll_off_worker().await?;
+            let frames = match self.poll_off_worker().await {
+                Err(IndexError::PrimaryPending) => {
+                    // There is no second wake for the primary commit. Retry without
+                    // consuming this event or pinning either database meanwhile.
+                    let retry = tokio::time::sleep(Duration::from_millis(50));
+                    if tokio::time::timeout_at(deadline, retry).await.is_err() {
+                        return Ok(Some(vec![KEEPALIVE_FRAME.to_owned()]));
+                    }
+                    continue;
+                }
+                other => other?,
+            };
             if !frames.is_empty() {
                 return Ok(Some(frames));
             }

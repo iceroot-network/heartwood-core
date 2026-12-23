@@ -36,8 +36,7 @@ says how an AI-assisted change should be made.
   `heartwood-keystore`, `heartwood-memlock`, and the tools that use only them) must not depend on an
   AGPL-3.0-only crate, even as a dev-dependency. `make licences` fails if it does. A new file needs a
   licence in [REUSE.toml](../REUSE.toml).
-- **Outside pull requests wait.** They are not merged until the contributor licence agreement is
-  live ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+- **Outside pull requests need a signed CLA** ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 ## Tests
 

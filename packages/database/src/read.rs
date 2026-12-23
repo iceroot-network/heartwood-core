@@ -170,7 +170,7 @@ fn with_transactions(
 /// Runs `read` inside one read transaction when the connection is in autocommit mode, so that a
 /// block row and its transaction rows come from one snapshot; inside a chunk the chunk's own
 /// transaction already is one.
-fn in_snapshot<T>(
+pub(crate) fn in_snapshot<T>(
     connection: &Connection,
     read: impl FnOnce() -> Result<T, DatabaseError>,
 ) -> Result<T, DatabaseError> {
@@ -967,25 +967,27 @@ fn asset_index_ordered(
     limit: u32,
     order: &str,
 ) -> Result<(Vec<AssetIndexRow>, u64), DatabaseError> {
-    let (condition, key): (&str, Option<&[u8]>) = match filter {
-        AssetFilter::All => ("1 = 1 AND ?1 IS NULL", None),
-        AssetFilter::Creator(creator) => ("creator = ?1", Some(creator.as_slice())),
-        AssetFilter::Symbol(symbol) => ("symbol = ?1", Some(symbol.as_slice())),
+    let (condition, keys): (&str, &[&dyn rusqlite::ToSql]) = match filter {
+        AssetFilter::All => ("1", &[]),
+        AssetFilter::Creator(creator) => ("creator = ?", &[creator]),
+        AssetFilter::Symbol(symbol) => ("symbol = ?", &[symbol]),
+        AssetFilter::CreatorSymbol(creator, symbol) => {
+            ("creator = ? AND symbol = ?", &[creator, symbol])
+        }
     };
     let total: i64 = connection
         .prepare_cached(&format!(
             "SELECT COUNT(*) FROM asset_index WHERE {condition}"
         ))?
-        .query_row([key], |row| row.get(0))?;
+        .query_row(keys, |row| row.get(0))?;
     let mut statement = connection.prepare_cached(&format!(
         "SELECT {INDEX_COLUMNS} FROM asset_index WHERE {condition} \
-         ORDER BY {order} LIMIT ?2 OFFSET ?3"
+         ORDER BY {order} LIMIT ? OFFSET ?"
     ))?;
+    let bounds: [&dyn rusqlite::ToSql; 2] = [&limit, &offset];
+    let params = rusqlite::params_from_iter(keys.iter().copied().chain(bounds));
     let raw = statement
-        .query_map(
-            rusqlite::params![key, i64::from(limit), i64::from(offset)],
-            asset_index_of,
-        )?
+        .query_map(params, asset_index_of)?
         .collect::<Result<Vec<_>, _>>()?;
     let rows = raw.into_iter().map(index_row).collect::<Result<_, _>>()?;
     let total = u64::try_from(total).map_err(|_| corrupt("asset_index", "a negative count"))?;

@@ -9,7 +9,13 @@
 //!   the round the chain is in. When the slot's forger is not one of the validators this forger
 //!   holds: if the next one is, ask the relay to sync; wait until the slot's end. When it is: start
 //!   the slot's attempts on their own task and check again at the slot's end. A relay's error is
-//!   logged gracefully; any other sends `forger.failed`; the next check is in 2 s.
+//!   logged gracefully; any other sends `forger.failed`; the next check is in 2 s. With more than
+//!   one relay, the network state of the relay in use is read at the check too, when the loop
+//!   comes to the relay, again while it did not allow forging at its last read, and then once a
+//!   round, never twice within 30 s: a relay that does not allow forging is passed over and the
+//!   round loaded again, since a relay cut off from the network gives the forging order of its own
+//!   tip, and a validator's slot there is not its slot. An own slot is left to the attempt, which
+//!   reads the state itself, unless the relay did not allow forging at its last read.
 //! - **An attempt**: the slot's producer from the round's forging order (the relay's current forger
 //!   must be the same validator), the relay's network state (its tip must be the round's, its
 //!   slot must have no block yet, and its quorum must allow forging), the round of the block's
@@ -94,6 +100,8 @@ const MAX_SLOTS_OFF: u64 = 1;
 const PASS_OVER_AFTER: u32 = 2;
 /// The wait between two attempts in a slot.
 pub const ATTEMPT_PAUSE_MS: u64 = 1_000;
+/// The least time between two reads of a relay's network state at the slot check.
+const CHECK_GAP: Duration = Duration::from_secs(30);
 
 /// The cross-check a block signature is verified under: every consensus object, no transaction.
 pub(crate) const POLICY: CrossCheckPolicy = CrossCheckPolicy {
@@ -283,9 +291,8 @@ pub enum SignFailure {
     /// The relay states a height above what a chain can have at this forger's own slot.
     #[error(transparent)]
     AboveClock(#[from] AboveClock),
-    /// The validator's record does not allow forging until the operator confirms it (a missing
-    /// record, or one older than the chain).
-    #[error("the signing record does not allow forging until it is confirmed: {0}")]
+    /// The restart check refused a missing, stale or inconsistent signing record.
+    #[error(transparent)]
     Restart(#[from] RestartRefusal),
     /// The slot is skipped: the previous forged height is not below the block's height, or the
     /// relay's view is below the record's.
@@ -519,8 +526,14 @@ struct State {
     failures_logged: (Option<i64>, Vec<String>),
     /// The slot of the forger's own clock in which a round off the clock was logged last.
     round_off_logged: Option<i64>,
-    /// How many attempts in a row ended out of sync.
+    /// How many attempts in a row ended out of sync or on a relay that does not allow forging.
     out_of_sync_ends: u32,
+    /// Whether the run of such ends was told to the operator for a relay that does not allow it.
+    gate_told: bool,
+    /// The relay the slot check used last, and for each relay when the slot check last read its
+    /// network state and whether the relay did not allow forging at that read (and was told so).
+    checked_relay: Option<Option<String>>,
+    network_checks: Vec<(Option<String>, tokio::time::Instant, bool)>,
     first_check: Duration,
 }
 
@@ -1002,6 +1015,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         if round.timestamp < 0 {
             return Ok(self.until_slot_end(&round));
         }
+        let round = self.round_of_a_relay_that_allows_forging(round).await?;
         let current = self.scheduled(&round, 0)?;
         let Some(index) = self.ours(current) else {
             if self.ours(self.scheduled(&round, 1)?).is_some() {
@@ -1030,6 +1044,85 @@ impl<L: RelayLink + 'static> Inner<L> {
         );
         self.state().log_app_ready = true;
         Ok(self.until_slot_end(&round))
+    }
+
+    /// `round`, or, when the network state of the relay in use is due to be read and it does not
+    /// allow forging, the round of the next relay the link takes after it is passed over (with
+    /// more than one relay; [`Inner::network_check_due`]).
+    async fn round_of_a_relay_that_allows_forging(
+        &self,
+        mut round: CurrentRound,
+    ) -> Result<CurrentRound, Failure> {
+        for _ in 0..self.link.relays() {
+            // A round that contradicts itself is no own slot here: its relay is read all the same.
+            let own = (self.scheduled(&round, 0)).is_ok_and(|who| self.ours(who).is_some());
+            let Some(relay) = self.network_check_due(&round, own) else {
+                break;
+            };
+            let height = round.last_block.height.saturating_add(1);
+            let seats = u32::from(self.milestones.at(height).active_validators.unwrap_or(0));
+            let deadline = self.deadline(RouteId::GetNetworkState, self.block_time(height)?);
+            let state = self.link.get_network_state(false, deadline).await?;
+            let allows = state.can_forge(seats)
+                && matches!(
+                    state.status,
+                    NetworkStateStatus::Default | NetworkStateStatus::Test
+                );
+            let tell = {
+                let mut checks = self.state();
+                let told = (checks.network_checks.iter_mut()).find(|(name, ..)| *name == relay);
+                told.is_some_and(|(.., told)| !std::mem::replace(told, !allows) && !allows)
+            };
+            if tell {
+                let relay = relay.unwrap_or_else(|| "in use".into());
+                warning!(
+                    "The relay {relay} is passed over: its network state does not allow forging (it is not synced, or its quorum is too small), and the forging order of a relay cut off from the network is not the network's"
+                );
+            }
+            if allows {
+                break;
+            }
+            self.link.pass_over();
+            round = self.load_round().await?;
+        }
+        Ok(round)
+    }
+
+    /// The relay in use, when the slot check is to read its network state: with more than one
+    /// relay, when the loop has come to it since the last check, when it did not allow forging at
+    /// its last read, or when a round has passed since that read, and never within [`CHECK_GAP`]
+    /// of it.
+    /// In an own slot (`own`) the attempt reads the state itself: the check reads it there only
+    /// when the relay did not allow forging at its last read.
+    fn network_check_due(&self, round: &CurrentRound, own: bool) -> Option<Option<String>> {
+        if self.link.relays() < 2 {
+            return None;
+        }
+        let relay = self.link.relay_name();
+        let params = self
+            .milestones
+            .at(round.last_block.height.saturating_add(1));
+        let seats = u64::from(params.active_validators.unwrap_or(0));
+        let round_time = seats.saturating_mul(u64::from(params.block_time.unwrap_or(0)));
+        let round_time = Duration::from_secs(round_time);
+        let now = tokio::time::Instant::now();
+        let mut state = self.state();
+        let refused = (state.network_checks.iter()).any(|(name, .., no)| *name == relay && *no);
+        if own && !refused {
+            return None;
+        }
+        let came = state.checked_relay.replace(relay.clone()) != Some(relay.clone());
+        let checks = &mut state.network_checks;
+        let Some(check) = checks.iter_mut().find(|(name, ..)| *name == relay) else {
+            checks.push((relay.clone(), now, false));
+            return Some(relay);
+        };
+        let since = now.saturating_duration_since(check.1);
+        let due = since >= CHECK_GAP && (came || refused || since >= round_time);
+        due.then(|| {
+            check.1 = now;
+            relay
+        })
     }
 
     /// The slot the round is for, by the block time at the height of its block.
@@ -1113,13 +1206,21 @@ impl<L: RelayLink + 'static> Inner<L> {
         }
     }
 
-    /// Count the attempts that end out of sync in a row: after [`PASS_OVER_AFTER`] of them the
-    /// relay is passed over for another that is ready, and the count starts again.
+    /// Count the attempts that end out of sync, or on a relay that does not allow forging, in a
+    /// row: after [`PASS_OVER_AFTER`] of them the relay is passed over for another that is ready,
+    /// and the count starts again. A relay that does not allow forging is told once for each run.
     fn count_out_of_sync(&self, end: &Result<AttemptEnd, Failure>) {
+        let gate = matches!(end, Ok(AttemptEnd::Gate));
         let pass = {
             let mut state = self.state();
+            if gate && !std::mem::replace(&mut state.gate_told, true) {
+                let relay = (self.link.relay_name()).unwrap_or_else(|| "in use".into());
+                warning!(
+                    "The relay {relay} does not allow forging now (it is not synced, or its quorum is too small): after two such attempts in a row another relay is taken if one is ready"
+                );
+            }
             match end {
-                Ok(AttemptEnd::OutOfSync) => {
+                Ok(AttemptEnd::OutOfSync | AttemptEnd::Gate) => {
                     state.out_of_sync_ends = state.out_of_sync_ends.saturating_add(1);
                     let pass = state.out_of_sync_ends >= PASS_OVER_AFTER;
                     if pass {
@@ -1128,7 +1229,7 @@ impl<L: RelayLink + 'static> Inner<L> {
                     pass
                 }
                 _ => {
-                    state.out_of_sync_ends = 0;
+                    (state.out_of_sync_ends, state.gate_told) = (0, false);
                     false
                 }
             }
@@ -1409,23 +1510,25 @@ impl<L: RelayLink + 'static> Inner<L> {
     /// The refusal `failure` in `slot`, its kind logged once for each slot (also when the relay's
     /// answers change between the slot's attempts), as how the attempt ends.
     fn will_not_sign(&self, slot: i64, failure: SignFailure) -> AttemptEnd {
-        let kind = std::mem::discriminant(&failure);
-        let first = {
+        self.refuse(slot, failure, None)
+    }
+
+    fn refuse(&self, slot: i64, refusal: SignFailure, advice: Option<String>) -> AttemptEnd {
+        let kind = std::mem::discriminant(&refusal);
+        {
             let mut state = self.state();
             let logged = &mut state.refusals_logged;
             if logged.0 != Some(slot) {
                 *logged = (Some(slot), Vec::new());
             }
-            let first = !logged.1.contains(&kind);
-            if first {
-                logged.1.push(kind);
+            if logged.1.contains(&kind) {
+                return AttemptEnd::Unsigned(refusal);
             }
-            first
-        };
-        if first {
-            warning!("Validator will not sign: {failure}");
+            logged.1.push(kind);
         }
-        AttemptEnd::Unsigned(failure)
+        let failure = advice.unwrap_or_else(|| refusal.to_string());
+        warning!("Validator will not sign: {failure}");
+        AttemptEnd::Unsigned(refusal)
     }
 
     /// The round of `slot` under rounds by slot (the kernel's one slot-to-round function, with the
@@ -1555,7 +1658,7 @@ impl<L: RelayLink + 'static> Inner<L> {
             .ok_or_else(|| other("the relay has no block below its tip"))?;
         // The head is enough (height, timestamp, id), and it reads with the finality fields on:
         // a block that carries them must read as well as one that does not.
-        let head = decode_block_head(&bytes, |_, _| true, true)
+        let head = decode_block_head(first_start::signed_header(&bytes), |_, _| true, true)
             .map_err(|error| Failure::Other(format!("a block cannot be read: {}", error.code())))?;
         if head.header.height != height {
             return Err(other("the relay answered another block than the one asked"));
@@ -1586,7 +1689,7 @@ impl<L: RelayLink + 'static> Inner<L> {
         }
         let key = match self.key_in_force(validator, read.0, number)? {
             Ok(key) => key,
-            Err(refusal) => return Ok(Some(AttemptEnd::Unsigned(refusal))),
+            Err(refusal) => return Ok(Some(self.will_not_sign(slot, refusal))),
         };
         let within = |route| self.deadline(route, block_time);
         let read = match read_chain_at(
@@ -1641,18 +1744,29 @@ impl<L: RelayLink + 'static> Inner<L> {
             .iter()
             .map(|k| k.signer.public_key())
             .collect();
-        let rebuilt = first_start::rebuilt_record(
-            &self.scope.chain,
-            &validator.address,
-            key.key_id(),
-            read.facts.own_latest,
-            block,
-            block_time,
-        )
-        .and_then(|record| {
-            first_start::witness_is_held(&self.scope, block, read.facts.own_latest, &held)?;
-            Ok(record)
-        });
+        let rebuilt = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            first_start::authenticated_bound(
+                &self.scope,
+                &validator.address,
+                read.facts.own_latest,
+                block,
+                block_time,
+                &held,
+            )
+        } else {
+            first_start::rebuilt_record(
+                &self.scope.chain,
+                &validator.address,
+                key.key_id(),
+                read.facts.own_latest,
+                block,
+                block_time,
+            )
+            .and_then(|record| {
+                first_start::witness_is_held(&self.scope, block, read.facts.own_latest, &held)?;
+                Ok(record)
+            })
+        };
         match rebuilt {
             Ok(record) => {
                 let name = validator.address.to_text(self.scope.chain.hrp);
@@ -1776,7 +1890,14 @@ impl<L: RelayLink + 'static> Inner<L> {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(failure) if failure.is_refusal() => {
-                return Ok(self.will_not_sign(ready.slot, failure));
+                let tip = matches!(failure,
+                    SignFailure::Restart(RestartRefusal::Missing { earlier_layout })
+                        if first_start::fresh_start(ready.inputs.own_latest, earlier_layout)
+                )
+                .then(|| {
+                    first_start::first_block_tip(&validator.address.to_text(self.scope.chain.hrp))
+                });
+                return Ok(self.refuse(ready.slot, failure, tip));
             }
             Err(failure) => return Err(Failure::Other(failure.to_string())),
         };

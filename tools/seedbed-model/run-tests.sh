@@ -35,6 +35,9 @@ python3 -B indep/check_c.py
 python3 -B indep/check_examples.py | grep -E '^(block|summary)'
 if [ -n "$VEC" ]; then
   echo "skipped: the campaign's expected-outcome table finds its evidence in the full set of vectors (AC_VECTORS_NO_STANDIN=1)"
+elif [ ! -f ../campaign/ac/build_expected.py ]; then
+  # the expected-outcome table needs the campaign tools (tools/campaign/ac), which a tree may not carry
+  echo "skipped: the campaign's expected-outcome table needs tools/campaign/ac, which this tree does not have"
 else
   python3 -B ../campaign/ac/build_expected.py --check
   python3 -B ../campaign/ac/check_expected.py

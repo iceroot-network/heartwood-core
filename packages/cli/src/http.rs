@@ -308,6 +308,22 @@ fn sync_state(answer: &Value) -> Option<ApiNodeStatus> {
     })
 }
 
+/// The height of a `/network/status` answer whose relay is unsynced only because its tip is old:
+/// stage `syncing` (not `upgrade_required`), and no target above its height (`None` otherwise).
+/// A halted network leaves its relays so ([`crate::lifecycle::wait_synced`]).
+fn level_on_old_tip(answer: &Value) -> Option<Option<u32>> {
+    let sync = answer.get("sync_status")?;
+    let now = height(sync.get("current_index")?)?;
+    let synced = sync.get("synced")?.as_bool()?;
+    let catching_up = sync.get("stage").and_then(Value::as_str) == Some("syncing");
+    let target = match sync.get("target_index") {
+        Some(target) => Some(height(target)?),
+        None => None,
+    };
+    let level = target.is_none_or(|target| now >= target);
+    Some((!synced && catching_up && level).then_some(now))
+}
+
 /// The tip of a `/network/status` answer.
 fn tip(answer: &Value) -> Option<ApiBlock> {
     block(answer.get("current_block_identifier")?)
@@ -329,6 +345,14 @@ fn peer_list(answer: &Value) -> Option<Option<Vec<ApiPeer>>> {
     peers.collect::<Option<_>>().map(Some)
 }
 
+impl LoopbackApi {
+    /// The height of the relay at `api` while it is unsynced only because its tip is old
+    /// ([`crate::lifecycle::Lifecycle::level_on_old_tip`]).
+    pub fn level_on_old_tip(&self, api: SocketAddr) -> Result<Option<u32>, HttpError> {
+        self.read(api, "/network/status", json!({}), level_on_old_tip)
+    }
+}
+
 impl NodeApi for LoopbackApi {
     fn node_status(&self, api: SocketAddr) -> Result<ApiNodeStatus, HttpError> {
         self.read(api, "/network/status", json!({}), sync_state)
@@ -346,7 +370,11 @@ impl NodeApi for LoopbackApi {
 
     fn block_at(&self, api: SocketAddr, height: u32) -> Result<Option<ApiBlock>, HttpError> {
         let route = "/block";
-        let fields = json!({ "block_identifier": { "index": height } });
+        let fields = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+            json!({ "block_identifier": { "index": height }, "history_version": 1 })
+        } else {
+            json!({ "block_identifier": { "index": height } })
+        };
         let answer = self.ask(api, route, fields)?;
         // Only the answer that says there is no such block is a missing block: another 404 (a
         // route the node does not have) is an error.
@@ -749,5 +777,44 @@ mod tests {
             api.node_status(address),
             Err(HttpError::Status { status: 503, .. })
         ));
+    }
+
+    #[test]
+    fn a_relay_is_level_on_an_old_tip_only_while_catching_up_with_no_target_above_it() {
+        let status = |synced: bool, stage: &str, target: Option<u32>| {
+            let mut sync = json!({ "current_index": 50, "stage": stage, "synced": synced });
+            if let Some(target) = target {
+                sync["target_index"] = json!(target);
+            }
+            json!({ "sync_status": sync })
+        };
+        // A halted network: catching up, level with the peers' target or with no peer height.
+        assert_eq!(
+            level_on_old_tip(&status(false, "syncing", Some(50))),
+            Some(Some(50))
+        );
+        assert_eq!(
+            level_on_old_tip(&status(false, "syncing", Some(49))),
+            Some(Some(50))
+        );
+        assert_eq!(
+            level_on_old_tip(&status(false, "syncing", None)),
+            Some(Some(50))
+        );
+        // Behind the peers, held for an activation, or synced: not a halt.
+        assert_eq!(
+            level_on_old_tip(&status(false, "syncing", Some(51))),
+            Some(None)
+        );
+        assert_eq!(
+            level_on_old_tip(&status(false, "upgrade_required", Some(50))),
+            Some(None)
+        );
+        assert_eq!(
+            level_on_old_tip(&status(true, "idle", Some(50))),
+            Some(None)
+        );
+        // An answer without its sync status is no answer.
+        assert_eq!(level_on_old_tip(&json!({})), None);
     }
 }

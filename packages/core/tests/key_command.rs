@@ -224,6 +224,11 @@ fn a_passphrase_file_others_can_read_is_refused() {
         "{}",
         text(&made.stderr)
     );
+    // The file is named as what it is, and the read-only mode (0400) is said too.
+    let said = text(&made.stderr);
+    assert!(said.contains("The passphrase file"), "{said}");
+    assert!(!said.contains("The key file"), "{said}");
+    assert!(said.contains("0400"), "{said}");
     assert!(!key.exists());
 }
 

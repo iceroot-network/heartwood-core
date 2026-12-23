@@ -42,6 +42,7 @@ pub mod connection;
 pub mod errors;
 pub mod reader;
 pub mod records;
+pub mod sealing;
 pub mod store;
 
 mod integrity;

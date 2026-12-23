@@ -14,9 +14,11 @@ use super::facts::{Facts, native_currency};
 use super::render::{self, block_identifier, transaction_identifier};
 use super::request::{Fields, PartialBlock, address_field, heights};
 use super::search::{
-    Where, blob, count, finish, height_of, id32, int, page_rows, read_at, start, u128_of,
+    Where, blob, counted, finish, height_of, id32, int, page_rows, read_at, start, u128_of,
 };
 use super::{Answer, Context, RouteSpec, text};
+use crate::schema::HOLDERS_TIP_KEY;
+use crate::writer::Tip;
 
 /// The features of the asset release in force for the block after the indexed tip.
 pub fn features_next(context: &Context) -> Result<SeedbedFeatures, ApiError> {
@@ -78,11 +80,18 @@ pub fn asset_transactions(context: &Context, fields: &Fields) -> Answer {
         if !known(connection, &asset)? {
             return Err(ApiError::new(ApiCode::AssetNotFound));
         }
+        let indexed = tip;
         let tip = read_at(connection, tip, max)?;
         let mut filter = Where::default();
         filter.and("a.asset = ?", [blob(&asset)]);
         filter.and("a.height >= ? AND a.height <= ?", [int(min), int(max)]);
-        let total = count(connection, "asset_transactions a", &filter)?;
+        let total = counted(
+            context,
+            indexed,
+            connection,
+            "asset_transactions a",
+            &filter,
+        )?;
         let sql = format!(
             "SELECT a.height, b.id, b.timestamp, t.id, t.type_name, t.sender
              FROM asset_transactions a JOIN blocks b ON b.height = a.height
@@ -129,8 +138,39 @@ const HOLDERS: &str = "b.asset = ?1 AND b.height <= ?2
     AND b.height = (SELECT MAX(c.height) FROM balances c
                     WHERE c.address = b.address AND c.asset = b.asset AND c.height <= ?2)";
 
+/// Whether the table of current holders is exact for the indexed `tip` the snapshot reads: the
+/// table exists and the file's marker names that tip (see `schema::HOLDERS_TIP_KEY`). A file the
+/// writer has not extended yet, or one an indexer that does not keep the table wrote to, has no
+/// such table or marker, and is read by scanning the balances.
+fn holders_table_is_exact(connection: &rusqlite::Connection, tip: Tip) -> Result<bool, ApiError> {
+    use rusqlite::OptionalExtension;
+    let table: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'asset_holders'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if table.is_none() {
+        return Ok(false);
+    }
+    let marker: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [HOLDERS_TIP_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut expected = tip.height.to_be_bytes().to_vec();
+    expected.extend_from_slice(&tip.id);
+    Ok(marker.as_deref() == Some(expected.as_slice()))
+}
+
 /// `/asset/holders` (section 2.20): the accounts whose liquid balance of the asset is above zero
-/// at a block, by balance (descending) and then by address.
+/// at a block, by balance (descending) and then by address. At the indexed tip the page is read
+/// from the table of current holders, in the order of its index, so the work is the page and the
+/// holders it skips, not the history of the asset; any other block is read by scanning the
+/// balances up to it.
 pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
     let asset = asset_field(fields, "asset_id")?.ok_or_else(|| fields.missing("asset_id"))?;
     let partial = PartialBlock::read(fields, "block_identifier")?;
@@ -140,26 +180,50 @@ pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
             return Err(ApiError::new(ApiCode::AssetNotFound));
         }
         let at = resolve(connection, tip, partial)?.tip();
-        let total: i64 = connection.query_row(
-            &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
-            rusqlite::params![asset.as_slice(), i64::from(at.height)],
-            |row| row.get(0),
-        )?;
-        let mut statement = connection.prepare(&format!(
-            "SELECT b.address, b.balance FROM balances b WHERE {HOLDERS}
-             ORDER BY b.balance DESC, b.address LIMIT ?3 OFFSET ?4"
-        ))?;
-        let found = statement
-            .query_map(
-                rusqlite::params![
-                    asset.as_slice(),
-                    i64::from(at.height),
-                    i64::try_from(page.limit).unwrap_or(i64::MAX),
-                    i64::try_from(page.offset).unwrap_or(i64::MAX),
-                ],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
+        let current = at.height == tip.height && holders_table_is_exact(connection, tip)?;
+        // The total is a function of the asset and the block it is read at: it is remembered for
+        // the indexed tip, with the height in the key.
+        let key = format!("holders|{}|{}", text::hex_text(&asset), at.height);
+        let total = context.reader.cached_count(tip, key, || {
+            let total: i64 = if current {
+                connection.query_row(
+                    "SELECT COUNT(*) FROM asset_holders WHERE asset = ?1",
+                    [asset.as_slice()],
+                    |row| row.get(0),
+                )?
+            } else {
+                connection.query_row(
+                    &format!("SELECT COUNT(*) FROM balances b WHERE {HOLDERS}"),
+                    rusqlite::params![asset.as_slice(), i64::from(at.height)],
+                    |row| row.get(0),
+                )?
+            };
+            Ok::<_, ApiError>(total.unsigned_abs())
+        })?;
+        let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
+        let offset = i64::try_from(page.offset).unwrap_or(i64::MAX);
+        let found = if current {
+            let mut statement = connection.prepare(
+                "SELECT address, balance FROM asset_holders WHERE asset = ?1
+                 ORDER BY balance DESC, address LIMIT ?2 OFFSET ?3",
+            )?;
+            statement
+                .query_map(rusqlite::params![asset.as_slice(), limit, offset], |row| {
+                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let mut statement = connection.prepare(&format!(
+                "SELECT b.address, b.balance FROM balances b WHERE {HOLDERS}
+                 ORDER BY b.balance DESC, b.address LIMIT ?3 OFFSET ?4"
+            ))?;
+            statement
+                .query_map(
+                    rusqlite::params![asset.as_slice(), i64::from(at.height), limit, offset],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                )?
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let mut holders = Vec::with_capacity(found.len());
         for (address, balance) in found {
             holders.push(json!({
@@ -171,7 +235,7 @@ pub fn asset_holders(context: &Context, fields: &Fields) -> Answer {
         let returned = holders.len();
         answer.insert("asset_id".into(), Value::from(text::hex_text(&asset)));
         answer.insert("holders".into(), Value::Array(holders));
-        finish(&mut answer, &page, returned, total.unsigned_abs());
+        finish(&mut answer, &page, returned, total);
         Ok(answer)
     })
 }
@@ -244,7 +308,7 @@ pub fn lock_list(context: &Context, fields: &Fields) -> Answer {
             None => {}
         }
         let from = "locks l LEFT JOIN lock_closures c ON c.id = l.id";
-        let total = count(connection, from, &filter)?;
+        let total = counted(context, tip, connection, from, &filter)?;
         let sql = format!(
             "SELECT l.id, l.height, l.tx_id, l.kind, l.asset, l.amount, l.sender, l.recipient,
                     l.unlock_slot, l.hash_lock, l.expiry_height,
@@ -404,6 +468,9 @@ pub fn swap_list(context: &Context, fields: &Fields) -> Answer {
         let tip = snapshot.tip.ok_or_else(ApiError::unavailable)?;
         let (min, max) = heights(fields, tip.height)?;
         let connection = snapshot.connection;
+        // Read as if `max_block` were the tip, as every search is (`indexer.md` section 1).
+        let indexed = tip;
+        let tip = read_at(connection, tip, max)?;
         let mut filter = Where::default();
         filter.and("s.height >= ? AND s.height <= ?", [int(min), int(max)]);
         if let Some(offer) = &offer {
@@ -415,7 +482,7 @@ pub fn swap_list(context: &Context, fields: &Fields) -> Answer {
         if let Some(taker) = &taker {
             filter.and("s.taker = ?", [blob(taker)]);
         }
-        let total = count(connection, "swaps s", &filter)?;
+        let total = counted(context, indexed, connection, "swaps s", &filter)?;
         let sql = format!(
             "SELECT s.offer_id, s.tx_id, s.height, b.id, b.timestamp, s.maker, s.taker,
                     s.give_asset, s.give_amount, s.want_asset, s.want_amount

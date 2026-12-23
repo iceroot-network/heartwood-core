@@ -39,7 +39,7 @@ fn a_file_replaced_between_the_path_check_and_the_open_is_refused() {
     fs::write(&other, b"x").unwrap();
     fs::set_permissions(&other, Permissions::from_mode(0o600)).unwrap();
     let mut swap = || fs::rename(&other, &path).unwrap();
-    let read = read_private_with(&path, 4096, me(), &mut swap, &mut || {});
+    let read = read_private_with(&path, 4096, me(), None, &mut swap, &mut || {});
     assert!(matches!(read, Err(KeystoreError::Unsafe(_))), "{read:?}");
 }
 
@@ -58,7 +58,7 @@ fn a_file_replaced_after_the_open_is_refused() {
     fs::write(&other, b"x").unwrap();
     fs::set_permissions(&other, Permissions::from_mode(0o600)).unwrap();
     let mut swap = || fs::rename(&other, &path).unwrap();
-    let read = read_private_with(&path, 4096, me(), &mut || {}, &mut swap);
+    let read = read_private_with(&path, 4096, me(), None, &mut || {}, &mut swap);
     assert!(matches!(read, Err(KeystoreError::Unsafe(_))), "{read:?}");
 }
 
@@ -295,11 +295,11 @@ fn a_key_file_or_a_lock_file_of_another_user_is_refused_before_anything_is_read_
         return;
     }
     // The files are the test user's: a command running as that user takes them.
-    let ok = read_private_with(&path, 4096, me(), &mut || {}, &mut || {});
+    let ok = read_private_with(&path, 4096, me(), None, &mut || {}, &mut || {});
     assert!(ok.is_ok(), "{ok:?}");
     // A command running as anybody else does not.
     let other = me().wrapping_add(1);
-    let read = read_private_with(&path, 4096, other, &mut || {}, &mut || {});
+    let read = read_private_with(&path, 4096, other, None, &mut || {}, &mut || {});
     assert!(matches!(read, Err(KeystoreError::Unsafe(_))), "{read:?}");
     let held = lock_with(&path, other, &mut || {});
     assert!(matches!(held, Err(KeystoreError::Unsafe(_))), "{held:?}");
@@ -311,4 +311,115 @@ fn the_effective_user_id_is_the_one_the_files_this_process_makes_are_owned_by() 
     let dir = dir("owner-me");
     let file = private_file(&dir, "mine", b"x");
     assert_eq!(fs::metadata(file).unwrap().uid(), me());
+}
+
+/// The user and group ids of the file at `path`: the tests' stand-in for root's in a credential.
+fn ids(path: &Path) -> (u32, u32) {
+    let meta = fs::metadata(path).unwrap();
+    (meta.uid(), meta.gid())
+}
+
+/// A file of `mode` at `dir/name`.
+fn credential(dir: &Path, name: &str, mode: u32) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, b"passphrase").unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+    path
+}
+
+/// The passphrase file `path` read with `creds` as the credential directory and `owner` as the
+/// owner and group a credential must have (root's outside the tests). No user is trusted: no
+/// file of the tests' own user passes the private-file rule here.
+fn read_credential(path: &Path, creds: Option<&Path>, owner: (u32, u32)) -> bool {
+    let credential = in_credentials(path, creds).then_some(owner);
+    read_private_with(path, 64, u32::MAX, credential, &mut || {}, &mut || {}).is_ok()
+}
+
+#[test]
+fn a_credential_of_the_credential_directory_is_read_with_group_read_shown() {
+    let creds = dir("credential-accepted");
+    for mode in [0o440, 0o400] {
+        let path = credential(&creds, &format!("{mode:o}"), mode);
+        assert!(read_credential(&path, Some(&creds), ids(&path)), "{mode:o}");
+    }
+    // Through a name of the directory that is not its canonical one.
+    let path = credential(&creds, "pass", 0o440);
+    let dotted = creds.join(".").join("pass");
+    assert!(read_credential(&dotted, Some(&creds.join(".")), ids(&path)));
+}
+
+#[test]
+fn a_key_file_in_the_credential_directory_is_refused() {
+    let creds = dir("credential-key-file");
+    let path = creds.join("a.key");
+    write_new(&path, &sample(1, "first passphrase")).unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o440)).unwrap();
+    assert!(matches!(read(&path), Err(KeystoreError::Unsafe(_))));
+}
+
+#[test]
+fn a_credential_of_another_owner_or_group_is_refused() {
+    let creds = dir("credential-owner");
+    let path = credential(&creds, "pass", 0o440);
+    let (uid, gid) = ids(&path);
+    for owner in [(uid.wrapping_add(1), gid), (uid, gid.wrapping_add(1))] {
+        assert!(!read_credential(&path, Some(&creds), owner), "{owner:?}");
+    }
+}
+
+#[test]
+fn a_credential_with_a_group_write_or_execute_bit_is_refused() {
+    let creds = dir("credential-group");
+    for mode in [0o460, 0o450, 0o420, 0o410, 0o470] {
+        let path = credential(&creds, &format!("{mode:o}"), mode);
+        assert!(
+            !read_credential(&path, Some(&creds), ids(&path)),
+            "{mode:o}"
+        );
+    }
+}
+
+#[test]
+fn a_credential_with_any_bit_for_others_is_refused() {
+    let creds = dir("credential-others");
+    for mode in [0o404, 0o402, 0o401, 0o444, 0o407] {
+        let path = credential(&creds, &format!("{mode:o}"), mode);
+        assert!(
+            !read_credential(&path, Some(&creds), ids(&path)),
+            "{mode:o}"
+        );
+    }
+}
+
+#[test]
+fn a_credential_outside_the_credential_directory_is_refused() {
+    let creds = dir("credential-outside");
+    let other = dir("credential-outside-other");
+    let path = credential(&other, "pass", 0o440);
+    assert!(!read_credential(&path, Some(&creds), ids(&path)));
+    // A directory below the credential directory is outside it too.
+    fs::create_dir_all(creds.join("below")).unwrap();
+    let below = credential(&creds.join("below"), "pass", 0o440);
+    assert!(!read_credential(&below, Some(&creds), ids(&below)));
+}
+
+#[test]
+fn a_credential_directory_unset_empty_or_relative_accepts_nothing() {
+    let creds = dir("credential-unset");
+    let path = credential(&creds, "pass", 0o440);
+    let relative = creds.strip_prefix("/").unwrap();
+    for named in [None, Some(Path::new("")), Some(relative)] {
+        assert!(!in_credentials(&path, named), "{named:?}");
+        assert!(!read_credential(&path, named, ids(&path)), "{named:?}");
+    }
+}
+
+#[test]
+fn a_link_in_the_credential_directory_to_a_file_outside_it_is_refused() {
+    let creds = dir("credential-link");
+    let other = dir("credential-link-target");
+    let target = credential(&other, "pass", 0o440);
+    let link = creds.join("pass");
+    symlink(&target, &link).unwrap();
+    assert!(!read_credential(&link, Some(&creds), ids(&target)));
 }

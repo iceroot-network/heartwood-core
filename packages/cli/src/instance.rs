@@ -3,7 +3,9 @@
 //! - `--token` and `--network` name the instance; a missing one is filled from `config.json`,
 //!   which never overrides a flag that was given. The token is `heartwood` when neither names it; the
 //!   network, when neither names it, is the one directory under `<token>`'s config directory
-//!   that holds a complete chain definition (its four `crypto/*.json` files).
+//!   that holds a complete chain definition (its four `crypto/*.json` files; for a network built
+//!   into the release, whose `network.json` and `milestones.json` the release carries, its
+//!   `genesisBlock.json` and `exceptions.json`).
 //! - `config.json` is read, as the reference reads it, from `HEARTWOOD_PATH_CONFIG` when that variable
 //!   is set, else from the config directory of `<token>` and the `--network` given (the
 //!   directory itself when none is given). A file that exists but is not a JSON object with text
@@ -61,6 +63,10 @@ pub const TOKEN_HELP: &str = "The token: the first part of the node's directorie
 
 /// The help text of `--network`, the same on every command.
 pub const NETWORK_HELP: &str = "The network, such as testnet (from config.json, or the one network this token has a complete chain definition for, when not given)";
+
+/// The help text of `--network` on the flags of `run`, which `start` shares: `run` takes the network
+/// from the flag or `config.json` only.
+pub const RUN_NETWORK_HELP: &str = "The network, such as testnet (from config.json when not given; `start`, not `run`, also finds the one network this token has a complete chain definition for)";
 
 /// The flags that name an instance, which every role command takes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
@@ -127,7 +133,7 @@ pub fn resolve(
     let network = network
         .or_else(|| discover_network(&token, env, home, cwd))
         .ok_or_else(|| InstanceError::MissingNetwork {
-            config: candidates.last().cloned().unwrap_or_default(),
+            config: config_read(&candidates),
         })?;
     check_name("token", &token)?;
     check_name("network", &network)?;
@@ -159,8 +165,18 @@ pub fn check_name(what: &'static str, value: &str) -> Result<(), InstanceError> 
     Ok(())
 }
 
-/// The token and network of the first `config.json` of `candidates` that exists.
-fn read_config(candidates: &[PathBuf]) -> Result<(Option<String>, Option<String>), InstanceError> {
+/// The `config.json` of `candidates` that [`read_config`] reads: the first that exists, else the
+/// last place looked at.
+pub fn config_read(candidates: &[PathBuf]) -> PathBuf {
+    let found = candidates.iter().find(|path| path.exists());
+    found.or(candidates.last()).cloned().unwrap_or_default()
+}
+
+/// The token and network of the first `config.json` of `candidates` that exists; a file that is
+/// there and cannot be read, is not JSON or names them other than as text is refused with its path.
+pub fn read_config(
+    candidates: &[PathBuf],
+) -> Result<(Option<String>, Option<String>), InstanceError> {
     for path in candidates {
         let invalid = |reason: String| InstanceError::Config {
             path: path.clone(),
@@ -182,8 +198,10 @@ fn read_config(candidates: &[PathBuf]) -> Result<(Option<String>, Option<String>
     Ok((None, None))
 }
 
-/// The one network under `<token>`'s config directory with a complete chain definition.
-fn discover_network(
+/// The one network under `<token>`'s config directory with a complete chain definition: the four
+/// `crypto` files, or for a network built into the release (whose `network.json` and
+/// `milestones.json` the release carries, and the updater moves aside) the other two.
+pub fn discover_network(
     token: &str,
     env: &dyn Fn(&str) -> Option<String>,
     home: &Path,
@@ -192,9 +210,14 @@ fn discover_network(
     let root = resolve_paths(token, "", &without_config(env), home, cwd).config;
     let mut found = fs::read_dir(root).ok()?.filter_map(|entry| {
         let entry = entry.ok()?;
+        let name = entry.file_name().into_string().ok()?;
         let crypto = entry.path().join("crypto");
-        let complete = CRYPTO_FILES.iter().all(|file| crypto.join(file).is_file());
-        complete.then(|| entry.file_name().into_string().ok())?
+        let files = match heartwood_kernel::config::embedded::embedded(&name) {
+            Some(_) => &CRYPTO_FILES[2..],
+            None => &CRYPTO_FILES[..],
+        };
+        let complete = files.iter().all(|file| crypto.join(file).is_file());
+        complete.then_some(name)
     });
     let network = found.next()?;
     found.next().is_none().then_some(network)

@@ -115,3 +115,38 @@ fn snapshot_rollback_refuses_an_instance_that_has_no_store() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("there is no store in"), "{said}");
 }
+
+/// While an indexer of the token runs it holds the relay's lock: `snapshot rollback` names the
+/// indexer, not a relay that does not run, as `relay start` does.
+#[test]
+fn snapshot_rollback_names_the_indexer_that_holds_the_relays_lock() {
+    use heartwood_cli::instance::{InstanceFlags, resolve};
+    use heartwood_cli::supervisor::{run_dir, signals::take_lock};
+    let home = scratch("rollback-held");
+    let env = |name: &str| {
+        let dir = match name {
+            "HOME" => "",
+            "XDG_DATA_HOME" => "data",
+            "XDG_CONFIG_HOME" => "config",
+            "XDG_CACHE_HOME" => "cache",
+            "XDG_STATE_HOME" => "state",
+            "HEARTWOOD_PATH_TEMP" => "temp",
+            _ => return None,
+        };
+        Some(home.join(dir).display().to_string())
+    };
+    let flags = InstanceFlags {
+        token: Some("node1".into()),
+        network: Some("devnet".into()),
+    };
+    let indexer = resolve(heartwood_cli::Role::Indexer, &flags, &env, &home, &home).unwrap();
+    run_dir(&indexer).unwrap();
+    let _held = take_lock(&indexer.lock_path()).unwrap().unwrap();
+    let out = run(
+        &home,
+        &with_flags(&["snapshot", "rollback", "--height", "5"]),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("node1-devnet-indexer"), "{said}");
+}

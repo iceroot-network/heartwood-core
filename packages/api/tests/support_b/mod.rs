@@ -22,6 +22,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
+use heartwood_api::plugins::rate_limit::ClientKey;
 use heartwood_api::views::{
     BoxFuture, ChainView, NetworkView, PeerRecord, PoolView, Read, Submitter, SyncView, ViewError,
 };
@@ -69,7 +70,7 @@ const LATE_MS: i64 = 10_000_000;
 /// The committed view of the node, as the API reads the chain.
 type NextCommit = Arc<Mutex<Option<(Vec<u8>, u32)>>>;
 
-struct Chain(NodeHandle, NextCommit);
+struct Chain(NodeHandle, NextCommit, Option<u32>);
 
 impl Chain {
     // A normal commit after the controller has read its response stamp.
@@ -85,6 +86,39 @@ impl Chain {
 }
 
 impl ChainView for Chain {
+    fn history_enabled(&self) -> bool {
+        self.2.is_some()
+    }
+    fn history(
+        &self,
+        height: u32,
+        id: Option<[u8; 32]>,
+    ) -> BoxFuture<'_, Read<Option<heartwood_api::views::History>>> {
+        Box::pin(async move {
+            let found = match id {
+                Some(id) => self.block_by_id(id).await?,
+                None => self.block_at(height).await?,
+            };
+            let Some(block) = found else {
+                return Ok(None);
+            };
+            if block.block.height <= 1 || !self.2.is_some_and(|h| block.block.height <= h) {
+                return Ok(Some((block, false)));
+            }
+            let mut block = (*block).clone();
+            let rows = block
+                .transactions
+                .iter()
+                .map(|row| row.bytes.clone())
+                .collect::<Vec<_>>();
+            let split = heartwood_database::sealing::split(&rows, &Default::default())
+                .map_err(ViewError::Failed)?;
+            for (row, permanent) in block.transactions.iter_mut().zip(split.rows) {
+                row.bytes = permanent;
+            }
+            Ok(Some((Arc::new(block), true)))
+        })
+    }
     fn tip(&self) -> Tip {
         self.0.committed().tip
     }
@@ -194,7 +228,7 @@ impl Submitter for Pooled {
         40
     }
 
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, _client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         Box::pin(async move {
             self.handle
                 .post_transactions(entries)
@@ -258,6 +292,8 @@ pub struct Served {
 
 /// What a test sets before the node starts.
 pub struct Setup {
+    pub history: Option<u32>,
+    pub software_version: &'static str,
     pub seats: u8,
     pub others: usize,
     /// Blocks after the genesis block, one transfer each.
@@ -269,6 +305,8 @@ pub struct Setup {
 impl Setup {
     pub fn new(blocks: usize) -> Setup {
         Setup {
+            history: None,
+            software_version: env!("CARGO_PKG_VERSION"),
             seats: 1,
             others: 4,
             blocks,
@@ -351,6 +389,7 @@ impl Served {
                 syncing: false,
                 target_height: None,
                 far_behind: false,
+                unknown_activation: None,
             }),
             list: Mutex::new(Vec::new()),
         });
@@ -363,9 +402,13 @@ impl Served {
             config: setup.api,
             network: Arc::new(network),
             milestones: Arc::new(net.milestones.clone()),
-            software_version: env!("CARGO_PKG_VERSION").into(),
+            software_version: setup.software_version.into(),
             release: None,
-            chain: Arc::new(Chain(handle.clone(), Arc::clone(&next_commit))),
+            chain: Arc::new(Chain(
+                handle.clone(),
+                Arc::clone(&next_commit),
+                setup.history,
+            )),
             state: Arc::new(NoState),
             pool: Arc::clone(&pooled) as Arc<dyn PoolView>,
             submitter: pooled,

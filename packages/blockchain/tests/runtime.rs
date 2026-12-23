@@ -27,7 +27,9 @@ use heartwood_blockchain::{
 use heartwood_crypto::Milestones;
 use heartwood_crypto::transactions::TransactionId;
 use heartwood_kernel::ManualClock;
-use heartwood_pool::{AddError, BatchResult, Changes, Collated, Entry, Options, Pool, PoolContext};
+use heartwood_pool::{
+    AddError, BatchResult, Changes, Collated, Entry, Options, Pool, PoolContext, Source,
+};
 use heartwood_primitives::mldsa::MlDsaSeed;
 use heartwood_primitives::{AnySecretKey, KeyRole};
 use heartwood_state::{ApplyContext, State};
@@ -183,6 +185,8 @@ struct PoolLog {
     collated: Vec<usize>,
     /// The version the online record gave for the validator `[5; 32]` at each post.
     online_seen: Vec<Option<String>>,
+    /// The source each batch was posted as.
+    sources: Vec<Source>,
 }
 
 struct RecordingPool(Arc<Mutex<PoolLog>>);
@@ -206,6 +210,16 @@ impl PoolSteps for RecordingPool {
             accepted: entries.iter().map(|_| TransactionId([9; 32])).collect(),
             ..BatchResult::default()
         })
+    }
+
+    fn add_batch_from(
+        &mut self,
+        source: Source,
+        entries: &[Entry],
+        ctx: &mut PoolContext<'_>,
+    ) -> Result<BatchResult, AddError> {
+        self.0.lock().unwrap().sources.push(source);
+        self.add_batch(entries, ctx)
     }
 
     fn collate(
@@ -1156,6 +1170,33 @@ fn the_pool_reads_the_online_record_the_process_shares() {
     );
     node.stop().expect("a clean stop");
 }
+#[test]
+fn a_batch_reaches_the_pool_with_the_source_it_was_posted_from() {
+    let fixture = Fixture::new("sources");
+    let log = Arc::new(Mutex::new(PoolLog::default()));
+    let mut parts = fixture.parts();
+    parts.pool = Some(Box::new(RecordingPool(Arc::clone(&log))));
+    let node = fixture.spawn_with(parts, BlockProcessor);
+    let handle = node.handle();
+    let entry = || Entry { bytes: vec![1] };
+    let peer = Source::Peer(std::net::IpAddr::from([192, 0, 2, 7]));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    runtime
+        .block_on(handle.post_transactions_from(peer, vec![entry()]))
+        .expect("a post");
+    runtime
+        .block_on(handle.post_transactions(vec![entry()]))
+        .expect("a post");
+    assert!(handle.post_transactions_blocking(vec![entry()]).is_ok());
+    assert_eq!(
+        log.lock().unwrap().sources,
+        [peer, Source::Local, Source::Local]
+    );
+    node.stop().expect("a clean stop");
+}
+
 #[test]
 fn the_online_record_forgets_an_announcement_five_rounds_after_its_round_at_a_round_start() {
     let fixture = Fixture::new("online-expiry");

@@ -355,7 +355,7 @@ For the first and for the listed data file included as code, the text check's co
 | `RUN`, `NODES`, `VALIDATORS`, `ROUNDS`, `SCENARIOS` | none, 5, 53, 5, none | `id-devnet-live` |
 | `ID_LIVE_RESULTS`, `ID_HEARTWOOD`, `ID_TXGEN` | `target/id-live`, `target/debug/heartwood`, `target/debug/heartwood-txgen` | the live runs' results and binaries |
 | `GATE_RECORDS`, `LEDGER_DIR` | empty | where `tools/gate-record.sh` writes records; empty in development |
-| `OPS_GUIDE`, `OPS_DOC_PREFIX`, `OPS_DOC_ROOT`, `OPS_DOC_TARGET` | `docs/operating.md`, `127.49.0`, `target/ops-doc-check`, `target/plain` | the guide `make ops-doc-check` runs, its loopback block, its scratch homes and the build directory of its release binary |
+| `OPS_GUIDE`, `OPS_DOC_PREFIX`, `OPS_DOC_ROOT`, `OPS_DOC_TARGET` | `docs/operating.md`, `127.49.0`, `.ops-doc-check`, `target/plain` | the guide `make ops-doc-check` runs, its loopback block, its scratch homes and the build directory of its release binary |
 
 Settings for one machine go in `local.mk` beside the Makefile (git-ignored, read before the defaults) or
 on the command line.
@@ -392,10 +392,11 @@ by `tools/ops-doc-check.sh` (`make ops-doc-check`), which runs each `sh` block o
 blocks it runs need a release build, so the practice flows that need the `devnet` feature are `text` blocks
 there.
 
-**The forger's lock and signing record hold per data directory.** Two forgers with the same keys and
-different `HEARTWOOD_PATH_DATA` both start, and nothing but the operator's rule prevents it: the process
-lock, the run directory and the signing record are all under one data directory. See
-[operating.md](operating.md), section 7.
+**The forger's process lock and signing record hold per data directory.** The process lock, the run
+directory and the signing record are all under one data directory. A second forger of the same validator
+with another `HEARTWOOD_PATH_DATA` on the same host is refused by the host lock, which spans data
+directories for the same chain, validator, home-derived lock root and token; across accounts, tokens and
+hosts nothing but the operator's rule prevents two signers. See [operating.md](operating.md), section 7.
 
 ## The vectors
 

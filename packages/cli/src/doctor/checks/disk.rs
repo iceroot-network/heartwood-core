@@ -5,6 +5,7 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::{Basis, Fact, Finding, Status};
 use crate::doctor::seams::FsStats;
 use crate::doctor::sources::logs::{LineKind, LogEvent};
+use crate::doctor::sources::patterns::written;
 use crate::doctor::sources::procfs::MountRow;
 use crate::doctor::view::{NodeDir, NodeFile, Reason, Source, Unknown, View};
 use crate::seams::Role;
@@ -179,6 +180,11 @@ pub fn slow_writes(input: &CheckInput<'_>) -> Vec<Finding> {
             250..=999 => (Status::Warn, "slow"),
             _ => {
                 super::running(input.view, Role::Forger)?;
+                // The records by validator of a chain by slot are written with no timing line.
+                if input.view.forger_config()?.records_by_validator() {
+                    return Err(Unknown::new(Source::ForgerLog, Reason::NoLine));
+                }
+                written(&["SigningRecordSlow"], Source::ForgerLog)?;
                 (Status::Pass, "none")
             }
         };

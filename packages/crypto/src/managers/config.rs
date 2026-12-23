@@ -86,6 +86,9 @@ const FINALITY_PARAMETERS: [&str; 6] = [
     "finality.inactivityRounds",
 ];
 
+/// Reserved network activation for sealed history. No preset selects a height.
+pub const SEALING_HEIGHT: Option<u32> = None;
+
 /// Election height for the testnet and enforced development presets.
 /// The testnet rewards entry at 32,437 remains in force.
 pub const ELECTION_MILESTONE_HEIGHT: Option<u32> = Some(36_000);
@@ -1081,10 +1084,10 @@ fn check_floor_bound(entry: &Values, inherited: &Values) -> Result<(), ConfigErr
 ///
 /// * The switch is one way: an entry may not set `finality.roundsBySlot` to `false` after an
 ///   earlier entry set it to `true` (`rounds_by_slot_reverted`).
-/// * In a file whose rounds are by slot (any entry sets the key to `true`) the round length is the
-///   first entry's `activeValidators` (1 when it sets none), so no entry may set another value
-///   (`active_validators_changed`). Under rounds by height a changing `activeValidators` stays
-///   accepted, as before.
+/// * In every file the round length is the first entry's `activeValidators` (1 when it sets
+///   none), so no entry may set another value (`active_validators_changed`): `blocks.md` fixes it
+///   from height 1, and a later value would move the seats, the producer, the resignation guard
+///   and the key enactment but not the round length. This rule binds a file by height too.
 /// * In a file whose rounds are by slot, no entry sets a `blockTime` other than the first entry's
 ///   (`block_time_changed`; when the first entry sets none, no entry sets one): a change of the
 ///   block time under rounds by slot is a designed activation of its own, not a milestone edit.
@@ -1103,9 +1106,6 @@ fn check_slot_rounds(entries: &[Entry]) -> Result<(), ConfigError> {
             _ => {}
         }
     }
-    if !by_slot {
-        return Ok(());
-    }
     let seats = first_seats(entries);
     if let Some(entry) = entries
         .iter()
@@ -1115,6 +1115,9 @@ fn check_slot_rounds(entries: &[Entry]) -> Result<(), ConfigError> {
             ConfigCode::ActiveValidatorsChanged,
             format!("activeValidators at height {}", entry.height),
         ));
+    }
+    if !by_slot {
+        return Ok(());
     }
     let block_time = entries.first().and_then(|entry| entry.values.block_time);
     match entries.iter().find(|entry| {
@@ -1468,8 +1471,8 @@ impl Milestones {
     /// sets none (`require_complete` refuses that before a node starts).
     ///
     /// This is the only source of the round length. A later entry may carry `activeValidators`
-    /// and the loader accepts it, but no round rule reads it: the effective heights of `merge`
-    /// and the round arithmetic of the kernel both take the first entry's value.
+    /// only with the same value (the loader refuses another, `active_validators_changed`), so the
+    /// value merged at any height is this one.
     pub fn seats(&self) -> u32 {
         u32::from(first_seats(&self.entries))
     }

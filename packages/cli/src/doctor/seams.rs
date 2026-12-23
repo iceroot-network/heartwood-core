@@ -331,6 +331,8 @@ pub struct ForgerFacts {
     pub signing_record: PathBuf,
     /// The chain definition.
     pub chain: ChainFacts,
+    /// The loader's warnings: the keys of the profile, the logger and the forger it does not read.
+    pub warnings: Vec<String>,
 }
 
 impl ForgerFacts {

@@ -10,7 +10,7 @@ use crate::context::ApiContext;
 use crate::controllers::{finality, state_read::consistent};
 use crate::errors::{ApiCode, ApiError};
 use crate::render::{self, Placement};
-use crate::request::{Fields, PartialBlock, resolve_block_at};
+use crate::request::{Fields, PartialBlock, resolve_history};
 use crate::response::{Answer, Reply};
 use crate::text;
 
@@ -31,9 +31,11 @@ pub async fn block(context: &ApiContext, fields: &Fields) -> Answer {
     consistent(
         || finality::tip_finalized(context),
         |(tip, finalized)| async move {
-            let stored = resolve_block_at(context, tip, partial).await?;
+            let (stored, sealed) = resolve_history(context, tip, partial).await?;
             let tip = tip.height;
-            let opened = render::open(context, &stored).await?;
+            let history = context.chain.history_enabled()
+                && fields.number("history_version", 1, 1)?.is_some();
+            let opened = render::open_history(context, &stored, sealed, history).await?;
             let row = &stored.block;
             let parent = parent_of(row.height, &row.id, &row.previous_block);
             let (block, left_out) =
@@ -65,14 +67,18 @@ pub async fn transaction(context: &ApiContext, fields: &Fields) -> Answer {
     consistent(
         || finality::tip_finalized(context),
         |(tip, finalized)| async move {
-            let stored = context
+            let (stored, sealed) = context
                 .chain
-                .block_by_id(hash)
+                .history(index, Some(hash))
                 .await?
-                .filter(|found| found.block.height == index)
+                .filter(|(found, _)| found.block.height == index)
                 .ok_or_else(|| ApiError::new(ApiCode::BlockNotFound))?;
             let tip = tip.height;
-            let opened = render::open(context, &stored).await?;
+            let history = context.chain.history_enabled()
+                && fields.number("history_version", 1, 1)?.is_some();
+            // Locate the requested row before deciding whether its witness is
+            // required. The separate credit and a retained authority row still work.
+            let opened = render::open_history(context, &stored, sealed, history || sealed).await?;
             let row = &stored.block;
 
             let missing = || ApiError::new(ApiCode::TransactionNotFound);
@@ -85,13 +91,27 @@ pub async fn transaction(context: &ApiContext, fields: &Fields) -> Answer {
                     .enumerate()
                     .find(|(_, each)| each.id().0 == id)
                     .ok_or_else(missing)?;
+                let available = opened.availability(position)?;
+                if !history && available.is_some_and(|row| row.sealed) {
+                    return Err(ApiError::invalid(
+                        "history_version_required",
+                        Some("history_version"),
+                    ));
+                }
                 let placement = Placement::Block {
                     height: row.height,
                     position: u32::try_from(position).unwrap_or(u32::MAX),
                     tip,
                     finalized: finalized.map(|height| row.height <= height),
                 };
-                render::transaction(context, decoded, placement, include_raw, &opened.facts)?
+                render::placed(
+                    context,
+                    decoded,
+                    placement,
+                    include_raw,
+                    &opened.facts,
+                    if history { available } else { None },
+                )?
             };
             Ok(Reply::ok(Map::from_iter([(
                 "transaction".into(),

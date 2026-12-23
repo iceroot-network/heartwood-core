@@ -36,7 +36,7 @@ Run the core verification suites:
 
 | Command | Purpose |
 | --- | --- |
-| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`) |
+| `make check` | Main workspace gate (`build`, `clippy`, `fmt-check`, `test`, `test-integration`, `release-check`, `layers`, `licences`, `stubs`, `test-targets`, `fuzz-manifest`, tool tests, `doc`, `lines-if-tokei`, `check-vendor`, `test-memlock`, `test-keystore`, `test-update`) |
 | `make test-cli test-operator` | CLI tests, operator commands, API contracts and devnet helpers |
 | `make ops-doc-check` | Run the operator guide's shell blocks in isolated Linux namespaces |
 | `make selftest` | `ML-DSA-65` start-up self-test |
@@ -82,7 +82,7 @@ Runtime settings use `HEARTWOOD_*` environment variables and network configurati
 ## Governance, Security & Contributing
 
 - [Security Policy](SECURITY.md) - private vulnerability reporting channels and responsible disclosure rules.
-- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements. Outside pull requests are not merged until the contributor licence agreement is live. Issues and private security reports are welcome.
+- [Contributing](CONTRIBUTING.md) - workflow, coding standards, and pull request requirements. Outside pull requests are welcome once you have signed the [CLA](CONTRIBUTING.md#contributor-license-agreement). Issues and private security reports are welcome.
 - [Validator Policy](VALIDATOR_POLICY.md) - validator operator expectations and one-validator-per-operator policy.
 - [Repository Policy](AGENTS.md) - engineering invariants and review rules (see also [governance/README.md](governance/README.md)).
 - [Code of Conduct](CODE_OF_CONDUCT.md) - community participation standards.

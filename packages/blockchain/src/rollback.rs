@@ -176,6 +176,18 @@ pub enum RollbackRefusal {
         /// The system's error.
         reason: String,
     },
+    /// The rollback would remove more blocks than the relay's bound allows.
+    #[error(
+        "The rollback is refused: it removes {blocks} blocks, more than databaseRollback.maxBlockRewind ({max}) of the heartwood-blockchain entry in app.json allows; raise it there for a longer rollback"
+    )]
+    TooFar {
+        /// The stored tip.
+        current: u32,
+        /// The blocks the plan removes.
+        blocks: u32,
+        /// The bound.
+        max: u32,
+    },
     /// The store's applied first milestone entry is not the configured one, or the store holds
     /// none: the start would refuse it too.
     #[error("The rollback is refused: {0}")]
@@ -197,7 +209,8 @@ impl RollbackRefusal {
             RollbackRefusal::BelowAnchor { current, .. }
             | RollbackRefusal::AnchorFile { current, .. }
             | RollbackRefusal::AnchorOwed { current, .. }
-            | RollbackRefusal::AnchorUnknown { current, .. } => vec![
+            | RollbackRefusal::AnchorUnknown { current, .. }
+            | RollbackRefusal::TooFar { current, .. } => vec![
                 (Level::Info, START.to_owned()),
                 (Level::Info, last_height(*current)),
                 (Level::Error, self.to_string()),
@@ -317,6 +330,20 @@ pub fn plan_judged(
     judge(plan, milestones, data, chain)
 }
 
+/// `plan` within the relay's bound `max` (`databaseRollback.maxBlockRewind`): a rollback that removes
+/// more blocks is refused before anything is deleted.
+pub fn within_bound(plan: RollbackPlan, max: u32) -> Result<RollbackPlan, RollbackRefusal> {
+    let (current, blocks) = (plan.current, plan.current.saturating_sub(plan.target));
+    match blocks > max {
+        true => Err(RollbackRefusal::TooFar {
+            current,
+            blocks,
+            max,
+        }),
+        false => Ok(plan),
+    }
+}
+
 /// The line of the stored tip, logged before the rollback looks up its target.
 fn last_height(current: u32) -> String {
     format!("Last block height is: {current}")
@@ -430,7 +457,9 @@ fn by_slot(
 }
 
 /// Carry out `plan` in one transaction: the rows above the target and the state tables, then the
-/// commit. The next start replays the state over the blocks that are left.
+/// commit. The next start replays the state over the blocks that are left. The transaction is not
+/// split (`databaseRollback.steps` is not read), so a rollback that fails leaves the store as it
+/// was; its size is bounded by `databaseRollback.maxBlockRewind` ([`within_bound`]).
 pub fn roll_back(store: &mut ChainStore, plan: &RollbackPlan) -> Result<Rolled, RollbackRefusal> {
     let mut writer = store.begin()?;
     writer.delete_blocks_above(plan.target)?;

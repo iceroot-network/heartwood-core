@@ -102,8 +102,13 @@ pub fn milestones_enforced_released_with(cadence: u32, extra: &str, later: &str)
 /// The text of the milestone file with the keys `extra` in the first entry and the later entries
 /// `later`.
 pub fn milestones_text(extra: &str, later: &str) -> String {
+    milestones_text_seats(SEATS, extra, later)
+}
+
+/// [`milestones_text`] of a network of `seats` seats.
+pub fn milestones_text_seats(seats: u32, extra: &str, later: &str) -> String {
     format!(
-        r#"{{"milestones": [{{"height": 1, "activeValidators": {SEATS}, "blockTime": {BLOCK_TIME},
+        r#"{{"milestones": [{{"height": 1, "activeValidators": {seats}, "blockTime": {BLOCK_TIME},
         "block.headerVersions": [1], "transaction.formats": [1], "feeBasisPoints": 9000,
         "block.maxTransactions": 150, "block.maxPayload": 4194304,
         "block.maxTransactionBytes": 32768, "validator.revokeDelay": 5,
@@ -138,6 +143,16 @@ pub fn net_enforced(cadence: u32) -> Net {
         OTHERS,
         milestones_enforced(cadence),
     )
+}
+
+/// The network of [`milestones_enforced`] with `seats` seats: the seats of a round and its slots
+/// follow the network's validators.
+pub fn net_enforced_seats(seats: u32, cadence: u32) -> Net {
+    let extra =
+        format!(r#""finality.rulesFrom": true, "finality.electionCheckRounds": {cadence},"#);
+    let text = milestones_text_seats(seats, &extra, "");
+    let milestones = Milestones::load(&text, Hrp::Tice).expect("the test milestones");
+    Net::with_milestones(u8::try_from(seats).expect("seats"), OTHERS, milestones)
 }
 
 /// The network of [`milestones_penalised`].
@@ -230,6 +245,12 @@ impl<'a> Lifted<'a> {
         }
     }
 
+    /// The seats of a round: the network's validators ([`SEATS`] on every network but those of
+    /// [`net_enforced_seats`]).
+    pub fn seats(&self) -> u32 {
+        u32::try_from(self.net.validators.len()).expect("seats")
+    }
+
     fn rules(&self) -> RoundRules {
         round_rules(&self.net.milestones, self.state.height() + 1).expect("rules")
     }
@@ -247,7 +268,7 @@ impl<'a> Lifted<'a> {
 
     /// [`Lifted::round_for`] with the set sequence the round's set hash carries.
     pub fn round_and_sequence(&self, slot: u32) -> (RoundState, u32) {
-        let number = 1 + slot / SEATS;
+        let number = 1 + slot / self.seats();
         if number > self.state.round().number() {
             let params = params_for_next(
                 &self.net.milestones,
@@ -300,7 +321,7 @@ impl<'a> Lifted<'a> {
 
     /// The validator the round of `slot` schedules there.
     pub fn scheduled(&self, slot: u32) -> Address {
-        self.round_for(slot).order()[usize::try_from(slot % SEATS).expect("an index")]
+        self.round_for(slot).order()[usize::try_from(slot % self.seats()).expect("an index")]
     }
 
     /// The consensus key of `validator` in force in `round`.
@@ -415,7 +436,7 @@ impl<'a> Lifted<'a> {
     ) -> Vec<u8> {
         let tip = *self.state.tip();
         let (round, sequence) = self.round_and_sequence(slot);
-        let producer = round.order()[usize::try_from(slot % SEATS).expect("an index")];
+        let producer = round.order()[usize::try_from(slot % self.seats()).expect("an index")];
         let params = params_for_next(
             &self.net.milestones,
             &self.rules(),

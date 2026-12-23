@@ -181,7 +181,11 @@ no change still pending after the effect. A branch replacement can move A. An un
 preset has no such entry. The reward entry at 32,437 is independent.
 
 Upgrade all relays and forgers before H. A node without the new schedule may accept the same
-blocks but compute a different state from A, then reject a changed roster. It need not stop at H.
+blocks but compute a different state from A, then reject a changed roster. A relay without the
+schedule stops at H−1 once the finality supermajority of the seats (36 of 53) announce the
+activation to it, through their relays' hellos or in the online attestations their consensus keys
+sign, each seat counted once, and stays there until it runs the release that schedules it
+(`spec/wire.md`, "Announced activations"); with fewer seats announcing it, it does not stop.
 Older software can refuse the scheduled configuration with `finality.inactivityRounds is not a
 known key` or a store that has reached H with `the milestone entry at height H differs from the
 one this chain applied`. Stop an incompatible signer, retain its signing records and use the
@@ -757,9 +761,13 @@ On a network that enforces finality the key history is consensus state: the fina
 for every registered validator, each consensus key it has replaced, in the order it was replaced, with the first and
 the last round in which it was in force. A key is added at the round start that enacts its successor and is never
 removed; the current and the pending key stay in the `validators` section. A witness of a header at height `h` is
-verified under the key that was in force for the producer in `h`'s round: the current key, or the history entry whose
-rounds include it. A header at a height whose round is not yet reached, or before the producer's registration, has no
-key and is refused.
+verified under the key that was in force for the producer in the round of the header: the current key, or the history entry
+whose rounds include it. The round of the header is the round of its own slot, counted as in section 3.2 (by height
+before the first activation, by slot from it). The current key is in force from
+the first round of that key: the round of the block that registered the validator, or the round that enacted it. Each
+history entry holds a key that was replaced, with the first and last round in which it was in force, the first
+entry starting at the round of the registration. A header at a height below the producer's registration, or in a round
+that neither the current key nor a history entry covers, has no key and is refused.
 
 ### 9.2 Carrying it
 
@@ -1223,10 +1231,14 @@ A milestone entry, compiled into a release:
   u32 anchor_height || [32] anchor_id || N x [32] validator)`.
 * **Installing** a not yet applied future record on a synced node requires: the shape; no
   conflicting finalized block; `set_id` above the current sequence, and at least the current
-  sequence plus 2 while a set change is pending (recorded, not yet in effect; see "Set id bound"
-  below); `round` no earlier than the release's or the local finalized round; the anchor block
-  present at the anchor height with the stated id; the anchor height no lower than the release's
-  or the local finalized height. These are installation checks only. On a node that is not synced
+  sequence plus 2 while a set change elected at or below the anchor height is pending (recorded,
+  not yet in effect; see "Set id bound" below); `round` no earlier than the release's or the local
+  finalized round; the anchor block present at the anchor height with the stated id; the anchor
+  height no lower than the release's finalized height, and no lower than the local finalized height
+  unless the chain's block at the anchor height is the anchor: such a record is void at its round
+  (see "A record overtaken by finality"; a node's finalized height is never lowered), so the node
+  installs it without its other checks and logs that it will change nothing. These are installation
+  checks only, asked at every start before the record's round. On a node that is not synced
   the anchor check is deferred and the node must not forge through an unvalidated transition.
 * **Applying.** A record becomes due at the first produced block whose round is at or past its
   `round`, so a missed first slot or an empty round does not discard it. Records have distinct
@@ -1253,9 +1265,10 @@ A milestone entry, compiled into a release:
   block must not become invalid for that reason. The test comes first: ordinary gated set changes
   raise the sequence exactly when the chain keeps finalizing, so a record that finality has
   overtaken can have a stale sequence by then. Only a record that finality has not overtaken is
-  judged on the other two conditions: a record whose set sequence is not above the parent's, or
-  whose anchor is not an ancestor of the parent, makes the block that would apply it invalid; any
-  other is applied.
+  judged on the other three conditions, in this order: a record whose set sequence is not above the
+  parent's, whose anchor is not an ancestor of the parent, or that lists an account that is not a
+  registered validator in the parent's state, makes the block that would apply it invalid; any other
+  is applied.
 * **Effect.** The tally is re-anchored at the anchor block: counts cleared, `expected` set to the
   anchor height, per-validator fields reset, any pending set change dropped. The chain tip does
   not move: the first block after the transition is applied at the old tip plus one, and the
@@ -1297,12 +1310,14 @@ A milestone entry, compiled into a release:
   record: a change recorded after the release is cut has
   its election height above the chain's tip at the cut, so above the anchor, and its effect needs
   finality above the anchor, which makes the record void. A synced node checks the same at
-  installation: with a change pending in its state it refuses a record whose set id is not above the
-  current sequence plus 1 (`set_id_reached_by_pending_change`), so a release that misses the bound
-  fails at start, before the record's round. A change recorded after the release was cut and before
-  a node installs it is pending at that installation and is judged the same way; a release made by
-  the procedure already has a set id of at least the sequence at the cut plus 2, so it passes that
-  check and this case cannot refuse it. The bound is a release and installation rule only: which
+  installation: with a change pending in its state whose election height is at or below the anchor
+  height, it refuses a record whose set id is not above the current sequence plus 1
+  (`set_id_reached_by_pending_change`), so a release that misses the bound while such a change is
+  pending fails at start, before the record's round. A pending change elected above the anchor
+  height is not counted: it takes effect only once finality has passed the anchor, and the record
+  is void by then. Every change recorded after the release was cut is of that kind, also one recorded
+  after the change pending at the cut took effect, so it cannot make a start refuse a release made by
+  the procedure. The bound is a release and installation rule only: which
   blocks are valid does not change.
 * No record is cleared and no evidence across a recovery is exempted. There is no automatic forced
   change.
@@ -1623,7 +1638,7 @@ figures below: the verifier's trusted point is recent enough (a point older than
 the weak-subjectivity limit of section 14), and at most the safety bound of section 11 are Byzantine.
 
 **Sizes.** The suffix alone, for a finalization lag of 71 to 108 heights, is 72 to 109 signed
-headers: 256,392 to 388,149 bytes (250,056 to 378,557 at the 161-byte header of the signed block
+headers: 256,392 to 388,149 bytes (253,512 to 383,789 at the 209-byte header of the signed block
 before the finality fields and the set hash). A complete 53-key table adds
 103,456 bytes of raw keys. Every change above the trusted point adds one segment of about 80
 headers, about 285,000 bytes. On 53 seats, with the target near the end of a chain of 16 rounds and

@@ -72,16 +72,8 @@ impl ValidatorRecords {
         ]
         .iter()
         .any(|earlier| fs::symlink_metadata(earlier).is_ok());
-        let mut opened = ValidatorRecords {
-            directory,
-            chain: Bound::of(chain),
-            earlier_layout,
-            records: BTreeMap::new(),
-            failed: BTreeMap::new(),
-            seen_above: BTreeMap::new(),
-            stale: Vec::new(),
-        };
-        opened.load()?;
+        let mut opened = ValidatorRecords::empty(directory, chain, earlier_layout);
+        opened.load(true)?;
         for (validator, age) in &opened.stale {
             let days = age.as_secs() / (24 * 60 * 60);
             let hours = age.as_secs() / (60 * 60);
@@ -101,6 +93,33 @@ impl ValidatorRecords {
             opened.records.len()
         );
         Ok(opened)
+    }
+
+    /// [`ValidatorRecords::open`]'s refusals without its writes, for a forger that may be running:
+    /// a temporary file is left where it is (the forger may be writing it), nothing is created, and
+    /// a directory not made yet is no refusal.
+    pub fn check(data_dir: &Path, chain: &ChainIdentity) -> Result<(), RecordError> {
+        let directory = record_path(data_dir, &Address::ZERO);
+        let directory = parent(&directory).to_owned();
+        refuse_link(&directory)?;
+        if !(directory.try_exists()).map_err(|error| io_error(&directory, error))? {
+            return Ok(());
+        }
+        refuse_open_mode(&directory, 0o700)?;
+        ValidatorRecords::empty(directory, chain, false).load(false)
+    }
+
+    /// The records of `directory` for `chain`, none read yet.
+    fn empty(directory: PathBuf, chain: &ChainIdentity, earlier_layout: bool) -> Self {
+        ValidatorRecords {
+            directory,
+            chain: Bound::of(chain),
+            earlier_layout,
+            records: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            seen_above: BTreeMap::new(),
+            stale: Vec::new(),
+        }
     }
 
     /// Whether files of the earlier layout (by key) are on disk. Nothing converts them: they are
@@ -158,10 +177,29 @@ impl ValidatorRecords {
                 recorded_slot: *failed,
             };
         }
-        match self.records.get(validator).map(|record| &record.last) {
-            Some(last) if slot < last.slot => Decision::Refuse {
-                recorded_slot: last.slot,
-            },
+        Self::signed_slot_decision(
+            self.records.get(validator),
+            slot,
+            heartwood_crypto::managers::config::SEALING_HEIGHT.is_some(),
+        )
+    }
+
+    pub(super) fn signed_slot_decision(
+        record: Option<&SigningRecordByValidator>,
+        slot: i64,
+        history: bool,
+    ) -> Decision {
+        match record.map(|record| &record.last) {
+            Some(last)
+                if slot < last.slot
+                    || (slot == last.slot
+                        && history
+                        && last.bytes.starts_with(crate::first_start::BOUND)) =>
+            {
+                Decision::Refuse {
+                    recorded_slot: last.slot,
+                }
+            }
             Some(last) if slot == last.slot => Decision::Resend(last.clone()),
             _ => Decision::SignNew,
         }
@@ -223,8 +261,9 @@ impl ValidatorRecords {
             .join(format!("{}.json", hex::encode(validator.as_bytes())))
     }
 
-    /// Read every record file of the directory.
-    fn load(&mut self) -> Result<(), RecordError> {
+    /// Read every record file of the directory; a temporary file is skipped, and removed at a
+    /// `start`.
+    fn load(&mut self, start: bool) -> Result<(), RecordError> {
         let directory = self.directory.clone();
         let io = |error| io_error(&directory, error);
         for (count, entry) in fs::read_dir(&directory).map_err(io)?.enumerate() {
@@ -236,8 +275,11 @@ impl ValidatorRecords {
             }
             let file = entry.map_err(io)?.path();
             if is_temporary(&file) {
-                // A write that never reached its rename: not a record.
-                let _ = fs::remove_file(&file);
+                // A write that never reached its rename (or, while the forger runs, may yet reach
+                // it): not a record.
+                if start {
+                    let _ = fs::remove_file(&file);
+                }
                 continue;
             }
             let (_, value) =

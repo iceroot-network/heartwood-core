@@ -73,8 +73,13 @@ fn keys(message: impl Into<String>) -> ConfigError {
 
 /// The refusal of a plaintext secret on `network`, which is not a devnet.
 pub fn plaintext_refusal(network: &str) -> ConfigError {
+    plaintext_refusal_for(network, "--consensus-keystore")
+}
+
+/// [`plaintext_refusal`] naming `flag`, the key file flag of the key the secret was given for.
+pub fn plaintext_refusal_for(network: &str, flag: &str) -> ConfigError {
     keys(format!(
-        "the network {network} does not accept plaintext secrets: they are accepted only on a network named devnet or devnet-<name>. Seal each key in an encrypted key file (`heartwood key new`, or `heartwood key encrypt` for an existing seed) and name the files: `config forger --address ADDRESS --consensus-keystore FILE`"
+        "the network {network} does not accept plaintext secrets: they are accepted only on a network named devnet or devnet-<name>. Seal each key in an encrypted key file (`heartwood key new`, or `heartwood key encrypt` for an existing seed) and name the files: `config forger --address ADDRESS {flag} FILE`"
     ))
 }
 

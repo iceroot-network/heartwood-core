@@ -47,6 +47,14 @@ pub const ABANDON_FOR: Duration = Duration::from_secs(600);
 /// The failed candidates remembered, at most; the oldest is forgotten first.
 pub const ABANDONED_KEPT: usize = 64;
 
+/// The first wait before a candidate whose branch the node could not judge yet
+/// ([`SwitchOutcome::NotYet`] with no slot) is fetched again; it doubles with each such answer in
+/// a row for the same tip, at most [`RETRY_STEPS`] times.
+pub const RETRY_FIRST: Duration = Duration::from_secs(1);
+
+/// The doublings of [`RETRY_FIRST`], at most.
+pub const RETRY_STEPS: u32 = 6;
+
 /// The candidate branches the node replays at once: a page that does not continue the one being
 /// replayed starts another and drops it. The replay's copies of the state are its own: they never
 /// take the peer verifier's turn of a copy, and the verifier's copies never take theirs.
@@ -270,6 +278,17 @@ pub enum SwitchOutcome {
         verdict: Verdict,
         /// The refusal's code, when it has one.
         code: Option<&'static str>,
+    },
+    /// A block of the page could not be judged yet on the isolated copy: its slot has not started
+    /// by the node's clock ([`Verdict::Later`]), the node could not judge it
+    /// ([`Verdict::NotJudged`]) or it holds for an activation ([`Verdict::HeldForActivation`]).
+    /// Nothing live changed and nothing is held against the branch or its peer: the candidate
+    /// ends for now and may be offered again, from the slot's start when there is one.
+    NotYet {
+        /// Why the block was not judged.
+        verdict: Verdict,
+        /// The first second of the block's slot, since the network epoch, for [`Verdict::Later`].
+        slot_start: Option<u32>,
     },
     /// The switch was refused on the live pass at `height` and the old chain was restored from
     /// undo records: nothing was committed.

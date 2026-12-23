@@ -126,6 +126,20 @@ fn captured(errors: Vec<StartError>, state: RoleState) -> FakeView {
     view
 }
 
+/// A forger in `state` after 4 restarts and 20 s run, whose signing record did not read at its
+/// earlier starts, with a log of `kinds`.
+fn forger_restarting(state: RoleState, kinds: Vec<LineKind>) -> FakeView {
+    let mut view = captured(vec![StartError::SigningRecordInvalid], state);
+    if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+        facts.row.restarts = 4;
+        facts.row.uptime = Some(std::time::Duration::from_secs(20));
+    }
+    let mut log = super::process::log(kinds);
+    log.role = Role::Forger;
+    view.logs.insert(Role::Forger, Ok(log));
+    view
+}
+
 /// A forger in `state` whose error capture holds a line the doctor does not read.
 fn unread_capture(state: RoleState) -> FakeView {
     let mut view = captured(Vec::new(), state);
@@ -186,7 +200,7 @@ pub fn cases() -> Vec<Case> {
             "hosts: the first on another host",
             "forger.hosts",
             hosts(&["203.0.113.5:6002", "127.0.0.1:6002"]),
-            &[(F, Status::Warn, "first-not-loopback")],
+            &[(F, Status::Pass, "pass-remote")],
         ),
         // forger.link
         absent("link: no forger on this host", "forger.link"),
@@ -361,6 +375,16 @@ pub fn cases() -> Vec<Case> {
     let mut none = view();
     none.files.insert(NodeFile::SigningRecord, Ok(None));
     none.files.insert(NodeFile::SigningRecordKeys, Ok(None));
+    // A configuration the loader refuses (writable by others): which record the chain keeps
+    // cannot be told, so its absence is no pass.
+    let mut unsafe_config = view();
+    unsafe_config
+        .files
+        .insert(NodeFile::SigningRecord, Ok(None));
+    unsafe_config
+        .files
+        .insert(NodeFile::SigningRecordKeys, Ok(None));
+    unsafe_config.forger_config = Err(unknown(Source::Config, Reason::KeysDirUnsafe));
     // Key files without their marker: still a record.
     let mut keys_only = signed(0o600, 0o700, own());
     keys_only.files.insert(NodeFile::SigningRecord, Ok(None));
@@ -396,6 +420,12 @@ pub fn cases() -> Vec<Case> {
             "forger.signing-record",
             none,
             &[(F, Status::Pass, "absent")],
+        ),
+        case(
+            "record: none, the configuration refused",
+            "forger.signing-record",
+            unsafe_config,
+            &[(F, Status::Unknown, "unknown")],
         ),
         case(
             "record: group can read it",
@@ -479,10 +509,18 @@ pub fn cases() -> Vec<Case> {
 
     // forger.start-errors
     let open = StartError::KeyFileTooOpen { mode: 0o644 };
-    let mut no_capture = view();
-    no_capture.captures.insert(
+    // Only the built-in supervisor writes the error capture: a forger run by a unit or in a
+    // terminal has none.
+    let no_capture = |state| {
+        let mut view = captured(Vec::new(), state);
+        let missing = unknown(Source::ErrorCapture, Reason::Missing);
+        view.captures.insert(Role::Forger, Err(missing));
+        view
+    };
+    let mut unreadable = captured(Vec::new(), RoleState::Stopped);
+    unreadable.captures.insert(
         Role::Forger,
-        Err(unknown(Source::ErrorCapture, Reason::Missing)),
+        Err(unknown(Source::ErrorCapture, Reason::Denied)),
     );
     cases.extend([
         absent("start: no forger on this host", "forger.start-errors"),
@@ -526,15 +564,84 @@ pub fn cases() -> Vec<Case> {
             &[(F, Status::Fail, "other")],
         ),
         case(
+            "start: the key file is open, the forger keeps restarting",
+            "forger.start-errors",
+            {
+                let mut view = captured(vec![open], RUNNING);
+                if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+                    facts.row.restarts = 27;
+                    facts.row.uptime = Some(std::time::Duration::from_secs(0));
+                }
+                view
+            },
+            &[(F, Status::Fail, "key-file-open")],
+        ),
+        case(
+            "start: the record does not read, the forger waits to start again",
+            "forger.start-errors",
+            forger_restarting(RoleState::Starting, Vec::new()),
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
+            "start: the forger restarted, its newest start forges",
+            "forger.start-errors",
+            forger_restarting(
+                RUNNING,
+                vec![LineKind::ForgerStarted, LineKind::ForgerManagerStarted],
+            ),
+            &[(F, Status::Pass, "none")],
+        ),
+        case(
+            "start: the forger restarted, its newest start not yet forging",
+            "forger.start-errors",
+            forger_restarting(
+                RUNNING,
+                vec![
+                    LineKind::ForgerStarted,
+                    LineKind::ForgerManagerStarted,
+                    LineKind::ForgerStarted,
+                ],
+            ),
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
+            "start: the forger restarted, no line since its newest start",
+            "forger.start-errors",
+            {
+                let mut view = forger_restarting(
+                    RUNNING,
+                    vec![LineKind::ForgerStarted, LineKind::ForgerManagerStarted],
+                );
+                if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+                    let supervisor = facts.supervisor.as_mut().unwrap();
+                    supervisor.started_at_ms = Some(NOW_MS - 10_000);
+                }
+                view
+            },
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
             "start: lines the doctor does not read, running now",
             "forger.start-errors",
             unread_capture(RUNNING),
             &[(F, Status::Pass, "none")],
         ),
         case(
+            "start: no capture, the forger runs",
+            "forger.start-errors",
+            no_capture(RUNNING),
+            &[(F, Status::Pass, "none")],
+        ),
+        case(
+            "start: no capture, the forger is down",
+            "forger.start-errors",
+            no_capture(RoleState::Stopped),
+            &[(F, Status::Unknown, "no-capture")],
+        ),
+        case(
             "start: the capture unreadable",
             "forger.start-errors",
-            no_capture,
+            unreadable,
             &[(F, Status::Unknown, "unknown")],
         ),
     ]);

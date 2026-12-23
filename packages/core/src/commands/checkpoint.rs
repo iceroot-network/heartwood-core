@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use heartwood_cli::instance::InstanceFlags;
+use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_crypto::Checkpoint;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_crypto::managers::CHECKPOINT_FILE;
@@ -193,7 +193,10 @@ pub fn run(command: CheckpointCommand) -> ExitCode {
 /// The network, the crypto directory and the data directory of the relay that `flags` name.
 fn located(flags: &InstanceFlags) -> Result<(String, PathBuf, PathBuf), String> {
     let (process, home, cwd) = process_context()?;
-    let names = (flags.token.as_deref(), flags.network.as_deref());
+    let env = |name: &str| std::env::var(name).ok();
+    let instance = resolve(heartwood_cli::Role::Relay, flags, &env, &home, &cwd)
+        .map_err(|error| error.to_string())?;
+    let names = (Some(&*instance.token), Some(&*instance.network));
     let base = Base::load(Role::Relay, names, None, (&process, &home, &cwd))?;
     let crypto = base.paths.config.join("crypto");
     Ok((base.network, crypto, base.paths.data))

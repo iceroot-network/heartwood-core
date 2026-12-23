@@ -11,9 +11,9 @@ use std::time::Duration;
 use heartwood_cli::HttpError;
 use heartwood_cli::doctor::seams::{ChainFacts, RelayFacts};
 use heartwood_cli::doctor::sources::api::{
-    ApiContext, ApiNetwork, MAX_REQUESTS, api_address, fetch, peers_of, read_block, read_network,
-    read_network_configuration, read_network_status, read_node_version, status_of, syncing_of,
-    tip_of,
+    ApiActivation, ApiContext, ApiNetwork, MAX_REQUESTS, api_address, fetch, peers_of, read_block,
+    read_network, read_network_configuration, read_network_status, read_node_version, status_of,
+    syncing_of, tip_of,
 };
 use heartwood_cli::doctor::view::{Budget, Reason, Source, Unknown};
 use heartwood_cli::http::Response;
@@ -287,6 +287,71 @@ fn a_node_behind_its_peers_reports_the_blocks_left_and_that_it_is_syncing() {
     run.answer(STATUS_PATH, ok(&status_with(ahead, None)));
     let read = read_network_status(&run.context(), &network()).expect("status");
     assert_eq!(status_of(&read).blocks_count, 0);
+}
+
+/// The `tour` status answer in `stage`, with the announcement a relay writes beside it: 36,000, the
+/// protocol 3, 40 of 53 seats; `None` leaves it out.
+fn status_held(stage: &str, announcement: Option<Value>) -> String {
+    let sync = json!({ "current_index": 5, "stage": stage, "synced": false });
+    let mut answer: Value = serde_json::from_str(&status_with(sync, None)).expect("the answer");
+    if let Some(announced) = announcement {
+        answer["metadata"]["unknown_activation"] = announced;
+    }
+    answer.to_string()
+}
+
+fn announced(held: bool) -> Value {
+    json!({
+        "height": 36_000, "protocol_version": 3, "seats": 40, "of": 53, "upgrade_required": held
+    })
+}
+
+#[test]
+fn a_held_relays_status_is_read_for_every_stage_it_can_write() {
+    let held = ApiActivation {
+        height: 36_000,
+        protocol_version: 3,
+        seats: 40,
+        of: 53,
+        held: true,
+    };
+    let mut run = Run::new();
+    for (stage, syncing) in [
+        ("idle", false),
+        ("syncing", true),
+        ("upgrade_required", false),
+    ] {
+        run.answer(STATUS_PATH, ok(&status_held(stage, Some(announced(true)))));
+        let read = read_network_status(&run.context(), &network()).expect(stage);
+        assert_eq!((read.synced, read.syncing), (false, syncing), "{stage}");
+        assert_eq!(status_of(&read).activation, Some(held), "{stage}");
+    }
+}
+
+#[test]
+fn a_held_status_without_its_announcement_stays_unknown() {
+    let mut run = Run::new();
+    run.answer(STATUS_PATH, ok(&status_held("upgrade_required", None)));
+    let read = read_network_status(&run.context(), &network());
+    assert_eq!(reason(read), Reason::Unparsed);
+}
+
+#[test]
+fn the_held_stage_holds_the_relay_whatever_the_announcement_says() {
+    let mut run = Run::new();
+    run.answer(
+        STATUS_PATH,
+        ok(&status_held("upgrade_required", Some(announced(false)))),
+    );
+    let read = read_network_status(&run.context(), &network()).expect("status");
+    assert_eq!(status_of(&read).activation.map(|a| a.held), Some(true));
+    // An announcement that says nothing of a hold, in a stage that holds nothing, holds nothing.
+    run.answer(
+        STATUS_PATH,
+        ok(&status_held("idle", Some(announced(false)))),
+    );
+    let read = read_network_status(&run.context(), &network()).expect("status");
+    assert_eq!(status_of(&read).activation.map(|a| a.held), Some(false));
 }
 
 #[test]

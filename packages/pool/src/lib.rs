@@ -31,6 +31,7 @@
 )]
 
 mod admission;
+mod check_budgets;
 pub mod errors;
 mod evidence_checks;
 mod index;
@@ -43,6 +44,10 @@ pub mod storage;
 pub mod validator_versions;
 mod view;
 
+pub use crate::check_budgets::{
+    EVIDENCE_CHECK_BUDGET, OFF_NONCE_CHECK_BUDGET, OFF_NONCE_CHECK_BUDGET_PER_PEER, Source,
+    UNCHECKED_VIEW_BUDGET_PER_PEER,
+};
 pub use crate::errors::{AddError, PoolCode, Refusal, StorageError};
 pub use crate::options::Options;
 pub use crate::pool::{

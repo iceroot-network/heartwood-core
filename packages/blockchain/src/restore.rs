@@ -1,7 +1,8 @@
 //! A node's start: the first start from the genesis block, the boot checks, the state read back
 //! from the store's records, or replayed from the genesis block.
 //!
-//! The checks, in order: the genesis bytes are the pinned block; the store passes its own checks
+//! The checks, in order: every name list version a milestone entry names loads from this build
+//! (a damaged build is refused before the store is opened); the genesis bytes are the pinned block; the store passes its own checks
 //! (a chain without gaps, rows that belong together); the store's identity is this chain's; on every
 //! chain, a store that holds blocks holds an applied milestone entry at height 1 and it is the
 //! configured one (a changed first entry and a store without one are refused before the
@@ -35,13 +36,19 @@
 //! matches the header. It does not verify the block witnesses again: they were verified before the
 //! blocks were stored.
 
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
 use heartwood_crypto::Params;
 use heartwood_crypto::blocks::{BlockHeader, BlockId, header_id};
 use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_database::{
-    ChainMeta, ChainRead, Database, Reader, SCHEMA_VERSION, Settings, StoredBlock, StoredState,
+    ChainMeta, ChainRead, Database, Reader, Settings, StoredBlock, StoredState,
 };
+use heartwood_kernel::clock::{Clock, SystemClock};
 use heartwood_state::State;
 use heartwood_state::finality::PenaltyBook;
 use heartwood_state::persist::{
@@ -65,6 +72,9 @@ use crate::rules::ChainRules;
 
 /// The blocks a replay writes in one chunk.
 const REPLAY_CHUNK: u32 = 1_000;
+
+/// How often a replay says how far it has got, in milliseconds.
+const PROGRESS_EVERY_MS: i64 = 30_000;
 
 /// How a start got its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,13 +108,29 @@ pub struct Restored {
 }
 
 /// Check the identity before a writer can upgrade a version 3 store. The normal restore
-/// repeats these checks on the opened writer, including the store's integrity checks.
+/// repeats these checks on the opened writer, including the store's integrity checks. Before the
+/// store is touched, every name list the milestones name must load from this build.
 pub fn open_for_restore(
     settings: &Settings,
     rules: &impl ChainRules,
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<ChainStore, StartError> {
+    crate::milestones::check_name_lists(rules.milestones())?;
+    if let Some(height) = rules.sealing_height() {
+        if !rules.milestones().enforces_finality_rules_at(2)
+            || !rules
+                .milestones()
+                .entries()
+                .iter()
+                .any(|e| e.height == height)
+        {
+            return Err(StartError::Identity(
+                "history requires an explicit milestone and finality".into(),
+            ));
+        }
+        return Ok(ChainStore::open_sealing(settings, height)?);
+    }
     if settings.path.is_file() && db(Reader::store_version(settings))? == 3 {
         check_pin(rules, pinned, genesis_bytes)?;
         let mut reader = db(Reader::for_recovery(settings))?;
@@ -140,10 +166,7 @@ fn check_identity(
     let tip = db(database.tip_height())?;
     match (db(database.meta())?, tip) {
         (Some(stored), _) if stored != meta => {
-            return Err(StartError::Identity(format!(
-                "the store holds chain {} with state format {}, this node runs chain {} with format {}",
-                stored.chain_id, stored.state_format, meta.chain_id, meta.state_format
-            )));
+            return Err(StartError::Identity(identity_text(&stored, &meta)));
         }
         (None, Some(_)) => {
             return Err(StartError::Identity(
@@ -153,6 +176,29 @@ fn check_identity(
         _ => {}
     }
     Ok((meta, tip))
+}
+
+/// Both sides of a store that is not this node's chain, every member the comparison reads, and for
+/// a store of another chain or genesis what to do (`docs/operating.md`, section 21).
+fn identity_text(stored: &ChainMeta, meta: &ChainMeta) -> String {
+    let side = |m: &ChainMeta| {
+        format!(
+            "chain {} (genesis {}, state format {}, schema {})",
+            m.chain_id,
+            crate::finality_anchor::hex(&m.genesis_id),
+            m.state_format,
+            m.schema_version
+        )
+    };
+    let mut text = format!(
+        "the store holds {}, this node runs {}",
+        side(stored),
+        side(meta)
+    );
+    if (stored.chain_id, stored.genesis_id) != (meta.chain_id, meta.genesis_id) {
+        text.push_str(": to follow the configured chain, stop the relay and move <data>/database aside with the finality anchor files of the old chain (operating guide, section 21), then start it to sync from genesis");
+    }
+    text
 }
 
 fn check_first(
@@ -175,9 +221,245 @@ pub fn restore(
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
 ) -> Result<Restored, StartError> {
-    let restored = restore_state(store, rules, pinned, genesis_bytes)?;
+    restore_as(store, rules, pinned, genesis_bytes, Read::Start)
+}
+
+/// [`restore`] for the node's own read of a store that the start has checked through [`restore`]
+/// a moment before: its lines say that it is that second read.
+pub fn restore_for_node(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+) -> Result<Restored, StartError> {
+    restore_as(store, rules, pinned, genesis_bytes, Read::Node)
+}
+
+/// Which read of the store a restore is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// The start's check.
+    Start,
+    /// The node's own read after the start's check.
+    Node,
+}
+
+/// The line that begins a restore.
+fn begun(read: Read) -> &'static str {
+    match read {
+        Read::Start => {
+            "Restoring the stored chain: the store is checked, then its saved state is read back or replayed from its blocks; a large store takes minutes"
+        }
+        Read::Node => {
+            "The node's own read of the stored chain the start has just checked: the store is checked and its saved state read back again"
+        }
+    }
+}
+
+/// The line that ends a restore that took `seconds` and reached `height` by `path`.
+fn ended(read: Read, path: RestorePath, height: u32, seconds: i64) -> String {
+    match (read, path) {
+        (Read::Start, RestorePath::FirstStart) => {
+            "The store was empty: the stored chain starts from the genesis block".to_owned()
+        }
+        (Read::Start, RestorePath::FromRecords) => format!(
+            "Restored the stored chain (height {height}) from its saved state in {seconds} s"
+        ),
+        (Read::Start, RestorePath::Replayed) => format!(
+            "Restored the stored chain (height {height}) by a replay from the genesis block in {seconds} s"
+        ),
+        (Read::Node, path) => {
+            let how = match path {
+                RestorePath::FirstStart => "from the genesis block",
+                RestorePath::FromRecords => "from its saved state",
+                RestorePath::Replayed => "by a replay from the genesis block",
+            };
+            format!(
+                "The node's own read of the stored chain is done (height {height}, {how}) in {seconds} s"
+            )
+        }
+    }
+}
+
+/// The step a restore is in, said every [`PROGRESS_EVERY_MS`] by a thread of its own until the
+/// restore ends: checking and reading back a large store takes minutes with no other line. A
+/// replay says how far it has got itself ([`Progress`]): no step is named meanwhile.
+struct Steps {
+    step: Arc<Mutex<Option<&'static str>>>,
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Steps {
+    /// Start saying the step every `every` through `say` (the step, the seconds since the start).
+    fn start(every: Duration, say: impl Fn(&str, u64) + Send + 'static) -> Steps {
+        let step: Arc<Mutex<Option<&'static str>>> = Arc::default();
+        let (stop, stopped) = channel::<()>();
+        let now = Arc::clone(&step);
+        let started = SystemClock.now_ms();
+        let thread = std::thread::spawn(move || {
+            let timeout = Err(RecvTimeoutError::Timeout);
+            while stopped.recv_timeout(every) == timeout {
+                let at = *now.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(at) = at {
+                    let ms = SystemClock.now_ms().saturating_sub(started);
+                    say(at, ms.unsigned_abs() / 1_000);
+                }
+            }
+        });
+        Steps {
+            step,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    /// The restore is now at `step` (`None`: a step that says how far it has got itself).
+    fn at(&self, step: Option<&'static str>) {
+        *self.step.lock().unwrap_or_else(PoisonError::into_inner) = step;
+    }
+}
+
+impl Drop for Steps {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn restore_as(
+    store: &mut ChainStore,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis_bytes: &[u8],
+    read: Read,
+) -> Result<Restored, StartError> {
+    // Nothing else is logged while a large store is checked and read back or replayed, which
+    // takes minutes: the start says what it does, and at the end how it got its state.
+    heartwood_kernel::info!("{}", begun(read));
+    let started = SystemClock.now_ms();
+    let every = Duration::from_millis(PROGRESS_EVERY_MS.unsigned_abs());
+    let steps = Steps::start(every, |step, seconds| {
+        heartwood_kernel::info!("Restoring the stored chain: {step}, {seconds} s so far");
+    });
+    let restored = restore_state(store, rules, pinned, genesis_bytes, &steps)?;
+    steps.at(Some("checking the recovery records"));
     recovery_start::check_install(store.database(), rules, &restored.state)?;
+    drop(steps);
+    if store.database().activation().is_some() {
+        let mut tx = db(store.database_mut().begin())?;
+        db(tx.record_finality(restored.state.finalized_height().unwrap_or(0)))?;
+        db(tx.commit())?;
+    }
+    let seconds = SystemClock.now_ms().saturating_sub(started) / 1_000;
+    let height = restored.state.height();
+    heartwood_kernel::info!("{}", ended(read, restored.path, height, seconds));
     Ok(restored)
+}
+
+/// The progress lines of a replay up to `tip`: one when [`PROGRESS_EVERY_MS`] has passed since
+/// the replay began or since the last line. The times are the clock's, in milliseconds.
+struct Progress {
+    tip: u32,
+    started: i64,
+    said: i64,
+}
+
+impl Progress {
+    fn new(tip: u32, now: i64) -> Progress {
+        Progress {
+            tip,
+            started: now,
+            said: now,
+        }
+    }
+
+    /// The replay is at block `height` at the time `now`.
+    fn at(&mut self, height: u32, now: i64) {
+        if now.saturating_sub(self.said) < PROGRESS_EVERY_MS {
+            return;
+        }
+        self.said = now;
+        let (tip, seconds) = (self.tip, now.saturating_sub(self.started) / 1_000);
+        heartwood_kernel::info!("Replaying the state: block {height} of {tip}, {seconds} s so far");
+    }
+}
+
+type Entries = Vec<heartwood_database::MilestoneEntryRow>;
+
+/// Both restart and the pre-clear rehearsal must check the same first entry
+/// before interpreting any later changes or replaying the store.
+fn checked_entries(
+    database: &Database,
+    configured: Entries,
+) -> Result<(Entries, Entries), StartError> {
+    // The first entry carries the enforcement key and the chain's base values: once blocks are
+    // stored it never changes. It is compared on every chain before anything below reads the
+    // enforcement key from the configuration, so that a file that drops the key cannot turn off the
+    // comparison that would refuse it. The genesis block writes it, so a store that holds blocks
+    // and no entry at height 1 cannot show what they were applied under: it is refused on every
+    // chain, before any replay could adopt the configured entry.
+    let stored = db(database.milestone_entries())?;
+    check_first(&stored, &configured)?;
+    Ok((stored, configured))
+}
+
+/// Before consuming a state-clear marker, verify the history we would have to
+/// rebuild from. Do not rely on the very saved records that need repair.
+pub fn check_before_clear(
+    database: &Database,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis: &[u8],
+) -> Result<(), StartError> {
+    let Some(height) = database.activation() else {
+        return Ok(());
+    };
+    check_pin(rules, pinned, genesis)?;
+    let (_, tip) = check_identity(
+        database,
+        rules,
+        pinned,
+        crate::sealing::version(Some(height)),
+    )?;
+    let Some(tip) = tip else { return Ok(()) };
+    let (stored, configured) = checked_entries(database, entry_rows(rules.milestones()))?;
+    if let Some(height) = first_changed(&stored, &configured, tip) {
+        return Err(StartError::Milestones { height });
+    }
+    recovery_start::check_restart(database, rules, tip)?;
+    verified_digest(database, rules, pinned, genesis, tip)?;
+    Ok(())
+}
+
+fn verified_digest(
+    database: &Database,
+    rules: &impl ChainRules,
+    pinned: &PinnedGenesis,
+    genesis: &[u8],
+    tip: u32,
+) -> Result<[u8; 32], StartError> {
+    let mut expected = None;
+    crate::sealing::replay_history(database, rules, pinned, genesis, |state, _, _, _| {
+        if state.height() == tip {
+            expected = Some(
+                heartwood_state::digest::csd2(state)
+                    .map_err(|e| e.to_string())?
+                    .height_digest,
+            );
+        }
+        Ok(())
+    })
+    .map_err(|detail| StartError::Replay {
+        height: tip,
+        detail,
+    })?;
+    expected.ok_or_else(|| StartError::Replay {
+        height: tip,
+        detail: "missing verified tip".into(),
+    })
 }
 
 fn restore_state(
@@ -185,6 +467,7 @@ fn restore_state(
     rules: &impl ChainRules,
     pinned: &PinnedGenesis,
     genesis_bytes: &[u8],
+    steps: &Steps,
 ) -> Result<Restored, StartError> {
     check_pin(rules, pinned, genesis_bytes)?;
     let configured = entry_rows(rules.milestones());
@@ -197,22 +480,28 @@ fn restore_state(
         .map_err(|error| StartError::Genesis(error.to_string()))?;
     store.set_rounds_by_slot(first.is_by_slot());
 
+    steps.at(Some("checking the store"));
     let report = db(store.database().integrity())?;
     if !report.is_ok() {
         return Err(StartError::Integrity(report.problems));
     }
-    let (meta, tip) = check_identity(store.database(), rules, pinned, SCHEMA_VERSION)?;
+    let (meta, tip) = check_identity(
+        store.database(),
+        rules,
+        pinned,
+        crate::sealing::version(store.database().activation()),
+    )?;
     let Some(tip) = tip else {
         return first_start(store, rules, pinned, genesis_bytes, &meta);
     };
-    // The first entry carries the enforcement key and the chain's base values: once blocks are
-    // stored it never changes. It is compared on every chain before anything below reads the
-    // enforcement key from the configuration, so that a file that drops the key cannot turn off the
-    // comparison that would refuse it. The genesis block writes it, so a store that holds blocks
-    // and no entry at height 1 cannot show what they were applied under: it is refused on every
-    // chain, before any replay could adopt the configured entry.
-    let stored = db(store.database().milestone_entries())?;
-    check_first(&stored, &configured)?;
+    let (stored, configured) = checked_entries(store.database(), configured)?;
+    if store.database().activation().is_some() {
+        let first = db(store.database().block_at(1))?
+            .ok_or_else(|| StartError::Identity("missing stored genesis".into()))?;
+        if crate::branch::stored_bytes(&first).map_err(StartError::Identity)? != genesis_bytes {
+            return Err(StartError::Identity("stored genesis bytes differ".into()));
+        }
+    }
     if db(store.database().block_id_at(1))? != Some(pinned.genesis_hash) {
         return Err(StartError::Identity(
             "block 1 of the store is not the pinned genesis block".to_owned(),
@@ -230,26 +519,57 @@ fn restore_state(
     // which the recovery commands keep at or below the tip they leave, are compared first, as the
     // entries are.
     recovery_start::check_restart(store.database(), rules, tip)?;
+    steps.at(Some("verifying the sealed history"));
+    let checked = if db(store.database().seal_cursor())?.is_some_and(|c| c > 0) {
+        Some(verified_digest(
+            store.database(),
+            rules,
+            pinned,
+            genesis_bytes,
+            tip,
+        )?)
+    } else {
+        None
+    };
+    steps.at(Some("reading back the saved state"));
     let forms = crate::milestones::store_forms(rules.milestones(), store.database())?;
     let loaded = load_state(store.database(), tip, &forms);
     match loaded {
         Ok(mut state) => {
+            if let Some(digest) = checked
+                && heartwood_state::digest::csd2(&state)
+                    .map(|d| d.height_digest)
+                    .ok()
+                    != Some(digest)
+            {
+                return Err(StartError::Replay {
+                    height: tip,
+                    detail: "saved state differs from verified history".into(),
+                });
+            }
             let stored = db(store.database().milestone_entries())?;
             if let Some(height) = first_changed(&stored, &configured, tip) {
                 return Err(StartError::Milestones { height });
             }
             genesis_tip_book(tip, state.rules().map(|part| part.penalties()))
                 .map_err(|error| StartError::Store(StoreError::Records(error)))?;
+            steps.at(Some("putting back the undo records"));
             match put_back_undo(store.database(), &mut state, tip, &forms) {
                 Ok(()) => Ok(Restored {
                     state,
                     path: RestorePath::FromRecords,
                     reason: None,
                 }),
-                Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+                Err(reason) => {
+                    steps.at(None);
+                    replay(store, rules, pinned, genesis_bytes, tip, reason)
+                }
             }
         }
-        Err(reason) => replay(store, rules, pinned, genesis_bytes, tip, reason),
+        Err(reason) => {
+            steps.at(None);
+            replay(store, rules, pinned, genesis_bytes, tip, reason)
+        }
     }
 }
 
@@ -431,9 +751,24 @@ fn replay(
     tip: u32,
     reason: ReplayReason,
 ) -> Result<Restored, StartError> {
+    let why = match &reason {
+        ReplayReason::NoState => "the store holds no saved state".to_owned(),
+        ReplayReason::RecordsRejected(text) => format!("its saved state cannot be used: {text}"),
+    };
+    heartwood_kernel::info!(
+        "Replaying the state from the genesis block over the {tip} stored blocks: {why}"
+    );
+    let mut progress = Progress::new(tip, SystemClock.now_ms());
     let genesis = state_from_genesis(rules, pinned, genesis_bytes)?;
     let mut state = genesis.state;
     let fail = |height: u32, detail: String| StartError::Replay { height, detail };
+    let cursor = db(store.database().seal_cursor())?.unwrap_or(0);
+    let floor = db(store.database().history_floor())?;
+    let mut mixed = if cursor > 1 {
+        Some(crate::sealing::Stage::new(rules, pinned, genesis_bytes).map_err(|e| fail(1, e))?)
+    } else {
+        None
+    };
     let mut writer = store.begin()?;
     writer.delete_state()?;
     if !rules.milestones().enforces_finality_rules_at(2) {
@@ -446,6 +781,27 @@ fn replay(
     writer.write_genesis_state(&state)?;
     let mut in_chunk = 0_u32;
     for height in 2..=tip {
+        progress.at(height, SystemClock.now_ms());
+        if let Some(stage) = mixed.as_mut() {
+            let row = writer
+                .history_at(height)?
+                .ok_or_else(|| fail(height, "missing history".into()))?;
+            let bytes = crate::branch::stored_bytes(&row.stored).map_err(|e| fail(height, e))?;
+            let (applied, txs) = stage
+                .push(rules, &bytes, row.sealed, &|at| {
+                    crate::branch::chain_block(writer.producer_at(at))
+                })
+                .map_err(|e| fail(height, e))?;
+            writer.write_applied_state_unrecorded(stage.state(), &applied, &txs)?;
+            if height == tip || height.is_multiple_of(REPLAY_CHUNK) {
+                writer.record_tip(stage.state())?;
+                if height != tip {
+                    writer.commit()?;
+                    writer = store.begin()?;
+                }
+            }
+            continue;
+        }
         let row = writer
             .block_at(height)?
             .ok_or_else(|| fail(height, "the block is missing from the store".to_owned()))?;
@@ -505,6 +861,12 @@ fn replay(
             in_chunk = 0;
         }
     }
+    if let Some(stage) = mixed {
+        stage
+            .verify_local(cursor, floor)
+            .map_err(|e| fail(tip, e))?;
+        state = stage.into_state();
+    }
     if in_chunk > 0 {
         writer.record_tip(&state)?;
     }
@@ -521,6 +883,7 @@ fn replay(
 
 #[cfg(test)]
 mod tests {
+    use heartwood_kernel::log::__private::tracing;
     use heartwood_primitives::Address;
     use heartwood_state::finality::PenaltyRecord;
     use heartwood_state::finality::penalties::{KeyHistory, PenaltyDelta};
@@ -548,6 +911,126 @@ mod tests {
         let mut book = PenaltyBook::default();
         book.apply(delta);
         book
+    }
+
+    /// The messages logged on this thread.
+    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct Message(String);
+
+    impl tracing::field::Visit for Message {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0 = format!("{value:?}");
+            }
+        }
+    }
+
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().expect("the lines").push(message.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// A replay says how far it has got once the time between two lines has passed, and not again
+    /// before that time has passed once more.
+    #[test]
+    fn a_long_replay_says_how_far_it_has_got_at_most_once_in_the_interval() {
+        let lines = std::sync::Arc::default();
+        tracing::subscriber::with_default(Capture(std::sync::Arc::clone(&lines)), || {
+            let mut progress = Progress::new(5_000, 1_000_000);
+            progress.at(2, 1_029_999);
+            progress.at(1_200, 1_031_000);
+            progress.at(1_201, 1_060_999);
+            progress.at(2_500, 1_061_000);
+        });
+        let lines = lines.lock().expect("the lines").clone();
+        assert_eq!(
+            lines,
+            [
+                "Replaying the state: block 1200 of 5000, 31 s so far",
+                "Replaying the state: block 2500 of 5000, 61 s so far",
+            ]
+        );
+    }
+
+    /// The node's own read after the start's check says so at its beginning and its end, and
+    /// repeats no line of the start's.
+    #[test]
+    fn the_nodes_own_read_of_the_store_says_so_and_repeats_no_line_of_the_start() {
+        assert_ne!(begun(Read::Start), begun(Read::Node));
+        assert!(begun(Read::Node).contains("The node's own read"));
+        let paths = [
+            RestorePath::FirstStart,
+            RestorePath::FromRecords,
+            RestorePath::Replayed,
+        ];
+        for path in paths {
+            let node = ended(Read::Node, path, 7, 3);
+            assert_ne!(ended(Read::Start, path, 7, 3), node);
+            assert!(node.contains("The node's own read"), "{node}");
+        }
+    }
+
+    /// While a restore checks or reads back the store, the step it is in is said at each interval
+    /// from a thread of its own; a replay, which says how far it has got itself, is not named, and
+    /// nothing is said once the restore has ended.
+    #[test]
+    fn a_long_restore_says_the_step_it_is_in_at_each_interval() {
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let said = Arc::clone(&lines);
+        let steps = Steps::start(Duration::from_millis(20), move |step, _| {
+            said.lock().expect("the lines").push(step.to_owned());
+        });
+        steps.at(Some("checking the store"));
+        std::thread::sleep(Duration::from_millis(150));
+        steps.at(None);
+        std::thread::sleep(Duration::from_millis(40));
+        let named = lines.lock().expect("the lines").clone();
+        assert!(named.len() >= 2, "{named:?}");
+        assert!(named.iter().all(|line| line == "checking the store"));
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(lines.lock().expect("the lines").len(), named.len());
+        drop(steps);
+    }
+
+    /// A store of a chain with the same id and another genesis names both geneses and the remedy;
+    /// a store that differs in its format alone names both formats and no remedy.
+    #[test]
+    fn a_store_of_another_genesis_names_both_geneses_and_the_remedy() {
+        let ours = ChainMeta {
+            schema_version: 3,
+            chain_id: 27668,
+            genesis_id: [0xbb; 32],
+            state_format: 2,
+        };
+        let theirs = ChainMeta {
+            genesis_id: [0xaa; 32],
+            ..ours
+        };
+        let text = identity_text(&theirs, &ours);
+        assert!(text.contains(&"aa".repeat(32)), "{text}");
+        assert!(text.contains(&"bb".repeat(32)), "{text}");
+        assert!(text.contains("move <data>/database aside"), "{text}");
+        let older = ChainMeta {
+            state_format: 1,
+            ..ours
+        };
+        let text = identity_text(&older, &ours);
+        assert!(text.contains("state format 1") && text.contains("state format 2"));
+        assert!(!text.contains("aside"), "{text}");
     }
 
     /// The decision on plain values. At the genesis tip a book with the validators' key histories

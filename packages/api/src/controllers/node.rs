@@ -7,7 +7,7 @@
 
 use heartwood_crypto::Params;
 use heartwood_crypto::transactions::codec::{
-    MAX_WITNESS_ENTRIES, WITNESS_KEY_LEN, WITNESS_SIGNATURE_LEN,
+    MAX_TX_SIGNATURES, WITNESS_KEY_LEN, WITNESS_SIGNATURE_LEN,
 };
 use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::utils::fee_floor::{addon_key, fee_units_times, floor_by_name, minimum_fee};
@@ -92,6 +92,9 @@ pub async fn options(context: &ApiContext, fields: &Fields) -> Answer {
             "operations": operations,
         }),
     );
+    if context.chain.history_enabled() {
+        answer.insert("history_versions".into(), json!([1]));
+    }
     Ok(Reply::ok(answer))
 }
 
@@ -319,7 +322,7 @@ fn estimate(params: &Params, height: u32, item: &Item<'_>) -> Result<Value, ApiE
         .ok_or_else(|| ApiError::invalid("unknown_type", Some(&item.path_of("operation"))))?;
     let size = item.number("size", 1, u64::from(u32::MAX))?.unwrap_or(1);
     let signatures = item
-        .number("signatures", 0, u64::from(MAX_WITNESS_ENTRIES))?
+        .number("signatures", 0, u64::from(MAX_TX_SIGNATURES))?
         .unwrap_or(0);
     let limit = params
         .max_transaction_bytes

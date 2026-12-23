@@ -35,6 +35,7 @@ use heartwood_p2p::view::{
     BlockLookup, BlockPing, BlockRef, ChainView, OnlineSink, RoundAfter, RoundAfterError,
     SubnetKey, ValidatorInfo,
 };
+use heartwood_p2p_wire::codecs::history::{self, Page, Point};
 use heartwood_p2p_wire::limits::BlockParams;
 use heartwood_pool::ValidatorVersions;
 use heartwood_primitives::mldsa::AnyPublicKey;
@@ -121,6 +122,22 @@ pub trait Store: Send + Sync {
     /// again, and refused when it keeps disagreeing with itself.
     fn blocks(&self, from: u32, to: u32) -> Result<Vec<StoredBlock>, LookupError>;
 
+    /// The highest locally committed seal.
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        Ok(0)
+    }
+
+    /// One bounded snapshot with the representation named by the cursor.
+    fn history_page(
+        &self,
+        _from: u32,
+        _limit: u32,
+        _tip: Point,
+        _finalized: u32,
+    ) -> Result<Page, LookupError> {
+        Err(LookupError("history unavailable".into()))
+    }
+
     /// The blocks among `ids`, as height and id, in the order of `ids`.
     fn blocks_by_ids(&self, ids: &[BlockId]) -> Result<Vec<BlockRef>, LookupError>;
 }
@@ -187,6 +204,24 @@ impl<D: ChainRead + Send> Store for Mutex<D> {
 }
 
 impl Store for heartwood_database::ReaderPool {
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        lookup(self.with(READER_WAIT, |reader| reader.seal_cursor()))?
+            .ok_or_else(|| LookupError("history unavailable".into()))
+    }
+
+    fn history_page(
+        &self,
+        from: u32,
+        limit: u32,
+        tip: Point,
+        finalized: u32,
+    ) -> Result<Page, LookupError> {
+        lookup(self.with(READER_WAIT, |reader| {
+            let snapshot = reader.snapshot()?;
+            Ok(history_page(&snapshot, from, limit, tip, finalized))
+        }))?
+    }
+
     fn block_id_at(&self, height: u32) -> Result<Option<[u8; 32]>, LookupError> {
         lookup(self.with(READER_WAIT, |reader| reader.block_id_at(height)))
     }
@@ -222,7 +257,14 @@ impl Store for heartwood_database::ReaderPool {
         lookup(self.with(READER_WAIT, |reader| {
             let mut found = Vec::new();
             for id in ids {
-                if let Some(stored) = reader.block_by_id(id.as_bytes())? {
+                let stored = if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+                    reader
+                        .history_by_id(id.as_bytes())?
+                        .map(|block| block.stored)
+                } else {
+                    reader.block_by_id(id.as_bytes())?
+                };
+                if let Some(stored) = stored {
                     found.push(BlockRef {
                         height: stored.block.height,
                         id: BlockId::from_bytes(stored.block.id),
@@ -237,11 +279,89 @@ impl Store for heartwood_database::ReaderPool {
 /// How long a read of the store waits for a free reader of the pool.
 const READER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// One read transaction binds every representation to the same published endpoint.
+/// A later request may find a newer cursor, at which point a client checks the new
+/// boundary and continues after the last header it already verified.
+fn history_page(
+    snapshot: &impl ChainRead,
+    from: u32,
+    limit: u32,
+    tip: Point,
+    finalized: u32,
+) -> Result<Page, LookupError> {
+    let stale = || LookupError("history view changed".into());
+    let cursor = lookup(snapshot.seal_cursor())?.ok_or_else(stale)?;
+    if from <= 1
+        || from > tip.0
+        || limit == 0
+        || finalized > tip.0
+        || cursor > finalized.saturating_sub(heartwood_database::sealing::MARGIN)
+        || lookup(snapshot.block_id_at(tip.0))? != Some(tip.1)
+    {
+        return Err(stale());
+    }
+    let id = |height| {
+        if height == 0 {
+            Ok(lookup(snapshot.block_at(1))?
+                .ok_or_else(stale)?
+                .block
+                .previous_block)
+        } else {
+            lookup(snapshot.block_id_at(height))?.ok_or_else(stale)
+        }
+    };
+    let mut left =
+        heartwood_p2p_wire::limits::block_reply_limit(0).saturating_sub(history::ENVELOPE);
+    let end = if from <= cursor { cursor } else { tip.0 };
+    let mut parent = id(from.saturating_sub(1))?;
+    let mut blocks = Vec::new();
+    for height in (from..=end).take(usize::try_from(limit.min(400)).map_err(|_| stale())?) {
+        let row = lookup(snapshot.history_at(height))?.ok_or_else(stale)?;
+        if row.sealed != (height <= cursor)
+            || row.stored.block.previous_block != parent
+            || row.stored.block.height != height
+        {
+            return Err(stale());
+        }
+        let bytes = encoded_rows(&row.stored)?;
+        let Some(remaining) = left.checked_sub(4).and_then(|l| l.checked_sub(bytes.len())) else {
+            break;
+        };
+        left = remaining;
+        parent = row.stored.block.id;
+        blocks.push(bytes);
+    }
+    if blocks.is_empty() {
+        return Err(stale());
+    }
+    Ok(Page {
+        preset: [0; 32],
+        cursor: (cursor, id(cursor)?),
+        finalized: (finalized, id(finalized)?),
+        tip,
+        blocks,
+    })
+}
+
 /// The block's bytes as a peer is served them: the header the row's columns make, the stored
 /// witness and the body of the stored transactions. The row must be one this node wrote: the id
 /// of the rebuilt header has to be the id the row carries, and the body has to be what the header
 /// counts.
 pub fn block_bytes(stored: &StoredBlock) -> Result<Vec<u8>, LookupError> {
+    if heartwood_crypto::managers::config::SEALING_HEIGHT.is_some() {
+        let length = stored.transactions.iter().try_fold(0u32, |sum, tx| {
+            sum.checked_add(u32::try_from(tx.bytes.len()).ok()?)
+        });
+        if length != Some(stored.block.payload_length) {
+            return Err(LookupError("full block bytes unavailable".into()));
+        }
+    }
+    encoded_rows(stored)
+}
+
+// A history envelope carries the original header before its tagged rows. Only
+// the full reader may pass the result to the ordinary block channel.
+fn encoded_rows(stored: &StoredBlock) -> Result<Vec<u8>, LookupError> {
     let row = &stored.block;
     let header = BlockHeader {
         version: row.version,
@@ -362,10 +482,12 @@ impl NodeView {
 /// key tables. A round is asked about by number, and numbers may skip a round no block opened.
 ///
 /// The state's round reads the record's key, which holds for the whole round (a key is enacted
-/// only at a round start). An earlier round reads the record's key when that round's table holds
-/// the id the record's key has now, and has no answer when the id differs (the key was replaced at
-/// a round start since, and the state no longer holds the old one) or when the view holds no table
-/// for the round. A later round is the round a block after the tip would open: the pending key
+/// only at a round start). An earlier round reads the record's key when the id the validator held
+/// in that round is the id the record's key has now: the round's key table for a seated validator,
+/// and the view's registered keys of the round for one that waited for a seat. It has no answer
+/// when the id differs (the key was replaced at a round start since, and the state no longer holds
+/// the old one), when the validator was not registered in the round, or when the view holds no
+/// table for the round. A later round is the round a block after the tip would open: the pending key
 /// its start enacts when one is due ([`pending_key_due`]), else the record's key. The old key stays
 /// attributable for evidence, which is not this question.
 pub fn key_in_force_by_slot(
@@ -394,7 +516,11 @@ pub fn key_in_force_by_slot(
         .key_tables
         .iter()
         .find(|(held, _)| *held == round)?;
-    (table.key_of(&record.account) == Some(key.key_id())).then(|| key.clone())
+    let held = (table.key_of(&record.account)).or_else(|| {
+        let registered = committed.registered_keys_in(round)?;
+        registered.key_of(&record.account)
+    });
+    (held == Some(key.key_id())).then(|| key.clone())
 }
 
 /// The consensus key `record` has for `round`, given that the state is in `current`, whether the
@@ -855,6 +981,58 @@ mod tests {
     }
 
     #[test]
+    fn a_history_page_is_bound_to_one_store_snapshot_and_tip() {
+        use crate::app::testing::Scratch;
+        use heartwood_crypto::blocks::{BlockWitness, header_id, merkle};
+        use heartwood_database::{Reader, Settings};
+        use heartwood_primitives::{
+            AnySecretKey, SigningContext, SigningScope, SigningTag, signing::sign,
+        };
+        let g = genesis(1);
+        let scope = SigningScope {
+            chain: ChainIdentity {
+                chain_id: g.network.chain_id,
+                genesis_hash: *g.block.id.as_bytes(),
+                hrp: g.network.hrp,
+            },
+            context: SigningContext::Chain,
+        };
+        let key = AnySecretKey::MlDsa65(MlDsaSeed::generate().unwrap());
+        let dir = Scratch::new("history-page");
+        let settings = Settings::in_data_dir(dir.path());
+        let mut database = Database::open_sealing(&settings, 2).unwrap();
+        let mut chunk = database.begin().unwrap();
+        chunk.put_block(&g.stored).unwrap();
+        let mut previous = *g.block.id.as_bytes();
+        for height in 2..=4 {
+            let mut h = plain_block(height, address(1)).header;
+            h.previous_block = previous;
+            h.payload_root = merkle::payload_root(&[]);
+            h.witness_root = merkle::root::<[u8; 32]>(&[]);
+            let id = header_id(&h).unwrap();
+            let message = scope.message(SigningTag::Block, id.as_bytes());
+            let witness = BlockWitness::Signature(sign(&key, &message).unwrap());
+            chunk
+                .put_block(&heartwood_blockchain::stored_block(&h, id, &witness, &[]).unwrap())
+                .unwrap();
+            previous = *id.as_bytes();
+        }
+        chunk.commit().unwrap();
+        let mut reader = Reader::open_sealing(&settings, 2).unwrap();
+        let snapshot = reader.snapshot().unwrap();
+        let tip = (4, previous);
+        assert!(history_page(&snapshot, 2, 2, (4, [7; 32]), 2).is_err());
+        assert!(history_page(&snapshot, 2, 2, tip, 5).is_err());
+        assert!(history_page(&snapshot, 5, 2, tip, 2).is_err());
+        let page = history_page(&snapshot, 2, 2, tip, 2).unwrap();
+        assert_eq!(page.blocks.len(), 2);
+        assert_eq!(page.cursor, (0, g.ceremony_id));
+        assert_eq!(page.tip, tip);
+        let wire = page.encode(&scope.chain).unwrap();
+        assert_eq!(Page::decode(&wire, &scope.chain, 2, 2), Some(page));
+    }
+
+    #[test]
     fn the_chain_view_s_finalized_height_is_the_genesis_block_where_finality_is_not_enforced() {
         use heartwood_blockchain::committed::TipFinality;
         assert_eq!(node("finalized-view").view.finalized_height(), 1);
@@ -1022,6 +1200,55 @@ mod tests {
         ));
         assert_eq!(key_in_force_by_slot(&committed, &record, 6), Some(seed(1)));
         assert_eq!(key_in_force_by_slot(&committed, &record, 7), Some(seed(3)));
+    }
+
+    /// `wire.md`: an attestation of round `r` is verified while the node is in `r + 1` with the
+    /// key the state held as active for `r`. A validator that waited for a seat in round 4 held
+    /// its key in round 4 too, though round 4's key table lists the seated validators only.
+    #[test]
+    fn under_rounds_by_slot_a_validator_that_waited_in_the_round_before_has_its_key_there() {
+        use heartwood_state::round_keys::{RoundKeyTable, SeatedKey};
+        use heartwood_state::round_state::RoundState;
+        let seed = |byte: u8| MlDsaSeed::from_bytes(Zeroizing::new([byte; 32])).public_key();
+        heartwood_primitives::mldsa::selftest::run().unwrap();
+        let name = |text: &str| heartwood_primitives::Name::new(text).unwrap();
+        let seated = ValidatorRecord::registered_at(address(1), name("alpha"), seed(1), seed(2), 1);
+        let waiting = ValidatorRecord::registered_at(address(2), name("beta"), seed(5), seed(6), 1);
+        // The state is in round 5, where both are seated; round 4 seated only the first.
+        let mut committed = (*genesis(5).committed).clone();
+        committed.tip.height = 20;
+        let both = vec![address(1), address(2)];
+        committed.round = RoundState::from_parts(5, both.clone(), both, Default::default());
+        let four = vec![SeatedKey {
+            validator: address(1),
+            consensus_key: seed(1).key_id(),
+        }];
+        committed.key_tables = vec![(4, Arc::new(RoundKeyTable::from_seats(4, four).unwrap()))];
+        let registered = |round: u32, pairs: &[(u8, u8)]| {
+            let seats = pairs.iter().map(|(account, key)| SeatedKey {
+                validator: address(*account),
+                consensus_key: seed(*key).key_id(),
+            });
+            (
+                round,
+                Arc::new(RoundKeyTable::from_seats(round, seats.collect()).unwrap()),
+            )
+        };
+        committed.registered_keys = vec![registered(4, &[(1, 1), (2, 5)])];
+        assert_eq!(key_in_force_by_slot(&committed, &seated, 4), Some(seed(1)));
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 5), Some(seed(5)));
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), Some(seed(5)));
+        // A key enacted at the start of round 5 was not the key of round 4.
+        committed.registered_keys = vec![registered(4, &[(1, 1), (2, 7)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), None);
+        // A validator registered in round 5 held no key in round 4, and a round the view holds no
+        // table for has no answer.
+        committed.registered_keys = vec![registered(4, &[(1, 1)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 4), None);
+        committed.registered_keys = vec![registered(3, &[(1, 1), (2, 5)])];
+        assert_eq!(key_in_force_by_slot(&committed, &waiting, 3), None);
+        // A seated validator still answers from the table alone.
+        assert_eq!(key_in_force_by_slot(&committed, &seated, 4), Some(seed(1)));
     }
 
     #[test]

@@ -175,8 +175,8 @@ fn show_node_id(
     Ok(())
 }
 
-fn plaintext_refusal(network: &str, from_command_line: bool) -> ConfigError {
-    let refusal = heartwood_cli::config_forger::plaintext_refusal(network);
+fn plaintext_refusal(network: &str, from_command_line: bool, flag: &str) -> ConfigError {
+    let refusal = heartwood_cli::config_forger::plaintext_refusal_for(network, flag);
     if from_command_line {
         ConfigError::Keys(format!(
             "{refusal}. Treat the seed you typed as exposed and make a new one, since the seed may be in the shell history or the process list."
@@ -184,6 +184,41 @@ fn plaintext_refusal(network: &str, from_command_line: bool) -> ConfigError {
     } else {
         refusal
     }
+}
+
+/// Why a write over the key file of `config_dir` needs `--force`, and what a forced write of
+/// `addresses` drops: the other validators and every pending key.
+fn forced_write_refusal(config_dir: &std::path::Path, addresses: &[String]) -> ConfigError {
+    use heartwood_cli::config_forger as v2;
+    let file = v2::path(config_dir);
+    let mut dropped = Vec::new();
+    let shown = v2::describe(config_dir);
+    for shown in shown.as_deref().unwrap_or_default() {
+        let kept = addresses
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&shown.address));
+        match (&shown.enacted, kept) {
+            (_, false) => dropped.push(format!("the validator {}", shown.address)),
+            (Some((id, _)), true) => dropped.push(format!(
+                "the active key {} of {} (unless this command gives that key again)",
+                heartwood_primitives::hex::encode(&id.0),
+                shown.address
+            )),
+            (None, true) => {}
+        }
+        if shown.pending.is_some() {
+            dropped.push(format!("the pending key of {}", shown.address));
+        }
+    }
+    let drops = match (shown, dropped.is_empty()) {
+        (Err(error), _) => format!(" It cannot tell what --force would drop: {error}."),
+        (Ok(_), true) => String::new(),
+        (Ok(_), false) => format!(" It would drop {}.", dropped.join(", ")),
+    };
+    ConfigError::Keys(format!(
+        "{} exists. Use --force to replace it: --force writes the whole validator list from this command's --address entries only.{drops} To add a pending key, use `config forger --address ADDRESS --next-consensus-keystore FILE` instead; to rewrite the list, name every validator you keep and re-add pending keys after.",
+        file.display()
+    ))
 }
 
 /// `config forger` for the key file in `config_dir`.
@@ -198,6 +233,7 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
             return refuse("--next-consensus-keystore takes exactly one --address");
         };
         if f.promote_consensus_seed
+            || f.force
             || f.next_consensus_seed.is_some()
             || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
@@ -215,14 +251,17 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
             return refuse("--next-consensus-seed takes exactly one --address");
         };
         if f.promote_consensus_seed
+            || f.force
             || !f.consensus_seed.is_empty()
             || !f.consensus_seed_file.is_empty()
+            || !f.consensus_keystore.is_empty()
         {
             return refuse("--next-consensus-seed stands alone beside --address");
         }
         let given = Some(seed.as_str()).filter(|seed| !seed.is_empty());
         if let Some(network) = refused_for {
-            return Err(plaintext_refusal(network, given.is_some()));
+            let flag = "--next-consensus-keystore";
+            return Err(plaintext_refusal(network, given.is_some(), flag));
         }
         let id = v2::add_next_consensus_seed_for(config_dir, address, given, None)?;
         println!("Added the pending consensus seed of {address}");
@@ -233,7 +272,11 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
         let [address] = addresses.as_slice() else {
             return refuse("--promote-consensus-seed takes exactly one --address");
         };
-        if !f.consensus_seed.is_empty() || !f.consensus_seed_file.is_empty() {
+        if f.force
+            || !f.consensus_seed.is_empty()
+            || !f.consensus_seed_file.is_empty()
+            || !f.consensus_keystore.is_empty()
+        {
             return refuse("--promote-consensus-seed stands alone beside --address");
         }
         let id = v2::promote_pending_consensus_seed(config_dir, address)?;
@@ -256,7 +299,11 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
     }
     // A plain seed, given or in a file, is refused outside a devnet before a seed file is read.
     if let Some(network) = refused_for.filter(|_| seeds > 0 || files > 0) {
-        return Err(plaintext_refusal(network, seeds > 0));
+        return Err(plaintext_refusal(
+            network,
+            seeds > 0,
+            "--consensus-keystore",
+        ));
     }
     // A seed file is read through the checked descriptor: private to its user, no link.
     let from_files = f
@@ -280,6 +327,9 @@ fn forger(f: &Forger, config_dir: &std::path::Path, network: &str) -> Result<(),
     let written = v2::write_for(config_dir, &validators, f.force, refused_for);
     for validator in &mut validators {
         validator.consensus_seed.zeroize();
+    }
+    if let Err(ConfigError::Exists { .. }) = written {
+        return Err(forced_write_refusal(config_dir, addresses));
     }
     written?;
     println!("Wrote the key file to {}", v2::path(config_dir).display());
@@ -345,6 +395,47 @@ mod tests {
     }
 
     #[test]
+    fn a_key_file_beside_a_pending_seed_flag_is_refused_before_anything_is_written() {
+        let dir = dir("pending-keystore");
+        let config = dir.join("config");
+        let next = Forger {
+            next_consensus_seed: Some(Zeroizing::new(String::new())),
+            consensus_keystore: vec!["k3.json".into()],
+            ..flags(&[1], vec![])
+        };
+        let promote = Forger {
+            promote_consensus_seed: true,
+            consensus_keystore: vec!["k3.json".into()],
+            ..flags(&[1], vec![])
+        };
+        // --force replaces a whole key file and has no meaning beside a pending key.
+        let forced = |f: Forger| Forger {
+            force: true,
+            consensus_keystore: Vec::new(),
+            ..f
+        };
+        let sealed = Forger {
+            next_consensus_keystore: Some("k4.json".into()),
+            ..flags(&[1], vec![])
+        };
+        for (f, flag) in [
+            (forced(next.clone()), "--next-consensus-seed"),
+            (forced(promote.clone()), "--promote-consensus-seed"),
+            (forced(sealed), "--next-consensus-keystore"),
+            (next, "--next-consensus-seed"),
+            (promote, "--promote-consensus-seed"),
+        ] {
+            let refused = forger(&f, &config, "devnet").unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!("{flag} stands alone beside --address")),
+                "{refused}"
+            );
+            assert!(!config.join("validators.json").exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_seed_file_others_can_read_or_a_count_that_does_not_fit_is_refused() {
         let dir = dir("seed-file-refused");
         let config = dir.join("config");
@@ -372,6 +463,102 @@ mod tests {
             "{refused}"
         );
         assert!(!config.join("validators.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pending_seed_refused_as_plaintext_names_the_pending_key_files_flag() {
+        let dir = dir("pending-plaintext");
+        let config = dir.join("config");
+        let next = Forger {
+            next_consensus_seed: Some(Zeroizing::new(String::new())),
+            ..flags(&[1], vec![])
+        };
+        let refused = forger(&next, &config, "testnet").unwrap_err().to_string();
+        assert!(refused.contains("does not accept plaintext"), "{refused}");
+        assert!(
+            refused.contains("`config forger --address ADDRESS --next-consensus-keystore FILE`"),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains("ADDRESS --consensus-keystore"),
+            "{refused}"
+        );
+        // The active key's refusal still names the active key's flag.
+        let active = seed_file(&dir, "active.seed", 5, 0o600);
+        let refused = forger(&flags(&[1], vec![active]), &config, "testnet").unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("ADDRESS --consensus-keystore FILE"),
+            "{refused}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_over_the_key_file_without_force_says_what_force_would_drop() {
+        let dir = dir("force-drops");
+        let config = dir.join("config");
+        let (one, two) = (
+            seed_file(&dir, "1.seed", 5, 0o600),
+            seed_file(&dir, "2.seed", 6, 0o600),
+        );
+        forger(&flags(&[1, 2], vec![one, two]), &config, "devnet").unwrap();
+        let address = flags(&[1, 2], vec![]).address;
+        let next = Forger {
+            next_consensus_seed: Some(Zeroizing::new(String::new())),
+            ..flags(&[1], vec![])
+        };
+        forger(&next, &config, "devnet").unwrap();
+        let before = std::fs::read(config.join("validators.json")).unwrap();
+        let three = seed_file(&dir, "3.seed", 7, 0o600);
+        let refused = forger(&flags(&[1], vec![three]), &config, "devnet")
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("--force"), "{refused}");
+        assert!(refused.contains("whole"), "{refused}");
+        assert!(refused.contains(&address[1]), "{refused}");
+        assert!(
+            refused.contains(&format!("pending key of {}", address[0])),
+            "{refused}"
+        );
+        assert_eq!(
+            before,
+            std::fs::read(config.join("validators.json")).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refusal names the active key that a forced write would replace too, and says why it
+    /// cannot name what would go when the key file does not read.
+    #[test]
+    fn a_write_over_the_key_file_without_force_names_the_active_key_or_why_it_cannot_tell() {
+        let dir = dir("force-active");
+        let config = dir.join("config");
+        let one = seed_file(&dir, "1.seed", 5, 0o600);
+        forger(&flags(&[1], vec![one]), &config, "devnet").unwrap();
+        let address = &flags(&[1], vec![]).address[0];
+        let active = MlDsaSeed::from_bytes(Zeroizing::new([5; 32])).public_key();
+        let active = heartwood_primitives::hex::encode(&active.key_id().0);
+        let two = seed_file(&dir, "2.seed", 6, 0o600);
+        let refused = forger(&flags(&[1], vec![two.clone()]), &config, "devnet")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(&format!("the active key {active} of {address}")),
+            "{refused}"
+        );
+        let file = config.join("validators.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let refused = forger(&flags(&[1], vec![two]), &config, "devnet")
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("--force"), "{refused}");
+        assert!(
+            refused.contains("cannot tell what --force would drop"),
+            "{refused}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -275,7 +275,9 @@ impl BlockFaults {
             // A block refused at the height of the persisted finality anchor conflicts with local
             // finality: no fault of its sender, whose chain the sanction leaves.
             Verdict::ConflictsWithFinality => self.blame.conflicting(ip),
-            Verdict::Later | Verdict::NotJudged | Verdict::Stop => {}
+            // A block above the height the node holds below for an activation it does not know
+            // is no fault of anybody's.
+            Verdict::Later | Verdict::NotJudged | Verdict::HeldForActivation | Verdict::Stop => {}
         }
     }
 
@@ -799,6 +801,7 @@ mod tests {
             (Verdict::BadBody, Some("truncated")),
             (Verdict::Later, None),
             (Verdict::NotJudged, None),
+            (Verdict::HeldForActivation, None),
             (Verdict::Stop, None),
         ] {
             let setup = setup(at_tip(40));
@@ -891,6 +894,7 @@ mod tests {
             (Verdict::InvalidBlock, Some("bad_previous"), false),
             (Verdict::Later, None, false),
             (Verdict::NotJudged, None, false),
+            (Verdict::HeldForActivation, None, false),
             (Verdict::Stop, None, false),
             // A body that disagrees with its header is nobody's fault yet.
             (Verdict::BadBody, Some("bad_body"), false),
@@ -951,6 +955,28 @@ mod tests {
         let other = setup(at_tip(40));
         refuse(&other, &bytes, 9, Verdict::NotJudged, None);
         assert!(other.blamed.conflicting().is_empty());
+    }
+
+    #[test]
+    fn a_block_held_for_an_activation_blames_no_one() {
+        let bytes = genesis(5).block.bytes.clone();
+        let served = setup(at_tip(40));
+        refuse(&served, &bytes, 9, Verdict::HeldForActivation, None);
+        let posted = setup(at_tip(40));
+        refuse_posted(
+            &posted,
+            &bytes,
+            9,
+            Some([7; 32]),
+            Verdict::HeldForActivation,
+            None,
+        );
+        for setup in [&served, &posted] {
+            assert!(setup.blamed.conflicting().is_empty());
+            assert!(setup.blamed.scored().is_empty());
+            assert!(setup.blamed.aside().is_empty());
+            assert!(setup.offended.sources().is_empty());
+        }
     }
 
     #[test]

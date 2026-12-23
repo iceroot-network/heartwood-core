@@ -8,7 +8,10 @@
 //! - `set` reads the file so, then writes every variable as `KEY=value`, in the order of a
 //!   JavaScript object's keys (the array indexes first, in numeric order, then the others in the
 //!   order they came), and nothing else: comments and blank lines are dropped, and the text has
-//!   no final line break. The file is replaced through a temporary file and a rename in its
+//!   no final line break. A key the node's load refuses or skips, a variable the node sets itself
+//!   before it reads the file ([`heartwood_kernel::config::not_read_from_file`]), and a file that
+//!   already holds a key its start refuses, are refused
+//!   ([`heartwood_kernel::config::env::check_file_key`]). The file is replaced through a temporary file and a rename in its
 //!   directory, held without following a link, with the mode the file had. A link in the file's
 //!   place is refused on a read and replaced, never written through, on a write.
 //! - The reference's argument parser reads a flag's value that looks like a number as a number,
@@ -21,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use heartwood_crypto::utils::js;
 use heartwood_kernel::config::dot_env::{self, EnvValue};
+use heartwood_kernel::config::env;
 use nix::fcntl::OFlag;
 use thiserror::Error;
 
@@ -72,6 +76,9 @@ pub enum EnvError {
     /// A variable under a name of the earlier node, which the node refuses at its start.
     #[error("{0}")]
     OldName(heartwood_kernel::config::OldName),
+    /// A key that the node's load of the file refuses or does not read.
+    #[error("{0}")]
+    NotRead(String),
 }
 
 impl From<ProcessError> for EnvError {
@@ -228,6 +235,14 @@ pub fn set(instance: &Instance, key: &str, value: &str) -> Result<(), EnvError> 
         }
     }
     heartwood_kernel::config::check_file_names([key]).map_err(EnvError::OldName)?;
+    let not_read = |text: String| Err(EnvError::NotRead(text));
+    if env::skipped(key) {
+        let why = "no part of a key may be __proto__, prototype or constructor";
+        return not_read(format!("{key} is skipped by the node: {why}"));
+    }
+    if let Some(how) = heartwood_kernel::config::not_read_from_file(key) {
+        return not_read(format!("{key} is not read from .env: {how}"));
+    }
     let breaks = ['\n', '\r', '\u{2028}', '\u{2029}'];
     if key.contains(breaks) || key.contains(['=', ':', '#']) {
         return Err(EnvError::Unwritable("key"));
@@ -237,6 +252,11 @@ pub fn set(instance: &Instance, key: &str, value: &str) -> Result<(), EnvError> 
     }
     let mut file = load(instance)?;
     assign(&mut file.vars, key, value);
+    // The node's start refuses the whole file for an old name or a dotted key, wherever it is.
+    let keys = || file.vars.iter().map(|(name, _)| name.as_str());
+    heartwood_kernel::config::check_file_names(keys()).map_err(EnvError::OldName)?;
+    let refused = keys().try_for_each(env::check_file_key);
+    refused.map_err(EnvError::NotRead)?;
     let text = stringify(&file.vars);
     // What the node reads from the text must be what was set, and nothing else changed (the reader
     // trims white space and removes one pair of quotes around a value).

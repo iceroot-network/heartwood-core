@@ -283,10 +283,10 @@ def parse_milestones(text: str, hrp: str = "tice") -> List[Dict[str, Any]]:
 
 
 def _check_slot_rounds(entries: List[Dict[str, Any]]) -> None:
-    """The three file rules of rounds by slot: the switch is one way (rounds_by_slot_reverted), in a file
-    whose rounds are by slot the round length is the first entry's activeValidators, 1 when it sets none
-    (active_validators_changed), and no entry sets a blockTime other than the first entry's
-    (block_time_changed; none at all when the first sets none). A file that never sets the switch to true is judged as before."""
+    """The three file rules of rounds by slot: the switch is one way (rounds_by_slot_reverted), in every file
+    the round length is the first entry's activeValidators, 1 when it sets none (active_validators_changed),
+    and in a file whose rounds are by slot no entry sets a blockTime other than the first entry's
+    (block_time_changed; none at all when the first sets none)."""
     by_slot = False
     for e in entries:
         value = e.get("finality.roundsBySlot")
@@ -294,11 +294,11 @@ def _check_slot_rounds(entries: List[Dict[str, Any]]) -> None:
             by_slot = True
         elif value is False and by_slot:
             raise Refusal("rounds_by_slot_reverted", "finality.roundsBySlot at height %d" % e["height"])
+    seats = entries[0].get("activeValidators", 1)
+    for e in entries:
+        if "activeValidators" in e and e["activeValidators"] != seats:
+            raise Refusal("active_validators_changed", "activeValidators at height %d" % e["height"])
     if by_slot:
-        seats = entries[0].get("activeValidators", 1)
-        for e in entries:
-            if "activeValidators" in e and e["activeValidators"] != seats:
-                raise Refusal("active_validators_changed", "activeValidators at height %d" % e["height"])
         block_time = entries[0].get("blockTime")
         for e in entries:
             if "blockTime" in e and e["blockTime"] != block_time:

@@ -5,7 +5,7 @@ Usage: heartwood forger <COMMAND>
 Commands:
   run             Run the forger in the foreground
   start           Start the forger: through its systemd unit when one is installed, else under the supervisor, as a daemon by default
-  confirm-record  Confirm a validator's signing record after it was lost or is older than the chain
+  confirm-record  Raise the bounds of an existing validator signing record
   stop            Stop the forger; one that is not running is left as it is
   restart         Restart the forger with the command line it was started with
   status          Show the forger's process status

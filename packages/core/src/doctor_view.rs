@@ -241,6 +241,7 @@ impl NodeView for CoreNodeView {
             key_file: paths.config.join(heartwood_cli::config_forger::FILE_NAME),
             signing_record,
             chain: chain(&config.crypto),
+            warnings: config.base.warnings.clone(),
         })
     }
 

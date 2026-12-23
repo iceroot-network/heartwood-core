@@ -121,13 +121,17 @@ impl Node {
 
     /// [`Node::start`] on the genesis hash `genesis`, when it is not the development one.
     async fn start_on(n: u8, chain_id: u64, genesis: Option<[u8; 32]>) -> Node {
-        let id = identity(n);
         let (milestones, mut network): (_, Network) = devnet();
         network.chain_id = chain_id;
         if let Some(hash) = genesis {
             network.genesis_hash = Some(hash);
         }
-        let chain = FakeChain::at(10, milestones, network).expect("a chain");
+        Node::start_over(n, FakeChain::at(10, milestones, network).expect("a chain")).await
+    }
+
+    /// A node of `chain`, as [`Node::start`] builds one.
+    async fn start_over(n: u8, chain: FakeChain) -> Node {
+        let id = identity(n);
         let node = Arc::new(FakeNode::new(chain));
         let hello = Arc::new(HelloIdentity::new(id.node_id(), 4002, "0.4.2"));
         let pins = Arc::new(PeerPins::default());
@@ -314,4 +318,54 @@ async fn the_dialer_of_a_refused_hello_records_the_code_on_the_peer_it_dialled()
     assert_eq!((own.code, own.by_peer), ("chain_id_mismatch", false));
     a.finish().await;
     b.finish().await;
+}
+
+/// A development chain at `height` whose milestones set the protocol version of each
+/// `(height, version)` of `steps` from that height.
+fn stepped(height: u32, steps: &[(u32, u16)]) -> FakeChain {
+    let (_, network): (_, Network) = devnet();
+    let mut entries =
+        vec![serde_json::json!({"height": 1, "activeValidators": 53, "blockTime": 8})];
+    for &(from, version) in steps {
+        match from {
+            1 => entries[0]["protocolVersion"] = serde_json::json!(version),
+            _ => entries.push(serde_json::json!({"height": from, "protocolVersion": version})),
+        }
+    }
+    let text = serde_json::json!({ "milestones": entries }).to_string();
+    let milestones = heartwood_crypto::Milestones::load(&text, network.hrp).expect("milestones");
+    FakeChain::at(height, milestones, network).expect("a chain")
+}
+
+/// Nodes `n` at `a` and `n + 1` at `b` on `steps` dial each other: both hellos are accepted
+/// both ways, and neither side records a refusal.
+async fn dial_both_ways(n: u8, steps: &[(u32, u16)], a: u32, b: u32) {
+    let first = Node::start_over(n, stepped(a, steps)).await;
+    let second = Node::start_over(n + 1, stepped(b, steps)).await;
+    let forth = first.dial(&second).await.map(drop);
+    let back = second.dial(&first).await.map(drop);
+    assert_eq!(
+        (forth, back),
+        (Ok(()), Ok(())),
+        "a node at {a} and one at {b}"
+    );
+    assert!(first.repository.refused_addresses(START_MS).is_empty());
+    assert!(second.repository.refused_addresses(START_MS).is_empty());
+    first.finish().await;
+    second.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_syncing_from_genesis_and_a_peer_past_a_later_scheduled_step_dial_each_other() {
+    mldsa::selftest::run().expect("the ML-DSA-65 self-test passes");
+    // The testnet's schedule (2 from height 1, 3 from 36,000) and one more step, to 4.
+    let steps = [(1, 2), (36_000, 3), (200_000, 4)];
+    dial_both_ways(11, &steps, 1, 103_000).await;
+    dial_both_ways(13, &steps, 1, 200_001).await;
+}
+
+#[tokio::test]
+async fn an_in_sync_pair_dials_each_other_across_the_first_of_two_scheduled_steps() {
+    mldsa::selftest::run().expect("the ML-DSA-65 self-test passes");
+    dial_both_ways(15, &[(1, 1), (100, 2), (200, 3)], 99, 100).await;
 }

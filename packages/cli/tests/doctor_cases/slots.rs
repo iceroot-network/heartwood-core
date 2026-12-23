@@ -106,6 +106,7 @@ pub fn forger(hosts: &[&str]) -> ForgerFacts {
         key_file: PathBuf::from("/nodes/node1/config/validators.json"),
         signing_record: PathBuf::from("/nodes/node1/data/forger/signing-record.json"),
         chain: chain(),
+        warnings: Vec::new(),
     }
 }
 
@@ -371,6 +372,10 @@ pub fn cases() -> Vec<Case> {
         quiet,
         &[(F, Status::Unknown, "no-evidence")],
     );
+    named
+        .view
+        .validator_addresses
+        .insert(OURS.into(), ADDRESS.into());
     named.options.validators = vec![OURS.into()];
     cases.push(named);
     let mut hidden = view();
@@ -506,6 +511,10 @@ pub fn cases() -> Vec<Case> {
         unread,
         &[(F, Status::Warn, "cause-unread")],
     );
+    named
+        .view
+        .validator_addresses
+        .insert(OURS.into(), ADDRESS.into());
     named.options.validators = vec![OURS.into()];
     cases.push(named);
 
@@ -804,4 +813,38 @@ fn missed_percentage_reports_when_it_was_not_evaluated() {
             assert!(!finding.facts.iter().any(|(name, _)| *name == "percentage"));
         }
     }
+}
+
+#[test]
+fn an_explicit_validator_name_needs_a_matching_registration_for_address_logs() {
+    use heartwood_cli::doctor::report::Fact;
+    let event = LineKind::Forged {
+        name: name_id(ADDRESS),
+        block_id: hex_id(9),
+        height: 9000,
+    };
+    let mut node = with_log(vec![(at(1), event)]);
+    let check = |node: &FakeView, names: &[&str]| {
+        let options = DoctorOptions {
+            validators: names.iter().map(|s| s.to_string()).collect(),
+            ..DoctorOptions::default()
+        };
+        run("slots.active", node, &options).remove(0)
+    };
+    let unknown = check(&node, &["example"]);
+    assert_eq!(
+        (unknown.status, unknown.advice.key),
+        (Status::Unknown, "name-unresolved")
+    );
+    assert_eq!(check(&node, &[ADDRESS]).status, Status::Pass);
+    node.validator_addresses
+        .insert("example".into(), ADDRESS.into());
+    assert_eq!(check(&node, &["example"]).status, Status::Pass);
+    let both = check(&node, &["example", ADDRESS]);
+    assert_eq!(both.facts, [("count", Fact::Int(1))]);
+    node.validator_addresses.insert(
+        "example".into(),
+        "tice17x0z0jclrp5znws7xhsf032pxxqg00r8dgqamx6jnex38kgd4p3q4tq3v5".into(),
+    );
+    assert_eq!(check(&node, &["example"]).advice.key, "no-evidence");
 }

@@ -171,12 +171,12 @@ impl Package {
             Package::Database => ("database", &["apiConnectionTimeout", "connection"]),
             Package::State => ("state", &["maxSavedStates", "maxSavedStateAge", "savedStatesPath", "storage", "walletSync"]),
             Package::Transactions => ("transactions", &[]),
-            Package::Pool => ("pool", &["enabled", "storage", "maxTransactionsInPool", "maxTransactionsPerSender", "allowedSenders", "maxTransactionsPerRequest", "maxTransactionAge", "maxTransactionBytes", "dynamicFees", "workerPool"]),
-            Package::P2p => ("p2p", &["server", "minimumVersions", "minimumNetworkReach", "verifyTimeout", "getBlocksTimeout", "maxSameSubnetPeers", "maxPeersPerSubnet", "maxSubnetConnections", "maxSubnetHandshakes", "maxAddressConnections", "maxInboundConnections", "reservedInboundConnections", "pinnedPeers", "hiddenPeers", "maxPeerSequentialErrors", "whitelist", "blacklist", "remoteAccess", "dns", "ntp", "rateLimit", "rateLimitPostTransactions", "networkStart", "disableDiscovery", "skipDiscovery", "ignoreMinimumNetworkReach", "minimumValidatorReach", "finalityConflictDisconnectSeconds"]),
+            Package::Pool => ("pool", &["enabled", "storage", "maxTransactionsInPool", "maxTransactionsPerSender", "allowedSenders", "maxTransactionsPerRequest", "maxTransactionAge", "workerPool"]),
+            Package::P2p => ("p2p", &["server", "minimumVersions", "minimumNetworkReach", "verifyTimeout", "getBlocksTimeout", "maxSameSubnetPeers", "maxPeersPerSubnet", "maxSubnetConnections", "maxSubnetHandshakes", "maxAddressConnections", "maxInboundConnections", "reservedInboundConnections", "pinnedPeers", "hiddenPeers", "maxPeerSequentialErrors", "whitelist", "blacklist", "remoteAccess", "dns", "ntp", "rateLimit", "rateLimitPostTransactions", "networkStart", "disableDiscovery", "skipDiscovery", "ignoreMinimumNetworkReach", "minimumValidatorReach", "finalityConflictDisconnectSeconds", "relayRole", "sentries", "idleAfterHelloSeconds"]),
             Package::Blockchain => ("blockchain", &["databaseRollback", "missedBlocksLookback", "networkStart"]),
             Package::Api => ("api", &["server", "plugins", "options"]),
             Package::Logger => ("logger", &["emojify", "levels", "fileRotator"]),
-            Package::Forger => ("forger", &[]),
+            Package::Forger => ("forger", &["relays", "delay", "localAddress"]),
             Package::Indexer => ("indexer", &["server", "options"]),
         }
     }
@@ -217,6 +217,11 @@ pub struct RelayConfig {
     pub checkpoint: Option<heartwood_crypto::Checkpoint>,
     /// What the relay does not honour, for the start's warnings.
     pub warnings: Vec<String>,
+    /// The core role's statements for its forger's first start (`core run`): as
+    /// [`ForgerConfig::first_start_without_record`]; false for every other role.
+    pub first_start_without_record: bool,
+    /// As [`ForgerConfig::never_signed`]; none for every other role.
+    pub never_signed: Option<Vec<String>>,
 }
 
 /// The variables of the earlier node's test paths that the start still reads and does not
@@ -269,27 +274,14 @@ impl RelayConfig {
                     role.profile()
                 ))
             })?;
-            let known = package.describe().1;
-            // The core role's forger entry is read by the forger's own options.
-            let own = package == Package::Forger && role == Role::Core;
-            // A devnet node's addressing is a p2p option of the devnet commands' own.
-            let devnet =
-                |key: &str| cfg!(feature = "devnet") && package == Package::P2p && key == "devnet";
-            for key in plugin.options.as_object().into_iter().flat_map(Map::keys) {
-                if own {
-                    continue;
+            check_keys(package, &plugin.options, &mut warnings).map_err(config)?;
+            // The core role's forger links to the core's own relay on loopback.
+            let linked =
+                (role == Role::Core && package == Package::Forger).then_some(&plugin.options);
+            for key in ["relays", "localAddress"] {
+                if linked.and_then(|options| options.get(key)).is_some() {
+                    warnings.push(format!("the {} option {key} is not read by the core role: its forger links to the core's own relay", package.name()));
                 }
-                // An option under its earlier name stops the start with the name to use.
-                if let Some(renamed) = names::replacement_for_option(key) {
-                    return Err(config(format!("the {} option {renamed}", plugin.package)));
-                }
-                // The state's options are the reference's saved states, caches and wallet table.
-                let what = match known.contains(&key.as_str()) || devnet(key) {
-                    false => "is not known and is not read",
-                    true if package == Package::State => "is not read by this relay",
-                    true => continue,
-                };
-                warnings.push(format!("the {} option {key} {what}", plugin.package));
             }
             entries.insert(
                 package,
@@ -345,6 +337,8 @@ impl RelayConfig {
             crypto,
             checkpoint,
             warnings,
+            first_start_without_record: false,
+            never_signed: None,
         })
     }
 
@@ -371,8 +365,8 @@ impl RelayConfig {
             crypto: self.crypto.clone(),
             passphrase_file: None,
             unlock: None,
-            first_start_without_record: false,
-            never_signed: None,
+            first_start_without_record: self.first_start_without_record,
+            never_signed: self.never_signed.clone(),
         })
     }
 
@@ -437,18 +431,17 @@ impl Base {
                 home,
                 cwd,
             );
-            let text = candidates
-                .into_iter()
-                .find_map(|path| std::fs::read(path).ok());
-            let file: Value = text
-                .and_then(|t| serde_json::from_slice(&t).ok())
-                .unwrap_or_default();
-            let field = |key: &str| file.get(key).and_then(Value::as_str).map(str::to_owned);
-            token = token.or_else(|| field("token"));
-            network = network.or_else(|| field("network"));
+            // A broken file is refused with its path and reason, as the command line refuses it.
+            let read = heartwood_cli::instance::read_config(&candidates);
+            let (named_token, named_network) = read.map_err(|error| error.to_string())?;
+            token = token.or(named_token);
+            let config = heartwood_cli::instance::config_read(&candidates);
+            let missing = heartwood_cli::errors::InstanceError::MissingNetwork { config };
+            network = Some(network.or(named_network).ok_or(missing.to_string())?);
         }
         let token = token.unwrap_or_else(|| "heartwood".into());
-        let network = network.ok_or("no network: give --network, or name it in config.json")?;
+        // Given by its flag, or found above.
+        let network = network.unwrap_or_default();
         let named = check_name("token", &token).and_then(|()| check_name("network", &network));
         named.map_err(|error| error.to_string())?;
         let paths = resolve_paths(&token, &network, &|name| lookup(name).cloned(), home, cwd);
@@ -477,6 +470,7 @@ impl Base {
         let app = app::load(&paths.config, role).map_err(|e| text(&e))?;
         let ignored = app.ignored.iter().map(|what| format!("{what} is not read"));
         let mut warnings: Vec<String> = ignored.collect();
+        warnings.extend(env.unread().iter().cloned());
         // A variable is set as the reference reads it; an environment's name only when `test`.
         let asked = |name: &&str| {
             env.is_set(name) && (!name.ends_with("_ENV") || env.get(name) == Some("test"))
@@ -529,7 +523,7 @@ impl ForgerConfig {
         cwd: &Path,
     ) -> Result<ForgerConfig, String> {
         let flags = (run.token.as_deref(), run.network.as_deref());
-        let base = Base::load(
+        let mut base = Base::load(
             Role::Forger,
             flags,
             run.env.as_deref(),
@@ -553,6 +547,8 @@ impl ForgerConfig {
             "the forger profile of app.json has no {FORGER_PACKAGE}"
         ))?;
         let logger = entry("heartwood-logger").unwrap_or_else(|| json!({}));
+        check_keys(Package::Logger, &logger, &mut base.warnings)?;
+        check_keys(Package::Forger, &forger, &mut base.warnings)?;
         let crypto = load_node_crypto(&base.network, &base.paths.config)?;
         Ok(ForgerConfig {
             base,
@@ -565,6 +561,27 @@ impl ForgerConfig {
             never_signed: run.never_signed.clone(),
         })
     }
+}
+
+/// Check the keys of `options`, the entry of `package`: a key under its earlier name stops the
+/// start with the name to use; one the package does not know is a warning.
+fn check_keys(package: Package, options: &Value, warnings: &mut Vec<String>) -> Result<(), String> {
+    let (name, known) = (package.name(), package.describe().1);
+    // A devnet node's addressing is a p2p option of the devnet commands' own.
+    let devnet = |key: &str| cfg!(feature = "devnet") && package == Package::P2p && key == "devnet";
+    for key in options.as_object().into_iter().flat_map(Map::keys) {
+        if let Some(renamed) = names::replacement_for_option(key) {
+            return Err(format!("the {name} option {renamed}"));
+        }
+        // The state's options are the reference's saved states, caches and wallet table.
+        let what = match known.contains(&key.as_str()) || devnet(key) {
+            false => "is not known and is not read",
+            true if package == Package::State => "is not read by this relay",
+            true => continue,
+        };
+        warnings.push(format!("the {name} option {key} {what}"));
+    }
+    Ok(())
 }
 
 /// The options the command line gives `package`, as the reference's `relay:run` gives them:
@@ -749,6 +766,44 @@ mod tests {
         tree
     }
 
+    /// The relay and the indexer of one host from the published template: the indexer is an
+    /// instance of its own (another token), its `.env` is the template's, with the network's P2P
+    /// port, and its P2P listener must not take the relay's port.
+    #[test]
+    fn the_templates_indexer_listens_for_peers_on_another_port_than_its_relay() {
+        for (network, relay_port, indexer_port) in
+            [("devnet", 27_668, 27_671), ("testnet", 17_668, 17_671)]
+        {
+            let tree = crate::app::testing::Tree::new(&format!("template-ports-{network}"));
+            let at = tree.config().parent().unwrap().join("published");
+            let instance = heartwood_cli::seams::Instance {
+                token: "t".into(),
+                network: network.into(),
+                role: heartwood_cli::seams::Role::Indexer,
+                paths: Paths {
+                    config: at.join("config"),
+                    data: at.join("data"),
+                    cache: at.join("cache"),
+                    log: at.join("log"),
+                    temp: at.join("temp"),
+                },
+            };
+            heartwood_cli::config::publish(&instance, false).unwrap();
+            for name in ["app.json", ".env"] {
+                fs::copy(at.join("config").join(name), tree.config().join(name)).unwrap();
+            }
+            let listener = |role| {
+                let config = tree.load_as(role);
+                let p2p = crate::options::p2p(&config.entry(Package::P2p), &config.env).unwrap();
+                std::net::SocketAddr::new(p2p.host, p2p.port)
+            };
+            let relay = listener(Role::Relay);
+            let indexer = listener(Role::Indexer);
+            assert_eq!(relay, ([0, 0, 0, 0], relay_port).into(), "{network}");
+            assert_eq!(indexer, ([127, 0, 0, 1], indexer_port).into(), "{network}");
+        }
+    }
+
     #[test]
     fn the_indexer_follows_its_directorys_one_relay_and_not_the_releases_seeds() {
         let tree = embedded_tree("embedded-indexer-seeds");
@@ -875,6 +930,7 @@ mod tests {
         let limits = serde_json::json!({
             "maxPeersPerSubnet": 16, "maxInboundConnections": 512,
             "reservedInboundConnections": 128, "maxAddressConnections": 8,
+            "relayRole": "public", "idleAfterHelloSeconds": 30,
         });
         let p2p = serde_json::json!({"package": "heartwood-p2p", "options": limits});
         let plugins: Vec<_> = ["logger", "state", "database", "transactions", "pool"]
@@ -891,6 +947,101 @@ mod tests {
             warnings.iter().all(|text| !text.contains("heartwood-p2p")),
             "{warnings:?}"
         );
+    }
+
+    /// The known keys are the keys the readers read: the peer-to-peer reader's relay role,
+    /// sentries and idle time, and no pool key that the pool's reader drops.
+    #[test]
+    fn the_known_options_are_the_options_the_readers_read() {
+        let (_, p2p) = Package::P2p.describe();
+        for key in ["relayRole", "sentries", "idleAfterHelloSeconds"] {
+            assert!(p2p.contains(&key), "{key}");
+        }
+        let (_, pool) = Package::Pool.describe();
+        for key in ["maxTransactionBytes", "dynamicFees"] {
+            assert!(!pool.contains(&key), "{key}");
+        }
+        let tree = crate::app::testing::Tree::new("pool-unread-options");
+        let package = |name: &str| serde_json::json!({"package": format!("heartwood-{name}")});
+        let unread = serde_json::json!({"maxTransactionBytes": 1, "maxTransactionsInPool": 10});
+        let pool = serde_json::json!({"package": "heartwood-pool", "options": unread});
+        let plugins: Vec<_> = ["logger", "state", "database", "transactions"]
+            .into_iter()
+            .map(package)
+            .chain([pool, package("p2p"), package("blockchain"), package("api")])
+            .collect();
+        let profile = serde_json::json!({"plugins": []});
+        let relay = serde_json::json!({"plugins": plugins});
+        let app = serde_json::json!({"core": profile, "relay": relay, "forger": profile});
+        fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let warnings: Vec<_> = tree
+            .load()
+            .warnings
+            .into_iter()
+            .filter(|text| text.contains("heartwood-pool"))
+            .collect();
+        assert_eq!(
+            warnings,
+            ["the heartwood-pool option maxTransactionBytes is not known and is not read"]
+        );
+    }
+
+    /// Without `--network`, a broken `config.json` is refused with its path and reason, and a
+    /// missing network names the file that was read, as the command line says both.
+    #[test]
+    fn a_broken_config_file_or_a_missing_network_names_the_file() {
+        let tree = crate::app::testing::Tree::new("config-json-broken");
+        let vars = vec![(
+            "HEARTWOOD_PATH_CONFIG".to_owned(),
+            tree.config().display().to_string(),
+        )];
+        let (home, cwd) = (
+            tree.root.path().join("home"),
+            tree.root.path().to_path_buf(),
+        );
+        let load = || Base::load(Role::Relay, (None, None), None, (&vars, &home, &cwd));
+        let file = tree.config().join("config.json");
+        let missing = load().unwrap_err();
+        let named = missing.strip_prefix("no network: pass --network or set it in ");
+        assert!(
+            named.is_some_and(|path| path.ends_with("config.json")),
+            "{missing}"
+        );
+        for text in ["{\n", r#"{"network": 27668}"#] {
+            fs::write(&file, text).unwrap();
+            let refused = load().unwrap_err();
+            let wanted = format!("{} is not valid: ", file.display());
+            assert!(refused.starts_with(&wanted), "{refused}");
+        }
+        fs::write(&file, r#"{"network": "devnet"}"#).unwrap();
+        assert_eq!(load().unwrap().network, "devnet");
+    }
+
+    /// A directory's variable in `.env` is read nowhere: the start says so and where to set it.
+    #[test]
+    fn a_directory_variable_in_the_env_file_is_named_in_a_warning_and_moves_nothing() {
+        let tree = crate::app::testing::Tree::new("env-path-unread");
+        let elsewhere = tree.root.path().join("bigdisk");
+        let line = format!(
+            "HEARTWOOD_PATH_DATA={}\nHEARTWOOD_TOKEN=x\n",
+            elsewhere.display()
+        );
+        fs::write(tree.config().join(".env"), line).unwrap();
+        let config = tree.load();
+        assert_eq!(config.paths.data, tree.root.path().join("data"));
+        let unread: Vec<_> = config
+            .warnings
+            .iter()
+            .filter(|w| w.contains(".env"))
+            .collect();
+        assert_eq!(unread.len(), 2, "{:?}", config.warnings);
+        assert!(
+            unread[0].starts_with("HEARTWOOD_PATH_DATA in "),
+            "{}",
+            unread[0]
+        );
+        assert!(unread[0].contains("process's environment"), "{}", unread[0]);
+        assert!(unread[1].contains("--token"), "{}", unread[1]);
     }
 
     #[test]
@@ -1171,6 +1322,87 @@ mod tests {
     }
 
     const ROLES: [Role; 3] = [Role::Relay, Role::Core, Role::Indexer];
+
+    #[test]
+    fn a_forger_and_the_core_roles_forger_warn_of_the_options_they_do_not_read() {
+        let tree = crate::app::testing::Tree::new("forger-warnings");
+        let package = |name: &str, options: Value| json!({"package": format!("heartwood-{name}"), "options": options});
+        let logger = package("logger", json!({"fileRotater": {}}));
+        let forger = package("forger", json!({"localAdress": "127.0.0.1", "delay": 0}));
+        let relay: Vec<Value> = [
+            "state",
+            "database",
+            "transactions",
+            "pool",
+            "p2p",
+            "blockchain",
+        ]
+        .into_iter()
+        .map(|name| package(name, json!({})))
+        .collect();
+        let core: Vec<Value> = relay.iter().chain([&logger, &forger]).cloned().collect();
+        let own = [logger, package("transactions", json!({})), forger];
+        let app = json!({
+            "relay": {"plugins": relay},
+            "core": {"plugins": core},
+            "forger": {"flags": ["x"], "plugins": own},
+        });
+        fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let typo = "the heartwood-forger option localAdress is not known and is not read";
+        let rotater = "the heartwood-logger option fileRotater is not known and is not read";
+        let warned = forger_config(&tree).unwrap().base.warnings;
+        for line in ["forger.flags is not read", rotater, typo] {
+            assert!(warned.iter().any(|w| w == line), "{line}: {warned:?}");
+        }
+        assert!(!warned.iter().any(|w| w.contains("delay")), "{warned:?}");
+        let core = tree.load_as(Role::Core).warnings;
+        assert!(core.iter().any(|w| w == typo), "{core:?}");
+        assert!(!core.iter().any(|w| w.contains("delay")), "{core:?}");
+    }
+
+    /// The core role's forger links to the core's own relay, so the forger options that name
+    /// other relays are not read there, and that is said; a forger of its own reads them.
+    #[test]
+    fn the_core_role_warns_of_the_forger_options_that_name_relays() {
+        let tree = crate::app::testing::Tree::new("core-forger-relays");
+        let package = |name: &str, options: Value| json!({"package": format!("heartwood-{name}"), "options": options});
+        let options =
+            json!({"relays": ["127.0.0.1:4000"], "localAddress": "127.0.0.1", "delay": 0});
+        let relay: Vec<Value> = [
+            "logger",
+            "state",
+            "database",
+            "transactions",
+            "pool",
+            "p2p",
+            "blockchain",
+        ]
+        .into_iter()
+        .map(|name| package(name, json!({})))
+        .collect();
+        let core: Vec<Value> = relay
+            .iter()
+            .cloned()
+            .chain([package("forger", options.clone())])
+            .collect();
+        let own = [package("logger", json!({})), package("forger", options)];
+        let app = json!({
+            "relay": {"plugins": relay},
+            "core": {"plugins": core},
+            "forger": {"plugins": own},
+        });
+        fs::write(tree.config().join("app.json"), app.to_string()).unwrap();
+        let core = tree.load_as(Role::Core).warnings;
+        for key in ["relays", "localAddress"] {
+            let line = format!(
+                "the heartwood-forger option {key} is not read by the core role: its forger links to the core's own relay"
+            );
+            assert!(core.contains(&line), "{line}: {core:?}");
+        }
+        assert!(!core.iter().any(|w| w.contains("delay")), "{core:?}");
+        let own = forger_config(&tree).unwrap().base.warnings;
+        assert!(!own.iter().any(|w| w.contains("core role")), "{own:?}");
+    }
 
     #[test]
     fn milestones_that_the_genesis_manifest_does_not_record_stop_every_role() {

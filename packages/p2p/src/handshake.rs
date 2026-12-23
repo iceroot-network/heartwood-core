@@ -11,6 +11,7 @@
 //! is `bad_hello` before any of them. The module judges values; the bytes' format is the codec's
 //! (`heartwood_p2p_wire::hello`).
 
+use heartwood_crypto::Milestones;
 use heartwood_p2p_wire::hello::{self, Hello};
 use heartwood_p2p_wire::nes::{Heartbeat, Message};
 use heartwood_primitives::Address;
@@ -41,7 +42,8 @@ pub enum HelloRefusal {
     /// The genesis hash differs.
     #[error("genesis_mismatch")]
     Genesis,
-    /// The protocol versions are neither equal nor related by an announced activation.
+    /// The protocol versions are neither equal, nor related by an announced activation, nor a
+    /// state this node's own milestones give at some tip.
     #[error("incompatible_protocol")]
     IncompatibleProtocol,
     /// The hello's node id is not the id of the key the transport authenticated.
@@ -136,12 +138,91 @@ pub struct Accepted {
     pub remote: Hello,
 }
 
-/// Whether two nodes whose hellos state these protocol versions and announced activations can talk:
-/// the versions are equal, or exactly one side announces an activation whose version equals the
-/// other side's protocol version (the announcing side is about to pass what the other has
-/// passed). Two sides that both announce one, with versions that differ, are not compatible.
+impl Accepted {
+    /// Log the activation the peer announces when this node does not know it, with the seated
+    /// validators that announce it when they are counted.
+    pub(crate) fn warn_activation(
+        &self,
+        peer: impl std::fmt::Display,
+        counted: Option<exchange::Announced>,
+    ) {
+        if let (true, Some((height, version))) = (self.unknown_activation, self.remote.next) {
+            let seats = seats_text(counted);
+            heartwood_kernel::error!(
+                "The peer {peer} announces an activation at height {height} to protocol version {version} that this node does not know{seats}. Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
+            );
+        }
+    }
+}
+
+/// The count of an announced activation as the warning says it.
+#[cfg(feature = "node")]
+fn seats_text(counted: Option<exchange::Announced>) -> String {
+    counted.map_or_else(String::new, |counted| {
+        format!(
+            " ({} of {} seated validators announce it)",
+            counted.seats, counted.of
+        )
+    })
+}
+
+#[cfg(not(feature = "node"))]
+fn seats_text(counted: Option<exchange::Announced>) -> String {
+    counted.map_or_else(String::new, |never| match never {})
+}
+
+/// Whether two nodes whose hellos state these protocol versions and announced activations can talk,
+/// from the two hellos alone: the versions are equal, or exactly one side announces an activation
+/// whose version equals the other side's protocol version (the announcing side is about to pass
+/// what the other has passed). A node that knows its milestones also admits what they state at
+/// another tip ([`compatible_on`]).
 pub fn compatible(local: &Hello, remote: &Hello) -> bool {
     compatible_with(local.protocol_version, local.next, remote)
+}
+
+/// Whether this node, which states `local` and whose milestones are `schedule` (none for a side
+/// that judges by the hellos alone), and a peer that states `remote` can talk: [`compatible`], or
+/// the peer states exactly what a node on `schedule` states at some tip, so it is only behind or
+/// ahead on the same schedule. The hello carries no tip height, so any tip of the schedule will do.
+pub fn compatible_on(schedule: Option<&Milestones>, local: &Hello, remote: &Hello) -> bool {
+    compatible(local, remote)
+        || schedule.is_some_and(|milestones| {
+            states_at_some_tip(milestones, remote.protocol_version, remote.next)
+        })
+}
+
+/// The protocol version of the latest entry of `milestones` at or below `tip` that sets one (1
+/// when none does) and the first entry above it that sets one: what the hello of a node whose tip
+/// is at `tip` states of the protocol.
+pub fn announced_on(milestones: &Milestones, tip: u32) -> (u16, Option<(u32, u16)>) {
+    let next = (milestones.entries().iter())
+        .skip_while(|entry| entry.height <= tip)
+        .find_map(|entry| Some((entry.height, entry.values.protocol_version?)));
+    (milestones.protocol_at(tip), next)
+}
+
+/// Whether a node on `milestones` states `protocol` and `next` at some tip at or above height 1.
+/// The pair is the same over all tips from one entry that sets a version up to the next one, so
+/// the one tip to try is the last such entry below the announced height (below none: the last
+/// entry), or height 1 when there is none.
+pub fn states_at_some_tip(
+    milestones: &Milestones,
+    protocol: u16,
+    next: Option<(u32, u16)>,
+) -> bool {
+    let tip = (milestones.entries().iter())
+        .filter_map(|entry| entry.values.protocol_version.map(|_| entry.height))
+        .take_while(|&height| next.is_none_or(|(at, _)| height < at))
+        .last()
+        .unwrap_or(1)
+        .max(1);
+    announced_on(milestones, tip) == (protocol, next)
+}
+
+/// Whether `milestones` set protocol `version` from `height`: a step this node knows.
+pub(crate) fn schedules(milestones: &Milestones, (height, version): (u32, u16)) -> bool {
+    (milestones.entries().iter())
+        .any(|entry| entry.height == height && entry.values.protocol_version == Some(version))
 }
 
 fn compatible_with(protocol: u16, next: Option<(u32, u16)>, remote: &Hello) -> bool {
@@ -156,19 +237,24 @@ fn compatible_with(protocol: u16, next: Option<(u32, u16)>, remote: &Hello) -> b
 }
 
 /// Whether the activation `remote` announces is one this node does not know: it announces one, it
-/// is not the one this node announces itself, and its version is above this node's own protocol
-/// version (a version this node has passed is known to it).
-fn unknown_activation(local: &Hello, remote: &Hello) -> bool {
-    match remote.next {
-        Some(next) => local.next != Some(next) && next.1 > local.protocol_version,
-        None => false,
-    }
+/// is not the one this node announces itself, its version is above this node's own protocol
+/// version (a version this node has passed is known to it), and `schedule` does not set it (a
+/// later step of this node's own milestones is known to it).
+fn unknown_activation(schedule: Option<&Milestones>, local: &Hello, remote: &Hello) -> bool {
+    remote.next.is_some_and(|next| {
+        local.next != Some(next)
+            && next.1 > local.protocol_version
+            && !schedule.is_some_and(|milestones| schedules(milestones, next))
+    })
 }
 
 /// Check `remote`, the hello of the peer whose authenticated key has the id `authenticated`, against
 /// `local`: chain id, genesis hash, protocol compatibility, node id. The validator claim is checked
-/// by the caller with [`check_validator_by_id`].
+/// by the caller with [`check_validator_by_id`]. The protocol is judged by [`compatible_on`] over
+/// `schedule`, this node's milestones (none judges by the two hellos alone), and a step of
+/// `schedule` is no unknown activation.
 pub fn check_hello(
+    schedule: Option<&Milestones>,
     local: &LocalHello,
     remote: &Hello,
     authenticated: NodeId,
@@ -179,7 +265,7 @@ pub fn check_hello(
     if remote.genesis_hash != local.hello.genesis_hash {
         return Err(HelloRefusal::Genesis);
     }
-    if !compatible(&local.hello, remote) {
+    if !compatible_on(schedule, &local.hello, remote) {
         return Err(HelloRefusal::IncompatibleProtocol);
     }
     if NodeId(remote.node_id) != authenticated {
@@ -188,7 +274,7 @@ pub fn check_hello(
     Ok(Accepted {
         node_id: authenticated,
         validator: remote.validator.map(Address::from_bytes),
-        unknown_activation: unknown_activation(&local.hello, remote),
+        unknown_activation: unknown_activation(schedule, &local.hello, remote),
         remote: remote.clone(),
     })
 }
@@ -196,12 +282,13 @@ pub fn check_hello(
 /// Read the hello in `bytes` and check it as [`check_hello`] does: the one entry the session calls
 /// with the first frame's payload.
 pub fn accept_hello(
+    schedule: Option<&Milestones>,
     local: &LocalHello,
     bytes: &[u8],
     authenticated: NodeId,
 ) -> Result<Accepted, HelloRefusal> {
     let remote = hello::decode(bytes).map_err(|_| HelloRefusal::BadHello)?;
-    check_hello(local, &remote, authenticated)
+    check_hello(schedule, local, &remote, authenticated)
 }
 
 /// The kind of connection a hello arrived on, which decides the key a claimed validator must have

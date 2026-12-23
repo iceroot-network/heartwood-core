@@ -299,6 +299,8 @@ pub enum AssetFilter {
     Creator([u8; 32]),
     /// The assets with this symbol.
     Symbol(Vec<u8>),
+    /// The assets one account created with this symbol.
+    CreatorSymbol([u8; 32], Vec<u8>),
 }
 
 /// The seated validators of one round, in forging order.

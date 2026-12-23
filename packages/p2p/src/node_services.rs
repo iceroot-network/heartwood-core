@@ -135,8 +135,8 @@ pub trait NodeServices: Send + Sync {
     /// Whether the blockchain has started; every route answers 499 "App is not ready" before.
     fn is_booted(&self) -> bool;
 
-    /// When the node first reported itself synced (`blockchain.synced`), in milliseconds since
-    /// the Unix epoch; `None` before. The socket-close bans apply from 60 s after it.
+    /// When the node first reported itself synced (`blockchain.synced`), on the node's monotonic
+    /// clock (`Clock::monotonic_ms`); `None` before. The socket-close bans apply from 60 s after it.
     fn first_synced_ms(&self) -> Option<i64>;
 
     /// The machine's `newBlock` state and the job queue's running state, for AwaitBlock.
@@ -187,6 +187,16 @@ pub trait NodeServices: Send + Sync {
     /// The active validators' keys of the round of the tip plus one, in the active-validator list
     /// order.
     fn active_validators_next_round(&self) -> Result<Vec<Address>, LookupError>;
+
+    /// The last height currently requiring a negotiated history read.
+    fn seal_cursor(&self) -> Result<u32, LookupError> {
+        Ok(0)
+    }
+
+    /// One provisional chain segment, with the signed headers in their original order.
+    fn history_page(&self, _from: u32, _limit: u32) -> Result<Vec<u8>, LookupError> {
+        Err(LookupError("history unavailable".into()))
+    }
 
     /// At most `limit` stored blocks from height `from`, with their transactions unless
     /// `headers_only`, as the reference's `getBlocksForDownload` gives them.
@@ -280,6 +290,14 @@ pub trait NodeServices: Send + Sync {
     /// finality anchor does not forge until it applies the anchored block again. The default holds
     /// nothing.
     fn forging_held(&self) -> bool {
+        false
+    }
+
+    /// Whether the node holds the block after `tip` for an activation its software does not know
+    /// and enough seats announce ([`crate::activation_record`]): its forgers are refused that
+    /// block's round. The default holds nothing.
+    fn holds_after(&self, tip: u32) -> bool {
+        let _ = tip;
         false
     }
 

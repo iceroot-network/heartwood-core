@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heartwood_kernel::debug;
-use heartwood_pool::{BatchResult, Entry, PoolCode};
+use heartwood_pool::{BatchResult, Entry, PoolCode, Source};
 use tokio::time::timeout;
 
 use super::{
@@ -107,7 +107,12 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                 let entries = chunk.iter().map(|bytes| Entry {
                     bytes: bytes.clone(),
                 });
-                match self.p.node.post_transactions(entries.collect()).await {
+                // What a peer served is offered as that peer's: the pool bounds its checks for each.
+                let source = from.map_or(Source::Local, Source::Peer);
+                match (self.p.node)
+                    .post_transactions_from(source, entries.collect())
+                    .await
+                {
                     Ok(result) => {
                         unposted
                             .bytes

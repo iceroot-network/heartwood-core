@@ -118,8 +118,8 @@ pub async fn params_of_stored(
         let time = match wanted == height {
             true => timestamp,
             false => {
-                let found = context.chain.block_at(wanted).await?;
-                found.ok_or_else(ApiError::internal)?.block.timestamp
+                let found = context.chain.history(wanted, None).await?;
+                found.ok_or_else(ApiError::internal)?.0.block.timestamp
             }
         };
         rounds.insert(wanted, round_of_timestamp(milestones, time));
@@ -408,6 +408,18 @@ pub fn transaction(
     include_raw: bool,
     facts: &Facts,
 ) -> Result<Value, ApiError> {
+    placed(context, transaction, placement, include_raw, facts, None)
+}
+
+/// Render from an explicitly tagged history read or the ordinary signed decoder.
+pub(crate) fn placed(
+    context: &ApiContext,
+    transaction: &Transaction<Operation>,
+    placement: Placement,
+    include_raw: bool,
+    facts: &Facts,
+    history: Option<&Availability>,
+) -> Result<Value, ApiError> {
     let hrp = context.network.hrp;
     let applied = matches!(placement, Placement::Block { .. });
     let unsigned = transaction.unsigned();
@@ -437,12 +449,37 @@ pub fn transaction(
     );
     metadata.insert("fee".into(), Value::from(text::amount_text(unsigned.fee)));
     metadata.insert("memo".into(), Value::from(unsigned.memo.as_str()));
-    metadata.insert("size".into(), Value::from(transaction.len()));
+    let expired = history.is_some_and(|row| row.sealed);
+    if let Some(size) = history.map_or(Some(transaction.len()), |row| row.size) {
+        metadata.insert("size".into(), Value::from(size));
+    }
     metadata.insert(
         "body".into(),
         to_view_body_with(&unsigned.operation, hrp, contradiction_name),
     );
-    metadata.insert("witness".into(), to_view_witness(transaction.witnesses()));
+    if let Some(row) = history {
+        metadata.insert(
+            "witness_status".into(),
+            Value::from(if expired { "sealed" } else { "full" }),
+        );
+        metadata.insert(
+            "unsigned".into(),
+            Value::from(text::hex_text(transaction.unsigned_bytes())),
+        );
+        metadata.insert(
+            "witness_digest".into(),
+            Value::from(text::hex_text(&row.digest)),
+        );
+        if let Some(key) = transaction.carried_key() {
+            metadata.insert(
+                "carried_key".into(),
+                Value::from(text::hex_text(key.as_bytes())),
+            );
+        }
+    }
+    if !expired {
+        metadata.insert("witness".into(), to_view_witness(transaction.witnesses()));
+    }
     if let Placement::Block {
         height,
         tip,
@@ -458,7 +495,7 @@ pub fn transaction(
             metadata.insert("finalized".into(), Value::from(finalized));
         }
     }
-    if include_raw {
+    if include_raw && !expired {
         metadata.insert(
             "raw".into(),
             Value::from(text::hex_text(transaction.bytes())),
@@ -618,6 +655,22 @@ pub struct Opened<'a> {
     pub credits: Credits,
     /// The currencies and locks its transactions name, read when the asset layer is in force.
     pub facts: Facts,
+    history: Option<Vec<Availability>>,
+}
+
+pub(crate) struct Availability {
+    pub(crate) sealed: bool,
+    digest: [u8; 32],
+    size: Option<usize>,
+}
+
+impl Opened<'_> {
+    pub(crate) fn availability(&self, position: usize) -> Result<Option<&Availability>, ApiError> {
+        self.history
+            .as_ref()
+            .map(|rows| rows.get(position).ok_or_else(ApiError::internal))
+            .transpose()
+    }
 }
 
 /// Decode the transactions of `stored` and derive its credits.
@@ -625,13 +678,63 @@ pub async fn open<'a>(
     context: &ApiContext,
     stored: &'a StoredBlock,
 ) -> Result<Opened<'a>, ApiError> {
+    open_history(context, stored, false, false).await
+}
+
+pub(crate) async fn open_history<'a>(
+    context: &ApiContext,
+    stored: &'a StoredBlock,
+    sealed: bool,
+    negotiated: bool,
+) -> Result<Opened<'a>, ApiError> {
+    use heartwood_crypto::blocks::merkle::witness_leaf;
+    use heartwood_database::sealing::{authority, decode_row, signed_sizes};
     let height = stored.block.height;
     let params = params_of_stored(context, height, stored.block.timestamp).await?;
-    let transactions = stored
-        .transactions
-        .iter()
-        .map(|row| decode(params, height, &row.bytes))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut transactions = Vec::with_capacity(stored.transactions.len());
+    let mut history = negotiated.then(Vec::new);
+    for row in &stored.transactions {
+        let tx = if sealed {
+            let (tx, digest) = decode_row(&row.bytes, &rules_in(params, height))
+                .map_err(|_| ApiError::internal())?;
+            let expired = !authority(tx.unsigned().operation.kind());
+            if expired && !negotiated {
+                return Err(ApiError::invalid(
+                    "history_version_required",
+                    Some("history_version"),
+                ));
+            }
+            if let Some(rows) = &mut history {
+                rows.push(Availability {
+                    sealed: expired,
+                    digest,
+                    size: None,
+                });
+            }
+            tx
+        } else {
+            let tx = decode(params, height, &row.bytes)?;
+            if let Some(rows) = &mut history {
+                rows.push(Availability {
+                    sealed: false,
+                    digest: witness_leaf(tx.witness_bytes()),
+                    size: Some(tx.len()),
+                });
+            }
+            tx
+        };
+        if (sealed || negotiated) && tx.id().0 != row.id {
+            return Err(ApiError::internal());
+        }
+        transactions.push(tx);
+    }
+    if sealed && let Some(rows) = &mut history {
+        let sizes = signed_sizes(&transactions, stored.block.payload_length)
+            .map_err(|_| ApiError::internal())?;
+        for (row, size) in rows.iter_mut().zip(sizes) {
+            row.size = size;
+        }
+    }
     let credits = credits(&stored.block, params, &transactions)?;
     let facts = Facts::gather(context, &transactions, params.seedbed_features().assets).await?;
     Ok(Opened {
@@ -639,6 +742,7 @@ pub async fn open<'a>(
         transactions,
         credits,
         facts,
+        history,
     })
 }
 
@@ -707,7 +811,14 @@ fn block_metadata(
         if let Some(finalized) = finalized {
             map.insert("finalized".into(), Value::from(row.height <= finalized));
         }
-        map.insert("size".into(), Value::from(block_size(opened.stored)));
+        let size = if opened.history.is_some() {
+            u64::try_from(HEADER_V1_LEN + row.witness.len()).map_err(|_| ApiError::internal())?
+                + u64::from(row.number_of_transactions) * 4
+                + u64::from(row.payload_length)
+        } else {
+            block_size(opened.stored)
+        };
+        map.insert("size".into(), Value::from(size));
         if opened.facts.layer() {
             let totals = totals_of(&opened.transactions, &opened.facts)?;
             map.insert("asset_totals".into(), totals_value(&totals, &opened.facts)?);
@@ -744,7 +855,14 @@ pub fn block(
             tip,
             finalized: finalized.map(|finalized| row.height <= finalized),
         };
-        let value = transaction(context, decoded, placement, include_raw, &opened.facts)?;
+        let value = placed(
+            context,
+            decoded,
+            placement,
+            include_raw,
+            &opened.facts,
+            opened.availability(position)?,
+        )?;
         let count = operation_count(&value);
         if operations.saturating_add(count) <= BLOCK_OPERATION_BOUND {
             operations = operations.saturating_add(count);

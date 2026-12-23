@@ -497,6 +497,7 @@ fn slow_view(millis: &[u64]) -> FakeView {
         roster: Vec::new(),
     };
     view.logs.insert(Role::Forger, Ok(window));
+    view.forger_config = Ok(super::net::forger(&["127.0.0.1:4001"], None));
     view
 }
 
@@ -510,6 +511,35 @@ fn slow_writes() -> Vec<Case> {
     add("no slow write", slow_view(&[]), Status::Pass, "none");
     add("a write of 249 ms", slow_view(&[249]), Status::Pass, "none");
     add("a write of 250 ms", slow_view(&[250]), Status::Warn, "slow");
+    // The records by validator of a chain by slot are written with no timing line.
+    let by_validator = |millis: &[u64]| {
+        let mut view = slow_view(millis);
+        if let Ok(forger) = view.forger_config.as_mut() {
+            forger.signing_record =
+                PathBuf::from("/nodes/node1/data/forger/signing-record-by-validator");
+        }
+        view
+    };
+    add(
+        "records by validator, no slow write",
+        by_validator(&[]),
+        Status::Unknown,
+        "unknown",
+    );
+    add(
+        "records by validator, a slow write of an earlier record by key",
+        by_validator(&[300]),
+        Status::Warn,
+        "slow",
+    );
+    let mut view = slow_view(&[]);
+    view.forger_config = Err(denied(Source::Config));
+    add(
+        "the forger's configuration unreadable",
+        view,
+        Status::Unknown,
+        "unknown",
+    );
     add("a write of 999 ms", slow_view(&[999]), Status::Warn, "slow");
     add(
         "a write of 1000 ms",

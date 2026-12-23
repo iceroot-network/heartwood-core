@@ -2,7 +2,7 @@
 //! genesis dates and block times, the month-length and slot-rounding edges and the refusals on
 //! plain values), a sweep of dates keeps the schedule's invariants, the verifier accepts what the
 //! builder writes and refuses what a builder with other inputs or another profile writes, and the
-//! command's flags and files behave. Every address-free value here is a plain date or number.
+//! command's flags and files behave. Drafts use disposable addresses and no keys.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -497,4 +497,77 @@ fn tranches_that_sum_beyond_a_u128_are_refused() {
         }
         other => panic!("expected amount_overflow, got {other:?}"),
     }
+}
+
+#[test]
+fn draft_matches_the_sdk_and_requires_the_exact_schedule() {
+    use heartwood_crypto::assets::EscrowId;
+    use heartwood_crypto::transactions::transaction_id;
+    use heartwood_primitives::hex;
+    use std::collections::BTreeSet;
+
+    let dir = scratch("draft");
+    let schedule = dir.join("schedule.json");
+    let out = dir.join("unsigned.json");
+    let sender = "12".repeat(32);
+    let recipient = "cd".repeat(32);
+    let cmd = parse(&[
+        "draft",
+        schedule.to_str().unwrap(),
+        "--epoch",
+        EPOCH,
+        "--sender",
+        &sender,
+        "--recipient",
+        &recipient,
+        "--nonce",
+        "2",
+        "--fee",
+        "20000000000000000000",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let expected = build(&inputs(EPOCH, EPOCH, 8), &Profile::DRAFT).unwrap();
+    for field in ["amount", "unlockSlot", "index"] {
+        let mut changed: Value = serde_json::from_str(&expected.to_json()).unwrap();
+        changed["tranches"][7][field] = serde_json::json!(1);
+        fs::write(&schedule, changed.to_string()).unwrap();
+        assert!(matches!(run(&cmd), Err(TeamLockError::Differs { .. })));
+        assert!(!out.exists());
+    }
+    let repeated = expected
+        .to_json()
+        .replacen("\"index\": 1,", "\"index\": 7, \"index\": 1,", 1);
+    fs::write(&schedule, repeated).unwrap();
+    assert!(matches!(run(&cmd), Err(TeamLockError::Differs { .. })));
+    assert!(!out.exists());
+    fs::write(&schedule, expected.to_json()).unwrap();
+    run(&cmd).unwrap();
+    let bytes = fs::read(&out).unwrap();
+    let draft: Value = serde_json::from_slice(&bytes).unwrap();
+    let unsigned = hex::decode(draft["unsigned"].as_str().unwrap()).unwrap();
+    let id = transaction_id(&unsigned);
+    // Rebuilt with the SDK's time_lock_transfer and the exact fee, without signing.
+    assert_eq!(
+        id.to_hex(),
+        "7079a69452f66a68db68171ee1c93eca8b4a6bb9d546d22a85e4dda3bb29ddc8"
+    );
+    assert_eq!(draft["transactionId"], id.to_hex());
+    assert_eq!(draft["sender"], sender);
+    assert_eq!(draft["recipient"], recipient);
+    assert_eq!(draft["total"], expected.total.to_string());
+    assert_eq!(draft["asset"], "00".repeat(32));
+    let rows = draft["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 16);
+    let mut ids = BTreeSet::new();
+    for ((i, row), tranche) in (0u16..).zip(rows).zip(expected.tranches) {
+        assert_eq!(row["index"], tranche.index);
+        assert_eq!(row["amount"], tranche.amount.to_string());
+        assert_eq!(row["unlockSlot"], tranche.unlock_slot);
+        let escrow = EscrowId::time_lock(&id, i);
+        assert_eq!(row["escrowId"], escrow.to_hex());
+        assert!(ids.insert(escrow));
+    }
+    assert!(run(&cmd).is_err());
+    assert_eq!(bytes, fs::read(&out).unwrap());
 }

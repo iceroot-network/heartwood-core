@@ -25,7 +25,7 @@ pub const MAX_RELAYS: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RelayHost {
     /// The relay's address as configured, an IP literal as the reference's schema requires: the
-    /// text that the log lines, the errors and `emitEvent`'s local host rule use.
+    /// text that the log lines and the errors use.
     pub hostname: String,
     /// The address parsed from `hostname`, which the sessions connect to.
     pub address: IpAddr,

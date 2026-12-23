@@ -7,7 +7,7 @@
 //! - the listener's [`Wire`] and the dials, from [`NodeWire::with_pins`] (the operator's
 //!   `pinnedPeers` applied by address);
 //! - the dial the client uses ([`dial`]): a node known by id (a seed entry, a peers-list entry, a
-//!   peer another peer listed with its id) is dialled pinned to that id, the operator's pin by
+//!   new peer admitted to discovery with its id) is dialled pinned to that id, the operator's pin by
 //!   address first, and any other address on any well-formed key, the key it proved recorded;
 //! - the client's [`Connector`], built with [`Connector::over`] on that dial and the hello source
 //!   [`dialer_hellos`], which judges the accepting side against the key the dial verified.
@@ -19,22 +19,13 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use heartwood_crypto::Params;
 use heartwood_p2p::Connector;
 use heartwood_p2p::handshake::{HelloIdentity, dialer_hellos};
-use heartwood_p2p::seams::PeerRules;
+use heartwood_p2p::processor::DiscoveryIds;
 use heartwood_p2p::server::wire::{NodeWire, Wire};
 use heartwood_p2p::tls::{DialExpecting, NodeId, NodeIdentity, PeerKeys, PeerPins, TlsError};
 use heartwood_p2p::transport::Dial;
 use heartwood_p2p::view::ChainView;
-use heartwood_p2p_wire::RouteId;
-use heartwood_p2p_wire::codecs::blocks::ListedBlock;
-use heartwood_p2p_wire::errors::ReplyRefused;
-use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
-use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
-use heartwood_p2p_wire::requests::{ClientRequest, Headers};
-use std::cmp::Ordering;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::time::Instant;
@@ -45,6 +36,9 @@ pub const LEARNED_CAPACITY: usize = 4096;
 /// The most (address, node id) pairs remembered as refused, because a dial pinned to the id failed;
 /// past it the oldest is forgotten.
 pub const REFUSED_CAPACITY: usize = 1024;
+
+const HINT_LIFETIME: Duration = Duration::from_secs(600);
+const RECOVERY_WINDOW: Duration = Duration::from_secs(60);
 
 /// Where a node id the node knows for an address came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,12 +51,10 @@ pub enum Source {
 
 /// The node ids the node knows for addresses, apart from the operator's `pinnedPeers`.
 ///
-/// The node's own lists come first and are never changed by what a peer says: the first id kept
-/// for an address stays. What other peers list is kept only for an address nothing else names,
-/// the first id wins, the oldest entries go when [`LEARNED_CAPACITY`] is reached, and an entry
-/// goes as soon as a dial pinned to it fails, and that id is remembered as refused for the address
-/// ([`REFUSED_CAPACITY`] of them, the oldest forgotten first), so that one peer's wrong id for an
-/// address costs a victim's address one dial and not more, however often the peer says it again.
+/// Listed ids always take precedence. A learned id lasts ten minutes at most, even if
+/// repeated. A failed dial reserves the next dial for recovery and suppresses new hints
+/// for at least one minute. Each refusal holds both the exact pair and its recovery state
+/// until the bounded FIFO evicts it. Merely reading or offering hints changes neither.
 #[derive(Debug, Default)]
 pub struct KnownIds {
     inner: Mutex<Inner>,
@@ -71,9 +63,35 @@ pub struct KnownIds {
 #[derive(Debug, Default)]
 struct Inner {
     listed: HashMap<IpAddr, NodeId>,
-    learned: HashMap<IpAddr, (NodeId, u64)>,
+    learned: HashMap<IpAddr, Hint>,
     serial: u64,
-    refused: VecDeque<(IpAddr, NodeId)>,
+    refused: VecDeque<Refusal>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Hint {
+    id: NodeId,
+    serial: u64,
+    learned_at: Instant,
+}
+
+#[derive(Debug)]
+struct Refusal {
+    ip: IpAddr,
+    id: NodeId,
+    failed_at: Instant,
+    recovery_due: bool,
+}
+
+impl Inner {
+    fn hint(&mut self, ip: IpAddr) -> Option<Hint> {
+        let hint = *self.learned.get(&ip)?;
+        if hint.learned_at.elapsed() >= HINT_LIFETIME {
+            self.learned.remove(&ip);
+            return None;
+        }
+        Some(hint)
+    }
 }
 
 impl KnownIds {
@@ -100,14 +118,17 @@ impl KnownIds {
         let ip = ip.to_canonical();
         let mut inner = self.lock();
         if inner.listed.contains_key(&ip)
-            || inner.learned.contains_key(&ip)
-            || inner.refused.contains(&(ip, id))
+            || inner.hint(ip).is_some()
+            || inner.refused.iter().any(|r| {
+                r.ip == ip
+                    && (r.id == id || r.recovery_due || r.failed_at.elapsed() < RECOVERY_WINDOW)
+            })
         {
             return;
         }
         if inner.learned.len() >= LEARNED_CAPACITY {
             let oldest = (inner.learned.iter())
-                .min_by_key(|(_, (_, serial))| *serial)
+                .min_by_key(|(_, hint)| hint.serial)
                 .map(|(ip, _)| *ip);
             if let Some(oldest) = oldest {
                 inner.learned.remove(&oldest);
@@ -115,34 +136,69 @@ impl KnownIds {
         }
         inner.serial = inner.serial.wrapping_add(1);
         let serial = inner.serial;
-        inner.learned.insert(ip, (id, serial));
+        inner.learned.insert(
+            ip,
+            Hint {
+                id,
+                serial,
+                learned_at: Instant::now(),
+            },
+        );
     }
 
     /// The id known for `ip` and where it came from.
     pub fn get(&self, ip: IpAddr) -> Option<(NodeId, Source)> {
         let ip = ip.to_canonical();
-        let inner = self.lock();
+        let mut inner = self.lock();
         match inner.listed.get(&ip) {
             Some(id) => Some((*id, Source::Listed)),
-            None => (inner.learned.get(&ip)).map(|(id, _)| (*id, Source::Learned)),
+            None => inner.hint(ip).map(|hint| (hint.id, Source::Learned)),
         }
     }
 
-    /// Drop what a peer said of `ip`, and refuse that id for the address from now on (a dial
-    /// pinned to it failed); the node's own lists are not touched.
-    pub fn forget_learned(&self, ip: IpAddr) {
+    /// Select a pin under the same lock that protects learning. Only a new dial without a
+    /// required id can spend a recovery opportunity. A caller looking up a seed cannot.
+    fn for_dial(&self, ip: IpAddr, use_hints: bool) -> Option<(NodeId, Option<u64>)> {
         let ip = ip.to_canonical();
         let mut inner = self.lock();
-        let Some((id, _)) = inner.learned.remove(&ip) else {
+        if let Some(id) = inner.listed.get(&ip) {
+            return Some((*id, None));
+        }
+        if use_hints && let Some(hint) = inner.hint(ip) {
+            return Some((hint.id, Some(hint.serial)));
+        }
+        if let Some(last) = inner.refused.iter_mut().rev().find(|r| r.ip == ip) {
+            last.recovery_due = false;
+        }
+        None
+    }
+
+    /// A late result belongs only to the hint the dial used, even if an id was learned again.
+    fn failed(&self, ip: IpAddr, serial: u64) {
+        let ip = ip.to_canonical();
+        let mut inner = self.lock();
+        let Some(hint) = inner.learned.get(&ip).filter(|h| h.serial == serial) else {
             return;
         };
-        if inner.refused.contains(&(ip, id)) {
-            return;
-        }
+        let id = hint.id;
+        inner.learned.remove(&ip);
         if inner.refused.len() >= REFUSED_CAPACITY {
             inner.refused.pop_front();
         }
-        inner.refused.push_back((ip, id));
+        inner.refused.push_back(Refusal {
+            ip,
+            id,
+            failed_at: Instant::now(),
+            recovery_due: true,
+        });
+    }
+
+    /// Refuse the current hint for this address. A dial uses its own serial instead.
+    pub fn forget_learned(&self, ip: IpAddr) {
+        let hint = self.lock().hint(ip.to_canonical());
+        if let Some(hint) = hint {
+            self.failed(ip, hint.serial);
+        }
     }
 
     /// How many (address, node id) pairs are remembered as refused.
@@ -153,13 +209,33 @@ impl KnownIds {
 
     /// How many addresses have an id, learned or listed.
     pub fn len(&self) -> usize {
-        let inner = self.lock();
+        let mut inner = self.lock();
+        let now = Instant::now();
+        inner
+            .learned
+            .retain(|_, h| now.duration_since(h.learned_at) < HINT_LIFETIME);
         inner.listed.len().saturating_add(inner.learned.len())
     }
 
     /// Whether no address has an id.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+/// A session timeout can drop the pending TLS future before it returns an error.
+struct LearnedAttempt<'a> {
+    known: &'a KnownIds,
+    ip: IpAddr,
+    serial: u64,
+    opened: bool,
+}
+
+impl Drop for LearnedAttempt<'_> {
+    fn drop(&mut self) {
+        if !self.opened {
+            self.known.failed(self.ip, self.serial);
+        }
     }
 }
 
@@ -173,121 +249,48 @@ pub fn dial(
     pins: Arc<PeerPins>,
     known: Arc<KnownIds>,
 ) -> Dial {
+    peer_dial(plain, expecting, pins, known, true)
+}
+
+/// A callback verifies the address supplied in the public request independently of discovery.
+/// Both dials enforce the same operator pins and listed ids, and use the same TLS profile.
+pub(super) fn peer_dial(
+    plain: Dial,
+    expecting: DialExpecting,
+    pins: Arc<PeerPins>,
+    known: Arc<KnownIds>,
+    use_hints: bool,
+) -> Dial {
     Arc::new(move |address| {
         let ip = address.ip();
         if pins.expected(ip).is_some() {
             return plain(address);
         }
-        let Some((id, source)) = known.get(ip) else {
+        let Some((id, serial)) = known.for_dial(ip, use_hints) else {
             return plain(address);
         };
         let connecting = expecting(address, id);
+        let Some(serial) = serial else {
+            return connecting;
+        };
         let known = Arc::clone(&known);
         Box::pin(async move {
-            let opened = connecting.await;
-            if opened.is_err() && source == Source::Learned {
-                known.forget_learned(ip);
-            }
-            opened
+            let mut attempt = LearnedAttempt {
+                known: &known,
+                ip,
+                serial,
+                opened: false,
+            };
+            let stream = connecting.await?;
+            attempt.opened = true;
+            Ok(stream)
         })
     })
 }
 
-/// The peer rules with the receiver half of getPeers' node ids: the ids a reply lists beside its
-/// addresses are kept in [`KnownIds`] as learned, and everything else is `inner`'s.
-pub struct LearningRules<R> {
-    inner: R,
-    known: Arc<KnownIds>,
-}
-
-impl<R> LearningRules<R> {
-    /// `inner`, learning into `known`.
-    pub fn new(inner: R, known: Arc<KnownIds>) -> LearningRules<R> {
-        LearningRules { inner, known }
-    }
-}
-
-impl<R: PeerRules> PeerRules for LearningRules<R> {
-    fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8> {
-        self.inner.encode_request(request, headers)
-    }
-
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-        let addresses = self.inner.check_peers(peers)?;
-        // Only the entries the inner check returned are learned, by address and port.
-        let returned: Vec<(IpAddr, u16)> = (addresses.iter())
-            .filter_map(|address| Some((address.ip.parse::<IpAddr>().ok()?, address.port)))
-            .map(|(ip, port)| (ip.to_canonical(), port))
-            .collect();
-        for peer in peers {
-            let ip = peer.ip.as_deref().and_then(|ip| ip.parse::<IpAddr>().ok());
-            let port = peer.port.and_then(|port| u16::try_from(port).ok());
-            let id = (peer.node_id.as_deref()).and_then(|id| <[u8; 32]>::try_from(id).ok());
-            if let (Some(ip), Some(port), Some(id)) = (ip, port, id)
-                && returned.contains(&(ip.to_canonical(), port))
-            {
-                self.known.learn(ip, NodeId(id));
-            }
-        }
-        Ok(addresses)
-    }
-
-    fn check_common_blocks(
-        &self,
-        reply: &GetCommonBlocksResponse,
-    ) -> Result<Option<CommonBlock>, ReplyRefused> {
-        self.inner.check_common_blocks(reply)
-    }
-
-    fn check_blocks(&self, blocks: &mut [ListedBlock]) -> Result<(), ReplyRefused> {
-        self.inner.check_blocks(blocks)
-    }
-
-    fn check_post_block(&self, reply: &PostBlockResponse) -> Result<Option<u32>, ReplyRefused> {
-        self.inner.check_post_block(reply)
-    }
-
-    fn check_unconfirmed(
-        &self,
-        reply: &UnconfirmedReply,
-        max_transactions: usize,
-    ) -> Result<(), ReplyRefused> {
-        self.inner.check_unconfirmed(reply, max_transactions)
-    }
-
-    fn check_post_transactions(&self, accept: &[String]) -> Result<(), ReplyRefused> {
-        self.inner.check_post_transactions(accept)
-    }
-
-    fn throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> Option<Duration> {
-        self.inner.throttle(ip, route, now)
-    }
-
-    fn would_throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> bool {
-        self.inner.would_throttle(ip, route, now)
-    }
-
-    fn is_valid_peer(&self, ip: &mut String, allow_private: bool, interfaces: &[IpAddr]) -> bool {
-        self.inner.is_valid_peer(ip, allow_private, interfaces)
-    }
-
-    fn is_valid_version(
-        &self,
-        version: Option<&str>,
-        milestone: &Params,
-        configured: &[String],
-        network_name: &str,
-    ) -> bool {
-        self.inner
-            .is_valid_version(version, milestone, configured, network_name)
-    }
-
-    fn same_subnet(&self, a: IpAddr, b: IpAddr) -> bool {
-        self.inner.same_subnet(a, b)
-    }
-
-    fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering> {
-        self.inner.compare_versions(a, b)
+impl DiscoveryIds for KnownIds {
+    fn learn(&self, ip: IpAddr, id: [u8; 32]) {
+        self.learn(ip, NodeId(id));
     }
 }
 
@@ -365,10 +368,11 @@ pub fn compose(parts: TransportParts) -> Result<NodeTransport, TransportError> {
         Arc::clone(&node.dial),
         Arc::clone(&node.dial_expecting),
         Arc::clone(&pins),
-        known,
+        Arc::clone(&known),
     );
+    let callback = peer_dial(node.dial, node.dial_expecting, pins.clone(), known, false);
     let hellos = dialer_hellos(hello, chain, Arc::clone(&node.keys));
-    let connector = Connector::over(Arc::clone(&dial), hellos);
+    let connector = Connector::over(Arc::clone(&dial), hellos).with_callback_dial(callback);
     Ok(NodeTransport {
         wire: node.wire,
         connector,
@@ -394,7 +398,6 @@ pub fn operator_pins(pinned: &[heartwood_p2p::options::PinnedPeer]) -> Result<Pe
 mod tests {
     use super::*;
     use heartwood_p2p::tls::{AnyNode, HANDSHAKE_LIMIT, TlsProfile};
-    use heartwood_p2p::utils::rules::Rules;
     use heartwood_primitives::mldsa::MlDsaSeed;
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicUsize, Ordering as Count};
@@ -527,136 +530,19 @@ mod tests {
         assert_eq!(known.get(ip(2)), Some((id(2), Source::Listed)));
     }
 
-    fn listed(ip: &str, node_id: Option<Vec<u8>>) -> ListedPeer {
-        ListedPeer {
-            ip: Some(ip.to_owned()),
-            port: Some(7668),
-            node_id,
-            ..ListedPeer::default()
-        }
-    }
-
-    #[test]
-    fn a_getpeers_reply_teaches_the_ids_it_lists_beside_its_addresses() {
-        let known = Arc::new(KnownIds::new());
-        let rules = LearningRules::new(Rules::new(100, 25), Arc::clone(&known));
-        let reply = [
-            listed("203.0.113.5", Some(vec![5; 32])),
-            listed("203.0.113.6", None),
-            listed("203.0.113.7", Some(vec![7; 32])),
-        ];
-        let addresses = rules.check_peers(&reply).unwrap();
-        assert_eq!(addresses.len(), 3);
-        assert_eq!(known.get(ip(5)), Some((id(5), Source::Learned)));
-        assert_eq!(known.get(ip(6)), None);
-        assert_eq!(known.get(ip(7)), Some((id(7), Source::Learned)));
-        // A node's own entry for an address is not changed by what a reply says of it.
-        known.list(ip(8), id(8));
-        rules
-            .check_peers(&[listed("203.0.113.8", Some(vec![9; 32]))])
-            .unwrap();
-        assert_eq!(known.get(ip(8)), Some((id(8), Source::Listed)));
-    }
-
-    /// Peer rules whose getPeers check keeps only the entries at the addresses in `keep`, as an
-    /// inner rule that judges entries one by one would; the rest is [`Rules`].
-    struct Keeping {
-        inner: Rules,
-        keep: Vec<String>,
-    }
-
-    impl PeerRules for Keeping {
-        fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8> {
-            self.inner.encode_request(request, headers)
-        }
-        fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
-            let mut addresses = self.inner.check_peers(peers)?;
-            addresses.retain(|address| self.keep.contains(&address.ip));
-            Ok(addresses)
-        }
-        fn check_common_blocks(
-            &self,
-            reply: &GetCommonBlocksResponse,
-        ) -> Result<Option<CommonBlock>, ReplyRefused> {
-            self.inner.check_common_blocks(reply)
-        }
-        fn check_blocks(&self, blocks: &mut [ListedBlock]) -> Result<(), ReplyRefused> {
-            self.inner.check_blocks(blocks)
-        }
-        fn check_post_block(&self, reply: &PostBlockResponse) -> Result<Option<u32>, ReplyRefused> {
-            self.inner.check_post_block(reply)
-        }
-        fn check_unconfirmed(
-            &self,
-            reply: &UnconfirmedReply,
-            max_transactions: usize,
-        ) -> Result<(), ReplyRefused> {
-            self.inner.check_unconfirmed(reply, max_transactions)
-        }
-        fn check_post_transactions(&self, accept: &[String]) -> Result<(), ReplyRefused> {
-            self.inner.check_post_transactions(accept)
-        }
-        fn throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> Option<Duration> {
-            self.inner.throttle(ip, route, now)
-        }
-        fn would_throttle(&self, ip: IpAddr, route: RouteId, now: Instant) -> bool {
-            self.inner.would_throttle(ip, route, now)
-        }
-        fn is_valid_peer(&self, ip: &mut String, allow_private: bool, nics: &[IpAddr]) -> bool {
-            self.inner.is_valid_peer(ip, allow_private, nics)
-        }
-        fn is_valid_version(
-            &self,
-            version: Option<&str>,
-            milestone: &Params,
-            configured: &[String],
-            network_name: &str,
-        ) -> bool {
-            self.inner
-                .is_valid_version(version, milestone, configured, network_name)
-        }
-        fn same_subnet(&self, a: IpAddr, b: IpAddr) -> bool {
-            self.inner.same_subnet(a, b)
-        }
-        fn compare_versions(&self, a: &str, b: &str) -> Option<Ordering> {
-            self.inner.compare_versions(a, b)
-        }
-    }
-
-    #[test]
-    fn only_the_entries_the_inner_check_returned_are_learned() {
-        let known = Arc::new(KnownIds::new());
-        let inner = Rules::new(100, 25);
-        let keep = vec!["203.0.113.5".to_owned()];
-        let rules = LearningRules::new(Keeping { inner, keep }, Arc::clone(&known));
-        let reply = [
-            listed("203.0.113.5", Some(vec![5; 32])),
-            listed("203.0.113.6", Some(vec![6; 32])),
-        ];
-        assert_eq!(rules.check_peers(&reply).unwrap().len(), 1);
-        assert_eq!(known.get(ip(5)), Some((id(5), Source::Learned)));
-        assert_eq!(
-            known.get(ip(6)),
-            None,
-            "an entry the check left out is not learned"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_peer_cannot_plant_an_id_again_after_a_pinned_dial_to_it_failed() {
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_learned_id_is_refused_on_a_later_dial() {
         let calls = Arc::new(Calls::default());
         let (plain, expecting) = fakes(&calls, true);
         let known = Arc::new(KnownIds::new());
-        let rules = LearningRules::new(Rules::new(100, 25), Arc::clone(&known));
         let dial = dial(
             plain,
             expecting,
             Arc::new(PeerPins::default()),
             Arc::clone(&known),
         );
-        let wrong = [listed("203.0.113.5", Some(vec![5; 32]))];
         let at = SocketAddr::new(ip(5), 7668);
-        rules.check_peers(&wrong).unwrap();
+        known.learn(ip(5), id(5));
         let _ = dial(at).await;
         assert_eq!(
             known.get(ip(5)),
@@ -664,7 +550,7 @@ mod tests {
             "the failed pinned dial forgets the id"
         );
         // The same peer's next reply says the same thing: the address is dialled plain now.
-        rules.check_peers(&wrong).unwrap();
+        known.learn(ip(5), id(5));
         assert_eq!(
             known.get(ip(5)),
             None,
@@ -677,11 +563,153 @@ mod tests {
             "one pinned dial and no more"
         );
         assert_eq!(calls.plain.load(Count::SeqCst), 1);
-        // Another id for the address is another word and is taken.
-        rules
-            .check_peers(&[listed("203.0.113.5", Some(vec![6; 32]))])
-            .unwrap();
+        // Hints offered during the window cannot shorten or restart it.
+        tokio::time::advance(RECOVERY_WINDOW - Duration::from_secs(1)).await;
+        known.learn(ip(5), id(6));
+        assert_eq!(known.get(ip(5)), None);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        known.learn(ip(5), id(5));
+        assert_eq!(known.get(ip(5)), None);
+        known.learn(ip(5), id(6));
         assert_eq!(known.get(ip(5)), Some((id(6), Source::Learned)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn different_ids_and_ports_share_one_recovery_attempt() {
+        let calls = Arc::new(Calls::default());
+        let (plain, expecting) = fakes(&calls, true);
+        let known = Arc::new(KnownIds::new());
+        let dial = dial(
+            plain,
+            expecting,
+            Arc::new(PeerPins::default()),
+            Arc::clone(&known),
+        );
+        let mapped = "::ffff:203.0.113.5".parse().unwrap();
+        for n in 1..=8 {
+            let address = if n % 2 == 0 { mapped } else { ip(5) };
+            known.learn(address, id(n));
+            assert!(
+                dial(SocketAddr::new(address, 7668 + u16::from(n)))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(calls.expecting.lock().unwrap().len(), 1);
+            assert_eq!(calls.plain.load(Count::SeqCst), usize::from(n - 1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unused_hint_expires_even_if_repeated() {
+        let known = KnownIds::new();
+        known.learn(ip(1), id(2));
+        tokio::time::advance(Duration::from_secs(599)).await;
+        known.learn(ip(1), id(2));
+        assert_eq!(known.get(ip(1)), Some((id(2), Source::Learned)));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(known.get(ip(1)), None);
+        assert!(known.is_empty());
+        known.learn(ip(1), id(3));
+        assert_eq!(known.get(ip(1)), Some((id(3), Source::Learned)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_failure_cannot_remove_a_replacement_hint() {
+        let calls = Arc::new(Calls::default());
+        let (plain, expecting) = fakes(&calls, true);
+        let known = Arc::new(KnownIds::new());
+        let dial = dial(
+            plain,
+            expecting,
+            Arc::new(PeerPins::default()),
+            Arc::clone(&known),
+        );
+        known.learn(ip(1), id(2));
+        let opening = dial(SocketAddr::new(ip(1), 7668));
+        tokio::time::advance(Duration::from_secs(600)).await;
+        known.learn(ip(1), id(3));
+        assert!(opening.await.is_err());
+        assert_eq!(known.get(ip(1)), Some((id(3), Source::Learned)));
+        // Relearning the same id also gives it a new serial.
+        let opening = dial(SocketAddr::new(ip(1), 7668));
+        tokio::time::advance(HINT_LIFETIME).await;
+        known.learn(ip(1), id(3));
+        assert!(opening.await.is_err());
+        assert_eq!(known.get(ip(1)), Some((id(3), Source::Learned)));
+        assert_eq!(known.refused_len(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_timeout_also_releases_the_attempted_hint() {
+        let known = Arc::new(KnownIds::new());
+        let calls = Arc::new(Calls::default());
+        let (plain, _) = fakes(&calls, true);
+        let stalled: DialExpecting = Arc::new(|_, _| Box::pin(std::future::pending()));
+        let dial = dial(plain, stalled, Arc::new(PeerPins::default()), known.clone());
+        let at = SocketAddr::new(ip(5), 7668);
+        known.learn(at.ip(), id(5));
+        let attempt = dial(at);
+        let wait = heartwood_p2p::nes::ConnectOptions::default().timeout;
+        assert!(tokio::time::timeout(wait, attempt).await.is_err());
+        known.learn(at.ip(), id(6));
+        assert_eq!(known.get(at.ip()), None);
+        assert_eq!(calls.plain.load(Count::SeqCst), 0);
+        let _ = dial(at).await;
+        assert_eq!(calls.plain.load(Count::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_dial_still_gets_one_recovery_between_learned_pins() {
+        let calls = Arc::new(Calls::default());
+        let (plain, expecting) = fakes(&calls, true);
+        let known = Arc::new(KnownIds::new());
+        let dial = dial(
+            plain,
+            expecting,
+            Arc::new(PeerPins::default()),
+            known.clone(),
+        );
+        let at = SocketAddr::new(ip(5), 7668);
+        for n in 1..=5_u8 {
+            known.learn(ip(5), id(n));
+            assert!(dial(at).await.is_err());
+            assert_eq!(calls.expecting.lock().unwrap().len(), usize::from(n));
+            assert_eq!(calls.plain.load(Count::SeqCst), usize::from(n - 1));
+            tokio::time::advance(HINT_LIFETIME).await;
+            // A seed refresh can read the cache and offer a different id without spending the dial.
+            assert_eq!(known.get(ip(5)), None);
+            known.learn(ip(5), id(n + 1));
+            assert_eq!(known.get(ip(5)), None);
+            assert!(dial(at).await.is_err());
+            assert_eq!(calls.plain.load(Count::SeqCst), usize::from(n));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_listed_id_takes_precedence_even_during_recovery() {
+        let calls = Arc::new(Calls::default());
+        let (plain, expecting) = fakes(&calls, true);
+        let known = Arc::new(KnownIds::new());
+        let dial = dial(
+            plain,
+            expecting,
+            Arc::new(PeerPins::default()),
+            known.clone(),
+        );
+        let at = SocketAddr::new(ip(1), 7668);
+        known.learn(ip(1), id(1));
+        assert!(dial(at).await.is_err());
+        known.list(ip(1), id(2));
+        for _ in 0..2 {
+            tokio::time::advance(HINT_LIFETIME).await;
+            known.learn(ip(1), id(3));
+            assert!(dial(at).await.is_err());
+        }
+        assert_eq!(
+            *calls.expecting.lock().unwrap(),
+            [(at, id(1)), (at, id(2)), (at, id(2))]
+        );
+        assert_eq!(calls.plain.load(Count::SeqCst), 0);
     }
 
     #[test]
@@ -693,7 +721,11 @@ mod tests {
             known.learn(ip, id(7));
             known.forget_learned(ip);
         }
-        assert!(known.refused_len() <= REFUSED_CAPACITY);
+        assert_eq!(known.refused_len(), REFUSED_CAPACITY);
+        // The first retained refusal also protects that address against a different id.
+        let retained: IpAddr = "198.51.0.11".parse().unwrap();
+        known.learn(retained, id(8));
+        assert_eq!(known.get(retained), None);
         // The oldest refusals are forgotten first: the first address can be taught again.
         let first: IpAddr = "198.51.0.1".parse().unwrap();
         known.learn(first, id(7));
@@ -755,6 +787,24 @@ mod tests {
         let transport = compose(parts(Arc::clone(&known))).unwrap();
         assert!((transport.dial)(address).await.is_ok());
         assert_eq!(transport.keys.dialed(address.ip()), Some(server.node_id()));
+        // A failed learned pin ends this attempt. Only a later dial can recover over TLS.
+        let learned = Arc::new(KnownIds::new());
+        learned.learn(address.ip(), id(9));
+        let transport = compose(parts(learned.clone())).unwrap();
+        assert!((transport.dial)(address).await.is_err());
+        assert_eq!(transport.keys.dialed(address.ip()), None);
+        learned.learn(address.ip(), id(8));
+        assert!((transport.dial)(address).await.is_ok());
+        assert_eq!(transport.keys.dialed(address.ip()), Some(server.node_id()));
+        // A successful learned pin stays in the cache.
+        let learned = Arc::new(KnownIds::new());
+        learned.learn(address.ip(), server.node_id());
+        let transport = compose(parts(learned.clone())).unwrap();
+        assert!((transport.dial)(address).await.is_ok());
+        assert_eq!(
+            learned.get(address.ip()),
+            Some((server.node_id(), Source::Learned))
+        );
         // Another id for the same address: the dial is refused before the node sends anything.
         let wrong = Arc::new(KnownIds::new());
         wrong.list(address.ip(), id(9));

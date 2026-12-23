@@ -41,7 +41,7 @@ use heartwood_forger::errors::RelayError;
 use heartwood_forger::first_start::{self, FirstStartRefusal};
 use heartwood_forger::forger_service::{
     AttemptEnd, FirstStart, ForgeValidator, ForgerParts, ForgerService, NeverSigned, SignFailure,
-    ValidatorKey,
+    ValidatorKey, scheduled_producer,
 };
 use heartwood_forger::restart::{self, ChainFacts, ConfirmError, RestartRefusal, Skip};
 use heartwood_forger::seams::{
@@ -1582,6 +1582,89 @@ async fn the_relay_asking_for_the_round_after_the_one_the_forger_saw_is_answered
     assert!(attester.attest(4).is_err());
 }
 
+/// A link whose relay refuses every poll with the text of `failure`.
+struct RefusingLink {
+    key: AnyPublicKey,
+    failure: Arc<Mutex<String>>,
+}
+
+impl AttestLink for RefusingLink {
+    fn presents(&self) -> AnyPublicKey {
+        self.key.clone()
+    }
+
+    fn failed(&self) {}
+
+    async fn select(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn attestation_request(&self) -> Result<AttestationRequest, RelayError> {
+        Err(RelayError::Communication {
+            endpoint: "stand-in<p2p.internal.getAttestationRequest>".to_owned(),
+            message: self.failure.lock().unwrap().clone(),
+        })
+    }
+
+    async fn post_attestation(&self, _: Vec<u8>) -> Result<(), RelayError> {
+        Ok(())
+    }
+}
+
+/// A poll that fails the same way every two seconds is told once a minute, and at once when its
+/// text changes: a refusal that lasts is not a warning every two seconds.
+#[tokio::test(start_paused = true)]
+async fn an_attester_tells_a_lasting_failure_once_a_minute_and_a_new_one_at_once() {
+    let lines = capture_lines();
+    let net = Arc::new(Net::new(3, 1, Limits::default()));
+    let signer: Arc<dyn KeySigner> = Arc::new(NetKey {
+        net: net.clone(),
+        index: 0,
+    });
+    let schedule = Schedule::new(0);
+    schedule.observe(1);
+    let failure = Arc::new(Mutex::new("incompatible_protocol: refused".to_owned()));
+    let link = RefusingLink {
+        key: signer.public_key(),
+        failure: failure.clone(),
+    };
+    let (trigger, shutdown) = ShutdownSignal::new();
+    let mut attester = Attester::new(
+        link,
+        net.validators[0].account.address,
+        signer,
+        chain_of(&net),
+        "0.4.2".to_owned(),
+        schedule,
+        shutdown,
+    )
+    .expect("an attester");
+    let told = || lines_with(&lines, "Attestation: ").len();
+    {
+        let run = attester.run();
+        tokio::pin!(run);
+        let wait = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(20) => {}
+        }
+        assert_eq!(told(), 1, "one line in 20 s of the same failure");
+        *failure.lock().unwrap() = "another failure".to_owned();
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(5) => {}
+        }
+        assert_eq!(told(), 2, "a new text is told at once");
+        tokio::select! {
+            () = &mut run => panic!("the attester ended by itself"),
+            () = wait(60) => {}
+        }
+        assert_eq!(told(), 3, "the same text again after a minute");
+        trigger.trigger();
+        run.await;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The loop
 
@@ -1760,6 +1843,815 @@ async fn a_relay_that_leaves_attempts_out_of_sync_is_passed_over_after_two_in_a_
         relay.passed_over.load(Ordering::SeqCst) >= 1,
         "two ends out of sync in a row pass the relay over"
     );
+}
+
+/// Two stand-in relays behind one link, as the client holds a forger's relays: the calls go to the
+/// relay in use, and a pass-over takes the other one. The first relay stops allowing forging (it
+/// reports a cold start) once it has been sent a block.
+struct TwoRelays {
+    relays: [Arc<ChainRelay>; 2],
+    using: std::sync::atomic::AtomicUsize,
+    passed_over: AtomicU64,
+}
+
+impl TwoRelays {
+    fn now(&self) -> &ChainRelay {
+        &self.relays[self.using.load(Ordering::SeqCst)]
+    }
+}
+
+impl RelayLink for TwoRelays {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        self.now().get_round().await
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.now().get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        self.now().get_network_state(log, deadline).await
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.now().get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        self.now().get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        self.now().get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        self.now().broadcast_block(bytes, deadline).await;
+        *self.relays[0].status.lock().unwrap() = NetworkStateStatus::ColdStart;
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.passed_over.fetch_add(1, Ordering::SeqCst);
+        self.using.fetch_xor(1, Ordering::SeqCst);
+    }
+
+    fn dispose(&self) {}
+}
+
+/// A relay that answers but does not allow forging (here it took no block it was sent and then
+/// reports a cold start) is passed over as a relay out of sync is, so the forger goes on on its
+/// next relay. The block it had signed for the slot is sent there again, not a second one: the
+/// signing record still allows one block for each slot over both relays.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_does_not_allow_forging_is_passed_over_and_each_slot_keeps_one_block() {
+    let lines = capture_lines();
+    let net = Arc::new(Net::new(3, 2, Limits::default()));
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let mut first = Arc::into_inner(ChainRelay::new(&net, false)).expect("one reference");
+    first.clock = Some(clock.clone());
+    let (first, second) = (Arc::new(first), ChainRelay::with_clock(&net, clock.clone()));
+    let link = Arc::new(TwoRelays {
+        relays: [first.clone(), second.clone()],
+        using: std::sync::atomic::AtomicUsize::new(0),
+        passed_over: AtomicU64::new(0),
+    });
+    let scratch = Scratch::new("gate-pass-over");
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(&net),
+        validators: hold_all(&net),
+        milestones: Arc::new(milestones(3, Limits::default(), 5)),
+        record: Some(open_record(&scratch, &net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_secs(30)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    assert_eq!(first.posted().len(), 1, "one block on the first relay");
+    assert!(
+        link.passed_over.load(Ordering::SeqCst) >= 1,
+        "the relay that does not allow forging is passed over"
+    );
+    let (on_first, on_second) = (first.posted(), second.posted());
+    assert!(
+        on_second.len() >= 3,
+        "forged on the second relay: {}",
+        on_second.len()
+    );
+    assert_eq!(
+        decode(&on_second[0]).1,
+        decode(&on_first[0]).1,
+        "the slot's block is sent again, not signed again"
+    );
+    accepted(&second, on_second.len());
+    // One block for each slot, over both relays.
+    let mut by_slot = std::collections::BTreeMap::new();
+    for bytes in on_first.iter().chain(&on_second) {
+        let (header, id, _) = decode(bytes);
+        let slot = header.timestamp / u32::from(net.block_time());
+        assert_eq!(*by_slot.entry(slot).or_insert(id), id, "slot {slot}");
+    }
+    assert_eq!(by_slot.len(), on_second.len());
+    let told = lines_with(&lines, "does not allow forging now");
+    assert_eq!(told.len(), 1, "{:?}", lines_with(&lines, "allow forging"));
+}
+
+/// A forger's relays as the client holds them, the first cut off from the network: it answers, but
+/// it counts no validator online, so it never allows forging, and its round lists the order of its
+/// own tip turned by `cut_off` places (0: the live order). The second relay is the live chain. A
+/// selection takes the first relay that is not passed over, else the first one passed over; a
+/// pass-over lasts 30 s. With no cut-off relay the live one is the forger's only relay.
+struct CutOffLink {
+    live: Arc<ChainRelay>,
+    clock: Arc<dyn Clock>,
+    cut_off: Option<usize>,
+    using: std::sync::atomic::AtomicUsize,
+    demoted: Mutex<[Option<tokio::time::Instant>; 2]>,
+    passed_over: AtomicU64,
+    /// For each network state read: the relay read and the clock's time.
+    state_reads: Mutex<Vec<(usize, i64)>>,
+}
+
+impl CutOffLink {
+    fn count(&self) -> usize {
+        1 + usize::from(self.cut_off.is_some())
+    }
+
+    fn on_cut_off(&self) -> bool {
+        self.cut_off.is_some() && self.using.load(Ordering::SeqCst) == 0
+    }
+
+    fn select(&self) {
+        let now = tokio::time::Instant::now();
+        let demoted = *self.demoted.lock().unwrap();
+        let ready =
+            (0..self.count()).find(|relay| demoted[*relay].is_none_or(|until| now >= until));
+        self.using.store(ready.unwrap_or(0), Ordering::SeqCst);
+    }
+}
+
+impl RelayLink for CutOffLink {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        self.select();
+        let mut round = self.live.get_round().await?;
+        if let Some(turn) = self.cut_off.filter(|_| self.on_cut_off()) {
+            round.validators.rotate_left(turn);
+            round.all_validators.clone_from(&round.validators);
+            let slot = u64::try_from(round.timestamp).unwrap() / 8;
+            round.current_forger = scheduled_producer(&round.validators, slot).cloned();
+            round.next_forger = scheduled_producer(&round.validators, slot + 1).cloned();
+        }
+        Ok(round)
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.select();
+        self.live.get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        let read = (self.using.load(Ordering::SeqCst), self.clock.now_ms());
+        self.state_reads.lock().unwrap().push(read);
+        let mut state = self.live.get_network_state(log, deadline).await?;
+        if self.on_cut_off() {
+            state.quorum_details = QuorumDetails::default();
+        }
+        Ok(state)
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.live.get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        self.live.get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        self.live.get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        // A block sent to the cut-off relay does not reach the network.
+        if !self.on_cut_off() {
+            self.live.broadcast_block(bytes, deadline).await;
+        }
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        self.select();
+        Ok(())
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.passed_over.fetch_add(1, Ordering::SeqCst);
+        let until = tokio::time::Instant::now() + Duration::from_secs(30);
+        self.demoted.lock().unwrap()[self.using.load(Ordering::SeqCst)] = Some(until);
+    }
+
+    fn relay_name(&self) -> Option<String> {
+        Some(format!(
+            "relay-{}.test:6002",
+            self.using.load(Ordering::SeqCst)
+        ))
+    }
+
+    fn relays(&self) -> usize {
+        self.count()
+    }
+
+    fn dispose(&self) {}
+}
+
+/// The own slots of the validator a forger holds among twelve seats, as their remainder by 12.
+const OWN_SLOT: i64 = 4;
+
+/// Twelve seats, one of them held by the forger (the validator of slot 4, so of every slot 12
+/// after), its relays a [`CutOffLink`], and ten rounds of 8 s slots: the link and the live relay.
+async fn ten_rounds_beside(
+    cut_off: Option<usize>,
+    name: &str,
+) -> (Arc<CutOffLink>, Arc<ChainRelay>) {
+    let net = Arc::new(Net::new(12, 2, Limits::default()));
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let live = ChainRelay::with_clock(&net, clock.clone());
+    let wallet = live.round_ahead(3).current_forger.expect("a forger");
+    let ours = wallet.address(Hrp::Tice).expect("an address");
+    let index = (net.validators.iter())
+        .position(|v| v.account.address == ours)
+        .expect("a seat");
+    let link = Arc::new(CutOffLink {
+        live: live.clone(),
+        clock: clock.clone(),
+        cut_off,
+        using: std::sync::atomic::AtomicUsize::new(0),
+        demoted: Mutex::default(),
+        passed_over: AtomicU64::new(0),
+        state_reads: Mutex::default(),
+    });
+    let scratch = Scratch::new(name);
+    let key = NetKey {
+        net: net.clone(),
+        index,
+    };
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(&net),
+        validators: vec![ForgeValidator {
+            address: ours,
+            keys: vec![ValidatorKey::new(Arc::new(key), Schedule::new(0))],
+        }],
+        milestones: Arc::new(milestones(12, Limits::default(), 5)),
+        record: Some(open_record(&scratch, &net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_secs(10 * 12 * 8)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    (link, live)
+}
+
+/// Every block of the live relay is in an own slot, one for each, and the processor took them all.
+fn one_block_in_each_own_slot(live: &ChainRelay) -> usize {
+    let posted = live.posted();
+    accepted(live, posted.len());
+    let mut slots: Vec<i64> = (posted.iter())
+        .map(|bytes| i64::from(decode(bytes).0.timestamp) / 8)
+        .collect();
+    assert!(slots.iter().all(|slot| slot % 12 == OWN_SLOT), "{slots:?}");
+    slots.dedup();
+    assert_eq!(slots.len(), posted.len(), "{slots:?}");
+    posted.len()
+}
+
+/// The reporter's control: the cut-off first relay still lists today's order, so it names the
+/// right slots and is passed over in them. Ten rounds, ten blocks.
+#[tokio::test(start_paused = true)]
+async fn beside_a_cut_off_first_relay_that_lists_todays_order_every_own_slot_has_its_block() {
+    let (link, live) = ten_rounds_beside(Some(0), "cut-off-today").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    assert!(link.passed_over.load(Ordering::SeqCst) >= 1);
+}
+
+/// The reporter's case: the cut-off first relay lists an older order, so its slots are not the
+/// live ones. Its network state is read outside the own slots too (when the loop comes to it, then
+/// once a round, never twice within 30 s) and it is passed over there, so the slot is read from
+/// the second relay. Ten rounds, ten blocks.
+#[tokio::test(start_paused = true)]
+async fn beside_a_cut_off_first_relay_that_lists_an_older_order_every_own_slot_has_its_block() {
+    let lines = capture_lines();
+    let (link, live) = ten_rounds_beside(Some(6), "cut-off-older").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    // The operator is told once that the first relay is passed over.
+    let told = lines_with(
+        &lines,
+        "is passed over: its network state does not allow forging",
+    );
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("relay-0.test:6002"), "{told:?}");
+    assert!(link.passed_over.load(Ordering::SeqCst) >= 1);
+    // Outside the own slots each relay is read at most once in 30 s.
+    let reads = link.state_reads.lock().unwrap().clone();
+    for relay in 0..2 {
+        let times: Vec<i64> = (reads.iter())
+            .filter(|(read, at)| *read == relay && (at / 8_000) % 12 != OWN_SLOT)
+            .map(|(_, at)| *at)
+            .collect();
+        assert!(!times.is_empty(), "relay {relay}: {reads:?}");
+        assert!(
+            times.windows(2).all(|pair| pair[1] - pair[0] >= 30_000),
+            "relay {relay}: {times:?}"
+        );
+    }
+}
+
+/// With one relay nothing changes: its network state is read in the own slots alone, as before,
+/// it is never passed over, and every own slot has its block.
+#[tokio::test(start_paused = true)]
+async fn with_one_relay_its_network_state_is_read_in_the_own_slots_alone() {
+    let (link, live) = ten_rounds_beside(None, "one-relay").await;
+    assert_eq!(one_block_in_each_own_slot(&live), 10);
+    assert_eq!(link.passed_over.load(Ordering::SeqCst), 0);
+    let reads = link.state_reads.lock().unwrap().clone();
+    assert!(!reads.is_empty());
+    assert!(
+        reads.iter().all(|(_, at)| (at / 8_000) % 12 == OWN_SLOT),
+        "{reads:?}"
+    );
+}
+
+/// What one relay behind a [`TroubledLink`] is, beside how slow it answers.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    /// The live chain.
+    Live,
+    /// Cut off from the network, as [`CutOffLink`]'s first relay: its round lists the order of its
+    /// tip turned by 47 places (it names each validator's slot six slots late), it counts no
+    /// validator online, and a block sent to it does not
+    /// reach the network.
+    CutOff,
+    /// [`Kind::CutOff`], and its round names no current forger.
+    Nameless,
+    /// The live chain, but gone (its link down) for this many seconds once a round.
+    Gone(i64),
+    /// The live chain, but its network state does not allow forging for this many seconds once a
+    /// round.
+    SaysNo(i64),
+}
+
+impl Kind {
+    fn cut_off(self) -> bool {
+        matches!(self, Kind::CutOff | Kind::Nameless)
+    }
+}
+
+/// A relay behind a [`TroubledLink`]: what it is, how long each network state read takes and how
+/// long each other call takes, in ms.
+#[derive(Clone, Copy, Debug)]
+struct Plan(Kind, u64, u64);
+
+/// A forger's two relays, as the client holds them, in front of one live chain. A selection takes
+/// the first relay that is up and not passed over, else the first one up; a relay that is down
+/// cannot be selected, and a call on it fails. A failed round or network state read passes the
+/// relay over, as `pass_over` does; a pass-over lasts 30 s. The troubles of a relay start at a
+/// slot's start, once in each round of 53 slots, at a place in the round that changes from round to
+/// round and from run to run.
+struct TroubledLink {
+    live: Arc<ChainRelay>,
+    clock: Arc<dyn Clock>,
+    plans: [Plan; 2],
+    run: u64,
+    using: std::sync::atomic::AtomicUsize,
+    demoted: Mutex<[Option<tokio::time::Instant>; 2]>,
+}
+
+/// The seats of the table's network, and its slot in ms.
+const TABLE_SEATS: u64 = 53;
+const TABLE_SLOT_MS: i64 = 8_000;
+
+impl TroubledLink {
+    /// The window of the trouble of `relay` in `round`, in ms of the clock: from a slot's start.
+    fn window(&self, relay: usize, round: i64) -> Option<(i64, i64)> {
+        let (Kind::Gone(secs) | Kind::SaysNo(secs)) = self.plans[relay].0 else {
+            return None;
+        };
+        let mix =
+            (self.run * 1_000 + u64::try_from(round).unwrap()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let place = 1 + i64::try_from((mix >> 33) % (TABLE_SEATS - 1)).unwrap();
+        let start = (round * i64::try_from(TABLE_SEATS).unwrap() + place) * TABLE_SLOT_MS;
+        Some((start, start + secs * 1_000))
+    }
+
+    /// Whether the trouble of `relay` covers some of `from..to`, in ms of the clock.
+    fn troubled(&self, relay: usize, from: i64, to: i64) -> bool {
+        let round = from / (TABLE_SLOT_MS * i64::try_from(TABLE_SEATS).unwrap());
+        (round - 1..=round)
+            .filter_map(|round| self.window(relay, round.max(0)))
+            .any(|(start, end)| start < to && end > from)
+    }
+
+    fn troubled_now(&self, relay: usize) -> bool {
+        let now = self.clock.now_ms();
+        self.troubled(relay, now, now + 1)
+    }
+
+    fn up(&self, relay: usize) -> bool {
+        !(matches!(self.plans[relay].0, Kind::Gone(_)) && self.troubled_now(relay))
+    }
+
+    fn select(&self) -> Result<usize, RelayError> {
+        let now = tokio::time::Instant::now();
+        let demoted = *self.demoted.lock().unwrap();
+        let up: Vec<usize> = (0..2).filter(|relay| self.up(*relay)).collect();
+        let ready = (up.iter()).find(|relay| demoted[**relay].is_none_or(|until| now >= until));
+        let relay = *ready.or(up.first()).ok_or_else(no_response)?;
+        self.using.store(relay, Ordering::SeqCst);
+        Ok(relay)
+    }
+
+    fn demote(&self, relay: usize) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(30);
+        self.demoted.lock().unwrap()[relay] = Some(until);
+    }
+
+    /// A call on the relay in use that takes `ms`: the relay, or the failure of a relay that went
+    /// down or did not answer before `deadline`.
+    async fn call(&self, ms: u64, deadline: Option<Deadline>) -> Result<usize, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        let wait = Duration::from_millis(ms);
+        let late = deadline.is_some_and(|deadline| deadline.remaining() < wait);
+        let wait = deadline.map_or(wait, |deadline| wait.min(deadline.remaining()));
+        tokio::time::sleep(wait).await;
+        if late || !self.up(relay) {
+            return Err(no_response());
+        }
+        Ok(relay)
+    }
+}
+
+impl RelayLink for TroubledLink {
+    async fn get_round(&self) -> Result<CurrentRound, RelayError> {
+        let relay = self.select()?;
+        let Ok(relay) = self.call(self.plans[relay].2, None).await else {
+            self.demote(relay);
+            return Err(no_response());
+        };
+        let mut round = self.live.get_round().await?;
+        if self.plans[relay].0.cut_off() {
+            round.validators.rotate_left(47);
+            round.all_validators.clone_from(&round.validators);
+            let slot = u64::try_from(round.timestamp).unwrap() / 8;
+            round.current_forger = scheduled_producer(&round.validators, slot).cloned();
+            round.next_forger = scheduled_producer(&round.validators, slot + 1).cloned();
+        }
+        if matches!(self.plans[relay].0, Kind::Nameless) {
+            round.current_forger = None;
+        }
+        Ok(round)
+    }
+
+    async fn get_slot_number(
+        &self,
+        at: Option<i64>,
+        deadline: Deadline,
+    ) -> Result<i64, RelayError> {
+        self.select()?;
+        self.live.get_slot_number(at, deadline).await
+    }
+
+    async fn get_network_state(
+        &self,
+        log: bool,
+        deadline: Deadline,
+    ) -> Result<NetworkState, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        let Ok(relay) = self.call(self.plans[relay].1, Some(deadline)).await else {
+            self.demote(relay);
+            return Err(no_response());
+        };
+        let mut state = self.live.get_network_state(log, deadline).await?;
+        let no = match self.plans[relay].0 {
+            Kind::CutOff | Kind::Nameless => true,
+            Kind::SaysNo(_) => self.troubled_now(relay),
+            Kind::Live | Kind::Gone(_) => false,
+        };
+        if no {
+            state.quorum_details = QuorumDetails::default();
+        }
+        Ok(state)
+    }
+
+    async fn get_status(&self, deadline: Deadline) -> Result<StatusReply, RelayError> {
+        self.live.get_status(deadline).await
+    }
+
+    async fn get_transactions(
+        &self,
+        deadline: Deadline,
+    ) -> Result<Option<ForgingTransactions>, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        self.call(self.plans[relay].2, Some(deadline)).await?;
+        self.live.get_transactions(deadline).await
+    }
+
+    async fn get_own_latest(&self, who: &Address, deadline: Deadline) -> Result<u32, RelayError> {
+        let relay = self.using.load(Ordering::SeqCst);
+        self.call(self.plans[relay].2, Some(deadline)).await?;
+        self.live.get_own_latest(who, deadline).await
+    }
+
+    async fn broadcast_block(&self, bytes: &[u8], deadline: Deadline) {
+        let relay = self.using.load(Ordering::SeqCst);
+        let sent = self.call(self.plans[relay].2, Some(deadline)).await;
+        if sent.is_ok_and(|relay| !self.plans[relay].0.cut_off()) {
+            self.live.broadcast_block(bytes, deadline).await;
+        }
+    }
+
+    async fn sync_with_network(&self) -> Result<(), RelayError> {
+        self.select().map(drop)
+    }
+
+    async fn emit_event(&self, _event: ForgerEvent) {}
+
+    fn pass_over(&self) {
+        self.demote(self.using.load(Ordering::SeqCst));
+    }
+
+    fn relay_name(&self) -> Option<String> {
+        Some(format!(
+            "relay-{}.test:6002",
+            self.using.load(Ordering::SeqCst)
+        ))
+    }
+
+    fn relays(&self) -> usize {
+        2
+    }
+
+    fn dispose(&self) {}
+}
+
+/// The runs of each row of the table and the rounds of each run.
+const TABLE_RUNS: u64 = 10;
+const TABLE_ROUNDS: u64 = 10;
+
+/// One run of a row: the real service holding one of 53 seats (which one changes from run to run)
+/// over a [`TroubledLink`] for ten rounds of 8 s slots. The own slots in which some relay could
+/// take the block (the possible ones: no trouble of the live relay covers any of the slot, where
+/// the other relay is cut off) and the blocks the live chain took.
+async fn table_run(net: &Arc<Net>, plans: [Plan; 2], row: usize, run: u64) -> (usize, usize) {
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let live = ChainRelay::with_clock(net, clock.clone());
+    let ahead = (run * 23) % TABLE_SEATS;
+    let wallet = live.round_ahead(ahead).current_forger.expect("a forger");
+    let ours = wallet.address(Hrp::Tice).expect("an address");
+    let index = (net.validators.iter())
+        .position(|v| v.account.address == ours)
+        .expect("a seat");
+    let link = Arc::new(TroubledLink {
+        live: live.clone(),
+        clock: clock.clone(),
+        plans,
+        run,
+        using: std::sync::atomic::AtomicUsize::new(0),
+        demoted: Mutex::default(),
+    });
+    let scratch = Scratch::new(&format!("relay-table-{row}-{run}"));
+    let service = ForgerService::new(ForgerParts {
+        link: link.clone(),
+        chain: chain_of(net),
+        validators: vec![ForgeValidator {
+            address: ours,
+            keys: vec![ValidatorKey::new(
+                Arc::new(NetKey {
+                    net: net.clone(),
+                    index,
+                }),
+                Schedule::new(0),
+            )],
+        }],
+        milestones: Arc::new(milestones(53, Limits::default(), 5)),
+        record: Some(open_record(&scratch, net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    let slots = TABLE_ROUNDS * TABLE_SEATS;
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_millis(slots * 8_000 - 200)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    let order = live.round_now().validators;
+    let own: Vec<i64> = (1..=slots)
+        .filter(|slot| {
+            let producer = scheduled_producer(&order, *slot).expect("a producer");
+            producer.address(Hrp::Tice).ok() == Some(ours)
+        })
+        .map(|slot| i64::try_from(slot).unwrap())
+        .collect();
+    let possible = (own.iter())
+        .filter(|slot| {
+            let (from, to) = (*slot * TABLE_SLOT_MS, (*slot + 1) * TABLE_SLOT_MS);
+            (0..2).any(|relay| !plans[relay].0.cut_off() && !link.troubled(relay, from, to))
+        })
+        .count();
+    let taken: Vec<i64> = (live.blocks.lock().unwrap().values())
+        .map(|bytes| i64::from(decode(bytes).0.timestamp) / 8)
+        .collect();
+    assert!(
+        taken.iter().all(|slot| own.contains(slot)),
+        "{taken:?} {own:?}"
+    );
+    (possible, taken.len())
+}
+
+/// The table of the report of the second relay's short troubles beside a cut-off first relay
+/// (and a relay that reads slowly), over this stand-in: for each row the two relays, the own slots
+/// in which some relay could take the block, and the blocks wanted at the least. Ten runs of ten
+/// rounds with 53 seats each. A trouble once a round is far more often than in practice; it shows
+/// what one costs. A relay that said no stays passed over for 30 s after its last refusal, so an own
+/// slot just after such a trouble may still be lost.
+const RELAY_TABLE: [(&str, [Plan; 2], usize, usize); 8] = [
+    (
+        "good, good",
+        [Plan(Kind::Live, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off, good",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off, gone for 40 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Gone(40), 0, 0)],
+        88,
+        88,
+    ),
+    (
+        "cut off, gone for 15 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::Gone(15), 0, 0)],
+        95,
+        95,
+    ),
+    (
+        "cut off, says no for 40 s once a round",
+        [Plan(Kind::CutOff, 0, 0), Plan(Kind::SaysNo(40), 0, 0)],
+        88,
+        83,
+    ),
+    (
+        "cut off, good, each state read 2 s and 100 ms a call",
+        [Plan(Kind::CutOff, 2_000, 100), Plan(Kind::Live, 2_000, 100)],
+        100,
+        100,
+    ),
+    (
+        "good with a state read of 2.5 s and 400 ms a call, good",
+        [Plan(Kind::Live, 2_500, 400), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+    (
+        "cut off and names no forger, good",
+        [Plan(Kind::Nameless, 0, 0), Plan(Kind::Live, 0, 0)],
+        100,
+        100,
+    ),
+];
+
+/// One row of [`RELAY_TABLE`]: its possible slots are the ones counted, and the live chain took
+/// at least the wanted blocks.
+async fn relay_table_row(row: usize) {
+    let (name, plans, possible, wanted) = RELAY_TABLE[row];
+    let net = Arc::new(Net::new(53, 2, Limits::default()));
+    let (mut counted, mut made) = (0, 0);
+    for run in 0..TABLE_RUNS {
+        let (can, did) = table_run(&net, plans, row, run).await;
+        assert!(did <= can, "{name}, run {run}: {did} of {can}");
+        (counted, made) = (counted + can, made + did);
+    }
+    eprintln!("relay table: {name}: possible {counted}, made {made}, wanted {wanted}");
+    assert_eq!(counted, possible, "{name}");
+    assert!(
+        made >= wanted,
+        "{name}: {made} of {possible}, wanted {wanted}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_good_and_good() {
+    relay_table_row(0).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_good() {
+    relay_table_row(1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_gone_for_40_s_once_a_round() {
+    relay_table_row(2).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_gone_for_15_s_once_a_round() {
+    relay_table_row(3).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_says_no_for_40_s_once_a_round() {
+    relay_table_row(4).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_good_with_state_reads_of_2_s() {
+    relay_table_row(5).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_a_slow_good_first_relay_and_good() {
+    relay_table_row(6).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_table_cut_off_and_names_no_forger_and_good() {
+    relay_table_row(7).await;
 }
 
 /// On a chain whose rounds are counted by height the round is the relay's word, but it cannot be
@@ -2261,6 +3153,7 @@ async fn a_forger_whose_record_was_deleted_refuses_and_the_record_cannot_be_rebu
 
 #[tokio::test]
 async fn files_of_the_earlier_layout_alone_do_not_let_the_validator_forge() {
+    let lines = capture_lines();
     let rig = rig_with("vrec-earlier", 3, 2, Limits::default(), true, hold_all);
     let data = Scratch::new("vrec-earlier-data");
     // The earlier record in the same data directory: nothing converts it.
@@ -2276,6 +3169,17 @@ async fn files_of_the_earlier_layout_alone_do_not_let_the_validator_forge() {
         }))
     );
     assert!(rig.relay.posted().is_empty());
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("the earlier per-key layout")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[tokio::test]
@@ -2879,6 +3783,7 @@ async fn under_the_flag_a_validator_with_no_record_gets_it_from_the_chain_before
 
 #[tokio::test]
 async fn without_the_flag_a_validator_with_no_record_still_refuses() {
+    let lines = capture_lines();
     let (mut forger, lost, _, _) = rig_with_a_lost_record("first-start-no-flag").await;
     let (service, seen) = witnessed_service(&forger.rig, &forger.data, forger.seats, false);
     forger.service = service;
@@ -2892,6 +3797,18 @@ async fn without_the_flag_a_validator_with_no_record_still_refuses() {
     assert!(seen[&lost].lock().unwrap().is_empty(), "no signature");
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &lost);
     assert!(!path.exists());
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("the validator has no signing record")
+                && line.contains("recovery procedure")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[tokio::test]
@@ -2928,6 +3845,7 @@ async fn under_the_flag_a_validator_with_no_block_and_no_file_forges_and_its_rec
 
 #[tokio::test]
 async fn without_the_flag_a_validator_with_no_block_and_no_file_still_refuses() {
+    let lines = capture_lines();
     let forger = ValidatorRig::new("first-start-fresh-no-flag", 3, false);
     let first = forger.next_validator();
     assert_eq!(
@@ -2939,10 +3857,36 @@ async fn without_the_flag_a_validator_with_no_block_and_no_file_still_refuses() 
     assert!(forger.rig.relay.posted().is_empty());
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &first);
     assert!(!path.exists());
+    // Another attempt in this slot gives the same refusal and no second warning.
+    assert!(matches!(
+        forger.step(false).await,
+        AttemptEnd::Unsigned(SignFailure::Restart(RestartRefusal::Missing { .. }))
+    ));
+    let warned = lines_with(&lines, "Validator will not sign");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    let address = first.to_text(Hrp::Tice);
+    let warning = &warned[0];
+    for phrase in [
+        "no signing record to confirm",
+        "synced relay shows no block",
+        "never signed on this chain",
+        "unpublished blocks",
+        "no other forger",
+        "heartwood service install --role forger",
+        "heartwood forger run",
+        &format!("--never-signed {address}"),
+        "Remove the flag after the first signature",
+    ] {
+        assert!(warning.contains(phrase), "{phrase} missing in {warning}");
+    }
+    assert!(!warning.contains("until it is confirmed"));
+    assert!(forger.rig.relay.posted().is_empty());
+    assert!(!path.exists());
 }
 
 #[tokio::test]
 async fn under_the_flag_a_validator_with_no_block_and_a_file_of_the_earlier_layout_is_refused() {
+    let lines = capture_lines();
     let forger = ValidatorRig::new("first-start-earlier-file", 3, false);
     // A record file of the earlier layout in the same data directory: nothing converts it, and a
     // forger that may have signed under it does not start without a record.
@@ -2960,6 +3904,17 @@ async fn under_the_flag_a_validator_with_no_block_and_a_file_of_the_earlier_layo
     assert!(forger.rig.relay.posted().is_empty());
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &first);
     assert!(!path.exists(), "no file is written");
+    let warnings = lines_with(&lines, "Validator will not sign");
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.contains("no record can be rebuilt")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().all(|line| !line.contains("--never-signed")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -3069,6 +4024,37 @@ async fn under_the_flag_alone_a_validator_with_no_block_and_no_file_is_refused()
     assert!(!path.exists(), "no file is written");
 }
 
+/// A relay that names no consensus key in force is told under either first-start flag as it is
+/// without one (with a record): which slot is skipped and why, once for the slot.
+#[tokio::test]
+async fn under_either_first_start_flag_a_key_not_in_force_is_told_as_without_one() {
+    let cases = [
+        ("none", true, FirstStart::default()),
+        ("rebuild", false, rebuild_only()),
+        ("never", false, never_signed_all()),
+    ];
+    for (name, seeded, flags) in cases {
+        let lines = capture_lines();
+        let forger = ValidatorRig::new(&format!("not-in-force-{name}"), 3, seeded);
+        let (service, seen) = witnessed_service_flags(&forger.rig, &forger.data, 3, flags);
+        *forger.rig.relay.key_override.lock().unwrap() = Some(None);
+        forger.rig.clock_into_slot();
+        for first in [true, false] {
+            let end = service.attempt_slot(first).await.unwrap();
+            assert!(
+                matches!(end, AttemptEnd::Unsigned(SignFailure::NoKeyInForce { .. })),
+                "{name}: {end:?}"
+            );
+        }
+        let told = lines_with(
+            &lines,
+            "Validator will not sign: the relay names no consensus key",
+        );
+        assert_eq!(told.len(), 1, "{name}");
+        assert!(seen.values().all(|s| s.lock().unwrap().is_empty()));
+    }
+}
+
 /// A skipped first attempt writes no record, so the next slot requires a fresh sync report.
 #[tokio::test]
 async fn a_never_signed_validator_waits_for_a_synced_relay() {
@@ -3115,6 +4101,76 @@ async fn a_validator_said_to_have_never_signed_that_the_relay_shows_a_block_for_
     assert_eq!(forger.rig.relay.posted().len(), posted);
     let path = heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, &lost);
     assert!(!path.exists(), "no record is written");
+}
+
+/// A devnet by slot starts its forgers with the statement that every validator never signed at
+/// every start: a validator that has a record forges under it as it would without it, and one
+/// that has a block on the chain and whose record was deleted by hand is refused, at that start
+/// and at the next.
+#[tokio::test]
+async fn under_the_statement_a_record_is_used_and_a_record_deleted_by_hand_is_refused() {
+    let mut forger = ValidatorRig::new("never-signed-deleted", 3, true);
+    let path = |validator: &Address| {
+        heartwood_forger::signing_record_by_validator::record_path(&forger.data.dir, validator)
+    };
+    for _ in 0..3 {
+        assert!(matches!(forger.step(true).await, AttemptEnd::Forged { .. }));
+    }
+    let kept = forger.next_validator();
+    let latest = forger.rig.relay.latest.lock().unwrap().clone();
+    let deleted: Vec<Address> = latest.keys().copied().filter(|v| *v != kept).collect();
+    assert!(!deleted.is_empty());
+    for validator in &deleted {
+        std::fs::remove_file(path(validator)).expect("the file");
+    }
+    let (service, seen) =
+        witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
+    forger.service = service;
+    // The validators with a record (the first one is `kept`) forge until a deleted one is next.
+    let mut used = Vec::new();
+    while !deleted.contains(&forger.next_validator()) && used.len() < 20 {
+        let next = forger.next_validator();
+        let AttemptEnd::Forged { height, .. } = forger.step(true).await else {
+            panic!("a validator with a record forges");
+        };
+        // Its record was on disk at the signature, and the signature wrote the new block to it.
+        let found = seen[&next].lock().unwrap().last().cloned().flatten();
+        assert!(found.is_some(), "the record is used");
+        let record = SigningRecordByValidator::from_text(&std::fs::read(path(&next)).unwrap())
+            .expect("a valid record");
+        assert_eq!(record.last.height, height);
+        used.push(next);
+    }
+    assert_eq!(used.first(), Some(&kept));
+    let refused = forger.next_validator();
+    assert!(
+        deleted.contains(&refused),
+        "a deleted record's validator is scheduled"
+    );
+    let height = *forger
+        .rig
+        .relay
+        .latest
+        .lock()
+        .unwrap()
+        .get(&refused)
+        .unwrap();
+    for _ in 0..2 {
+        let posted = forger.rig.relay.posted().len();
+        assert_eq!(
+            forger.step(true).await,
+            AttemptEnd::Unsigned(SignFailure::FirstStart(FirstStartRefusal::NotNeverSigned {
+                height
+            }))
+        );
+        assert_eq!(forger.rig.relay.posted().len(), posted, "no block posted");
+        assert!(!path(&refused).exists(), "no record is written");
+        // The next start of the devnet gives the statement again.
+        let (service, _) =
+            witnessed_service_flags(&forger.rig, &forger.data, forger.seats, never_signed_all());
+        forger.service = service;
+    }
+    assert!(seen[&refused].lock().unwrap().is_empty(), "no signature");
 }
 
 /// The statement covers the validators it names and no others.

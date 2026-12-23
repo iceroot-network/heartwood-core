@@ -28,7 +28,7 @@ use heartwood_p2p_wire::codecs::peer::{StatusReply, get_status_encode_response};
 use heartwood_p2p_wire::errors::{ReplyRefused, RequestError};
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, UnconfirmedReply};
 use heartwood_p2p_wire::requests::{ClientRequest, Headers};
 use heartwood_primitives::Address;
 use tokio::time::Instant;
@@ -139,14 +139,14 @@ impl Transport {
 impl PeerTransport for Transport {
     async fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
         max_payload: usize,
     ) -> Result<Vec<u8>, SessionError> {
         self.sent.lock().unwrap().push(Sent {
-            address,
+            address: peer.address(),
             route,
             payload,
             timeout,
@@ -222,15 +222,9 @@ impl PeerRules for Rules {
         request.route().id().as_bytes().to_vec()
     }
 
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused> {
+    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused> {
         self.check(RouteId::GetPeers)?;
-        Ok(peers
-            .iter()
-            .map(|peer| PeerAddress {
-                ip: peer.ip.clone().unwrap_or_default(),
-                port: u16::try_from(peer.port.unwrap_or(0)).unwrap(),
-            })
-            .collect())
+        heartwood_p2p_wire::replies::check_candidates(peers)
     }
 
     fn check_common_blocks(

@@ -46,9 +46,9 @@ fn tree() -> Vec<Vec<String>> {
 fn every_command_of_the_tree_has_its_colon_spelling() {
     let found = tree();
     // Thirteen devnet commands exist only when that feature is enabled. The `genesis` group has
-    // five commands, and `team-lock` is a group of two of its own. The forger has `confirm-record`
+    // five commands, and `team-lock` is a group of three of its own. The forger has `confirm-record`
     // beside its run, start and manage commands. The release checkpoint has `show` and `verify`.
-    let expected = if cfg!(feature = "devnet") { 68 } else { 55 };
+    let expected = if cfg!(feature = "devnet") { 69 } else { 56 };
     assert_eq!(found.len(), expected, "{found:?}");
     for path in found {
         let (spaced, colon) = (path.join(" "), path.join(":"));

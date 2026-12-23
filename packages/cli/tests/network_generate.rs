@@ -320,6 +320,8 @@ fn what_the_devnet_profile_does_not_take_is_refused_before_anything_is_written()
         }
         let text = generate(&case, &clock).unwrap_err().to_string();
         assert!(text.starts_with("bad_input"), "{text}");
+        // The refusal names the flag both commands read, not another command's.
+        assert!(text.contains("--ceremony-nonce: ceremony nonce"), "{text}");
     }
     let epoch = GenerateOptions {
         epoch: Some("2026-02-30T00:00:00Z".into()),

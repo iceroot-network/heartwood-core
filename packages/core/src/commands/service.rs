@@ -77,7 +77,12 @@ pub fn run(command: ServiceCommand) -> ExitCode {
                             instance.name()
                         );
                     }
-                    if install.never_signed.is_some() {
+                    if let Some(named) = &install.never_signed {
+                        if let Some(warning) = check_never_signed(instance, named)? {
+                            eprintln!(
+                                "Warning: could not check the --never-signed addresses: {warning}"
+                            );
+                        }
                         eprintln!("Warning: {NEVER_SIGNED_RISK}");
                     } else {
                         match first_start_warning(instance, &install) {
@@ -119,6 +124,45 @@ fn manager(flags: &ServiceFlags) -> Manager {
     } else {
         Manager::SystemdUser
     }
+}
+
+/// Refuse a `--never-signed` address that is not one of the forger's validators on its network,
+/// as the forger's start refuses it, so that no unit is written that fails at every start. The
+/// answer is a reason the addresses could not be checked, or nothing when they were.
+fn check_never_signed(instance: &Instance, named: &[String]) -> Result<Option<String>, String> {
+    let config = &instance.paths.config;
+    if named.is_empty() || !config_forger::path(config).exists() {
+        return Ok((!named.is_empty()).then(|| "the forger has no validators.json yet".into()));
+    }
+    let read = || {
+        let files = crate::config::load_crypto(&instance.network, &config.join("crypto"))?;
+        crate::app::hardening::harden_process_for(&instance.network)?;
+        let shown = config_forger::describe(config).map_err(|error| error.to_string())?;
+        Ok::<_, String>((files.network.hrp, shown))
+    };
+    let (hrp, shown) = match read() {
+        Ok(read) => read,
+        Err(error) => return Ok(Some(error)),
+    };
+    let held: Vec<Address> = (shown.iter())
+        .filter_map(|validator| Address::parse(&validator.address, hrp).ok())
+        .collect();
+    for text in named {
+        let why = match Address::parse(text, hrp) {
+            Err(_) => format!(
+                "which is not an address of the network {}",
+                instance.network
+            ),
+            Ok(address) if !held.contains(&address) => "which this forger does not hold".into(),
+            Ok(_) => continue,
+        };
+        let list: Vec<String> = held.iter().map(|address| address.to_text(hrp)).collect();
+        return Err(format!(
+            "--never-signed names {text}, {why}; it holds {}",
+            list.join(", ")
+        ));
+    }
+    Ok(None)
 }
 
 fn first_start_warning(

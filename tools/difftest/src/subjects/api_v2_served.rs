@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use heartwood_api::plugins::rate_limit::ClientKey;
 use heartwood_api::views::{
     BoxFuture, ChainView, NetworkView, PeerRecord, PoolView, RankEntry, Ranking, Read, StateView,
     Submitter, SyncView, ValidatorLiveness, VoterPage, voter_page,
@@ -632,7 +633,7 @@ impl Submitter for Served {
     fn max_per_request(&self) -> usize {
         40
     }
-    fn submit(&self, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
+    fn submit(&self, _client: ClientKey, _entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>> {
         Box::pin(async { Ok(BatchResult::default()) })
     }
     fn confirmed(&self, id: [u8; 32]) -> BoxFuture<'_, Read<bool>> {
@@ -651,6 +652,7 @@ impl NetworkView for Served {
             syncing: false,
             target_height: None,
             far_behind: false,
+            unknown_activation: None,
         }
     }
     fn peers(&self) -> Vec<PeerRecord> {

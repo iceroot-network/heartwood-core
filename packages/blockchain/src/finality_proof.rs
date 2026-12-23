@@ -4,6 +4,10 @@
 //! - Segments: one from each block between the two that carries a change (one header earlier for
 //!   an election) and one from the target, each running until a tally that starts cold at its
 //!   first header holds its blocks final (the verifier's own count); segments that touch are one.
+//!   A segment the verifier closes before the next also runs on until the effect header of an
+//!   election it shows is final, where that header comes at or before the one that makes the
+//!   election's block final in its count: the verifier reads the effect first, so it never holds
+//!   the block final while the election is pending, and refuses a segment that ends there.
 //! - Changes: a consensus-key update of an account seated at its block or of the entrant of the
 //!   election pending there, and an account-record change of a seated account, from the stored
 //!   transactions; an election from the node-local table of the changes that took effect and from
@@ -13,15 +17,17 @@
 //! - Counting: as the verifier counts. A validator seated by an election is unbound for a verifier
 //!   whose points come from the genesis point (it holds no record of it the chain binds): while a key
 //!   update of it is in force and its block is not yet final in the segment, its headers add no
-//!   votes, and nor do an entrant's until the header that seats it is final (the verifier takes the
-//!   effect from the first header it is shown that names the table after it), so a segment runs on
-//!   to the verifier's finalizing header, which can lie after the node's.
+//!   votes, and nor do an entrant's until the header that seats it is final, each time it is seated
+//!   (the verifier takes the effect from the first header it is shown that names the table after
+//!   it, unless the state it holds from the segment before has the effect already), so a segment
+//!   runs on to the verifier's finalizing header, which can lie after the node's.
 //! - A proof the limits do not hold stops at the finalizing block of the last change it holds
 //!   (`complete` false); asked with `successor`, it stops at such a block whose extension the
 //!   limits hold, else at one without it. A successor proof runs on until the opener of round
 //!   `max(round(F) + 1, round(target) + 2)` is final, or is answered without the extension (where
 //!   that header is not stored yet, where the extended proof passes a limit the proof without it
-//!   holds, and where the state at the target holds a pending entrant's key update, which gives no
+//!   holds, and where the state at the target holds a pending entrant's key update or an election
+//!   whose effect header comes before its block is final in the count, neither of which gives a
 //!   point); a recovery applied above the trusted block and at or below the finalizing header
 //!   refuses it.
 //!
@@ -36,9 +42,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use heartwood_crypto::Milestones;
 use heartwood_crypto::blocks::BlockId;
 use heartwood_crypto::blocks::merkle::inclusion_proof;
+use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::registry::OperationKind;
 use heartwood_crypto::transactions::types::{Operation, RotateTarget};
-use heartwood_crypto::transactions::{Transaction, TxRules};
 use heartwood_database::{BlockRow, ChainRead, DatabaseError, TransactionRow};
 use heartwood_finality::proof::codec::{Entry, Event, Proof, TxRef};
 use heartwood_finality::proof::verify::ProofParams;
@@ -148,8 +154,11 @@ impl From<DatabaseError> for Halt {
     }
 }
 
+/// A stored transaction, read with the rules of the store (every kind a block can hold): its block
+/// judged it when it was applied, whatever kinds the default rules leave off.
 fn decoded(row: &TransactionRow) -> Result<Held, Halt> {
-    let tx = Tx::decode(&row.bytes, &TxRules::default()).map_err(|_| corrupt("a transaction"))?;
+    let rules = crate::sealing::storage_rules();
+    let tx = Tx::decode(&row.bytes, &rules).map_err(|_| corrupt("a transaction"))?;
     Ok((row.block_height, row.sequence, tx))
 }
 
@@ -350,18 +359,15 @@ impl<'a> Run<'a> {
         Ok(self.seats.get(&round).cloned().unwrap_or_default())
     }
 
-    fn open(&mut self, first: u32, done: &BTreeSet<[u8; 32]>) -> Result<Seg, Halt> {
+    fn open(&mut self, first: u32, held: u32) -> Result<Seg, Halt> {
         let members: Vec<_> = self.seats(first)?.iter().map(|s| s.validator).collect();
         let end = first.saturating_sub(1);
         let tally = Tally::anchored(&self.params.finality, end, &members);
         let tally = tally.map_err(|_| corrupt("a seated set"))?;
-        // An entrant whose effect the verifier has not seen (the trusted point or an earlier segment's
-        // final state holds the table before it) is seated by this segment's first header.
-        let before = if self.trusted == 0 {
-            0
-        } else {
-            self.round(self.trusted)?
-        };
+        // An entrant whose effect lies above the round of the last state the verifier holds (`held`:
+        // the trusted block, or the finalized height of the segment before) is seated by this
+        // segment's first header, however often it entered before.
+        let before = if held == 0 { 0 } else { self.round(held)? };
         let here = self.round(first)?;
         let late = (self.elections.iter()).filter(|e| before < e.2 && e.2 <= here);
         let late = late.map(|e| *e.1.validator.as_bytes());
@@ -370,10 +376,7 @@ impl<'a> Run<'a> {
             end,
             tally,
             fins: Vec::new(),
-            mute: late
-                .filter(|a| !done.contains(a))
-                .map(|a| (a, first))
-                .collect(),
+            mute: late.map(|a| (a, first)).collect(),
         })
     }
 
@@ -456,6 +459,49 @@ impl<'a> Run<'a> {
         Ok(true)
     }
 
+    /// Count on until the verifier can close the segment at its finalized height: an election that
+    /// is pending there and whose effect header lies at or below the header that makes its block
+    /// final is read before that, so the verifier never holds the block final and wants the effect
+    /// header final too. The election's height when that passes the header cap.
+    fn settle(&mut self, seg: &mut Seg) -> Result<Option<u32>, Halt> {
+        loop {
+            let fin = seg.tally.finalized_height();
+            let lost = self
+                .lost(seg)?
+                .into_iter()
+                .find(|(e, at)| *e <= fin && fin < *at);
+            let Some((election, effect)) = lost else {
+                return Ok(None);
+            };
+            if !self.advance(seg, effect)? {
+                return Ok(Some(election));
+            }
+        }
+    }
+
+    /// The elections `seg` shows whose effect header it shows at or below the header that makes
+    /// the election's block final in its count: each election's height and its effect header.
+    fn lost(&mut self, seg: &Seg) -> Result<Vec<(u32, u32)>, Halt> {
+        let shown = (self.elections.iter()).map(|e| (e.0.election_height, e.2));
+        let shown: Vec<_> = shown
+            .filter(|(e, _)| seg.first <= *e && *e < seg.end)
+            .collect();
+        let mut lost = Vec::new();
+        for (election, round) in shown {
+            let mut at = election.saturating_add(1);
+            while at <= seg.end && self.round(at)? < round {
+                at = at.saturating_add(1);
+            }
+            // the finalized height before the effect header is counted
+            let i = usize::try_from(at.saturating_sub(seg.first)).unwrap_or(usize::MAX);
+            let before = i.checked_sub(1).and_then(|i| seg.fins.get(i));
+            if at <= seg.end && before.is_some_and(|f| *f < election) {
+                lost.push((election, at));
+            }
+        }
+        Ok(lost)
+    }
+
     /// The seats silent in the segment's count after its last header and the margin `N - T`, when
     /// they are more than the margin and no height can still gain `T` precommits from the seats
     /// that are not silent: a silent seat is released only when the count makes its height final,
@@ -534,15 +580,16 @@ impl<'a> Run<'a> {
         starts.push((target, target));
         let (mut segs, mut stops): (Vec<Seg>, Vec<u32>) = (Vec::new(), Vec::new());
         for (start, need) in starts {
+            if let Some(seg) = segs.last_mut().filter(|s| s.end.saturating_add(1) < start)
+                && let Some(over) = self.settle(seg)?
+            {
+                return Ok((segs, stops, Some(over)));
+            }
             if segs.last().is_none_or(|s| s.end.saturating_add(1) < start) {
-                // the entrants an earlier segment's final state holds
-                let fin = |s: &Seg| s.tally.finalized_height();
                 let held = segs
-                    .iter()
-                    .flat_map(|s| s.mute.iter().map(move |m| (m, fin(s))));
-                let done = held.filter(|((_, until), at)| *until <= at);
-                let done = done.map(|((account, _), _)| *account).collect();
-                segs.push(self.open(start, &done)?);
+                    .last()
+                    .map_or(self.trusted, |s| s.tally.finalized_height());
+                segs.push(self.open(start, held)?);
             }
             let Some(mut seg) = segs.pop() else { break };
             let fits = self.advance(&mut seg, need)?;
@@ -572,6 +619,10 @@ impl<'a> Run<'a> {
             let mut ext = segs.clone();
             let last = ext.last_mut().ok_or_else(|| corrupt("a segment"))?;
             match self.extend(last, f.saturating_add(1).max(t.saturating_add(2))) {
+                // an election pending at the target whose block the verifier never holds final
+                // gives no point
+                Ok(true)
+                    if (self.lost(last)?.iter()).any(|(e, at)| *e <= target && target < *at) => {}
                 Ok(true) => made = (self.assemble(target, &ext)?).map(|b| (finalizing, true, b)),
                 Err(Halt::Tip) if matches!(self.boundary, Some(Built::CrossesMilestone(_))) => {
                     return Err(Halt::Tip);
@@ -665,7 +716,7 @@ impl<'a> Run<'a> {
             .collect();
         let block = match row.number_of_transactions {
             0 => None,
-            _ => self.b.read.block_at(h)?,
+            _ => self.b.read.history_at(h)?.map(|b| b.stored),
         };
         let rows = block.map(|b| b.transactions).unwrap_or_default();
         self.spend(rows.len())?;
@@ -699,7 +750,22 @@ impl<'a> Run<'a> {
             let most = u32::try_from(self.work.saturating_add(1)).unwrap_or(u32::MAX);
             let rows = self.b.read.sender_transactions(&account, &KEYED, most)?;
             self.spend(rows.len())?;
-            let held = rows.iter().map(decoded).collect::<Result<_, _>>()?;
+            let cursor = self.b.read.seal_cursor()?.unwrap_or(0);
+            let held = rows
+                .iter()
+                .map(|row| {
+                    if row.block_height > 1 && row.block_height <= cursor {
+                        let (tx, _) = crate::sealing::decode_row(
+                            &row.bytes,
+                            &crate::sealing::storage_rules(),
+                        )
+                        .map_err(|_| corrupt("a historical key"))?;
+                        Ok((row.block_height, row.sequence, tx))
+                    } else {
+                        decoded(row)
+                    }
+                })
+                .collect::<Result<_, Halt>>()?;
             self.history.insert(account, held);
         }
         Ok(self.history.get(&account).map_or(&[], Vec::as_slice))

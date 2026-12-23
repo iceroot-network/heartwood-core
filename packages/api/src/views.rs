@@ -31,6 +31,7 @@ use heartwood_state::validators::{ValidatorRecord, ValidatorSet};
 use thiserror::Error;
 
 use crate::errors::ApiError;
+use crate::plugins::rate_limit::ClientKey;
 
 /// A future the trait objects of this module return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -66,6 +67,10 @@ impl From<ViewError> for ApiError {
 /// The result of a read.
 pub type Read<T> = Result<T, ViewError>;
 
+/// A single snapshot of a block and its storage tag. Only historical readers may
+/// interpret compact rows, never a pool submission or a live block validator.
+pub type History = (Arc<StoredBlock>, bool);
+
 /// The committed view of the chain: the tip, the round, the validator set and the blocks.
 pub trait ChainView: Send + Sync {
     /// The tip as of the last commit (height 0 before the genesis block).
@@ -78,6 +83,20 @@ pub trait ChainView: Send + Sync {
     fn block_at(&self, height: u32) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>>;
     /// The block with this id, when it is on the canonical chain.
     fn block_by_id(&self, id: [u8; 32]) -> BoxFuture<'_, Read<Option<Arc<StoredBlock>>>>;
+    /// Whether history version 1 is available on this chain.
+    fn history_enabled(&self) -> bool {
+        false
+    }
+    /// One history read, selected by id when given or by height otherwise.
+    fn history(&self, height: u32, id: Option<[u8; 32]>) -> BoxFuture<'_, Read<Option<History>>> {
+        Box::pin(async move {
+            let block = match id {
+                Some(id) => self.block_by_id(id).await?,
+                None => self.block_at(height).await?,
+            };
+            Ok(block.map(|stored| (stored, false)))
+        })
+    }
     /// Where the node's finality figures are read for `/finality/status`: `None` while the node
     /// supplies none, and then the route answers `unavailable`. The node's integration of the
     /// tally overrides this to return the source it holds.
@@ -384,6 +403,10 @@ pub trait StateView: Send + Sync {
 pub struct AssetQuery {
     /// Only the assets this account created, when given.
     pub creator: Option<Address>,
+    /// Account currently holding the asset authority.
+    pub holder: Option<Address>,
+    /// Account proposed as the next asset authority.
+    pub pending: Option<Address>,
     /// Only the assets with this symbol, when given.
     pub symbol: Option<String>,
     /// The first entry of the page.
@@ -685,8 +708,9 @@ pub trait PoolView: Send + Sync {
 pub trait Submitter: Send + Sync {
     /// The most transactions one submission carries (the pool's per-request count).
     fn max_per_request(&self) -> usize;
-    /// Offer `entries` to the pool, in order.
-    fn submit(&self, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>>;
+    /// Offer `entries` to the pool, in order, for `client` (the client of the rate limit): a view
+    /// may share its places among clients by it.
+    fn submit(&self, client: ClientKey, entries: Vec<Entry>) -> BoxFuture<'_, Read<BatchResult>>;
     /// Whether the transaction `id` is already on the canonical chain (`already_confirmed`).
     fn confirmed(&self, id: [u8; 32]) -> BoxFuture<'_, Read<bool>>;
 }
@@ -712,6 +736,28 @@ pub struct SyncView {
     pub target_height: Option<u32>,
     /// Whether the node is far enough behind its peers that it refuses transactions.
     pub far_behind: bool,
+    /// The activation seated validators announce that the node's software does not know: the one
+    /// the node holds for, else the one the most seats announce, when there is one.
+    pub unknown_activation: Option<UnknownActivation>,
+}
+
+/// An activation that seated validators announce and the node's software does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownActivation {
+    /// The height it takes effect at.
+    pub height: u32,
+    /// The protocol version from that height.
+    pub protocol_version: u16,
+    /// The seated validators that announce it.
+    pub seats: u32,
+    /// The network's seats.
+    pub of: u32,
+    /// The seats that make the node hold for it: the finality supermajority of `of`.
+    pub quorum: u32,
+    /// Whether the node holds for it: at least `quorum` seats announce it and the node's next block
+    /// is at or above `height`, so the node applies no block until it runs software that knows
+    /// the activation.
+    pub upgrade_required: bool,
 }
 
 /// The peers and the sync status.

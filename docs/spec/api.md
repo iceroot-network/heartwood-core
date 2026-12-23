@@ -37,8 +37,8 @@ Other **PROVISIONAL** marks name their own topic. The list of every mark is at t
 Every route is under the base path `/api` and answers `POST` with a request body of
 `Content-Type: application/json` and a response of `application/json; charset=utf-8`. The
 exceptions are `GET /api/api.json` and, on the indexer, the event stream `GET /api/events`. Any
-other method on a route is refused with HTTP 405 (`method_not_allowed`), any other path with HTTP
-404 (`route_not_found`), and a request whose content type is not JSON with HTTP 415
+other method on a route is refused with HTTP 405 (`method_not_allowed`), any path that is not a route
+of either process or of Mesh with HTTP 404 (`route_not_found`), and a request whose content type is not JSON with HTTP 415
 (`unsupported_media_type`). A route named in this file
 without a prefix is relative to the base path: `/block` is `POST /api/block`.
 
@@ -105,9 +105,28 @@ Mesh's balance answer.
 | Request body | 4,194,304 bytes | HTTP 413, `payload_too_large` |
 | Transactions in one submission | 40 (the pool's per-request count) | `invalid_request`, refusal `submission_too_large` |
 | Requests per client address | The edge's rate limit (section 8) | HTTP 429, `rate_limited` |
+| Heavy requests per client, in flight | 1 among `/account/all-balances`, `/asset`, `/asset/list`, `/account/locks`, `/validator/voters`, `/finality/evidence` and `/finality/proof` | HTTP 503, `unavailable` |
+| Requests per client that read the node or the pool at once | An eighth of `options.edge.maxInFlight` (`config.md`), rounded down, at least 1: 8 of the default 64 | HTTP 503, `unavailable` |
+| Submissions per client outstanding at the relay's node | 8 of the 64 the node holds outstanding for the API | HTTP 503, `unavailable` |
 
 PROVISIONAL (api-shape): the body limit and the submission count follow the pool's configuration
 and are restated here only for the reader.
+
+The last three rows are the relay's own per-client shares; the indexer has its own (`config.md`,
+heartwood-indexer). The client is the one of the rate limit (section 8): the connection's address, or
+the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
+waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
+the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
+walk over many accounts, the scan of the locks of an asset or an account, the walk over the stored
+evidence, the build of a proof). A
+client's second heavy request is refused while its first is in flight, after its body is read and
+before it takes a place among the requests that read the node, so a client sends these routes one
+after another, never side by side. Every request that is served, heavy or not and the cheap routes
+included, holds one of the client's places that read the node or the pool until it is answered. A submission
+(`/transaction/submit`) holds one of the node's submission places from the time it is queued until
+the node has answered it, also when the request has stopped waiting for the answer. The relay's
+buffer of request bodies has a per-client share as well (`config.md`, heartwood-api), over which a
+request is answered `unavailable` the same way.
 
 A request that has only the common fields is
 
@@ -121,8 +140,9 @@ body of an HTTP 200 answer unless the text says otherwise.
 **Which process serves what.** The relay serves the routes of section 4. The indexer serves the
 same `network/*`, `block`, `block/transaction`, `account/balance` and `account/all-balances`
 routes over its own database, so a client can use either for them, and adds the search,
-event and measurement routes. A route that the process addressed does not serve is answered with HTTP 501 and the error `not_supported`, whose
-`details.served_by` names `relay` or `indexer`.
+event, measurement and asset history routes. A route that the process addressed does not serve is answered with HTTP 501 and the error `not_supported`, whose
+`details.served_by` names `relay` or `indexer`; a route of Mesh that neither process serves
+(section 7.1) is answered the same way without `served_by`, by both.
 
 ## 2. Models
 
@@ -238,15 +258,61 @@ reading of `assets.md` section 7), and changes balances as follows:
 | `sender` | Address |
 | `fee` | Decimal string of base units of ROOT |
 | `memo` | Text, 0 to 255 bytes |
-| `size` | The length of the whole transaction, witness included, in bytes |
+| `size` | Original length in bytes, witness included. Absent on a sealed row if the exact length is unknown |
 | `body` | The operation's body in the view form of section 6 |
-| `witness` | List of `{ "member", "scheme", "signature_length", "key_id" }`; `key_id` is present only for an entry that carries the account key |
+| `witness` | List of `{ "member", "scheme", "signature_length", "key_id" }` with `key_id` only for an entry that carries the account key. Absent on a sealed row |
 | `confirmations` | In a block: `tip − height + 1`; absent in the pool |
 | `finalized` | In a block of a network that enforces finality: whether the block is at or below the finalized height of the answering process; absent in the pool and on every other network |
-| `raw` | Optional: the whole transaction in hexadecimal, only when the request sets `include_raw` |
+| `raw` | Optional whole transaction in hexadecimal. Present only with `include_raw: true` and never on a sealed row |
 
 `metadata` of the block-level transaction (`kind` is `block`) holds `kind` and `position`, which is
 the block's `number_of_transactions`. It is present only when it has an operation.
+
+#### Transaction history v1
+
+**Sealing is not active on any network.** The field names and refusal strings for history v1
+are fixed. The [response fixtures](../../vectors/sealed-v1/) exercise both forms.
+
+Read `/network/options` separately for each relay and indexer base URL. Only a process configured
+with a sealing height advertises `"history_versions": [1]` at the top level, even before it seals
+any rows. Otherwise the field is absent. Send the top-level integer `"history_version": 1` only
+when that process lists `1`. It applies to `/block` and `/block/transaction` on either process
+and [`/search/transactions`](indexer.md#21-searchtransactions) on the indexer. Pool reads are
+unchanged and do not accept the field.
+
+Without the field, a read of full transactions keeps its original shape. Two negotiation errors
+return HTTP 400, code 1000, `invalid_request`, with `retriable: false` and
+`details.field = "history_version"`.
+
+| `details.refusal` | When |
+|---|---|
+| `unknown_field` | The request sends `history_version` to an unconfigured process |
+| `history_version_required` | The request omits `history_version` and needs a sealed transaction |
+
+One sealed transaction requires negotiation for the whole block, even beyond the operation limit,
+or for the whole search page containing it. A single lookup depends only on the requested row.
+With `history_version: 1`, every returned row of `kind: "transaction"` adds these `metadata` fields.
+
+| Field | Value |
+|---|---|
+| `witness_status` | `"full"` when the original witness is available, `"sealed"` when it is not |
+| `unsigned` | Exact unsigned bytes `U` of [transactions.md](transactions.md) in lowercase hexadecimal |
+| `witness_digest` | Original witness leaf `TH("heartwood/witness-leaf/v1", W)` of [blocks.md](blocks.md), 64 lowercase hexadecimal digits |
+| `carried_key` | Optional account public key in lowercase hexadecimal, present only for a first send (nonce `"1"`) that carries it |
+
+Check each row. A full row keeps `witness`, `size` and, when requested, `raw`. Genesis and
+`SECOND_KEY_REGISTER`, `VALIDATOR_REGISTER`, `VALIDATOR_UPDATE`, `VALIDATOR_RESIGN`, `KEY_ROTATE`
+and `MULTISIG_REGISTER` stay full.
+
+A sealed row omits `witness` and `raw` even with `include_raw: true`. If the block's payload
+length and the retained data allow several original lengths, the row omits `size` entirely.
+The block's own `size` and `payload_length` retain their original values.
+
+Use `body` and `operations` to read a sealed transaction. Its id, sender, fee, nonce, memo and
+credits are unchanged. The digest cannot verify a discarded signature. Never decode `unsigned`
+as a signed transaction or resubmit it. The rules for `confirmations` and `finalized` are
+unchanged. A client waiting for finality must require `finalized: true` on the row itself.
+Block-level credits keep `kind: "block"` and gain no history fields.
 
 ### Block
 
@@ -298,8 +364,8 @@ totals of `economics.md` stay in the members above.
 |---|---|
 | `current_index` | The height of the last applied block |
 | `target_index` | On a relay, the median of the known, nonzero heights its connected peers report, no higher than the greatest height the relay's clock allows when the chain gives that bound; with an even number of heights, the higher of the two middle ones. Absent when no peer reports such a height |
-| `stage` | `idle` or `syncing` |
-| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
+| `stage` | `idle`, `syncing`, or `upgrade_required` on a relay that holds below an activation its software does not know (`metadata.unknown_activation`) |
+| `synced` | On a relay, `true` when `target_index` is absent or `current_index` is not below it, and the relay's own tip is current (`stage` is `idle`): a relay level with the peers it still has, while its tip is older than its follower allows, is not synced, and neither is a relay that holds. An indexer also needs to be following its relay (`indexer.md`, section 1): until then it is `false` |
 
 ## 3. Errors
 
@@ -319,7 +385,7 @@ code of the specification without a second table here.
 
 | Code | Message | HTTP | Retriable | When |
 |---:|---|---:|---|---|
-| 1000 | `invalid_request` | 400 | no | The body is not a valid request; `details.refusal` is one of `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `trusted_above_target`, `proof_crosses_recovery`, `proof_crosses_milestone`, `segment_over_limit`, `too_many_silent_seats` (section 4.28), or an address code of `primitives.md`; `details.field` names the field |
+| 1000 | `invalid_request` | 400 | no | The body is not a valid request. Examples of `details.refusal` include `bad_json`, `unknown_field`, `missing_field`, `bad_number`, `bad_hex`, `bad_length`, `bad_amount_text`, `amount_overflow`, `submission_too_large`, `unknown_type`, `tx_too_large`, `bad_flag` and `bad_name`. See also the refusals named in each route and the address codes in `primitives.md`. `details.field` names the field |
 | 1001 | `network_mismatch` | 400 | no | `network_identifier` is not this node's |
 | 1002 | `unsupported_media_type` | 415 | no | The request is not JSON |
 | 1003 | `payload_too_large` | 413 | no | The body is over the limit |
@@ -342,7 +408,7 @@ code of the specification without a second table here.
 | 5002 | `method_not_allowed` | 405 | no | A method other than `POST` |
 | 5003 | `not_supported` | 501 | no | The route exists in Mesh or in the other process and is not served here |
 | 6000 | `internal_error` | 500 | no | A fault in the node; the cause is logged, not sent |
-| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded |
+| 6001 | `unavailable` | 503 | yes | The node is starting, stopping or overloaded, the client is over one of its per-client shares (section 1, Limits), or the indexer cannot match its snapshot to the primary (indexer.md, section 2.16) |
 
 `/network/options` lists exactly this table as `allow.errors`. A response never carries an error
 that the table does not list.
@@ -369,6 +435,7 @@ not rules of a block, so no block is refused for them):
 | `verifier_unavailable` | inside `invalid`, code 3000 | The signature verifier is unavailable in this process; send the transaction again later |
 | `view_unavailable` | inside `invalid`, code 3000 | The sender's pending transactions cannot be applied now; send the transaction again later |
 | `evidence_pending` | inside `invalid`, code 3000 | An `EVIDENCE` for the same accused validator is already in the pool |
+| `nonce_reserved` | inside `invalid`, code 3000 | The reservation of an account's next nonce (`assets.md` section 13): a swap whose maker has a transaction of its own in the pool, or whose maker's next nonce a pending name claim or another pending swap reserves (a swap for the same offer at a higher fee replaces that swap instead); a swap that is not the first pending transaction of its taker; a claim of a name while a swap is pending on its holder; or a swap that a later transaction of the same submission took out again (a swap for the same offer at a higher fee, or a transaction of its maker) |
 
 The pool admits an `EVIDENCE` by its accused validator, not by its sender or nonce: the per-sender
 limit and the nonce order do not apply to it, and it holds at most one per accused. It judges stages 1, 3 and 5 of
@@ -444,10 +511,10 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `genesis_block_identifier` | The genesis block |
 | `sync_status` | `SyncStatus` |
 | `peers` | Optional list of `Peer`; present only when the operator has switched peer disclosure on (section 8) |
-| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text) and `finalized_height` (number, on a network that enforces finality) |
+| `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
-`metadata.release` is the exact build stamp, for example `v0.2.0-testnet.1`. The field is absent
+`metadata.release` is the exact build stamp, for example `v0.2.1-testnet.1`. The field is absent
 when the stamp is missing or cannot be announced under the length and character rules in
 [wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
@@ -458,13 +525,24 @@ exists. The figures that finality computes are served by `/finality/status` (sec
 `finalized_height` is the tally's at the stamped tip and can step back after a branch switch above it, while no block
 at or below the highest figure the node has served (on an indexer, since it started) is ever reverted.
 
+`metadata.unknown_activation` is present on a relay when seated validators announce, in their
+hellos, an activation that the relay's software does not know (`wire.md`, "Announced
+activations"): `{ "height": number, "protocol_version": number, "seats": number, "of": number,
+"quorum": number, "upgrade_required": boolean }`: the activation the relay holds for, else the one
+the most seats announce; the seated validators that announce it or already run its version; the
+network's seats; the seats that make the relay hold (the finality supermajority); and whether it
+holds. Below `quorum` it tells the operator to check for a release and changes nothing else in the
+answer. With `upgrade_required` the relay's next block is at or above `height`: it applies no
+block, its forgers sign nothing, and `sync_status` says `synced: false` with stage
+`upgrade_required`, until it runs a release that knows the activation.
+
 ```json
 {
   "current_block_identifier": { "index": 2, "hash": "a6e1edb0c522f458fa609ad9d1c8afbc3690da80b37ff91f383bbfbf6d48ccbe" },
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.0", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.1", "round": 2, "seats": 1 }
 }
 ```
 
@@ -478,6 +556,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 |---|---|
 | `version` | `{ "api_version": "2", "node_version": text }` and, from the indexer, `"middleware_version"`: the indexer's own version |
 | `allow` | The `Allow` object below |
+| `history_versions` | Optional list of supported history versions. Only a process with a sealing height returns `[1]` (see [Transaction history v1](#transaction-history-v1)) |
 
 | `allow` field | Value |
 |---|---|
@@ -499,7 +578,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.2.0" },
+  "version": { "api_version": "2", "node_version": "0.2.1" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -658,7 +737,8 @@ Errors: none beyond the common ones.
 ### 4.6 `/block`
 
 Served by relay and indexer. Request: `network_identifier`, `block_identifier` (a
-`PartialBlockIdentifier`, `{}` for the tip), optional `include_raw` (default `false`).
+`PartialBlockIdentifier`, `{}` for the tip), optional `include_raw` (default `false`) and
+`history_version` when advertised (see [Transaction history v1](#transaction-history-v1)).
 
 | Response field | Value |
 |---|---|
@@ -670,7 +750,7 @@ would exceed 2,000; the identifiers of the transactions that were left out, in b
 in `other_transactions`, to be read with `/block/transaction`, and the block-level transaction
 counts as the last transaction. A block whose transactions all fit has no `other_transactions`.
 Concatenating `block.transactions` and the transactions read through `other_transactions` gives
-the block's transactions in order. With `include_raw` set, each transaction's metadata has `raw`.
+the block's transactions in order. With `include_raw` set, only full transactions have `raw`.
 PROVISIONAL (api-shape): the 2,000-operation bound.
 
 Errors: `block_not_found`, `block_identifier_conflict`.
@@ -761,9 +841,10 @@ block's credits (`economics.md`): the reward of rank 1 is 1.8 ROOT, one donation
 
 ### 4.7 `/block/transaction`
 
-Served by relay and indexer. Request: `network_identifier`, `block_identifier` (a full
-`BlockIdentifier`), `transaction_identifier`, optional `include_raw`. Response: `transaction`, the
-`Transaction`. The block-level transaction is read by giving the block's own hash as the
+Both relay and indexer accept `network_identifier`, `block_identifier` (a full `BlockIdentifier`),
+`transaction_identifier`, optional `include_raw` and `history_version` when advertised
+(see [Transaction history v1](#transaction-history-v1)). The response holds the `Transaction`
+in `transaction`. The block-level transaction is read by giving the block's own hash as the
 transaction hash. A block identifier that is not on the chain is `block_not_found`; a transaction
 that the block does not contain is `transaction_not_found`.
 
@@ -800,9 +881,12 @@ operation `status`. Errors: `transaction_not_found`.
 When the pool holds as many transactions as its size allows (15,000 by default; an `EVIDENCE` does not count), a valid
 transaction enters only if its fee per byte (the fee divided by the length of the transaction in bytes, compared without
 rounding) is strictly above the lowest fee per byte of any pooled transaction of another sender. That transaction, the
-newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it;
-the evicted ones are reported with the answer. Otherwise the answer is `pool_full`. The pooled transactions of the
-newcomer's own sender, and those that leave the pool with the newcomer, are never the victims.
+newest of those that tie, is evicted together with the later transactions of its sender, which cannot apply without it.
+Otherwise the answer is `pool_full`. The pooled transactions of the newcomer's own sender, and those that leave the
+pool with the newcomer, are never the victims. The answer does not name the evicted ones: their senders learn of it
+when `/mempool/transaction` answers `transaction_not_found` for a transaction that no block holds. The pool keeps no
+record of an evicted transaction, so its sender may submit it again: as it was once the pool has room, or signed anew
+with a higher fee (the fee is part of the signed bytes) if the pool is still full.
 
 Where the asset layer is in force, a transaction the pool took out because the tip moved under it (a time lock
 whose unlock slot passed, a hash lock whose expiry became final, a swap whose maker's nonce moved: `assets.md`
@@ -849,7 +933,8 @@ witness), and its fee floor is 1,298 fee units, 0.0405625 ROOT:
 ### 4.10 `/account/balance`
 
 Served by relay and indexer. Request: `network_identifier`, `account_identifier`, optional
-`block_identifier` (a `PartialBlockIdentifier`), optional `currencies` (a list of `Currency`).
+`block_identifier` (a `PartialBlockIdentifier`), optional `currencies` (a list of at most 100
+`Currency` entries).
 
 | Response field | Value |
 |---|---|
@@ -1038,11 +1123,14 @@ By slot, the parent of the round opener supplies the snapshot, with genesis for 
 By height, the last block of each round takes the next round's snapshot.
 
 On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
-For example, `"software_version": "0.2.0"` can appear alongside `"release": "v0.2.0-testnet.1"`.
+For example, `"software_version": "0.2.1"` can appear alongside `"release": "v0.2.1-testnet.1"`.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
-An older or unstamped forger can omit the release. Never substitute the relay's own release.
+An older or unstamped forger can omit the release, and so can a forger whose signed text
+announces an activation when the release does not fit beside it
+([wire.md](wire.md#announced-activations)). `software_version` is then still the plain version,
+and the activation is not shown here. Never substitute the relay's own release.
 
 For vote review, read `vote_offline` on either route from the relay that will receive the vote.
 It applies the [pool rule](operations.md#77-vote-2--2) to this target alone. A value of `false`
@@ -1084,7 +1172,7 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.0" },
+      "attestation": { "round": 2, "software_version": "0.2.1" },
       "vote_offline": false
     }
   ],
@@ -1217,14 +1305,28 @@ with refusal `bad_name`. Errors: `name_not_found`.
 
 Served by the relay only (`/asset/exits` by the relay alone; the indexer answers `/asset/list` and `/asset` with
 `not_supported` and `details.served_by` set to `relay`, and serves the history routes of `indexer.md`). `/asset/list` takes `network_identifier`,
-`offset`, `limit` and, where the asset layer is in force, the optional filters `creator` (an address) and
-`symbol` (text), and answers the stamp, `assets` (a list of `Asset`, ordered by asset id) and the paging fields.
-`/asset` takes `network_identifier` and `asset_id` and answers the stamp and `asset`. A `creator` that is not an
-address of the network is `invalid_request` with the address code of `primitives.md`, and a `symbol` that is not
-a symbol (1 to 12 characters from `A-Z` and `0-9`) is `invalid_request` with refusal `invalid_asset_symbol`; the
-filters are fields of the request only where the asset layer is in force, and on every other network a request
-that carries one is refused `unknown_field`, as before. A filter keeps the assets whose creator, or whose
-symbol, equals the value; ROOT has no creator and is kept by `symbol` `ROOT` only. Errors: `asset_not_found`.
+`offset`, `limit` and, where the asset layer is in force, optional filters. It answers the stamp, `assets`
+(a list of `Asset` ordered by asset id) and the paging fields. All supplied filters must match before paging.
+
+| Filter | Matches |
+|---|---|
+| `creator` | Original issuer at `created.creator`. This is issuance history. |
+| `symbol` | Exact asset symbol, including `ROOT`. |
+| `holder` | Address holding the asset authority at `authorities.asset.holder`. |
+| `pending` | Address proposed for that authority at `authorities.asset.pending` until acceptance or cancellation. |
+
+To find assets an account manages, page with `holder` set to its address. Page separately with `pending`
+set to the address to find proposals. Neither lookup requires a balance or prior issuance. During a proposal
+the current holder still matches. After acceptance the new address matches `holder` and the proposal clears.
+ROOT and renounced authorities never match either authority filter. ROOT has no creator.
+The relay scans current records in asset id order for authority matches and counts them at the same
+tip as the page. Compare block identifiers across pages and restart the lookup if the tip changes.
+
+`/asset` takes `network_identifier` and `asset_id` and answers the stamp and `asset`. An address filter
+with an invalid network address is `invalid_request` with the address code of `primitives.md`. A symbol
+outside 1 to 12 characters from `A-Z` and `0-9` is `invalid_request` with refusal `invalid_asset_symbol`.
+A network without the asset layer rejects filters with `unknown_field`. Older relays can also reject
+`holder` and `pending` this way. Report discovery as unavailable in that case. Errors include `asset_not_found`.
 
 | `Asset` field | Value |
 |---|---|
@@ -1318,8 +1420,8 @@ The one route that is a `GET`. It returns the OpenAPI 3.0 document of this versi
 `application/json`: the routes of sections 4 and the indexer's, the models of section 2 and the
 errors of section 3. The document is static: it is the same for every network and every height
 and it has no request body. Only a document is served; there is no interactive page. It includes conditional routes. Check the features for the next block
-before using asset, lock and swap routes. The relay accepts the asset list's `creator` and
-`symbol` filters once the asset layer is in the committed state.
+before using asset, lock and swap routes. The relay accepts the asset list's `creator`, `symbol`,
+`holder` and `pending` filters once the asset layer is in the committed state.
 
 ### 4.21 Routes of Mesh that the relay does not serve
 
@@ -1482,7 +1584,7 @@ repeating the request). On a network that enforces finality:
 | `finalized_height` | The finalized height of the node's tally at the stamped tip (as section 4.22) |
 | `finalizing_index` | Present when `final`: the height of the header at which `target` became final as the proof's verifier counts it: a validator seated by an election is unbound for a verifier whose point descends from the genesis point, its headers add no votes until the header that seats it is final, and while a key update of it is in force and its block is not yet final they add none either (`docs/finality.md` section 15), so this header can lie after the one at which the node's own tally made `target` final; an effect header of the chain that names the table after an election before the verifier holds the election block final is read, not refused |
 | `complete` | Present when `final`: `false` when the proof stops at an intermediate block because a proof to the target would pass a limit of the proof (4,194,304 bytes, 1,100 headers, 32 segments, 256 keys); `target` then names that block (the finalizing block of the last change the proof holds), and the client asks again from it, from the successor point the proof gives when `successor` was asked. Asked with `successor`, the proof stops at such a block whose extended proof a proof holds; where none does (the opener that ends the extension becomes final only past the limits, as across a stall right after the block), it stops at one without the extension (`successor` false): the client holds that block as final but no point to continue from, and takes a trusted point after it from a trusted source, as after a long stall |
-| `successor` | Present when `final`: whether the proof was extended for the successor point. A proof asked with `successor` is answered without the extension (`false`) when the opener of the round that ends it is not yet final at the stamped tip, when the state at `target` holds a key update of an elected validator whose election has not yet taken effect (the verifier gives no successor point there), when the extension would cross a recovery record, and when the extended proof would pass a limit of the proof that the proof without it holds; the client asks again later |
+| `successor` | Present when `final`: whether the proof was extended for the successor point. A proof asked with `successor` is answered without the extension (`false`) when the opener of the round that ends it is not yet final at the stamped tip, when the state at `target` holds a key update of an elected validator whose election has not yet taken effect (the verifier gives no successor point there), when the extension would cross a recovery record, and when the extended proof would pass a limit of the proof that the proof without it holds; the client asks again later. It is also answered without the extension when `target` lies at or above the block of an election and below that election's effect header, and the effect header comes at or before the header at which the election's block becomes final in the proof's count (the verifier reads the effect first, never holds that election's block final, and gives no successor point there) |
 | `proof` | Present when `final`: the proof's bytes in lowercase hexadecimal, at most 4,194,304 bytes (8,388,608 characters). **PROVISIONAL (proof format)** |
 
 A target above the tip is `block_not_found`; a target or trusted block above the finalized height, including while
@@ -1747,7 +1849,7 @@ request's own fields) or of a `transaction_refused` (for a submission).
 
 ### 6.2 The view form
 
-The view form is the `body` and `witness` that a read returns in a transaction's `metadata`. It
+The view form is the `body` and, when available, `witness` in a transaction's `metadata`. It
 differs from the submit form in these places only:
 
 | Submit form | View form |
@@ -1756,12 +1858,12 @@ differs from the submit form in these places only:
 | `proof` | Absent |
 | `NAME_CLAIM.authorization` entries | `{ "member", "scheme", "signature_length" }` |
 | `witness` entries | `{ "member", "scheme", "signature_length" }` and, for an entry that carries the account key, `key_id` |
-| `EVIDENCE.object` | `{ "kind", "accused", "a": { "height", "mhpf", "mhp", "block_id" }, "b": { ... } }`, `kind` being the contradiction of `docs/finality.md` section 8 (`DoubleForge`, `OverlappingVotes` or `PrevotedDecreased`); the bytes in `raw` |
+| `EVIDENCE.object` | `{ "kind", "accused", "a": { "height", "mhpf", "mhp", "block_id" }, "b": { ... } }`, `kind` being the contradiction of `docs/finality.md` section 8 (`DoubleForge`, `OverlappingVotes` or `PrevotedDecreased`). The bytes are in `raw` or `unsigned` when present |
 | `SWAP.offer_witness` | The same entries as `witness` has in the view form (`{ "member", "scheme", "signature_length" }` and `key_id` for the entry that carries the maker's key) |
 | `SWAP` | And, in the view form only, `offer_id`: the id of the offer (`assets.md` section 5), 64 hexadecimal digits |
 
-The whole transaction is available as `raw` (`include_raw`), from which the keys and signatures can
-be read with the layouts of `transactions.md`.
+For full transactions, routes accepting `include_raw` can return the whole transaction as `raw`.
+Read keys and signatures from those bytes with the layouts of `transactions.md`.
 
 ```json
 {
@@ -1794,9 +1896,9 @@ not a value an implementation accepts.
 |---|---|---|---|
 | `/network/list` | `/network/list` | relay, indexer | Yes |
 | `/network/status` | `/network/status` | relay, indexer | Yes, plus `metadata` |
-| `/network/options` | `/network/options` | relay, indexer | `version` has `api_version` in place of `rosetta_version`; `allow` as Mesh's |
-| `/block` | `/block` | relay, indexer | Yes, plus `include_raw`; `other_transactions` by operation count |
-| `/block/transaction` | `/block/transaction` | relay, indexer | Yes, plus `include_raw` |
+| `/network/options` | `/network/options` | relay, indexer | `version` has `api_version` in place of `rosetta_version`, `allow` as Mesh's, optional `history_versions` |
+| `/block` | `/block` | relay, indexer | Plus `include_raw` and conditional `history_version`, `other_transactions` by operation count |
+| `/block/transaction` | `/block/transaction` | relay, indexer | Plus `include_raw` and conditional `history_version` |
 | `/mempool` | `/mempool` | relay | Plus `offset`, `limit`, `total_count` |
 | `/mempool/transaction` | `/mempool/transaction` | relay | Yes, plus `include_raw` |
 | `/account/balance` | `/account/balance` | relay, indexer | Plus `timestamp`; historical lookup on the indexer only |
@@ -1805,15 +1907,15 @@ not a value an implementation accepts.
 | `/construction/*` | none | none | Not served; `/transaction/submit` replaces `/construction/submit` |
 | `/call` | none | none | Not served |
 | `/events/blocks` | `/events/blocks` | indexer | Yes |
-| `/search/transactions` | `/search/transactions` | indexer | Yes, plus filters |
+| `/search/transactions` | `/search/transactions` | indexer | Plus filters and conditional `history_version` |
 
 Routes with no Mesh counterpart: `/network/configuration`, `/network/fees`, `/account/details`,
 `/transaction/submit`, `/validator/*`, `/round/validators`, `/finality/status`, `/finality/stall`,
 `/finality/validator`, `/finality/evidence`, `/finality/election`, `/finality/configuration`, `/finality/proof`,
-`/name`, `/asset/*` on the relay;
-`/search/blocks`, `/search/missed-slots`, `/search/votes`, `/account/received`, `/account/keys`,
-`/validator/*` measurement routes, `/validator/penalties`, `/finality/rounds`, `/indexer/status` and `GET /api/events`
-on the indexer. They
+`/name`, `/asset`, `/asset/list`, `/asset/exits`, `/lock` and `/account/locks` on the relay;
+`/search/blocks`, `/search/missed-slots`, `/search/votes`, `/account/received`, `/account/keys`, `/name/list`,
+`/validator/*` measurement routes, `/validator/penalties`, `/finality/rounds`, `/indexer/status`,
+`/asset/transactions`, `/asset/holders`, `/lock/list`, `/swap/list` and `GET /api/events` on the indexer. They
 use the same request fields (`network_identifier`), identifiers, amounts, paging and errors.
 
 ### 7.2 Differences from Mesh
@@ -1889,6 +1991,6 @@ configuration, restated here for the reader.
 
 | Marker | Where | Statement | Depends on |
 |---|---|---|---|
-| api-shape | The whole file | Routes, field names, the paging bounds, the pool codes, the 2,000-operation bound, the checks C1 to C9 | Clients written against the API; the route corpus |
+| api-shape | The whole file | Routes, field names outside history v1, the paging bounds, the pool codes, the 2,000-operation bound, the checks C1 to C9 | Clients written against the API; the route corpus |
 | proof format | Section 4.28 | The bytes of a proof and its limits (4,194,304 bytes, 1,100 headers, 32 segments, 256 keys) | The first proofs measured on a network that enforces finality (`docs/finality.md` section 15) |
 | release-entry | 2, 4.3 to 4.6, 4.10 to 4.12, 4.19, 4.29, 5, 6.1 and 6.2 (the asset layer) | The names, nesting and request fields of the members and routes that the asset release adds (`assets.md` section 16): the `Asset` members, `/asset/exits`, the filters of `/asset/list`, the `locks` member and the balance types, `/lock`, `/account/locks`, `lock_not_found`, `asset_totals`, the `seedbed` member, the `units` of an estimate, the operations of the asset group, and the view and submit forms of the thirteen bodies | `assets.md` section 16 |

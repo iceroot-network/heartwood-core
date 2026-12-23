@@ -126,25 +126,35 @@ pub(crate) struct Ops {
 impl Ops {
     /// The command line that starts `instance` again, with the passphrase file given for its role.
     pub(crate) fn argv(&self, instance: &Instance) -> Result<Vec<OsString>, ProcessError> {
-        let file = match instance.role {
+        lifecycle::start_argv(instance, self.file(instance))
+    }
+
+    pub(crate) fn file(&self, instance: &Instance) -> Option<&std::path::Path> {
+        match instance.role {
             Role::Forger | Role::Core => self.passphrases.passphrase_file.as_deref(),
             Role::Relay | Role::Indexer => self.passphrases.relay_passphrase_file.as_deref(),
-        };
-        lifecycle::start_argv(instance, file)
+        }
     }
 }
 
 impl Lifecycle for Ops {
     fn check_start(&self, instance: &Instance) -> Result<(), ProcessError> {
-        // The unit's own command line runs, with the passphrase file it names.
-        if let Some(unit) = systemctl::unit_of(instance)? {
-            return unit.check(instance, "start");
-        }
-        let argv = self.argv(instance)?;
-        super::start_checks(instance, &argv).map_err(|e| ProcessError::Refused {
+        let refused = |e: super::RoleError| ProcessError::Refused {
             name: instance.name(),
             reason: e.to_string(),
-        })
+        };
+        // The unit's own command line runs, with the passphrase file it names; the forger's
+        // signing record is read all the same.
+        if let Some(unit) = systemctl::unit_of(instance)? {
+            unit.check(instance, "start")?;
+            return super::check_record(instance).map_err(refused);
+        }
+        let argv = self.argv(instance)?;
+        let flag = match instance.role {
+            Role::Forger | Role::Core => "--passphrase-file",
+            Role::Relay | Role::Indexer => "--relay-passphrase-file",
+        };
+        super::start_checks(instance, &argv, Some(flag)).map_err(refused)
     }
 
     fn stop(&self, instance: &Instance) -> Result<Stopped, ProcessError> {
@@ -184,8 +194,21 @@ impl Lifecycle for Ops {
         Ok(status.map_err(|e| e.to_string())?.synced)
     }
 
+    fn level_on_old_tip(&self, instance: &Instance) -> Option<u32> {
+        let api = api_address(instance).ok()?;
+        loopback().level_on_old_tip(api).ok()?
+    }
+
     fn sync_unreadable(&self, instance: &Instance) -> Option<String> {
-        api_address(instance).err().filter(|why| why == NO_API)
+        match api_address(instance) {
+            Err(why) => Some(why).filter(|why| why == NO_API),
+            // The client reads a loopback address only, so a wait on any other never ends.
+            Ok(api) if !api.ip().is_loopback() => Some(format!(
+                "its API is on {}, not on a loopback address, so its sync cannot be read from here",
+                api.ip()
+            )),
+            Ok(_) => None,
+        }
     }
 
     fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {

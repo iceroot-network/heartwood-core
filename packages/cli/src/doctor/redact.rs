@@ -46,6 +46,7 @@ pub struct Redactor<'a> {
     labels: BTreeMap<IpAddr, usize>,
     validators: BTreeMap<String, usize>,
     keys: BTreeMap<String, usize>,
+    own: Vec<String>,
 }
 
 impl<'a> Redactor<'a> {
@@ -59,7 +60,15 @@ impl<'a> Redactor<'a> {
             labels: BTreeMap::new(),
             validators: BTreeMap::new(),
             keys: BTreeMap::new(),
+            own: Vec::new(),
         }
+    }
+
+    /// This redactor, keeping the instance's `token` and `network` in the paths outside the home
+    /// directory, where a user or a host named alike would replace them.
+    pub fn instance(mut self, token: &str, network: &str) -> Redactor<'a> {
+        self.own = vec![token.to_owned(), network.to_owned()];
+        self
     }
 
     /// This redactor, labelling validator names and public keys when `hide` is set.
@@ -74,6 +83,8 @@ impl<'a> Redactor<'a> {
     pub fn for_report(report: &'a Report, addresses: bool) -> Redactor<'a> {
         let mut redactor =
             Redactor::new(&report.identity, addresses).hide_identity(report.redaction.identity);
+        let scope = &report.scope;
+        redactor = redactor.instance(&scope.token, &scope.network);
         for finding in &report.findings {
             let values = finding.facts.iter().chain(&finding.advice.values);
             for (_, fact) in values {
@@ -119,8 +130,9 @@ impl<'a> Redactor<'a> {
         format!("{word}-{label}")
     }
 
-    /// `path` as printed: the home directory as `~`, a component equal to the user's or the
-    /// host's name replaced, control characters as spaces.
+    /// `path` as printed: the home directory as `~`, control characters as spaces, and outside
+    /// the home a component equal to the user's or the host's name replaced, unless it is the
+    /// instance's token, its network or a role. Inside the home the user's name went with it.
     pub fn path(&self, path: &Path) -> String {
         let home = self.identity.home.as_deref();
         let (mut text, rest) = match home.and_then(|home| path.strip_prefix(home).ok()) {
@@ -129,9 +141,15 @@ impl<'a> Redactor<'a> {
             }
             _ => (String::new(), path),
         };
+        let roles = ["relay", "forger", "indexer", "core"];
+        let keep: Vec<&str> = self.own.iter().map(String::as_str).chain(roles).collect();
+        let inside = text == "~";
         for component in rest.components() {
             let part = component.as_os_str().to_string_lossy();
-            let part = self.names(&part);
+            let part = match inside {
+                true => part.into_owned(),
+                false => self.names(&part, &keep),
+            };
             if !(text.is_empty() || text.ends_with('/')) {
                 text.push('/');
             }
@@ -151,7 +169,7 @@ impl<'a> Redactor<'a> {
         if let Some(home) = home.filter(|home| home.len() > 1) {
             text = replace_word(&text, home.trim_end_matches('/'), "~");
         }
-        text = self.names(&text);
+        text = self.names(&text, &[]);
         if self.hide_identity {
             for (name, label) in &self.validators {
                 text = replace_word(&text, name, &format!("validator-{label}"));
@@ -164,8 +182,9 @@ impl<'a> Redactor<'a> {
         text.chars().take(MAX_EXCERPT_CHARS).collect()
     }
 
-    /// `text` with the user's name, the host's name and its first label replaced.
-    fn names(&self, text: &str) -> String {
+    /// `text` with the user's name, the host's name and its first label replaced, unless the
+    /// name is one of `keep`.
+    fn names(&self, text: &str, keep: &[&str]) -> String {
         let host = self.identity.host_name.as_deref();
         let short = host
             .and_then(|host| host.split_once('.'))
@@ -177,7 +196,7 @@ impl<'a> Redactor<'a> {
         ];
         let mut text = text.to_owned();
         for (name, word) in names {
-            if let Some(name) = name.filter(|name| !name.is_empty()) {
+            if let Some(name) = name.filter(|name| !name.is_empty() && !keep.contains(name)) {
                 text = replace_word(&text, name, word);
             }
         }

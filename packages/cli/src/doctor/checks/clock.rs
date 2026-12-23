@@ -5,7 +5,8 @@ use crate::doctor::registry::CheckInput;
 use crate::doctor::report::{Basis, Fact, Finding, Status};
 use crate::doctor::seams::WindowStart;
 
-use crate::doctor::sources::logs::{LineKind, LogEvent};
+use crate::doctor::sources::logs::{LineKind, LogEvent, source_of};
+use crate::doctor::sources::patterns::written;
 use crate::doctor::sources::probes::LeapStatus;
 use crate::doctor::view::{NodeFile, Reason, Source, Unknown};
 use crate::seams::Role;
@@ -122,7 +123,7 @@ fn symptoms_of(input: &CheckInput<'_>, role: Role) -> Vec<Finding> {
         let relay = role == Role::Relay;
         let log = input.view.log(role)?;
         log.shows(if relay { Level::Info } else { Level::Warning })?;
-        let (mut late, mut far) = (0_u32, 0_u32);
+        let (mut late, mut far, mut off) = (0_u32, 0_u32, 0_u32);
         for event in &log.events {
             match event.kind {
                 LineKind::DiscardedFutureSlot { .. }
@@ -130,15 +131,30 @@ fn symptoms_of(input: &CheckInput<'_>, role: Role) -> Vec<Finding> {
                 | LineKind::DiscardedProcessedLate { .. } => late += 1,
                 LineKind::WillNotSign { far_slot: true, .. }
                 | LineKind::NotAttesting { far_slot: true } => far += 1,
+                LineKind::RoundOffClock => off += 1,
                 _ => {}
             }
         }
         let word = "discarded";
-        let (status, key, count) = match (far, late) {
-            (1.., _) => (Status::Fail, "refused", far),
-            (0, 3..) => (Status::Fail, word, late),
-            (0, 1..) => (Status::Warn, word, late),
-            (0, 0) => (Status::Pass, "clean", 0),
+        let (status, key, count) = match (far, off, late) {
+            (1.., ..) => (Status::Fail, "refused", far),
+            (0, 1.., _) => (Status::Fail, "round-off", off),
+            (0, 0, 3..) => (Status::Fail, word, late),
+            (0, 0, 1..) => (Status::Warn, word, late),
+            (0, 0, 0) => {
+                let discards = [
+                    "DiscardedFutureSlot",
+                    "DiscardedReceivedLate",
+                    "DiscardedProcessedLate",
+                ];
+                let kinds: &[&str] = if relay {
+                    &discards
+                } else {
+                    &["RoundOffClock", "NotAttesting"]
+                };
+                written(kinds, source_of(role))?;
+                (Status::Pass, "clean", 0)
+            }
         };
         Ok((status, key, vec![("count", int(count))]))
     })

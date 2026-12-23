@@ -16,7 +16,7 @@
 
 use std::cmp::Ordering;
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::errors::ReplyRefused;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_p2p_wire::messages::peer::{GetCommonBlocksResponse, Peer as ListedPeer};
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress, UnconfirmedReply};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress, UnconfirmedReply};
 use heartwood_p2p_wire::requests::{ClientRequest, Headers};
 use tokio::time::Instant;
 
@@ -92,12 +92,12 @@ impl Deadline {
 
 /// The connection to peers: one nes session per peer IP.
 pub trait PeerTransport: Send + Sync {
-    /// Send `payload` on `route` to the peer at `address` and wait for the response's payload. A
+    /// Send `payload` on `route` to `peer` and wait for the response's payload. A
     /// session to the IP is opened first when there is none; the session's receive limit becomes
     /// `max_payload` and its request timeout `timeout`.
     fn emit(
         &self,
-        address: SocketAddr,
+        peer: &SharedPeer,
         route: RouteId,
         payload: Vec<u8>,
         timeout: Duration,
@@ -137,7 +137,7 @@ pub trait PeerClient: Send + Sync {
         &self,
         peer: &SharedPeer,
         silent: bool,
-    ) -> impl Future<Output = Option<Vec<PeerAddress>>> + Send;
+    ) -> impl Future<Output = Option<Vec<DiscoveryCandidate>>> + Send;
 
     /// getCommonBlocks with `ids`; the common block, or `None` for no valid reply and for
     /// `common: null`.
@@ -252,8 +252,8 @@ pub trait PeerRules: Send + Sync {
     /// [`ClientRequest::encode`].
     fn encode_request(&self, request: &ClientRequest, headers: &Headers) -> Vec<u8>;
 
-    /// [`heartwood_p2p_wire::replies::check_peers`].
-    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<PeerAddress>, ReplyRefused>;
+    /// [`heartwood_p2p_wire::replies::check_candidates`].
+    fn check_peers(&self, peers: &[ListedPeer]) -> Result<Vec<DiscoveryCandidate>, ReplyRefused>;
 
     /// [`heartwood_p2p_wire::replies::check_common_blocks`].
     fn check_common_blocks(

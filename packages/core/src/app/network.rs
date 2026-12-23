@@ -58,6 +58,12 @@ impl NetworkRules {
 }
 
 impl ChainRules for NetworkRules {
+    fn history_volume(&self, path: &Path) -> Option<(u64, u64)> {
+        use heartwood_cli::doctor::{seams::DoctorFs, sources::fs::HostFs};
+        let stats = HostFs::new(Vec::new()).stats(path).ok()?;
+        Some((stats.total_bytes, stats.available_bytes))
+    }
+
     fn milestones(&self) -> &Milestones {
         &self.milestones
     }

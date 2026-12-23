@@ -922,6 +922,31 @@ fn the_newest_rotated_file_is_read_when_the_window_reaches_before_the_current_fi
     );
 }
 
+/// From the twelfth rotation of a day the logger takes the first number freed by its pruning, so
+/// the archive written last can have the lowest number of its date: the doctor reads, among the
+/// archives of the newest date, the one written last, and goes by number only between equal times.
+#[test]
+fn the_archive_written_last_is_read_whatever_its_number() {
+    let older = b"[2026-10-03 00:01:00.000] WARNING: Detected double forging by mallory \xe2\x9b\x93\xef\xb8\x8f\n";
+    for (last, other) in [(1, 9), (9, 1)] {
+        let mut rig = Rig::new();
+        across_midnight(&mut rig);
+        let name = |n: u32| format!("node1-2026-10-03.{n}.log.gz");
+        rig.put(
+            &name(last),
+            gzip(ROTATION_PREVIOUS.as_bytes()),
+            NOW_MS - 1_000,
+        );
+        rig.put(&name(other), gzip(older), NOW_MS - 2_000);
+        rig.put("node1-2026-10-02.log.gz", gzip(older), NOW_MS);
+        rig.put("node1-current.log", ROTATION_CURRENT, NOW_MS);
+        let window = rig.log(Role::Relay).expect("a window");
+        let read = kinds(&window);
+        assert_eq!(read.first(), Some(&&LineKind::InSync), "{last}: {read:?}");
+        assert_eq!(read.len(), 4, "{last}: {read:?}");
+    }
+}
+
 #[test]
 fn a_rotated_file_that_starts_inside_the_window_still_covers_less() {
     let mut rig = Rig::new();

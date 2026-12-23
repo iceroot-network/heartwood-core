@@ -10,10 +10,13 @@
 //! integers. A later stage adds a new schema version; a file of another version is refused (one
 //! of an older version with the way out, `writer::way_out`).
 
-/// The schema version, kept in the file's `user_version`.
-pub const SCHEMA_VERSION: u32 = 6;
+/// The schema version, kept in the file's `user_version`. Version 7 is the mark of a version-6
+/// index with sealed history (`sealing::VERSION` was 7), so a plain index goes from 6 to 8. The
+/// number lives in the database crate (`sealing::INDEX_VERSION`), beside the stopped upgrade that
+/// reads it.
+pub const SCHEMA_VERSION: u32 = heartwood_blockchain::sealing::INDEX_VERSION;
 
-/// The schema of version 6.
+/// The schema of version 8.
 pub const SCHEMA: &str = "
 -- The indexer's facts that are not blocks: the chain it is bound to, what it last saw of its relay,
 -- and why it halted. Keys: chain_id, genesis_hash, ceremony_id, relay_tip, relay_synced,
@@ -185,6 +188,17 @@ CREATE TABLE key_events (
     PRIMARY KEY (height, position, ordinal)
 ) WITHOUT ROWID;
 CREATE INDEX key_events_by_account ON key_events (account, height, position, ordinal);
+
+-- The nonces a transaction raised for an account that did not send it: a swap's maker and a name
+-- claim's holder. `nonce` is the account's nonce after the transaction (8 bytes, big-endian).
+CREATE TABLE account_nonces (
+    height   INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    account  BLOB NOT NULL,
+    nonce    BLOB NOT NULL,
+    PRIMARY KEY (height, position, account)
+) WITHOUT ROWID;
+CREATE INDEX account_nonces_by_account ON account_nonces (account, height, position);
 
 -- The ranking of each round's snapshot (indexer.md 2.9). `height` is the snapshot block: the last
 -- block of the previous round (1 for round 1). One row per validator that was active at it.
@@ -391,9 +405,36 @@ CREATE TABLE stream_events (
 );
 ";
 
+/// The table of the current holders of each asset, added to a file of [`SCHEMA_VERSION`] (or of
+/// its sealed version) when the writer opens it: no schema version of its own, since it is
+/// derived, it is rebuilt from `balances` whenever it does not match the indexed tip, and an
+/// indexer that does not know it ignores it.
+///
+/// A row is an account whose balance of the asset at the indexed tip is above zero, with the
+/// height of the `balances` row it copies. Amounts are 16-byte big-endian blobs, so the order of
+/// the blobs is the numeric order and the index serves `ORDER BY balance DESC, address`. The table
+/// is not in [`DERIVED`]: a revert does not delete it by height but puts back the rows of the
+/// accounts the taken back blocks changed.
+pub const HOLDERS_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS asset_holders (
+    asset   BLOB NOT NULL,
+    address BLOB NOT NULL,
+    height  INTEGER NOT NULL,
+    balance BLOB NOT NULL,
+    PRIMARY KEY (asset, address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS asset_holders_by_balance ON asset_holders (asset, balance DESC, address);
+";
+
+/// The `meta` key that says which block `asset_holders` is exact for: the height (4 bytes, big
+/// endian) and the id (32 bytes) of the indexed tip. It is saved in the commit of each block and
+/// of each revert, so it names the tip the table matches; a file whose tip is another one has a
+/// stale table, which is rebuilt when the writer opens the file and is not read.
+pub const HOLDERS_TIP_KEY: &str = "holders_tip";
+
 /// The tables that hold what a block derived: each has a `height` column, and a revert to height
 /// `h` deletes the rows above `h` from each of them.
-pub const DERIVED: [&str; 24] = [
+pub const DERIVED: [&str; 25] = [
     "blocks",
     "missed_slots",
     "transactions",
@@ -405,6 +446,7 @@ pub const DERIVED: [&str; 24] = [
     "validator_registrations",
     "share_terms",
     "key_events",
+    "account_nonces",
     "round_snapshots",
     "snapshot_rounds",
     "snapshot_voters",

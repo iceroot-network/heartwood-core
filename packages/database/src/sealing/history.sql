@@ -1,0 +1,11 @@
+ALTER TABLE blocks ADD COLUMN storage_tag INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE block_witnesses (
+    height INTEGER PRIMARY KEY REFERENCES blocks(height) ON DELETE CASCADE,
+    bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 14 AND 4195509)
+) STRICT;
+CREATE TABLE seal_line (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    activation INTEGER NOT NULL CHECK(activation BETWEEN 1 AND 4294967295),
+    through INTEGER NOT NULL CHECK(through BETWEEN 0 AND 4294967295),
+    last_id BLOB NOT NULL CHECK(length(last_id)=32)
+) STRICT;

@@ -8,7 +8,7 @@ use super::facts::Facts;
 use super::render::{self, block_identifier, transaction_identifier};
 use super::request::{Fields, currency, heights};
 use super::search::{
-    Where, blob, count, finish_list, height_of, id32, int, page_rows, start, u128_of,
+    Where, blob, counted, finish_list, height_of, id32, int, page_rows, start, u128_of,
 };
 use super::{Answer, Context, text};
 use crate::received::{ALL_KINDS, TRANSACTION_KINDS, TRANSACTION_KINDS_SQL};
@@ -68,7 +68,7 @@ pub fn received(context: &Context, fields: &Fields) -> Answer {
         if let Some(asset) = &asset {
             filter.and("r.asset = ?", [blob(asset)]);
         }
-        let total = count(connection, "received r", &filter)?;
+        let total = counted(context, tip, connection, "received r", &filter)?;
         let sql = format!(
             "SELECT r.height, r.idx, r.kind, r.address, r.sender, r.asset, r.amount,
                     b.id, b.timestamp, t.id

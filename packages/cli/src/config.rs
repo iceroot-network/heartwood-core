@@ -23,7 +23,8 @@ use zeroize::Zeroizing;
 
 use crate::seams::Instance;
 
-/// The template's files and their modes. The `.env` is the template with its ports filled in.
+/// The template's files and their modes. The `.env` and `app.json` are the template with their
+/// ports filled in.
 const TEMPLATE: [(&str, &str, u32); 3] = [
     (".env", include_str!("templates/env"), 0o644),
     ("app.json", include_str!("templates/app.json"), 0o644),
@@ -131,6 +132,16 @@ fn env_text(network: &str) -> String {
     include_str!("templates/env").replace("{p2p_port}", &p2p.to_string())
 }
 
+/// The text of the template's `app.json` for `network`. The indexer is an instance of its own,
+/// whose `.env` names the network's P2P port as the relay's does; its profile gives its P2P
+/// listener the number after the indexer's port (7671, 17671, 27671), which wins over the
+/// `.env`, so that an indexer beside its relay does not take the relay's port.
+fn app_text(network: &str) -> String {
+    let (p2p, _) = default_ports(network);
+    let indexer_p2p = p2p.saturating_add(3).to_string();
+    include_str!("templates/app.json").replace("\"{indexer_p2p_port}\"", &indexer_p2p)
+}
+
 /// Make the directory `dir` (and its parents) private to its user: created with mode 0700 and, if
 /// it exists, set to 0700; a link or a file in its place, or a directory of another user, is
 /// refused. The data, log and cache
@@ -163,10 +174,14 @@ pub fn publish(instance: &Instance, force: bool) -> Result<Published, ConfigErro
     fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     let config = json!({ "token": instance.token, "network": instance.network });
     let config = format!("{}\n", js::stringify(&config, 4));
-    let env = env_text(&instance.network);
+    let (env, app) = (env_text(&instance.network), app_text(&instance.network));
     let files = TEMPLATE
         .into_iter()
-        .map(|(name, text, mode)| (name, if name == ".env" { env.as_str() } else { text }, mode))
+        .map(|(name, text, mode)| match name {
+            ".env" => (name, env.as_str(), mode),
+            "app.json" => (name, app.as_str(), mode),
+            _ => (name, text, mode),
+        })
         .chain([("config.json", config.as_str(), 0o644)]);
     let mut written = Vec::new();
     for (name, text, mode) in files {

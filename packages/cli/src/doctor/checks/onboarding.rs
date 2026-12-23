@@ -1,17 +1,15 @@
 //! The onboarding proof: the facts an applicant shows that the relay is synced and its API is
 //! reachable.
 
-use std::net::IpAddr;
-
-use crate::doctor::checks::peers::behind;
-use crate::doctor::checks::process::{Facts, either, ints, relay};
+use crate::doctor::checks::net::listeners;
+use crate::doctor::checks::process::{Facts, ints, relay};
 use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::Chain;
-use crate::doctor::report::Status::{Fail, Pass, Warn};
+use crate::doctor::report::Status::{Fail, Pass};
 use crate::doctor::report::{Fact, Finding, Id, IdKind};
 use crate::doctor::view::{Reason, Source, Unknown};
 
-/// How many blocks behind the peers' median still counts as synced.
+/// How many blocks behind the relay's sync target still counts as synced.
 const TOLERANCE: i64 = 2;
 /// The height whose block the proof shows: the first after genesis.
 const FIRST_BLOCK: u32 = 2;
@@ -19,10 +17,12 @@ const FIRST_BLOCK: u32 = 2;
 /// `onboarding.sync-proof`: prints the facts and no text to sign.
 pub fn sync_proof(input: &CheckInput<'_>) -> Vec<Finding> {
     relay(input, |view| {
-        let (behind, height) = behind(view)?;
-        let (syncing, tip) = (view.api_syncing()?.syncing, view.api_last_block()?);
+        // The relay reports its sync target even when it withholds the individual peers.
+        let sync = view.api_syncing()?;
+        let (height, behind, syncing) = (sync.height, sync.blocks, sync.syncing);
+        let tip = view.api_last_block()?;
         let block = view.api_block(FIRST_BLOCK)?;
-        let (behind, block_2) = (behind.max(0), block.is_some());
+        let block_2 = block.is_some();
         let mut facts: Facts = ints!(height, behind);
         facts.extend([
             ("syncing", Fact::Bool(syncing)),
@@ -32,27 +32,25 @@ pub fn sync_proof(input: &CheckInput<'_>) -> Vec<Finding> {
             return Ok((Chain, (Fail, "not-ready"), facts));
         }
         let port = view.api_address()?.port();
-        let owner = view.role_listeners(crate::seams::Role::Relay)?;
-        let rows = view.sockets()?.iter();
-        let listening = rows.filter(|row| row.local.port() == port && owner.listens(row));
-        let addresses: Vec<IpAddr> = listening.map(|row| row.local.ip()).collect();
-        if addresses.is_empty() {
+        let mut bound = listeners(view, crate::seams::Role::Relay)?;
+        bound.retain(|row| row.local.port() == port);
+        if bound.is_empty() {
             return Err(Unknown::new(Source::Sockets, Reason::Missing));
         }
         // The proof is its block ids: an id the API gives out of its grammar leaves it unknown.
         let unparsed = Unknown::new(Source::Api, Reason::Unparsed);
         let hex = |text: &str| Id::new(IdKind::Hex64, text).map(Fact::Id).ok_or(unparsed);
         facts.push(("tip_id", hex(&tip.id)?));
-        let block_2 = block.map_or(Err(unparsed), |b| hex(&b.id))?;
-        facts.push(("block_2_id", block_2));
-        let loopback = addresses.iter().all(|ip| ip.to_canonical().is_loopback());
-        let word = if loopback {
+        facts.push(("block_2_id", hex(&block.ok_or(unparsed)?.id)?));
+        let local = bound
+            .iter()
+            .all(|row| row.local.ip().to_canonical().is_loopback());
+        let scope = if local {
             "loopback-only"
         } else {
             "beyond-loopback"
         };
-        facts.push(("api", Fact::Word(word)));
-        let verdict = either(loopback, (Warn, "loopback-only"), (Pass, "ready"));
-        Ok((Chain, verdict, facts))
+        facts.push(("api", Fact::Word(scope)));
+        Ok((Chain, (Pass, "ready"), facts))
     })
 }

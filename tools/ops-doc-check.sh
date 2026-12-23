@@ -11,7 +11,7 @@
 #   OPS_DOC_BINARY            the heartwood binary [target/release/heartwood]: a release build, which
 #                             never lists the difftest feature; the check prints its SHA-256 and its
 #                             features and refuses a harness build
-#   OPS_DOC_ROOT              where the scratch data roots are made [target/ops-doc-check]
+#   OPS_DOC_ROOT              where the scratch data roots are made [.ops-doc-check]
 #   OPS_DOC_ALLOW_SKIP        1 lets a block whose optional tool is missing be skipped; otherwise a
 #                             skipped block fails the check, so that every block has run
 #
@@ -81,7 +81,7 @@ echo "ops-doc-check: the binary $binary, SHA-256 $binary_sha, $features"
 case ", ${features#features:}," in
     *[,\ ]difftest,*) refuse "$binary is a harness build ($features): the guide runs a release build (cargo build --release --locked -p heartwood-core, without --features difftest)" ;;
 esac
-root=${OPS_DOC_ROOT:-target/ops-doc-check}
+root=${OPS_DOC_ROOT:-.ops-doc-check}
 mkdir -p -- "$root" || refuse "cannot make $root"
 root=$(cd -- "$root" && pwd)
 guide=$(readlink -f -- "$guide")

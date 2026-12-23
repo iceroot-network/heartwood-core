@@ -43,17 +43,17 @@
         "the configuration"
       ],
       "rules": {
-        "pass": "The forger is linked to a relay at a loopback address and attests without warnings.",
-        "warn": "Lines of the forger not attesting the relay's status in the window; the forger linked to a relay at a non-loopback address (the forger does not poll such a relay at all, so no line is logged: the socket table shows it); more attestation session replacements than forger starts; or sessions that take turns in the relay's log while the socket table does not show two forger connections.",
+        "pass": "The forger is linked to a relay, on this host or another, and attests without warnings.",
+        "warn": "Lines of the forger not attesting the relay's status in the window, read whether or not the socket table can be read; more attestation session replacements than forger starts; or sessions that take turns in the relay's log while the socket table does not show two forger connections; or the relay's newest line about its status is its warning that no peer has asked it for its status.",
         "fail": "The forger runs with no link to any relay; or attestation sessions that take turns while the socket table shows two connections from those loopback addresses to this relay's P2P port.",
-        "unknown": "The forger's configuration or its sockets cannot be read, or the forger does not run; or, with no finding from the socket table, the forger's log cannot be read, or the relay's log cannot be read while a relay runs on this host.",
+        "unknown": "The forger's configuration cannot be read; or, with no finding from the logs, the forger's sockets cannot be read (a node that holds keys hides them from its own user) or the forger does not run; or, with no finding from the socket table, the forger's log cannot be read, or the relay's log cannot be read while a relay runs on this host.",
         "skipped": "No forger runs on this host."
       },
       "advice": {
-        "attested": "The forger is linked to a relay on this host, which attests it.",
+        "attested": "The forger is linked to a relay, which attests it.",
         "no-link": "The forger runs but has no link to any relay, so no relay attests it and your validator counts as offline. See forger.link.",
-        "remote-relay": "The forger is linked to a relay on another host ({address}). Check that this relay attests your forger: if it does not, your validator counts as offline.",
         "not-attesting": "The forger did not attest its relay's status {count} times in the window, the last at {time}. Your relay then serves its status unsigned: peers do not count your validator as online, and pools refuse votes for it as offline. One reason is an offered slot more than one away from the forger's clock (see clock.symptoms).",
+        "unreached": "The relay attests its forger, but it logged that no peer has asked it for its status, so no other node holds it as a peer: the attestations reach no other node, other relays count your validators offline and refuse their revokes as validator_offline. Make the relay's P2P port reachable (see net.reachable), or list a reachable relay first in the forgers' relays, which also moves their block calls to it: a forger attests through the first ready relay of its list only (operating.md section 15, \"A relay that no other node holds as a peer\").",
         "replaced": "The relay logged {count} attestation sessions replacing an older one, and the forger started {starts} times in the window. Another forger may attach to this relay; see whether the sessions take turns.",
         "alternating": "Two forgers on this host attach to this relay, from {first} and {second}. A relay attests one forger at a time, so they take turns and each one's validators drop offline; they also close each other's connections. Give each forger its own relay.",
         "alternating-logged": "The relay logged attestation sessions that take turns between {first} and {second}, but the socket table does not show both connected now. Confirm with each forger's status before changing anything: these lines can also come from text a peer sent."

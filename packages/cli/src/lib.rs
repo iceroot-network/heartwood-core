@@ -33,7 +33,7 @@
 //! The crate depends on the crypto crate and the kernel only, so it never links a node component.
 //! Every child process is started with an explicit argv, never through a shell.
 //!
-//! Features: `devnet` (on by default) builds the devnet library; `test-child` builds the
+//! Features: `devnet` (off by default) builds the devnet library; `test-child` builds the
 //! supervisor tests' child binary, a test seam that a release build never has.
 
 #![forbid(unsafe_code)]

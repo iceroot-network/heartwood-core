@@ -126,10 +126,19 @@ code is reported, so it is fixed here.
   the sender's next (a transaction of an older nonce may have been valid under keys that have since changed). Where the check does not apply (a
   sender without a record, whose key the transaction carries, or one with a key change pending) the
   witness is verified last, on the view, as before. A pool also bounds the refusals no one is blamed
-  for (stage 3 and 4 verdicts of a transaction whose witness holds): each sender has a budget of them
-  at each tip, and beyond it the pool answers `view_unavailable` (the retry code) without building the
-  view, whatever the transaction. The witness order, the budget and its size are rules of the pool, not
-  of a block: a block is judged by the stages above in their order.
+  for (stage 3 and 4 verdicts of a transaction whose witness was verified first and holds): each sender
+  has a budget of them at each tip, and beyond it the pool answers `view_unavailable` (the retry code)
+  without building the view, whatever the transaction. A refusal of a transaction whose witness was not
+  verified before the view (a sender without a record, one with a key change pending) is not counted
+  against the sender it names. A pool also bounds the signature checks it runs to refuse an entry: at
+  each tip it verifies only a bounded number of witnesses of transactions whose nonce is not their
+  sender's next (a limit for all sources and a smaller one for each peer; beyond it such a transaction
+  is refused `bad_nonce` unverified, the answer a used or skipped nonce has in any case), and for each
+  peer it stops verifying evidence once that peer's verifications of the block have failed a bounded
+  number of times (`view_unavailable`, until the next block), and for each peer it builds only a bounded
+  number of views per tip for transactions whose witness it did not verify first, where the sender has
+  transactions held (`view_unavailable`, until the next block). The witness order, the budgets and their
+  sizes are rules of the pool, not of a block: a block is judged by the stages above in their order.
 
 ## 4. Effects common to every operation
 
@@ -485,6 +494,17 @@ replaced consensus key stays reserved. Reverting across the enactment restores t
 | 107 | 3 | 160 |
 | 159 (last block of round 3) | 3 | 213 |
 | 160 | 4 | 213 |
+
+On a chain that counts its rounds by slot (`finality.roundsBySlot`, `docs/finality.md` section 3.2) the round of a
+block follows from its slot, and a round can hold fewer than `L` blocks, or none, so `h` = `r × L` does not
+identify the last block of a round, and the table above does not apply as it stands. The enactment is then
+decided at the round start, which is the beginning of the block that opens a round. A pending key that was
+carried by a block other than the parent of the opening block is enacted at the first round start after its
+carrying block. A pending key carried by the parent of the opening block (the last block of the parent's round)
+is enacted at that round start only if the opened round is at least two rounds after the parent's round, that
+is, if a whole round held no block in between; otherwise it waits for the next round start. A round with no
+block therefore does not postpone the key further. When every round holds `L` blocks this gives the table
+above.
 
 ### 7.10 `MULTISIG_REGISTER` (2 / 5)
 

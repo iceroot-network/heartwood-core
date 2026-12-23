@@ -131,6 +131,35 @@ pub struct KeyRow {
     pub members: Vec<([u8; 32], Vec<u8>)>,
 }
 
+/// A nonce a transaction set for an account that did not send it: a swap's maker (its offer's
+/// nonce plus one) and a name claim's holder (its authorization's nonce plus one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NonceRow {
+    /// The transaction's position.
+    pub position: u32,
+    /// The account.
+    pub account: [u8; 32],
+    /// The account's nonce after the transaction.
+    pub nonce: u64,
+}
+
+/// The nonces `transaction` at `position` raised for accounts other than its sender.
+pub fn nonces_of(position: u32, transaction: &Transaction<Operation>) -> Vec<NonceRow> {
+    let raised = |account: [u8; 32], bound: u64| NonceRow {
+        position,
+        account,
+        nonce: bound.saturating_add(1),
+    };
+    match &transaction.unsigned().operation {
+        Operation::Swap(swap) => vec![raised(
+            *swap.offer().maker().as_bytes(),
+            swap.offer().maker_nonce(),
+        )],
+        Operation::NameClaim(claim) => vec![raised(claim.holder, claim.holder_nonce)],
+        _ => Vec::new(),
+    }
+}
+
 /// One validator's place in a round's snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundRow {
@@ -475,6 +504,17 @@ pub fn keys_of(position: u32, transaction: &Transaction<Operation>) -> Vec<KeyRo
                 .map(|member| (member.key_id().0, member.as_bytes().to_vec()))
                 .collect(),
         }),
+        // A swap binds the key the offer's witness carried to the maker, which had none.
+        Operation::Swap(swap) => {
+            if let Some(key) = swap.carried_key() {
+                rows.push(key_row(
+                    position,
+                    *swap.offer().maker().as_bytes(),
+                    "account_key_carried",
+                    key,
+                ));
+            }
+        }
         _ => {}
     }
     for (ordinal, row) in rows.iter_mut().enumerate() {

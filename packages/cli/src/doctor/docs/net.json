@@ -38,7 +38,7 @@
         "the socket table"
       ],
       "rules": {
-        "pass": "The API listens on loopback only, is switched off, or no forger uses this relay. Under the onboarding profile a public API is reported as a fact.",
+        "pass": "The API listens on loopback only, is switched off, or no forger uses this relay.",
         "warn": "The API listens on a non-loopback address on a relay a forger uses.",
         "unknown": "The configuration, the socket table or the forger's configuration could not be read.",
         "skipped": "The relay does not run on this host."
@@ -47,7 +47,6 @@
         "loopback": "The node API listens on loopback only (port {port}).",
         "api-off": "The node API is switched off.",
         "no-forger": "The node API listens on a public address, but no forger uses this relay.",
-        "exposed-onboarding": "The node API listens on a public address (port {port}). The application check needs that. A sentry relay is the better place for it; if you opened this port for the check, close it again afterwards.",
         "exposed": "The node API listens on a public address on a validator's relay. Public APIs belong on separate API nodes. Set `server.http.host` in the `heartwood-api` entry of app.json to 127.0.0.1, or block port {port} in your firewall. More: https://docs.iceroot.com/validators/hardening/"
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#net-api-exposure"
@@ -133,13 +132,16 @@
         "relay"
       ],
       "sources": [
-        "the configuration"
+        "the configuration",
+        "the relay's log"
       ],
       "rules": {
-        "unknown": "Nothing on this host can prove the relay is reachable from outside, so the finding is always unknown, with advice for testing it.",
+        "warn": "The relay's newest line about its status is its warning that no peer has asked it for its status: no other node holds it as a peer.",
+        "unknown": "Nothing on this host can prove the relay is reachable from outside, so the finding is otherwise unknown, with advice for testing it.",
         "skipped": "The relay does not run on this host."
       },
       "advice": {
+        "unreached": "The relay logged that no peer has asked it for its status, so no other node holds it as a peer: the attestations of its linked validators reach no other node, other relays count them offline and refuse their revokes as validator_offline. Make P2P port {port} reachable from outside, or list a reachable relay first in the forgers' relays, which also moves their block calls to it: a forger attests through the first ready relay of its list only (operating.md section 15, \"A relay that no other node holds as a peer\"). See https://docs.iceroot.com/validators/doctor/#net-reachable.",
         "unverifiable": "The doctor cannot see this host from outside. Test the P2P port from a machine that holds no connection to this relay (not your forger's host, not one of your other relays or sentries), for example nc -vz <public address> {port}. A new connection from an address closes that address's other connections to the relay, and a probe that never completes the handshake gets its address banned for about 10 seconds, so a test from the forger's address would cut the forger off."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#net-reachable"

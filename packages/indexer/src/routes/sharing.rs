@@ -287,7 +287,7 @@ pub fn sharing(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let rounds = source::rounds(connection, at.height)?;
+        let rounds = source::rounds(connection, at.height, &context.milestones)?;
         let measured = measure_at(connection, &validator, at, &rounds)?;
         let selected = measure::in_window(&measured, i64::from(at.timestamp), days);
         let closed = measure::closed_of(&selected);
@@ -325,7 +325,7 @@ pub fn funding(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let rounds = source::rounds(connection, at.height)?;
+        let rounds = source::rounds(connection, at.height, &context.milestones)?;
         let latest = rounds.last().ok_or_else(ApiError::internal)?;
         let places = source::places(connection, &validator.address, at.height)?;
         let place = places.get(&latest.round).copied();

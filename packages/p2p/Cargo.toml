@@ -28,9 +28,9 @@ devnet = ["node"]
 # The TLS 1.3 transport profile (module `tls`) is always built: there is no build without it and no
 # plaintext transport. The feature is kept empty so that a feature list that names it still resolves.
 tls = []
-# Test seam: a sampling generator with a fixed seed, and the scripted mock peer with its
-# `mock-peer` binary. Only test code enables it (the harness, the fuzz targets and tests); a
-# release build never does.
+# Test seam: a sampling generator with a fixed seed, and the scripted mock peer (a library module;
+# the crate builds no binary). Only test code enables it (the harness, the fuzz targets and tests);
+# a release build never does.
 difftest = []
 
 # The client and the server reach the node's chain, store, pool and online record only through

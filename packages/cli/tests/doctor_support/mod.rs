@@ -95,6 +95,7 @@ pub struct FakeView {
     pub api_configuration: Result<ApiConfiguration, Unknown>,
     pub api_peers: Result<ApiPeers, Unknown>,
     pub api_last_block: Result<ApiBlock, Unknown>,
+    pub validator_addresses: BTreeMap<String, String>,
     pub api_blocks: BTreeMap<u32, Result<Option<ApiBlock>, Unknown>>,
     pub logs: BTreeMap<Role, Result<LogWindow, Unknown>>,
     pub captures: BTreeMap<Role, Result<CaptureWindow, Unknown>>,
@@ -144,6 +145,7 @@ impl FakeView {
             api_configuration: unset(Source::Api),
             api_peers: unset(Source::Api),
             api_last_block: unset(Source::Api),
+            validator_addresses: BTreeMap::new(),
             api_blocks: BTreeMap::new(),
             logs: BTreeMap::new(),
             captures: BTreeMap::new(),
@@ -263,6 +265,9 @@ impl View for FakeView {
     }
     fn api_last_block(&self) -> Result<&ApiBlock, Unknown> {
         get(&self.api_last_block)
+    }
+    fn validator_address(&self, name: &str) -> Option<String> {
+        self.validator_addresses.get(name).cloned()
     }
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {
         keyed(&self.api_blocks, &height, Source::Api).cloned()

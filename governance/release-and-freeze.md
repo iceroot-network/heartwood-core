@@ -28,6 +28,11 @@ only. A maintainer may lift the freeze or allow a named exception.
   reported `4.3.1-heartwood.` followed by the crate version. From `v0.1.0-testnet.2` on a node reports
   the plain version. The workspace version is 0.1.0 (`Cargo.toml`). Check the version format and peer
   compatibility for the target network.
+- **Activation notice.** Publish a signed release that knows each new activation height at least
+  three days in advance (32,400 blocks at eight seconds per block on testnet). Check that
+  `heartwood update --check` offers that release before peers begin announcing the activation.
+  Name the exact activation height in the release announcement and tell operators to upgrade
+  before that block. If the lead time is too short, schedule a later height before publishing.
 - **Network data.** A release for a public test network carries `network.json` and `milestones.json`
   (both, or the build stops), and optionally `checkpoint.json` and `peers.json`, from
   `packages/kernel/networks/testnet/`. Use the network files supplied by a maintainer. Run
@@ -54,6 +59,19 @@ only. A maintainer may lift the freeze or allow a named exception.
 6. Keep compatibility: a node refuses to start on a stored tip its own version floor rejects. A change to
    `p2p.minimumVersions`, the protocol version or the store schema requires maintainer approval.
 7. If a freeze rule blocks a task, say so and stop. Do not look for a path around it.
+
+## Publication checkpoint
+
+A maintainer may publish a Core release only when all three conditions hold.
+
+1. The tagged commit has the same Git tree as the final head commit of the merged `dev` to `prod`
+   pull request.
+2. The pull request CI run for that head commit finished successfully before publication.
+3. The release record lists the tag, tagged commit, Git tree ID, pull request CI run ID, publication
+   time and artifact digests.
+
+The follow-up push CI run on the release commit must also succeed. It may finish after publication.
+If it fails, the maintainer withdraws the release and notes the withdrawal in the release record.
 
 ## Gates
 

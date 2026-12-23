@@ -4,11 +4,15 @@
 //! A refusal is remembered only for the block it was judged for (its height and round): the keys
 //! in force, the book of the penalties and the rounds are the same within it, so a repeat is
 //! answered as it would be judged. A new block, a new round or a revert forgets all of them.
+//!
+//! It also counts, for each peer, the verifications that failed at the block, so that a peer
+//! cannot make the pool verify without end (`EVIDENCE_CHECK_BUDGET`).
 
 use std::collections::{BTreeMap, VecDeque};
 
 use heartwood_crypto::transactions::TransactionId;
 
+use crate::check_budgets::{EVIDENCE_CHECK_BUDGET, PeerCounts, Source};
 use crate::errors::Refusal;
 
 /// How many refused ids are kept; the oldest goes first.
@@ -22,6 +26,9 @@ pub(crate) struct EvidenceChecks {
     block: (u32, u32),
     refused: BTreeMap<TransactionId, Refusal>,
     order: VecDeque<TransactionId>,
+    /// The verifications that failed for each peer at `block`. A revert does not clear them: they
+    /// are the work a peer made the pool do, whatever the state is now.
+    failed: PeerCounts,
     /// Whether refusals are kept at all (not for a throwaway).
     keep: bool,
 }
@@ -78,6 +85,20 @@ impl EvidenceChecks {
         }
     }
 
+    /// Whether `source` has had its failed verifications for the block at `height` in `round`:
+    /// its next evidence is not verified. The node's own evidence is never limited.
+    pub(crate) fn budget_spent(&mut self, source: Source, height: u32, round: u32) -> bool {
+        self.at(height, round);
+        matches!(source, Source::Peer(peer) if self.failed.spent(&peer, EVIDENCE_CHECK_BUDGET))
+    }
+
+    /// A verification of evidence from `source` failed.
+    pub(crate) fn charge(&mut self, source: Source) {
+        if let Source::Peer(peer) = source {
+            self.failed.add(peer);
+        }
+    }
+
     /// Forget every refusal: the state the evidence was judged on changed.
     pub(crate) fn forget(&mut self) {
         self.refused.clear();
@@ -87,6 +108,7 @@ impl EvidenceChecks {
     fn at(&mut self, height: u32, round: u32) {
         if self.block != (height, round) {
             self.forget();
+            self.failed.clear();
             self.block = (height, round);
         }
     }

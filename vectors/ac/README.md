@@ -255,6 +255,9 @@ model's own; it is not the height digest of `docs/spec/state.md`, which has the 
 - `tx.decode` and `body.decode` decode with the four features on unless the record names `features` (a map of the four
   feature names to true or false) or, for `body.decode`, `assets_active`.
 - An `ac-bodies` record `tx.decode` with `zero_filled_length` stands for that many zero bytes.
+- A `tx.decode` record has no finality context: none of its records sets `finality.rulesFrom`, so an envelope of type `0 / 1`
+  (`EVIDENCE`) is answered `reserved_type` whatever follows it (`docs/spec/operations.md` section 2). The decoding of evidence is not
+  exercised by these records.
 - An `ac-docs` record `list.check` with `trailing_spaces` stands for its `text` followed by that many spaces (U+0020), so
   that the 4 MiB limit is tested without carrying 4 MiB of spaces.
 

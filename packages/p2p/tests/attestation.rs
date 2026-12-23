@@ -95,7 +95,10 @@ fn plain_and_release_versions_are_signed_and_forwarded_as_v2_attestations() {
 
     let chain = chain(2);
     let tagged = "0.1.0+hw.v0.1.0-testnet.7";
-    for version in ["0.1.0", tagged] {
+    // The activation tag of a later release is forwarded the same way: the store judges and
+    // carries the signed bytes and reads none of the text.
+    let announcing = "0.3.0+at.36000.3.r.testnet.1";
+    for version in ["0.1.0", tagged, announcing] {
         let mut bytes = object(&chain, 1, 2, version);
         // The v2 length still covers one version, immediately followed by the witness.
         let end = BODY_PREFIX_LEN + version.len();
@@ -1015,4 +1018,112 @@ fn judge_with_vector_identity(chain: &KeyedChain, object: &[u8]) -> Result<Verif
     };
     let view = WithIdentity::new(chain, identity);
     AttestationStore::new().offer(&view, object)
+}
+
+/// The activation of the tests' tag, by a stand-in for the online record's grammar.
+fn tag_of(text: &str) -> Option<(u32, u16)> {
+    text.ends_with("+at.36000.3").then_some((36_000, 3))
+}
+
+#[test]
+fn only_a_seats_own_verified_attestation_reaches_the_record_of_announced_activations() {
+    use heartwood_p2p::activation_record::{ActivationRecord, AnnouncingOnline, Attested};
+    use std::sync::Arc;
+
+    let held = chain(2).with_key(address(20), 1, seed(20, 0).public_key());
+    let chain: Arc<KeyedChain> = Arc::new(held);
+    let activations = Arc::new(ActivationRecord::new());
+    let online = Arc::new(Recorded::default());
+    let sink = AnnouncingOnline {
+        online: online.clone(),
+        record: Arc::clone(&activations),
+        chain: chain.clone(),
+        activation_of: tag_of,
+    };
+    let text = "0.3.0+at.36000.3";
+    let store = AttestationStore::new();
+    // A valid signature under a key that is not the validator's: refused, nothing noted.
+    let forged = attest(&chain.identity(), address(2), 2, text, seed_bytes(4, 0));
+    assert_eq!(
+        accept_posted(chain.as_ref(), &store, &sink, &forged),
+        Err(Ignored::BadSignature)
+    );
+    assert_eq!(activations.attested(&address(2)), None);
+    // A registered validator that holds no seat is online, and counts for nothing.
+    let unseated = object(&chain, 20, 2, text);
+    accept_posted(chain.as_ref(), &store, &sink, &unseated).unwrap();
+    assert_eq!(activations.attested(&address(20)), None);
+    assert!(activations.announced(chain.as_ref()).is_empty());
+    // One peer's status reply that carries the ten seats' own attestations: all ten count.
+    let objects: Vec<Vec<u8>> = (0..10).map(|n| object(&chain, n, 2, text)).collect();
+    let verdicts = verified(chain.as_ref(), &store, &objects);
+    for found in &verdicts.fresh {
+        record(&sink, found);
+    }
+    let announced = activations.announced(chain.as_ref());
+    assert_eq!(
+        announced
+            .iter()
+            .map(|a| (a.height, a.protocol_version, a.seats, a.of))
+            .collect::<Vec<_>>(),
+        [(36_000, 3, 10, 53)]
+    );
+    assert_eq!(online.0.lock().unwrap().len(), 11);
+    // The previous round's object presented again is not the newest: nothing changes.
+    let older = object(&chain, 1, 1, "0.3.0");
+    assert_eq!(
+        store
+            .offer_kept(chain.as_ref(), &older)
+            .map(|(_, kept)| kept),
+        Ok(false)
+    );
+    assert_eq!(
+        activations.attested(&address(1)),
+        Some(Attested {
+            round: 2,
+            activation: Some((36_000, 3))
+        })
+    );
+}
+
+/// The keeper is given the record's snapshots in the order the record changed, however many
+/// threads change it: a slow write of an older snapshot never lands after a newer one.
+#[test]
+fn the_record_of_announced_activations_is_kept_in_the_order_it_changes() {
+    use heartwood_p2p::activation_record::{ActivationRecord, AnnouncingOnline};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const ROUNDS: u32 = 40;
+    let chain: Arc<KeyedChain> = Arc::new(chain(2));
+    // What the keeper was given, by the sum of the rounds the snapshot holds: it only grows.
+    let seen = Arc::new(Mutex::new(Vec::<u32>::new()));
+    let keeper = {
+        let seen = Arc::clone(&seen);
+        Box::new(move |kept: &heartwood_p2p::activation_record::Kept| {
+            let total = kept.attested.iter().map(|(_, word)| word.round).sum();
+            std::thread::sleep(Duration::from_micros(200));
+            seen.lock().unwrap().push(total);
+        })
+    };
+    let activations = Arc::new(ActivationRecord::new().kept(keeper));
+    let sink = AnnouncingOnline {
+        online: Arc::new(Recorded::default()),
+        record: Arc::clone(&activations),
+        chain: chain.clone(),
+        activation_of: tag_of,
+    };
+    std::thread::scope(|scope| {
+        for validator in 0..8 {
+            let sink = &sink;
+            scope.spawn(move || {
+                for round in 1..=ROUNDS {
+                    sink.set_version(address(validator), round, "0.3.0+at.36000.3".to_owned());
+                }
+            });
+        }
+    });
+    let seen = seen.lock().unwrap();
+    assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
+    assert_eq!(seen.last().copied(), Some(8 * ROUNDS));
 }

@@ -17,6 +17,7 @@ use heartwood_primitives::{Address, Hrp};
 use serde_json::{Value, json};
 
 use crate::errors::ApiError;
+use crate::plugins::rate_limit::ClientKey;
 use crate::request::Fields;
 use crate::response::Body;
 use crate::routes::{ROUTES, dispatch};
@@ -150,7 +151,8 @@ fn answers() -> String {
             }
             let fields = Fields::from_value(body.clone())
                 .unwrap_or_else(|error: ApiError| panic!("{path}: {}", error.body()));
-            let answer = block_on(dispatch(&context, spec, &fields));
+            let in_process = ClientKey::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            let answer = block_on(dispatch(&context, spec, &fields, in_process));
             let text = match answer {
                 Ok(reply) => match reply.body {
                     Body::Json(value) => format!("{} {value}", reply.status),

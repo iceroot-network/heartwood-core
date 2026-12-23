@@ -25,7 +25,7 @@ use heartwood_p2p::{
     ProcessorParts, SharedPeer,
 };
 use heartwood_p2p_wire::RouteId;
-use heartwood_p2p_wire::replies::{CommonBlock, PeerAddress};
+use heartwood_p2p_wire::replies::{CommonBlock, DiscoveryCandidate, PeerAddress};
 use peer_fakes::*;
 
 /// How the fake client answers a ping.
@@ -97,7 +97,11 @@ impl PeerClient for Client {
         }
     }
 
-    async fn get_peers(&self, _peer: &SharedPeer, _silent: bool) -> Option<Vec<PeerAddress>> {
+    async fn get_peers(
+        &self,
+        _peer: &SharedPeer,
+        _silent: bool,
+    ) -> Option<Vec<DiscoveryCandidate>> {
         unreachable!("acceptance asks for no peers")
     }
 
@@ -197,6 +201,7 @@ const PLAIN: AcceptOptions = AcceptOptions {
     seed: false,
     less_verbose: false,
     dialled: false,
+    discovery_id: None,
 };
 
 #[tokio::test(start_paused = true)]
@@ -371,6 +376,7 @@ async fn discovery_off_refuses_every_candidate() {
         seed: true,
         less_verbose: true,
         dialled: true,
+        ..PLAIN
     };
     assert!(!accept.processor.validate_peer_ip(&mut seed, seeded));
     accept
@@ -449,6 +455,7 @@ async fn the_same_subnet_cap_refuses_all_but_seeds() {
         seed: true,
         less_verbose: true,
         dialled: true,
+        ..PLAIN
     };
     assert!(
         !accept
@@ -484,6 +491,7 @@ async fn one_subnet_cannot_fill_the_table_with_peers_it_was_not_given_as_seeds()
         seed: true,
         less_verbose: true,
         dialled: true,
+        ..PLAIN
     };
     // The default holds a /24 to 16 peers, far under its 256 addresses with sockets.
     for last in 1..=16u8 {
@@ -522,6 +530,7 @@ async fn ipv6_candidates_are_capped_per_48_and_seeds_are_not() {
         seed: true,
         less_verbose: true,
         dialled: true,
+        ..PLAIN
     };
     let valid = |address: &str, options| {
         let mut candidate = candidate(address);
@@ -568,6 +577,7 @@ async fn the_peers_are_capped_at_a_thousand_but_seeds_are_not() {
         seed: true,
         less_verbose: true,
         dialled: true,
+        ..PLAIN
     };
     let mut plain = candidate("192.0.2.1");
     assert!(!accept.processor.validate_peer_ip(&mut plain, PLAIN));

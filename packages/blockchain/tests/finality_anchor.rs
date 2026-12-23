@@ -174,7 +174,7 @@ fn a_store_whose_block_at_the_anchor_height_is_another_stops_the_start_naming_th
     assert_eq!(
         refused.to_string(),
         format!(
-            "The block at height 7 is not the finality anchor's block {}: the start stops",
+            "The block at height 7 is not the finality anchor's block {}: the start stops. The store left the chain this relay finalized, and a rollback below the anchor is refused: stop the relay, move <data>/database aside (keep finality-anchor.json) and start it again to sync from its peers, or put back a copy of the store that holds that block",
             hex::encode(x_id.as_bytes())
         )
     );

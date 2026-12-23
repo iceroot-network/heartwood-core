@@ -373,6 +373,22 @@ pub fn post(
     }
 }
 
+/// [`post`] for a batch that came from `source`.
+pub fn post_from(
+    pool: &mut Pool,
+    world: &mut World,
+    source: heartwood_pool::Source,
+    transaction: &Transaction<Operation>,
+) -> Result<TransactionId, heartwood_pool::Refused> {
+    let result = pool
+        .add_batch_from(source, &[entry(transaction)], &mut world.pool_ctx())
+        .expect("a batch");
+    match result.accepted.first() {
+        Some(id) => Ok(*id),
+        None => Err(result.refused.into_iter().next().expect("a refusal")),
+    }
+}
+
 /// The reason of a refused post.
 pub fn reason(result: &Result<TransactionId, heartwood_pool::Refused>) -> Option<&'static str> {
     result.as_ref().err().map(|refused| refused.refusal.reason)

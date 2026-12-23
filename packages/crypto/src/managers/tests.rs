@@ -687,36 +687,46 @@ fn a_file_by_height_keeps_accepting_a_changing_block_time() {
     }
 }
 
-/// The previous release's files still load: with no entry setting `finality.roundsBySlot` to
-/// `true` (the key does not exist there) a changing `activeValidators` is accepted exactly as
-/// before, with the round length of the first entry, also next to a `false` switch.
+/// `blocks.md`: `activeValidators` is fixed from height 1 and no milestone changes it. A file by
+/// height that sets another value in a later entry is refused as a file by slot is: the round
+/// length would stay the first entry's while the seats, the producer, the resignation guard and
+/// the key enactment read the later one. The same value again still loads.
 #[test]
-fn a_file_by_height_keeps_accepting_a_changing_active_validators() {
+fn a_file_by_height_refuses_an_active_validators_other_than_the_firsts() {
+    for list in [
+        json!([{"height": 1, "activeValidators": 53},
+               {"height": 54, "activeValidators": 10}]),
+        json!([{"height": 1, "activeValidators": 10},
+               {"height": 54, "activeValidators": 53}]),
+        json!([{"height": 1, "activeValidators": 4, "finality.roundsBySlot": false},
+               {"height": 9, "activeValidators": 6}]),
+    ] {
+        let error = Milestones::load(&json!({"milestones": list}).to_string(), Hrp::Tice)
+            .expect_err("refused");
+        assert_eq!(error.code, ConfigCode::ActiveValidatorsChanged, "{list}");
+    }
+    let same = json!({"milestones": [
+        {"height": 1, "activeValidators": 4},
+        {"height": 9, "activeValidators": 4},
+    ]});
+    let loaded = Milestones::load(&same.to_string(), Hrp::Tice).expect("loads");
+    assert_eq!(loaded.seats(), 4);
+}
+
+/// A file of the previous release that changes `activeValidators` no longer loads, also when
+/// its first entry sets none (a round length of 1) and next to a `false` switch.
+#[test]
+fn a_file_by_height_no_longer_accepts_a_changing_active_validators() {
     for list in [
         json!([{"height": 1, "activeValidators": 4},
-               {"height": 9, "activeValidators": 6}]),
-        json!([{"height": 1, "activeValidators": 4, "finality.roundsBySlot": false},
                {"height": 9, "activeValidators": 6}]),
         json!([{"height": 1},
                {"height": 9, "activeValidators": 53}]),
     ] {
-        let loaded =
-            Milestones::load(&json!({"milestones": list}).to_string(), Hrp::Tice).expect("loads");
-        assert_eq!(
-            loaded.at(9).active_validators,
-            list[1]["activeValidators"]
-                .as_u64()
-                .map(|n| u8::try_from(n).unwrap())
-        );
+        let error = Milestones::load(&json!({"milestones": list}).to_string(), Hrp::Tice)
+            .expect_err("refused");
+        assert_eq!(error.code(), "active_validators_changed", "{list}");
     }
-    let loaded = Milestones::load(
-        &json!({"milestones": [{"height": 1, "activeValidators": 4},
-                               {"height": 9, "activeValidators": 6}]})
-        .to_string(),
-        Hrp::Tice,
-    )
-    .expect("loads");
-    assert_eq!(loaded.seats(), 4);
 }
 
 /// `config.md`, the key `finality.roundsBySlot`: a switch is a boolean and never an integer or a
@@ -1104,7 +1114,7 @@ fn the_drill_build_loads_the_test_version_and_the_test_key_and_fingerprints_them
 }
 
 /// The seats of the chain are the `activeValidators` of the first entry, 1 when it sets none; a
-/// later entry that sets the key again does not change them.
+/// later entry may set the key again only to the same value.
 #[test]
 fn the_seats_of_the_chain_are_the_first_entries() {
     let seats_of = |list: Value| {
@@ -1120,12 +1130,8 @@ fn the_seats_of_the_chain_are_the_first_entries() {
     assert_eq!(
         seats_of(json!({"milestones": [
             {"height": 1, "activeValidators": 6},
-            {"height": 40, "activeValidators": 53},
+            {"height": 40, "activeValidators": 6},
         ]})),
         6
-    );
-    assert_eq!(
-        seats_of(json!({"milestones": [{"height": 1}, {"height": 40, "activeValidators": 9}]})),
-        1
     );
 }

@@ -39,6 +39,7 @@ pub fn with_peers(peers: Vec<ApiPeer>, total: u32, now: u32) -> FakeView {
         synced: true,
         now,
         blocks_count: 0,
+        activation: None,
     });
     view.relay_config = Ok(relay_facts(4001, 4003));
     view

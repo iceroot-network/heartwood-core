@@ -143,6 +143,13 @@ struct ShedState {
 
 type Registry = Arc<Mutex<HashMap<u64, Live>>>;
 
+/// An accepted connection, its address and its client's slot (none for a trusted proxy).
+type Admitted<L> = (
+    <L as Listener>::Io,
+    <L as Listener>::Addr,
+    Option<ClientSlot>,
+);
+
 /// A connection's entry in the registry, removed when the connection is dropped.
 struct Entry {
     registry: Registry,
@@ -166,9 +173,8 @@ pub struct EdgeListener<L: Listener> {
     exempt: Vec<IpAddr>,
     live: Registry,
     next_id: AtomicU64,
-    /// A connection that was accepted at the cap and waits for a place, and whether a connection
-    /// was already shed for it.
-    pending: Option<(L::Io, L::Addr, bool)>,
+    /// A connection that was accepted at the cap and waits for a place, with its client's slot.
+    pending: Option<Admitted<L>>,
 }
 
 impl<L: Listener> EdgeListener<L>
@@ -195,8 +201,8 @@ where
 
     /// Ask the oldest idle connection of the client that holds the most places to close, when that
     /// client holds more than the newcomer's own client does: at the cap a client that holds many
-    /// places gives one up for one that holds fewer. Returns whether a connection was asked.
-    fn shed_for(&self, newcomer: Option<ClientKey>) -> bool {
+    /// places gives one up for one that holds fewer. Returns the state of the connection asked.
+    fn shed_for(&self, newcomer: Option<ClientKey>) -> Option<Arc<ShedState>> {
         let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         let mut counts: HashMap<ClientKey, usize> = HashMap::new();
         for connection in live.values() {
@@ -229,49 +235,57 @@ where
                 if let Some(waker) = waker {
                     waker.wake();
                 }
-                return true;
+                return Some(Arc::clone(&connection.state));
             }
         }
-        false
+        None
     }
 
-    /// A place among the connections. At the cap the listener accepts one connection and holds it
-    /// while it asks for an idle connection of the biggest holder to close; it accepts no more
-    /// until that connection has a place.
+    /// A place among the connections. At the cap the listener accepts one connection (one over its
+    /// client's share is closed at once) and holds it while it asks for an idle connection of the
+    /// biggest holder to close; it accepts no more until that connection has a place. It looks
+    /// again every 100 ms, and asks again when none was asked or the asked one stayed busy.
     async fn place(&mut self) -> OwnedSemaphorePermit {
+        let mut asked: Option<Arc<ShedState>> = None;
         loop {
             if let Ok(permit) = Arc::clone(&self.permits).try_acquire_owned() {
                 return permit;
             }
+            let permits = Arc::clone(&self.permits);
             if self.pending.is_none() {
-                let permits = Arc::clone(&self.permits);
                 tokio::select! {
                     permit = permits.acquire_owned() => match permit {
                         Ok(permit) => return permit,
                         // The semaphore is never closed; if it were, nothing more is accepted.
                         Err(_) => std::future::pending().await,
                     },
-                    (io, address) = self.inner.accept() => {
-                        self.pending = Some((io, address, false));
-                    }
+                    (io, address) = self.inner.accept() => self.pending = self.admit(io, address),
                 }
                 continue;
             }
-            let newcomer = match &self.pending {
-                Some((_, address, false)) => address.peer_ip().map(|ip| ip.to_canonical()),
-                _ => None,
-            };
-            if let Some((_, _, asked)) = self.pending.as_mut().filter(|(_, _, asked)| !*asked) {
-                *asked = true;
-                let key = newcomer
-                    .filter(|ip| !self.exempt.contains(ip))
-                    .map(client_key);
-                self.shed_for(key);
+            if asked
+                .as_ref()
+                .is_none_or(|state| !state.shed.load(Ordering::SeqCst))
+            {
+                let key = self.pending.as_ref().and_then(|(_, _, slot)| slot.as_ref());
+                asked = self.shed_for(key.map(|slot| slot.key));
             }
-            match Arc::clone(&self.permits).acquire_owned().await {
-                Ok(permit) => return permit,
-                Err(_) => std::future::pending().await,
+            tokio::select! {
+                permit = permits.acquire_owned() => match permit {
+                    Ok(permit) => return permit,
+                    Err(_) => std::future::pending().await,
+                },
+                () = sleep(Duration::from_millis(100)) => {}
             }
+        }
+    }
+
+    /// The connection with its client's slot, or `None` when the client holds the most it may:
+    /// the connection is then closed at once.
+    fn admit(&self, io: L::Io, address: L::Addr) -> Option<Admitted<L>> {
+        match address.peer_ip() {
+            Some(ip) => self.slot(ip).map(|slot| (io, address, slot)),
+            None => Some((io, address, None)),
         }
     }
 
@@ -306,21 +320,18 @@ where
             // The place comes first: at the cap an idle connection of the biggest holder is asked
             // to close for the connection that waits.
             let permit = self.place().await;
-            let (io, address) = match self.pending.take() {
-                Some((io, address, _)) => (io, address),
-                None => self.inner.accept().await,
+            let admitted = match self.pending.take() {
+                Some(admitted) => Some(admitted),
+                None => {
+                    let (io, address) = self.inner.accept().await;
+                    self.admit(io, address)
+                }
             };
-            let (slot, key) = match address.peer_ip() {
-                Some(ip) => match self.slot(ip) {
-                    Some(slot) => {
-                        let key = slot.as_ref().map(|slot| slot.key);
-                        (slot, key)
-                    }
-                    // The client holds the most it may: this connection is closed at once.
-                    None => continue,
-                },
-                None => (None, None),
+            // The client holds the most it may: this connection is closed at once.
+            let Some((io, address, slot)) = admitted else {
+                continue;
             };
+            let key = slot.as_ref().map(|slot| slot.key);
             let id = self.next_id.fetch_add(1, Ordering::SeqCst);
             let state = Arc::new(ShedState::default());
             let mut guarded = Guarded::new(io, permit, slot, &self.limits);
@@ -870,6 +881,100 @@ mod tests {
         let shed = shed.expect("the shed connection was not closed");
         assert!(shed.is_ok_and(|read| read.is_err()));
         assert!(readers.iter().all(|reader| !reader.is_finished()));
+    }
+
+    /// A reader of each connection, each ending with the result of its first read.
+    fn readers(
+        connections: Vec<Guarded<DuplexStream>>,
+    ) -> Vec<tokio::task::JoinHandle<io::Result<usize>>> {
+        connections
+            .into_iter()
+            .map(|mut io| {
+                tokio::spawn(async move {
+                    let mut buffer = [0_u8; 1];
+                    io.read(&mut buffer).await
+                })
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn at_the_cap_another_idle_connection_is_shed_when_the_asked_one_became_busy() {
+        // Client 7 holds two of the three places, client 8 one; client 9 arrives at the cap.
+        let (inner, _clients) = memory_from(&[7, 7, 8, 9]);
+        let mut listener = EdgeListener::new(inner, &limits(3, 30_000), &[]);
+        let (mut asked, _) = listener.accept().await;
+        let mut others = Vec::new();
+        for _ in 0..2 {
+            others.push(listener.accept().await.0);
+        }
+        let others = readers(others);
+        let placed = tokio::time::timeout(Duration::from_millis(1_500), listener.accept());
+        // The oldest connection of client 7 is asked to close; a request starts on it before it
+        // sees that, so it clears the request and stays.
+        let busy = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let mark = asked.busy().enter();
+            let mut buffer = [0_u8; 1];
+            let read = tokio::time::timeout(Duration::from_millis(50), asked.read(&mut buffer));
+            (mark, read.await.is_err())
+        };
+        let (placed, (_mark, stayed)) = tokio::join!(placed, busy);
+        let (_io, address) = placed.expect("the newcomer was not given a place");
+        assert_eq!(address, ip(9));
+        assert!(stayed, "the busy connection was closed");
+        // The other idle connection of client 7 was asked instead; client 8's was left alone.
+        let mut others = others.into_iter();
+        let shed = others.next().expect("a reader");
+        let shed = tokio::time::timeout(Duration::from_millis(500), shed).await;
+        assert!(shed.is_ok_and(|read| read.is_ok_and(|read| read.is_err())));
+        assert!(others.all(|reader| !reader.is_finished()));
+    }
+
+    #[tokio::test]
+    async fn at_the_cap_a_connection_that_becomes_idle_later_is_shed_for_the_newcomer() {
+        let (inner, _clients) = memory_from(&[7, 7, 8, 9]);
+        let mut listener = EdgeListener::new(inner, &limits(3, 30_000), &[]);
+        let mut connections = Vec::new();
+        let mut marks = Vec::new();
+        for _ in 0..3 {
+            let (io, _) = listener.accept().await;
+            marks.push(io.busy().enter());
+            connections.push(io);
+        }
+        let readers = readers(connections);
+        // Every connection serves a request when the newcomer arrives; they end 200 ms later.
+        let placed = tokio::time::timeout(Duration::from_millis(1_500), listener.accept());
+        let done = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(marks);
+        };
+        let (placed, ()) = tokio::join!(placed, done);
+        let (_io, address) = placed.expect("the newcomer was not given a place");
+        assert_eq!(address, ip(9));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let closed = readers.iter().filter(|reader| reader.is_finished()).count();
+        assert_eq!(closed, 1);
+    }
+
+    #[tokio::test]
+    async fn at_the_cap_a_newcomer_over_its_client_share_is_closed_and_the_next_is_placed() {
+        // Client 7 holds its share of two; its third connection comes before client 9's.
+        let (inner, mut clients) = memory_from(&[7, 7, 8, 7, 9]);
+        let mut edge = limits(3, 30_000);
+        edge.max_per_client = 2;
+        let mut listener = EdgeListener::new(inner, &edge, &[]);
+        let mut connections = Vec::new();
+        for _ in 0..3 {
+            connections.push(listener.accept().await.0);
+        }
+        let _readers = readers(connections);
+        let placed = tokio::time::timeout(Duration::from_millis(1_500), listener.accept()).await;
+        let (_io, address) = placed.expect("the next client was not given a place");
+        assert_eq!(address, ip(9));
+        let mut refused = clients.remove(3);
+        let mut buffer = [0_u8; 1];
+        assert_eq!(refused.read(&mut buffer).await.ok(), Some(0));
     }
 
     #[tokio::test]

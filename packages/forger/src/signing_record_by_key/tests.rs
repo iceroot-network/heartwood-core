@@ -874,3 +874,148 @@ fn a_key_directory_open_to_group_or_others_or_linked_stops_the_start() {
     assert_eq!(mode, 0o700);
     assert!(plain.open().is_ok());
 }
+
+/// The check of a running forger's record: in every state a start accepts and in each it refuses,
+/// it answers as the start does, and it changes nothing, a temporary file of a write under way
+/// included.
+#[cfg(unix)]
+#[test]
+fn the_check_answers_as_a_start_in_every_state_and_changes_nothing() {
+    use crate::signing_record::tests::checks_as_opens;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    let private = |dir: &Path| {
+        let mut made = fs::DirBuilder::new();
+        made.recursive(true).mode(0o700).create(dir).unwrap();
+    };
+    let mode = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let validator = Address::from_bytes([90; 32]);
+    let recorded = |data: &Data| {
+        let mut record = data.open().unwrap();
+        record.record(&key(1), block(3, 1, 9)).unwrap();
+        record
+    };
+    /// A state of the record: its name, whether a start accepts it, and how it is made.
+    type State<'a> = (&'a str, bool, Box<dyn Fn(&Data) + 'a>);
+    let states: Vec<State> = vec![
+        ("no data directory", true, Box::new(|_| {})),
+        ("an empty data directory", true, Box::new(|d| private(&d.0))),
+        (
+            "the forger's directory only",
+            true,
+            Box::new(|d| private(&d.0.join(common::DIRECTORY))),
+        ),
+        (
+            "the key files' directory and no marker",
+            true,
+            Box::new(|d| private(&d.keys())),
+        ),
+        (
+            "a record of no key yet",
+            true,
+            Box::new(|d| drop(d.open().unwrap())),
+        ),
+        ("one key", true, Box::new(|d| drop(recorded(d)))),
+        (
+            "keys of a validator, one retired",
+            true,
+            Box::new(move |d| {
+                let mut record = d.open().unwrap();
+                record
+                    .record_for(Some(&validator), &key(1), block(10, 1, 9))
+                    .unwrap();
+                record
+                    .record_for(Some(&validator), &key(2), block(70, 2, 9))
+                    .unwrap();
+                record.retire_except(&[key(2)]).unwrap();
+            }),
+        ),
+        (
+            "a write under way",
+            true,
+            Box::new(|d| {
+                drop(recorded(d));
+                fs::write(temporary(&file_of(d, &key(2))), b"{\"half").unwrap();
+            }),
+        ),
+        (
+            "the marker's write under way",
+            true,
+            Box::new(|d| {
+                drop(recorded(d));
+                fs::write(temporary(&d.marker()), b"{\"half").unwrap();
+            }),
+        ),
+        (
+            "the earlier layout beside it",
+            true,
+            Box::new(|d| {
+                drop(recorded(d));
+                fs::write(d.0.join(common::DIRECTORY).join(common::FILE), "kept").unwrap();
+            }),
+        ),
+        (
+            "a key file any user may read",
+            false,
+            Box::new(|d| {
+                drop(recorded(d));
+                mode(&file_of(d, &key(1)), 0o644).unwrap();
+            }),
+        ),
+        (
+            "a key files' directory any user may read",
+            false,
+            Box::new(|d| {
+                drop(recorded(d));
+                mode(&d.keys(), 0o755).unwrap();
+            }),
+        ),
+        (
+            "a key file that is not JSON",
+            false,
+            Box::new(|d| {
+                drop(recorded(d));
+                fs::write(file_of(d, &key(1)), "{").unwrap();
+            }),
+        ),
+        (
+            "a key file that is a link",
+            false,
+            Box::new(|d| {
+                drop(recorded(d));
+                let (file, kept) = (file_of(d, &key(1)), d.0.join("kept.json"));
+                fs::rename(&file, &kept).unwrap();
+                symlink(&kept, &file).unwrap();
+            }),
+        ),
+        (
+            "a marker without its key files",
+            false,
+            Box::new(|d| {
+                drop(recorded(d));
+                fs::remove_dir_all(d.keys()).unwrap();
+            }),
+        ),
+        (
+            "a marker of another chain",
+            false,
+            Box::new(|d| {
+                let other = ChainIdentity {
+                    chain_id: 1,
+                    ..CHAIN
+                };
+                drop(KeyIdRecord::open(&d.marker(), &other).unwrap());
+            }),
+        ),
+    ];
+    let good = states.iter().filter(|(_, good, _)| *good).count();
+    assert_eq!(good, 10, "the states a start accepts");
+    for (name, good, make) in &states {
+        let data = Data::new("check");
+        make(&data);
+        let (check, open) = (
+            || KeyIdRecord::check(&data.marker(), &CHAIN),
+            || data.open(),
+        );
+        checks_as_opens(name, &data.0, *good, check, open);
+    }
+}

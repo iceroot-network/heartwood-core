@@ -57,6 +57,7 @@
     clippy::cast_possible_truncation
 )]
 
+pub mod activation_hold;
 pub mod apply;
 mod branch;
 pub mod chain_state;
@@ -87,10 +88,12 @@ pub mod restore;
 pub mod rollback;
 pub mod rules;
 mod runtime;
+pub mod sealing;
 pub mod shadow;
 pub mod sink;
 pub mod stored_sets;
 
+pub use crate::activation_hold::{ActivationHold, activation_quorum};
 pub use crate::apply::{
     AppliedBlock, ApplyStop, ConservationStop, check_conservation, check_supply,
 };

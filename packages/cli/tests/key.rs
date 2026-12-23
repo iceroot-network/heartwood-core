@@ -262,13 +262,24 @@ fn a_passphrase_file_gives_the_text_without_its_line_end_and_is_checked_like_a_k
     private(&file, GOOD, 0o640);
     let error = key::passphrase(&from, "Passphrase", false).err().unwrap();
     assert!(
-        matches!(error, KeyError::Keystore(KeystoreError::Unsafe(_))),
+        matches!(&error, KeyError::Input(why) if why.starts_with("The passphrase file ")),
         "{error:?}"
     );
     assert!(matches!(
         key::passphrase(&PassphraseFrom::File(dir.join("none")), "Passphrase", false),
         Err(KeyError::Keystore(KeystoreError::Missing(_)))
     ));
+    // A file above the 64 KiB the command reads is named as the passphrase file it is.
+    private(&file, &"x".repeat(64 * 1024 + 1), 0o600);
+    let error = key::passphrase(&from, "Passphrase", false).unwrap_err();
+    let wanted = format!(
+        "The passphrase file {} is longer than 64 KiB",
+        file.display()
+    );
+    assert!(
+        matches!(&error, KeyError::Input(why) if why.starts_with(&wanted)),
+        "{error:?}"
+    );
 }
 
 #[test]

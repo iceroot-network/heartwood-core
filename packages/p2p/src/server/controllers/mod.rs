@@ -36,7 +36,7 @@ pub struct ControllerParts {
     pub attestation: Arc<AttestationLinks>,
     /// The served status.
     pub status: Arc<StatusServer>,
-    /// The wall clock.
+    /// The clock: its monotonic reading times scores and bans, its wall time slots and rounds.
     pub clock: Arc<dyn Clock>,
     /// The p2p options: the node's port, `minimumValidatorReach`.
     pub options: Arc<P2pOptions>,

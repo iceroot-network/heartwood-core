@@ -46,7 +46,7 @@ fn peer(n: u8) -> (AnyPublicKey, Hello) {
 fn a_hello_of_the_same_chain_and_the_key_it_was_sent_with_is_accepted() {
     let (key, hello) = peer(2);
     let bytes = hello::encode(&hello).unwrap();
-    let accepted = accept_hello(&local(), &bytes, NodeId::of(&key)).unwrap();
+    let accepted = accept_hello(None, &local(), &bytes, NodeId::of(&key)).unwrap();
     assert_eq!(accepted.node_id, NodeId::of(&key));
     assert_eq!(accepted.validator, None);
     assert!(!accepted.unknown_activation);
@@ -65,7 +65,7 @@ fn each_value_that_differs_is_refused_with_its_own_code() {
     let refused = |change: &dyn Fn(&mut Hello)| {
         let mut hello = good.clone();
         change(&mut hello);
-        check_hello(&local(), &hello, id).unwrap_err()
+        check_hello(None, &local(), &hello, id).unwrap_err()
     };
     assert_eq!(refused(&|h| h.chain_id = CHAIN + 1), HelloRefusal::ChainId);
     assert_eq!(refused(&|h| h.genesis_hash[0] ^= 1), HelloRefusal::Genesis);
@@ -82,7 +82,7 @@ fn each_value_that_differs_is_refused_with_its_own_code() {
     let mut other = good.clone();
     other.version = "9.9.9".to_owned();
     other.api_port = 0;
-    assert!(check_hello(&local(), &other, id).is_ok());
+    assert!(check_hello(None, &local(), &other, id).is_ok());
 }
 
 fn key_other() -> AnyPublicKey {
@@ -96,17 +96,17 @@ fn the_refusals_come_in_the_order_of_the_specifications_table() {
     hello.node_id = NodeId::of(&key_other()).0;
     hello.protocol_version = 2;
     assert_eq!(
-        check_hello(&local(), &hello, id),
+        check_hello(None, &local(), &hello, id),
         Err(HelloRefusal::IncompatibleProtocol)
     );
     hello.genesis_hash = [0; 32];
     assert_eq!(
-        check_hello(&local(), &hello, id),
+        check_hello(None, &local(), &hello, id),
         Err(HelloRefusal::Genesis)
     );
     hello.chain_id = 1;
     assert_eq!(
-        check_hello(&local(), &hello, id),
+        check_hello(None, &local(), &hello, id),
         Err(HelloRefusal::ChainId)
     );
 }
@@ -136,7 +136,8 @@ fn protocol_versions_are_compatible_when_equal_or_one_side_is_about_to_pass_the_
     assert!(!compatible(&with_versions(1, Some((1000, 2))), &plain(3)));
     // Equal versions are compatible whatever either side announces.
     assert!(compatible(&with_versions(1, Some((1000, 2))), &plain(1)));
-    // Both announce: equal versions are compatible, different ones are not.
+    // Both announce: equal versions are compatible, different ones are not from the hellos alone
+    // (a node's own milestones may still admit them: `compatible_on`).
     assert!(compatible(
         &with_versions(1, Some((1000, 2))),
         &with_versions(1, Some((900, 2)))
@@ -147,30 +148,99 @@ fn protocol_versions_are_compatible_when_equal_or_one_side_is_about_to_pass_the_
     ));
 }
 
+/// Milestones that set protocol 1 from height 1, 2 from 1000 and 3 from 2000, with an entry at
+/// 1500 that sets no version.
+fn two_steps() -> Milestones {
+    let text = serde_json::json!({"milestones": [
+        {"height": 1, "activeValidators": 53, "blockTime": 8, "protocolVersion": 1},
+        {"height": 1000, "protocolVersion": 2},
+        {"height": 1500, "blockTime": 7},
+        {"height": 2000, "protocolVersion": 3},
+    ]});
+    Milestones::load(&text.to_string(), heartwood_crypto::managers::Hrp::Tice).unwrap()
+}
+
+#[test]
+fn a_node_admits_every_pair_its_own_milestones_state_at_some_tip_and_no_other() {
+    let schedule = two_steps();
+    let states = [(1, Some((1000, 2))), (2, Some((2000, 3))), (3, None)];
+    for (protocol, next) in states {
+        assert!(
+            states_at_some_tip(&schedule, protocol, next),
+            "{protocol} {next:?}"
+        );
+    }
+    let foreign = [
+        (1, None),
+        (2, None),
+        (1, Some((2000, 3))),
+        (2, Some((1500, 3))),
+        (2, Some((2000, 4))),
+        (3, Some((3000, 4))),
+        (4, None),
+        (1, Some((1, 2))),
+    ];
+    for (protocol, next) in foreign {
+        assert!(
+            !states_at_some_tip(&schedule, protocol, next),
+            "{protocol} {next:?}"
+        );
+    }
+    // Any two states of the schedule are compatible both ways for a node that knows it, and
+    // the two that both announce a step are not from the hellos alone.
+    for (a, b) in states
+        .iter()
+        .flat_map(|a| states.iter().map(move |b| (a, b)))
+    {
+        let (a, b) = (with_versions(a.0, a.1), with_versions(b.0, b.1));
+        assert!(compatible_on(Some(&schedule), &a, &b));
+        assert!(compatible_on(Some(&schedule), &b, &a));
+    }
+    let (behind, ahead) = (
+        with_versions(1, Some((1000, 2))),
+        with_versions(2, Some((2000, 3))),
+    );
+    assert!(!compatible_on(None, &behind, &ahead));
+    // A step of the schedule is no unknown activation; one it does not hold is.
+    let (key, mut hello) = peer(2);
+    hello.next = Some((2000, 3));
+    let id = NodeId::of(&key);
+    let accepted = check_hello(Some(&schedule), &local(), &hello, id).unwrap();
+    assert!(!accepted.unknown_activation);
+    assert!(
+        check_hello(None, &local(), &hello, id)
+            .unwrap()
+            .unknown_activation
+    );
+    hello.next = Some((2500, 3));
+    let accepted = check_hello(Some(&schedule), &local(), &hello, id).unwrap();
+    assert!(accepted.unknown_activation);
+}
+
 #[test]
 fn an_announced_activation_this_node_does_not_know_is_a_warning_and_nothing_else() {
     let (key, mut hello) = peer(2);
     let id = NodeId::of(&key);
     // Nothing announced: nothing to warn of.
     assert!(
-        !check_hello(&local(), &hello, id)
+        !check_hello(None, &local(), &hello, id)
             .unwrap()
             .unknown_activation
     );
     // The peer announces version 2 at height 1000 and this node knows nothing of it: the
     // versions the two state are equal, so the hello is accepted, with a warning.
     hello.next = Some((1000, 2));
-    let accepted = check_hello(&local(), &hello, id).unwrap();
+    let accepted = check_hello(None, &local(), &hello, id).unwrap();
     assert!(accepted.unknown_activation);
     // This node announces the same activation: known.
     let mut ours = local();
     ours.hello.next = Some((1000, 2));
-    let accepted = check_hello(&ours, &hello, id).unwrap();
+    let accepted = check_hello(None, &ours, &hello, id).unwrap();
     assert!(!accepted.unknown_activation);
     // This node is already at version 2: the peer announces what it has passed.
     let mut ahead = local();
     ahead.hello.protocol_version = 2;
-    let accepted = check_hello(&ahead, &hello, id).unwrap();
+    let accepted = check_hello(None, &ahead, &hello, id).unwrap();
     assert!(!accepted.unknown_activation);
     // The peer announces another height for version 2 than this node does: unknown, still allowed
     // by the compatibility rule.
@@ -178,7 +248,7 @@ fn an_announced_activation_this_node_does_not_know_is_a_warning_and_nothing_else
     elsewhere.hello.next = Some((900, 2));
     elsewhere.hello.protocol_version = 1;
     assert!(
-        check_hello(&elsewhere, &hello, id)
+        check_hello(None, &elsewhere, &hello, id)
             .unwrap()
             .unknown_activation
     );
@@ -209,7 +279,7 @@ impl RegisteredKeys for Registered {
 fn accepted_naming(validator: Option<Address>, key: &AnyPublicKey) -> Accepted {
     let mut hello = hello_of(key);
     hello.validator = validator.map(|v| *v.as_bytes());
-    check_hello(&local(), &hello, NodeId::of(key)).unwrap()
+    check_hello(None, &local(), &hello, NodeId::of(key)).unwrap()
 }
 
 #[test]
@@ -273,9 +343,9 @@ fn the_node_id_of_a_forger_link_is_the_id_of_its_consensus_key() {
     let (consensus, _) = (key(4), ());
     let mut hello = hello_of(&consensus);
     hello.validator = Some([0x61; 32]);
-    assert!(check_hello(&local(), &hello, NodeId::of(&consensus)).is_ok());
+    assert!(check_hello(None, &local(), &hello, NodeId::of(&consensus)).is_ok());
     assert_eq!(
-        check_hello(&local(), &hello, NodeId::of(&key(3))),
+        check_hello(None, &local(), &hello, NodeId::of(&key(3))),
         Err(HelloRefusal::NodeId)
     );
 }

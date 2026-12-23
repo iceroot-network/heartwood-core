@@ -1,0 +1,19 @@
+# Line ends: every text file is checked out with LF on every system, whatever core.autocrlf or
+# core.eol a clone sets. The build reads some of these files into the binary (include_str!: the
+# name list, the network files, the store's schema), so a checkout that rewrote them to CRLF
+# would build another program. Git's own test decides what is text; the patterns below never
+# take part in a line-end conversion.
+* text=auto eol=lf
+
+# Binary data, by extension: never converted, never diffed as text.
+*.blb binary
+*.der binary
+*.gz binary
+*.png binary
+*.sig binary
+
+# Byte-exact data, converted never: the fuzz seeds and decoder corpora (some are JSON lines, most
+# are raw bytes), and the vendored crates, whose bytes cargo checks against .cargo-checksum.json.
+*.bin -text
+tools/difftest/tests/fixtures/corpus-replay/** -text
+vendor/** -text

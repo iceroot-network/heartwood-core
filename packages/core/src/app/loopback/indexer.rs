@@ -103,6 +103,59 @@ fn index_height(indexing: &Indexing) -> u32 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_indexer_refreshes_its_relay_before_expiry_and_notices_disconnect() {
+    use heartwood_indexer::IndexState::{CatchingUp, Following};
+    use heartwood_kernel::{Clock, SystemClock};
+    use heartwood_p2p::monitor::CleanseOptions;
+    use heartwood_p2p::peer::RECENTLY_PINGED_MS;
+
+    // Keep both nodes at the same, current genesis block.
+    let epoch = iso(now_seconds() - 1);
+    let shape = Shape::default();
+    let (tree, _) = tree_shaped("status-relay", &epoch, &shape);
+    let (ip, local) = (Ipv4Addr::new(127, 0, 0, 81), Ipv4Addr::new(127, 0, 0, 82));
+    let port = free_port(ip);
+    let (relay, _) = serving_at(&tree.load(), ip, port).await;
+    let id = relay.relay.transport.node_id.to_hex();
+    let (_tree, config) = indexer_tree("status-indexer", &epoch, &shape, (ip, port, &id));
+    let indexing = indexing_at(&config, local, free_port(local)).await;
+    let status = || indexing.index.lock().unwrap().status().unwrap();
+    let network = &indexing.serving.relay;
+    until("the indexer to follow", 10, || status().state == Following).await;
+    let peer = network.repository.get(ip.into()).unwrap();
+    until("the initial fast ping", 5, || {
+        peer.with(|p| p.fast_verification.is_some())
+    })
+    .await;
+
+    // Put the previous answer one upkeep tick short of expiry. An ordinary peer would skip
+    // this ping, leaving the indexer without a relay note while the next reply is in flight.
+    let previous = SystemClock.now_ms() - 90_000;
+    peer.with(|p| p.last_pinged = Some(previous));
+    let refresh = || network.monitor.cleanse_peers(CleanseOptions::default());
+    refresh().await;
+    assert!(peer.with(|p| p.recently_pinged(previous + RECENTLY_PINGED_MS)));
+    assert_eq!(status().state, Following);
+
+    // The indexer's inbound session can close while its outbound connection still works.
+    peer.with(|p| p.stale = true);
+    until("a fresh answer after the inbound close", 5, || {
+        assert_eq!(status().state, Following);
+        peer.with(|p| !p.stale)
+    })
+    .await;
+
+    relay.stop(Ok(())).await.unwrap();
+    refresh().await;
+    until("loss of the configured relay", 5, || {
+        let s = status();
+        s.state == CatchingUp && s.relay.is_none()
+    })
+    .await;
+    indexing.stop(Ok(())).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_indexer_follows_a_relay_from_genesis_restarts_to_the_same_state_and_reverts_with_the_chain()
  {
     let epoch = iso(now_seconds() - 1);
@@ -355,6 +408,18 @@ async fn an_indexer_follows_a_relay_from_genesis_restarts_to_the_same_state_and_
         assert_eq!(answer["chain_id"], config.crypto.network.chain_id);
         let (status, answer) = super::api_post(
             address,
+            "/api/name/list",
+            &serde_json::json!({ "network_identifier": network, "limit": 1 }),
+        )
+        .await;
+        assert_eq!(status, 200, "{answer}");
+        let names = answer["names"].as_array().unwrap();
+        assert_eq!(names.len(), 1);
+        assert!(names[0]["name"].is_string() && names[0]["holder"].is_string());
+        assert_eq!(names[0]["registration_height"], 1);
+        assert_eq!(names[0]["validator"], true);
+        let (status, answer) = super::api_post(
+            address,
             "/api/search/blocks",
             &serde_json::json!({ "network_identifier": network, "limit": 1 }),
         )
@@ -499,6 +564,7 @@ fn a_start_saves_the_genesis_block_once_and_takes_blocks_the_node_never_kept_bac
         terms: Vec::new(),
         registrations: Vec::new(),
         keys: Vec::new(),
+        nonces: Vec::new(),
         rounds: Vec::new(),
         statuses: Vec::new(),
         weights: Vec::new(),

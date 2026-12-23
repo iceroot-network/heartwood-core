@@ -2,16 +2,15 @@
 //! new epoch, and
 //! waiting for a height.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use heartwood_crypto::managers::epoch_seconds;
-use heartwood_kernel::Clock;
 use heartwood_kernel::config::app::{self, Role as AppRole};
 use heartwood_kernel::config::env;
 use serde_json::Value;
@@ -19,8 +18,8 @@ use serde_json::Value;
 use crate::devnet::manifest::{crypto_files, hashes, io, remove, write};
 use crate::devnet::release::replay;
 use crate::devnet::report::node_env;
-use crate::devnet::{API_PORT, epoch_after, init, test_bind};
 use crate::devnet::{InitOptions, Manifest, ManifestNode, NodeSelection, Result, Tools, chain};
+use crate::devnet::{epoch_after, init_with, test_bind};
 use crate::errors::{DevnetError, HttpError, ProcessError};
 use crate::seams::{ProcessOps, Role};
 
@@ -34,14 +33,12 @@ const RESTAMP_WITHIN_MS: i64 = 10_000;
 const STORE: &str = "database/blockchain.db";
 /// The forger's signing record directory, under its data directory.
 const RECORD_DIR: &str = "forger";
+/// The directory of the records by validator, under [`RECORD_DIR`]: one file per validator.
+const BY_VALIDATOR: &str = "signing-record-by-validator";
 /// The statement that lets a validator with no signing record and no block forge: every validator
-/// the forger holds has never signed (`docs/finality.md`, section 12). At the genesis start of a
-/// devnet no validator has a block, which `first_start_flag` checks before it is given.
+/// the forger holds has never signed (`docs/finality.md`, section 12). The forger ignores it for a
+/// validator that has a record and refuses it for one that has a block on the chain.
 const FIRST_START_FLAG: &str = "--never-signed";
-/// The height of the genesis block: a chain at this height holds no block of any validator.
-const GENESIS_HEIGHT: u32 = 1;
-/// The reads of a relay's status that the first-start decision tries, one a second.
-const GENESIS_POLLS: u32 = 10;
 /// Roles of nodes to act on, in order.
 type Targets = Vec<(u32, Role)>;
 /// The roles in the order a start acts on them, and a stop in the other.
@@ -55,7 +52,8 @@ const STOP: [Role; 3] = [Role::Forger, Role::Core, Role::Relay];
 /// chain is made again with its epoch `epoch_delay` seconds after the clock's time when the epoch
 /// is less than 10 s away or past, no process of the devnet runs and no node has a chain store;
 /// the epoch is part of the genesis, so the genesis hash changes with it, and every forger's
-/// signing record is removed.
+/// signing record is removed. On a devnet by slot, the forgers and core processes start with
+/// `--never-signed` (see `first_start_flag`).
 pub fn start(root: &Path, selection: &NodeSelection, tools: &Tools<'_>) -> Result<()> {
     start_with(root, selection, &StartOptions::default(), tools)
 }
@@ -88,7 +86,7 @@ pub fn start_with(
             return Err(ProcessError::AlreadyRunning { name }.into());
         }
     }
-    if !options.keep_epoch && restamp_due(&root, &manifest, tools.ops, tools.clock)? {
+    if !options.keep_epoch && restamp_due(&root, &manifest, tools)? {
         restamp(&root, &mut manifest, tools)?;
     }
     launch(&manifest, &picked, role, !options.no_wait, tools)
@@ -116,11 +114,17 @@ pub fn stop_node(root: &Path, k: u32, role: Option<Role>, kill: bool, tools: &To
     stop(root, &NodeSelection { nodes, role }, kill, tools)
 }
 
-/// Restart node `node` gracefully (`restart-node`): the forger stops before the relay, the relay
-/// starts before the forger, each with its environment read again. Refused, before anything
-/// stops, when the node does not have the selected role, a selected role does not run or
-/// [`start`]'s checks fail. The chain never changes.
-pub fn restart_node(root: &Path, node: u32, role: Option<Role>, tools: &Tools<'_>) -> Result<()> {
+/// Restart node `node` (`restart-node`): the forger stops before the relay, gracefully or with
+/// `kill` by SIGKILL, and the relay starts before the forger, each with its environment read
+/// again. Refused, before anything stops, when the node does not have the selected role, a
+/// selected role does not run or [`start`]'s checks fail. The chain never changes.
+pub fn restart_node(
+    root: &Path,
+    node: u32,
+    role: Option<Role>,
+    kill: bool,
+    tools: &Tools<'_>,
+) -> Result<()> {
     let (root, manifest) = open(root)?;
     let picked = [manifest.node(node)?.index];
     refuse_missing_role(&manifest, &picked, role)?;
@@ -132,7 +136,7 @@ pub fn restart_node(root: &Path, node: u32, role: Option<Role>, tools: &Tools<'_
             return Err(ProcessError::NotRunning { name }.into());
         }
     }
-    stop_nodes(&manifest, &picked, role, false, tools.ops)?;
+    stop_nodes(&manifest, &picked, role, kill, tools.ops)?;
     launch(&manifest, &picked, role, true, tools)
 }
 
@@ -165,8 +169,9 @@ pub fn reset(root: &Path, node: u32, tools: &Tools<'_>) -> Result<()> {
 /// `reset --regenerate`: stop every process of the devnet, delete its files and make it again
 /// with the layout its manifest records: the same counts, addresses, failover forgers and
 /// settings, a new chain with its epoch `epoch_delay` seconds after the clock's time, and, with
-/// `seed`, another seed for the ceremony. Every node starts from nothing, so no chain store and
-/// no signing record survives.
+/// `seed`, another seed for the ceremony, and the releases of `milestone-append` made again on
+/// the new files before the manifest is written. Every node starts from nothing, so no chain store
+/// and no signing record survives. A failure (a release refused, say) leaves the old devnet.
 pub fn regenerate(root: &Path, seed: Option<&str>, tools: &Tools<'_>) -> Result<Manifest> {
     let (root, old) = open(root)?;
     let releases = old.releases.clone();
@@ -189,11 +194,7 @@ pub fn regenerate(root: &Path, seed: Option<&str>, tools: &Tools<'_>) -> Result<
         milestone_entries: old.milestone_entries,
         node_options: old.node_options,
     };
-    let made = init(&root, &options, tools.generator, tools)?;
-    match releases.is_empty() {
-        true => Ok(made),
-        false => replay(&root, &releases),
-    }
+    init_with(&root, &options, &releases, tools.generator, tools)
 }
 
 /// Wait until node `node`'s relay, or with `None` every relay whose API answers (one at least),
@@ -349,7 +350,8 @@ fn listener_hosts(node: &ManifestNode, tools: &Tools<'_>) -> Result<Vec<(String,
 }
 
 /// Start the picked roles: the relays and core processes (their listeners test-bound first),
-/// then, once their APIs answer when `wait` is set, the forgers.
+/// then, once their APIs answer when `wait` is set, the forgers; each forger and core process
+/// with the first-start flag when [`first_start_flag`] gives it.
 fn launch(
     manifest: &Manifest,
     picked: &[u32],
@@ -368,7 +370,8 @@ fn launch(
     let relays = nodes(true)?;
     test_bind(relays.iter().flat_map(|(node, _)| [node.p2p(), node.api()]))?;
     for (node, role) in &relays {
-        begin(tools, node, *role, false)?;
+        let flag = *role == Role::Core && first_start_flag(manifest, node, *role);
+        begin(tools, node, *role, flag)?;
     }
     // Any answer shows that an API listens, a refusal or an unready node's included.
     let answers = |node: &ManifestNode| match tools.api.node_status(node.api()) {
@@ -390,15 +393,8 @@ fn launch(
         }
         (tools.pause)(Duration::from_secs(1));
     }
-    let forgers = nodes(false)?;
-    // Decided once, before the first forger starts: a forger that starts a moment after another
-    // must not find the chain moved by the first one's block.
-    let fresh = match wait {
-        true => fresh_forgers(manifest, forgers.iter().map(|(node, _)| *node), tools),
-        false => BTreeSet::new(),
-    };
-    for (node, role) in forgers {
-        begin(tools, node, role, fresh.contains(&node.index))?;
+    for (node, role) in nodes(false)? {
+        begin(tools, node, role, first_start_flag(manifest, node, role))?;
     }
     Ok(())
 }
@@ -413,69 +409,53 @@ fn begin(tools: &Tools, node: &ManifestNode, role: Role, first_start: bool) -> R
         .start(&node.instance(role), &node_env(node)?, args)?)
 }
 
-/// The forgers among `nodes` that start with the first-start flag: those of a development devnet
-/// by slot, started as a `forger` (a `core` process has no such flag and is never one of `nodes`), that hold no signing
-/// record file of any layout and whose relays all stand at the genesis block. That is a validator
-/// that has never signed (`docs/finality.md` section 12: no block on the chain and no record
-/// file); the forger itself refuses the flag otherwise. A relay that does not answer counts as
-/// not at the genesis block, so a start that does not wait for the relays' APIs passes no flag.
-/// The network is the one the forger is started with (`--network`): the flag goes to a node of a
-/// development network only.
-fn fresh_forgers<'a>(
-    manifest: &Manifest,
-    nodes: impl Iterator<Item = &'a ManifestNode>,
-    tools: &Tools,
-) -> BTreeSet<u32> {
-    let fresh = |node: &&ManifestNode| {
-        let network = node.instance(Role::Forger).network;
-        let record = has_record_files(node);
-        // The relays are asked last, only when the rest holds.
-        first_start_flag(&network, manifest.rounds_by_slot, record, || {
-            let hosts = &node.forger_hosts;
-            !hosts.is_empty() && hosts.iter().all(|host| at_genesis(host, tools))
-        })
+/// Whether `role` of `node` starts with the first-start flag: the network it is started with
+/// (`--network`) is a development network, the chain counts its rounds by slot (the flag does
+/// nothing on a chain by height), and the forger's record directory holds nothing but records by
+/// validator ([`other_than_records`]). Given at every start, not only the first: a devnet stopped
+/// before each of its validators forged once would otherwise keep the others from forging. The
+/// forger itself ignores the flag for a validator that has a record and refuses it for one that has
+/// a block on the chain (`docs/finality.md` section 12), so a record deleted by hand stays refused.
+fn first_start_flag(manifest: &Manifest, node: &ManifestNode, role: Role) -> bool {
+    let network = node.instance(role).network;
+    flag_rule(&network, manifest.rounds_by_slot, || {
+        other_than_records(node)
+    })
+}
+
+/// [`first_start_flag`] of a node started with `network`, on a chain by slot when `by_slot`; the
+/// record directory is read last, only when the rest holds.
+fn flag_rule(network: &str, by_slot: bool, other: impl FnOnce() -> bool) -> bool {
+    heartwood_kernel::is_devnet_network(network) && by_slot && !other()
+}
+
+/// Whether the forger's record directory of `node` holds anything but the directory of the records
+/// by validator with files in it: a record of an earlier layout, another entry, or a directory or
+/// a link among the records (which a start does not guess about). A directory that cannot be read
+/// counts as holding something.
+fn other_than_records(node: &ManifestNode) -> bool {
+    // The paths of a directory's entries; none when it cannot be read, empty when it is missing.
+    let list = |dir: &Path| match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok(),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
     };
-    nodes.filter(fresh).map(|node| node.index).collect()
-}
-
-/// Whether the relay at `host` stands at the genesis block and is behind nobody. A relay whose API
-/// listens but does not give its status yet (it is starting, or the rate limit refused the read)
-/// is asked again, a second apart, [`GENESIS_POLLS`] times in all; one that never answers is not
-/// at the genesis block, as far as this knows.
-fn at_genesis(host: &SocketAddr, tools: &Tools) -> bool {
-    let api = SocketAddr::new(host.ip(), API_PORT);
-    for poll in 1..=GENESIS_POLLS {
-        if let Ok(status) = tools.api.node_status(api) {
-            return status.now == GENESIS_HEIGHT && status.blocks_count == 0;
-        }
-        if poll < GENESIS_POLLS {
-            (tools.pause)(Duration::from_secs(1));
-        }
-    }
-    false
-}
-
-/// Whether a forger starts with the first-start flag: the network is a development network, the
-/// chain counts its rounds by slot (the flag does nothing on a chain by height), the validators
-/// hold no record file of any layout, and, last, the chain stands at the genesis block.
-fn first_start_flag(
-    network: &str,
-    by_slot: bool,
-    record_files: bool,
-    at_genesis: impl FnOnce() -> bool,
-) -> bool {
-    heartwood_kernel::is_devnet_network(network) && by_slot && !record_files && at_genesis()
-}
-
-/// Whether the forger's record directory of `node` holds anything: a record of any layout, or a
-/// directory or a file that is none (which a start does not guess about). A directory that cannot
-/// be read counts as holding something.
-fn has_record_files(node: &ManifestNode) -> bool {
-    let dir = node.paths().data.join(RECORD_DIR);
-    match fs::read_dir(&dir) {
-        Ok(mut entries) => entries.next().is_some(),
-        Err(error) => error.kind() != ErrorKind::NotFound,
-    }
+    let is = |path: &Path, dir: bool| {
+        let meta = fs::symlink_metadata(path);
+        meta.is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() })
+    };
+    let Some(entries) = list(&node.paths().data.join(RECORD_DIR)) else {
+        return true;
+    };
+    entries.iter().any(|path| {
+        let records = (path.file_name() == Some(BY_VALIDATOR.as_ref()) && is(path, true))
+            .then(|| list(path))
+            .flatten();
+        records.is_none_or(|records| !records.iter().all(|record| is(record, false)))
+    })
 }
 
 /// Stop the picked roles, forgers first, skipping those that do not run.
@@ -503,9 +483,8 @@ pub(crate) fn stop_nodes(
 }
 
 /// Whether a start makes the chain again with a new epoch: the epoch is less than 10 s away or
-/// past, no process of the devnet runs, and no node has a chain store (a node that had one may
-/// hold blocks above height 1, whose slots a new epoch would move).
-fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Clock) -> Result<bool> {
+/// past, and the devnet never ran (see [`never_ran`]).
+fn restamp_due(root: &Path, m: &Manifest, tools: &Tools<'_>) -> Result<bool> {
     let Some(epoch) = epoch_seconds(&m.epoch) else {
         let (root, reason) = (
             root.to_path_buf(),
@@ -514,9 +493,15 @@ fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Cloc
         return Err(DevnetError::Manifest { root, reason });
     };
     let epoch_ms = i64::from(epoch).saturating_mul(1_000);
-    if epoch_ms.saturating_sub(clock.now_ms()) >= RESTAMP_WITHIN_MS {
+    if epoch_ms.saturating_sub(tools.clock.now_ms()) >= RESTAMP_WITHIN_MS {
         return Ok(false);
     }
+    never_ran(m, tools.ops)
+}
+
+/// Whether the devnet never ran: no node has a chain store (a node that had one may hold blocks
+/// above height 1) and no process of the devnet runs.
+fn never_ran(m: &Manifest, ops: &dyn ProcessOps) -> Result<bool> {
     for node in &m.nodes {
         if fs::symlink_metadata(node.paths().data.join(STORE)).is_ok() {
             return Ok(false);
@@ -533,8 +518,9 @@ fn restamp_due(root: &Path, m: &Manifest, ops: &dyn ProcessOps, clock: &dyn Cloc
 /// Make the chain again with its epoch `epoch_delay` seconds after the clock's time: the
 /// generator writes `genesis/` over the old chain (the keys are the fixture's and stay), the new
 /// crypto files go to every node, every forger's signing record is removed (it is bound to the
-/// old genesis hash), and the manifest records the new epoch, genesis hash and file hashes. A
-/// crash in the middle leaves files that differ from the manifest, which `start` refuses.
+/// old genesis hash), the releases of `milestone-append` are made again on the new files, and then
+/// the manifest records the new epoch, genesis hash, file hashes and releases. A crash in the
+/// middle, or a release refused, leaves files that differ from the manifest, which `start` refuses.
 fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()> {
     let epoch = epoch_after(tools.clock.now_ms(), manifest.epoch_delay)?;
     let genesis = root.join("genesis");
@@ -560,6 +546,9 @@ fn restamp(root: &Path, manifest: &mut Manifest, tools: &Tools<'_>) -> Result<()
     manifest.crypto_hashes = hashes(&crypto_files(&genesis.join("crypto"))?);
     manifest.genesis_hash = made.genesis_hash;
     manifest.epoch = made.epoch;
+    // The new milestones files hold no release: the releases are made again, as `regenerate` does.
+    let releases = std::mem::take(&mut manifest.releases);
+    replay(manifest, &releases)?;
     manifest.write(root)
 }
 
@@ -569,11 +558,9 @@ mod tests {
 
     #[test]
     fn the_first_start_flag_needs_every_condition_and_a_development_network() {
-        let flag = |network, by_slot, record, genesis| {
-            first_start_flag(network, by_slot, record, || genesis)
-        };
-        assert!(flag("devnet", true, false, true));
-        assert!(flag("devnet-lab", true, false, true));
+        let flag = |network, by_slot, other| flag_rule(network, by_slot, || other);
+        assert!(flag("devnet", true, false));
+        assert!(flag("devnet-lab", true, false));
         for network in [
             "mainnet",
             "testnet",
@@ -581,21 +568,20 @@ mod tests {
             "iceroot-testnet",
             "devnetx",
         ] {
-            assert!(!flag(network, true, false, true), "{network}");
+            assert!(!flag(network, true, false), "{network}");
         }
-        assert!(!flag("devnet", false, false, true));
-        assert!(!flag("devnet", true, true, true));
-        assert!(!flag("devnet", true, false, false));
+        assert!(!flag("devnet", false, false));
+        assert!(!flag("devnet", true, true));
     }
 
     #[test]
-    fn the_chain_is_not_asked_when_another_condition_already_fails() {
-        let asked = std::cell::Cell::new(false);
-        let ask = || {
-            asked.set(true);
-            true
+    fn the_records_are_not_read_when_another_condition_already_fails() {
+        let read = std::cell::Cell::new(false);
+        let other = || {
+            read.set(true);
+            false
         };
-        assert!(!first_start_flag("mainnet", true, false, ask));
-        assert!(!asked.get());
+        assert!(!flag_rule("mainnet", true, other));
+        assert!(!read.get());
     }
 }

@@ -8,9 +8,9 @@ Options:
       --rollback                      Put the previous binary (heartwood.prev) back, and restart as an update does
       --reinstall                     Download, check and install the installed release again
       --release-dir <DIR>             Read the release's files (and the channel file) from this directory instead of downloading
-  -y, --yes                           Confirm without asking
+  -y, --yes                           Confirm the update without prompts. Never authorize a chain rollback
       --force                         The same as --yes; it does not choose what is restarted
-      --restart                       Restart every running role of the tokens on the new binary
+      --restart                       Restart running roles and start compatible stopped roles, including forgers
       --restart-relay                 Restart the relay (and its running forger: stopped first, started after the relay's sync)
       --restart-forger                Restart the forger (only one that runs; it starts after its running relay is synced)
       --restart-core                  Restart the core role (and a running forger of its token, as for the relay)

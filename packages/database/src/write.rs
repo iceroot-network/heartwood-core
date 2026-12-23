@@ -583,8 +583,12 @@ pub(crate) fn delete_milestone_entries(connection: &Connection) -> Result<(), Da
     Ok(())
 }
 
-pub(crate) fn put_meta(connection: &Connection, meta: &ChainMeta) -> Result<(), DatabaseError> {
-    if meta.schema_version != crate::connection::SCHEMA_VERSION {
+pub(crate) fn put_meta(
+    connection: &Connection,
+    meta: &ChainMeta,
+    activation: Option<u32>,
+) -> Result<(), DatabaseError> {
+    if meta.schema_version != crate::sealing::version(activation) {
         return Err(invalid(
             "meta",
             "the schema version is not the one this build writes",

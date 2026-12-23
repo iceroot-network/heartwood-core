@@ -1,0 +1,2 @@
+200 OK {"content-type": "application/json; charset=utf-8", "content-length": "77"}
+{"network_identifiers":[{"blockchain":"iceroot","network":"iceroot-devnet"}]}

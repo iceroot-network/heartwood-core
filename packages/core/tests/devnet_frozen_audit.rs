@@ -117,9 +117,7 @@ impl Drop for Stop<'_> {
 /// The transaction generator of this workspace, built into this target directory when it is not
 /// there yet.
 fn txgen() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().and_then(Path::parent).unwrap().to_path_buf();
-    let binary = dir.join("heartwood-txgen");
+    let binary = Path::new(env!("CARGO_BIN_EXE_heartwood")).with_file_name("heartwood-txgen");
     if !binary.exists() {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let args = ["build", "--locked", "-p", "heartwood-txgen"];

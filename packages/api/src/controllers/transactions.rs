@@ -16,6 +16,7 @@ use crate::context::ApiContext;
 use crate::errors::{ApiCode, ApiError};
 use crate::facts::Facts;
 use crate::items::Item;
+use crate::plugins::rate_limit::ClientKey;
 use crate::render::{self, Placement};
 use crate::request::Fields;
 use crate::response::{Answer, Reply, transaction_identifier};
@@ -159,8 +160,8 @@ fn read_submission(
     }
 }
 
-/// `/transaction/submit`.
-pub async fn submit(context: &ApiContext, fields: &Fields) -> Answer {
+/// `/transaction/submit` from `client`.
+pub async fn submit(context: &ApiContext, fields: &Fields, client: ClientKey) -> Answer {
     let items = submissions(context, fields)?;
     if context.peers.sync().far_behind {
         return Err(ApiError::new(ApiCode::NodeSyncing));
@@ -202,7 +203,7 @@ pub async fn submit(context: &ApiContext, fields: &Fields) -> Answer {
     let mut broadcast: Vec<Value> = Vec::new();
     let mut excess: Vec<Value> = Vec::new();
     if !entries.is_empty() {
-        let result = context.submitter.submit(entries).await?;
+        let result = context.submitter.submit(client, entries).await?;
         accepted = result
             .accepted
             .iter()

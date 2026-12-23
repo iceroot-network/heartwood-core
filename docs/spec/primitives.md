@@ -211,8 +211,8 @@ entry = u8 scheme ‖ u8 member ‖ u16 key_len ‖ key_len bytes ‖ u16 sig_le
 ```
 
 - `count` is 1 to 5, the milestone's `multisig.maxKeys` (`witness_count_zero`,
-  `witness_count_high`); it is 0 only in the genesis
-  issuance, which carries no signature (`transactions.md`).
+  `witness_count_high`). Genesis issuance and `EVIDENCE` have a count of 0. The signatures for
+  `EVIDENCE` are in its body (`transactions.md`, `operations.md`).
 - `scheme` is `0x02` (`bad_scheme`). `sig_len` is 3,309 (`bad_signature_length`).
 - `member` is the index of the signer: 0 is the account key and 1 is the second key; for a
   multisig account it is the index of the member key. Members are strictly increasing

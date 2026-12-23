@@ -177,7 +177,7 @@ impl Announcements {
         if accepted.is_empty() {
             return;
         }
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         for (id, bytes) in accepted {
             if !queue.ids.insert(id) {
@@ -204,7 +204,7 @@ impl Announcements {
     /// [`POSTS_PER_WINDOW`] requests in the last [`ANNOUNCE_WINDOW_MS`]. The peer's cursor moves
     /// over everything looked at, so no item is offered to a peer twice.
     pub fn next_for(&self, ip: IpAddr) -> Option<Vec<Vec<u8>>> {
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         while (queue.items.front())
             .is_some_and(|item| now.saturating_sub(item.at_ms) >= ANNOUNCE_LIFETIME_MS)
@@ -253,7 +253,7 @@ impl Announcements {
     /// been out of the list for [`ANNOUNCE_LIFETIME_MS`] (no item it was offered is still queued),
     /// and of the peers that left longest ago when more than [`PEER_MEMORY`] are held.
     pub fn keep_only(&self, live: &[IpAddr]) {
-        let now = self.clock.now_ms();
+        let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         for ip in live {
             queue.seen.insert(*ip, now);
@@ -504,6 +504,26 @@ mod tests {
         assert_eq!(queue.next_for(ip(1)).map(|batch| batch.len()), Some(2));
         // Another peer has a window of its own.
         assert_eq!(queue.next_for(ip(2)).map(|batch| batch.len()), Some(2));
+    }
+
+    #[test]
+    fn a_step_of_the_wall_clock_moves_no_window_no_life_and_no_memory_of_a_peer() {
+        for step in [-3_600_000, 3_600_000] {
+            let (queue, clock) = queue(20);
+            queue.push(None, (1..=6).map(item).collect());
+            queue.keep_only(&[ip(1)]);
+            assert!(queue.next_for(ip(1)).is_some() && queue.next_for(ip(1)).is_some());
+            clock.step(step);
+            // The window is full until 4 s have passed, whatever the wall clock reads.
+            assert_eq!(queue.next_for(ip(1)), None, "{step}");
+            // A peer that left a moment ago keeps its place.
+            queue.keep_only(&[]);
+            assert!(queue.queue().cursors.contains_key(&ip(1)), "{step}");
+            clock.advance(ANNOUNCE_WINDOW_MS);
+            // What was queued before the step is still offered.
+            let rest = Some(vec![vec![5; 10], vec![6; 10]]);
+            assert_eq!(queue.next_for(ip(1)), rest, "{step}");
+        }
     }
 
     #[test]

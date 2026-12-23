@@ -37,6 +37,7 @@ use heartwood_database::Settings;
 use heartwood_forger::node_seed::LockedSeed;
 use heartwood_kernel::Clock;
 use heartwood_kernel::bus::EventBus;
+use heartwood_p2p::activation_record::ActivationRecord;
 use heartwood_p2p::attestation_links::AttestationLinks;
 use heartwood_p2p::conflict::ConflictSanctions;
 use heartwood_p2p::diversity::Sampler;
@@ -75,9 +76,7 @@ use super::network::{NetworkRules, hosted_validators, pinned_genesis};
 use super::publish::{self, BusListener, PublishParts};
 use super::seed_start::{self, SeedRefresh};
 use super::services::{BlockSources, Links, MonitorSide, NodeCalls, RelayServices};
-use super::transport::{
-    KnownIds, LearningRules, NodeTransport, TransportParts, compose, operator_pins,
-};
+use super::transport::{KnownIds, NodeTransport, TransportParts, compose, operator_pins};
 use crate::commands::relay::RelayRun;
 use crate::config::{Package, RelayConfig};
 use crate::lock::{self, ProcessLock};
@@ -400,6 +399,9 @@ pub fn prepare_with(
     // No key log, as the profile requires of every start.
     refuse_key_log().map_err(config)?;
     check_stop(stop)?;
+    if let Some(height) = heartwood_crypto::managers::config::SEALING_HEIGHT {
+        heartwood_database::sealing::require_ready(&relay.paths.data, height).map_err(component)?;
+    }
     // The node key, opened once.
     let key = open_node_key(&relay.paths.config, &relay.network, &relay.token, unlock)?;
     check_stop(stop)?;
@@ -416,6 +418,17 @@ pub fn prepare_with(
     )
     .map_err(component)?;
     check_stop(stop)?;
+    if store.database().activation().is_some()
+        && crate::markers::honoured(&relay.replay_marker(), &relay.paths.data)
+    {
+        heartwood_blockchain::restore::check_before_clear(
+            store.database(),
+            &rules,
+            &pinned,
+            &genesis_bytes,
+        )
+        .map_err(component)?;
+    }
     clear_saved_states(relay, &mut store)?;
     check_stop(stop)?;
     let restored = restore(&mut store, &rules, &pinned, &genesis_bytes).map_err(component)?;
@@ -649,6 +662,7 @@ pub(super) fn warn_weak_key(path: &Path, weak: bool) {
 pub(crate) fn check_started_node_key(
     instance: &heartwood_cli::instance::Instance,
     passphrase_file: Option<&Path>,
+    flag: Option<&str>,
 ) -> Result<(), RelayError> {
     // Before the key file or the passphrase is read.
     super::hardening::harden_process_for(&instance.network).map_err(config)?;
@@ -665,12 +679,27 @@ pub(crate) fn check_started_node_key(
         )
         .map_err(config)?;
         return Err(config(format!(
-            "{} names an encrypted key file, and a started relay has no terminal to ask for its passphrase: give --passphrase-file (a service manager's credential), or run the relay in the foreground with `relay run`",
-            node_key::path(dir).display()
+            "{} names an encrypted key file, and {}",
+            node_key::path(dir).display(),
+            no_terminal(instance.role, flag)
         )));
     }
     let unlock = Unlocker::new(passphrase_file.map(Path::to_path_buf));
     open_node_key(dir, &instance.network, &instance.token, &unlock).map(|_| ())
+}
+
+/// Why a started `role` cannot open a sealed key, and what to do: give `flag`, the option of the
+/// command that starts it (`None`: the command takes none, so start the role again with one), or
+/// run the role in the foreground.
+pub(crate) fn no_terminal(role: Role, flag: Option<&str>) -> String {
+    let name = role.name();
+    let give = match flag {
+        Some(flag) => format!("give {flag}"),
+        None => format!("stop it and start it with `{name} start --passphrase-file PATH`"),
+    };
+    format!(
+        "a started {name} has no terminal to ask for its passphrase: {give} (a service manager's credential), or run the {name} in the foreground with `{name} run`"
+    )
 }
 
 /// The addresses the host itself has, which are never peers: Linux's local IPv4 routes and its
@@ -698,10 +727,10 @@ pub fn interfaces() -> Vec<IpAddr> {
     addresses
 }
 
-type Client = Communicator<Connector, PeerVerifier, LearningRules<Rules>>;
-type Acceptor = IdentifyingAcceptor<PeerProcessor<Client, LearningRules<Rules>>>;
+type Client = Communicator<Connector, PeerVerifier, Rules>;
+type Acceptor = IdentifyingAcceptor<PeerProcessor<Client, Rules>>;
 /// The network monitor of the relay.
-pub type Monitor = NetworkMonitor<Client, Acceptor, LearningRules<Rules>>;
+pub type Monitor = NetworkMonitor<Client, Acceptor, Rules>;
 
 /// What [`assemble`] makes the relay's parts from.
 pub struct AssembleParts {
@@ -729,6 +758,9 @@ pub struct AssembleParts {
     pub clock: Arc<dyn Clock>,
     /// The node API's port; 0 offers none.
     pub api_port: u16,
+    /// The record of announced activations the node reads its hold from; `None` makes one that
+    /// counts and never holds.
+    pub activations: Option<Arc<ActivationRecord>>,
 }
 
 /// The relay's peer-to-peer parts, bound and serving.
@@ -749,6 +781,9 @@ pub struct Relay {
     pub hidden: Arc<HiddenPeers>,
     /// The wire's parts that outlive the listener: the connector, the keys and the pins.
     pub transport: TransportView,
+    /// The activations seated validators announce that this node does not know, from the
+    /// peers' hellos.
+    pub activations: Arc<ActivationRecord>,
     shutdown: watch::Sender<bool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -789,8 +824,10 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         bus,
         clock,
         api_port,
+        activations,
     } = parts;
     let known_ids = Arc::clone(&known);
+    let activations = activations.unwrap_or_else(|| Arc::new(ActivationRecord::new()));
     let hello = heartwood_p2p::handshake::HelloIdentity {
         node_id: identity.node_id(),
         validator: None,
@@ -798,6 +835,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         api_port,
         indexer_port: 0,
         version: options.version.clone(),
+        activations: Some(Arc::clone(&activations)),
     };
     let chain: Arc<dyn heartwood_p2p::ChainView> = view.clone();
     let NodeTransport {
@@ -817,10 +855,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     .map_err(component)?;
 
     // The client.
-    let rules = Arc::new(LearningRules::new(
-        Rules::from_options(&options),
-        Arc::clone(&known),
-    ));
+    let rules = Arc::new(Rules::from_options(&options));
     let repository = Arc::new(PeerRepository::new());
     let events: Arc<dyn heartwood_p2p::PeerEvents> =
         Arc::new(super::services::BusEvents(bus.clone()));
@@ -840,7 +875,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         rules: Arc::clone(&rules),
         repository: Arc::clone(&repository),
         chain: Arc::clone(&chain),
-        online: Arc::new(super::chain::OnlineRecord(Arc::clone(&online))),
+        online: announcing(&online, &activations, &chain),
         attestations: attestations.clone(),
         events: Arc::clone(&events),
         options: Arc::clone(&options),
@@ -856,7 +891,8 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         options: Arc::clone(&options),
         interfaces: interfaces(),
         clock: Arc::clone(&clock),
-    });
+    })
+    .with_discovery_ids(known);
     // One node id is one peer: each acceptance binds the id the address's handshake proved.
     let acceptor = Arc::new(IdentifyingAcceptor::new(
         Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
@@ -877,6 +913,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
             Arc::clone(&clock),
             options.max_transactions_per_request,
         )),
+        activations: Arc::clone(&activations),
     });
     let as_node: Arc<dyn NodeServices> = services.clone();
     // The attestations the forger's links post feed the same online record as the peers' do,
@@ -884,7 +921,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     // online here as it does on the other nodes.
     let mut session = AttestationLinks::new(Arc::clone(&as_node), Arc::clone(&clock))
         .with_store(attestations)
-        .with_online(Arc::new(super::chain::OnlineRecord(Arc::clone(&online))));
+        .with_online(announcing(&online, &activations, &chain));
     if let Some(hosted) = hosted {
         session = session.hosting(hosted);
     }
@@ -921,11 +958,12 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     let hidden = HiddenPeers::new(options.hidden_peers.iter().cloned())
         .with_keys(Arc::clone(&keys) as Arc<dyn VerifiedKeys>);
     let hidden = Arc::new(hidden);
-    let status = Arc::new(StatusServer::new(
+    let status = StatusServer::new(
         Arc::clone(&as_node),
         Arc::clone(&attestation),
         Arc::clone(&clock),
-    ));
+    );
+    let status = Arc::new(status.with_peers(Arc::clone(&side)));
     let scoring = Arc::new(Scoring::default());
     let handlers = Controllers::new(ControllerParts {
         node: Arc::clone(&as_node),
@@ -960,7 +998,9 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         Arc::clone(&services.view),
         signal.clone(),
     );
+    let assessing = (Arc::clone(&activations), Arc::clone(&chain), signal.clone());
     let tasks = vec![
+        tokio::spawn(assess(assessing.0, assessing.1, assessing.2)),
         tokio::spawn(async move { serving.0.serve(serving.1).await }),
         tokio::spawn(async move { status.run(signal).await }),
         tokio::spawn(announce::run(
@@ -980,9 +1020,72 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         services,
         hidden,
         transport: TransportView { keys, node_id },
+        activations,
         shutdown,
         tasks,
     })
+}
+
+/// How often the hold for an announced activation is judged again besides each hello: the seats
+/// and the tip move with the chain.
+const ASSESS_TICK: Duration = Duration::from_secs(2);
+
+/// Judge the hold for an announced activation every [`ASSESS_TICK`] until `stop`.
+async fn assess(
+    record: Arc<ActivationRecord>,
+    chain: Arc<dyn heartwood_p2p::ChainView>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut tick = tokio::time::interval(ASSESS_TICK);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                record.assess(chain.as_ref());
+            }
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+/// The online record the attestations feed, which also tells `activations` what each seated
+/// validator's own attestation announces.
+fn announcing(
+    online: &Arc<Mutex<ValidatorVersions>>,
+    activations: &Arc<ActivationRecord>,
+    chain: &Arc<dyn heartwood_p2p::ChainView>,
+) -> Arc<dyn heartwood_p2p::OnlineSink> {
+    Arc::new(heartwood_p2p::activation_record::AnnouncingOnline {
+        online: Arc::new(super::chain::OnlineRecord(Arc::clone(online))),
+        record: Arc::clone(activations),
+        chain: Arc::clone(chain),
+        activation_of: heartwood_pool::validator_versions::activation_of,
+    })
+}
+
+/// What the node reads of the relay's record of announced activations: the hold.
+struct RecordHold(Arc<ActivationRecord>);
+
+impl heartwood_blockchain::ActivationHold for RecordHold {
+    fn hold_height(&self) -> Option<u32> {
+        self.0.hold_height()
+    }
+
+    fn holds_after(&self, tip: u32) -> bool {
+        self.0.holds_after(tip)
+    }
+}
+
+/// The relay's record of announced activations: it holds at the finality supermajority of the
+/// seats, and keeps its statements in the data directory `data` across restarts, read back here.
+fn activation_record(data: &std::path::Path, chain_id: u64, genesis: [u8; 32]) -> ActivationRecord {
+    let path = super::activation_file::path_in(data);
+    let restored = super::activation_file::read(&path, chain_id, &genesis);
+    let keeper: heartwood_p2p::activation_record::Keeper = Box::new(move |kept| {
+        super::activation_file::write(&path, chain_id, &genesis, kept);
+    });
+    let record = ActivationRecord::holding(heartwood_blockchain::activation_quorum).kept(keeper);
+    record.restore(restored);
+    record
 }
 
 /// A relay that is serving: the node thread, the snapshot made of what it publishes, and the
@@ -1121,6 +1224,13 @@ impl Serving {
         let mut parts = NodeParts::new(Arc::clone(&clock));
         parts.anchor_path = extras.anchor_path(&config.paths.data);
         parts.checkpoint = config.checkpoint;
+        let genesis_hash = pinned.genesis_hash;
+        let activations = Arc::new(activation_record(
+            &config.paths.data,
+            network.chain_id,
+            genesis_hash,
+        ));
+        parts.activations = Some(Arc::new(RecordHold(Arc::clone(&activations))));
         if !extras.no_pool {
             let pool = open_pool(pool, &config.pool_marker(), &config.paths.data)?;
             parts.pool = Some(Box::new(pool));
@@ -1174,6 +1284,9 @@ impl Serving {
                 store: Arc::new(peer_readers),
                 node: Some(handle.clone()),
             });
+            // The statements read back make the hold before any peer is met: the node applies
+            // nothing above it after a restart of the same software either.
+            activations.assess(view.as_ref());
             let (queue_tx, queue) = watch::channel(QueueState::default());
             let (stop_publisher, stop_signal) = watch::channel(false);
             let relay = assemble(AssembleParts {
@@ -1189,6 +1302,7 @@ impl Serving {
                 bus: bus.clone(),
                 clock: Arc::clone(&clock),
                 api_port,
+                activations: Some(Arc::clone(&activations)),
             })
             .await?;
             let publisher = tokio::spawn(publish::run(
@@ -1208,6 +1322,7 @@ impl Serving {
                         monitor: Arc::clone(&relay.monitor),
                         view: Arc::clone(&view),
                         hidden: Arc::clone(&relay.hidden),
+                        activations: Arc::clone(&relay.activations),
                     }));
                     let context = super::api_views::context_of(super::api_views::ApiStart {
                         config,
@@ -1468,12 +1583,33 @@ mod tests {
     use std::sync::atomic::Ordering;
     use zeroize::Zeroizing;
 
+    /// The refusal of a sealed key names the option of the command that started the role and the
+    /// role's own foreground command.
+    #[test]
+    fn a_sealed_key_refusal_names_the_commands_own_option_and_the_roles_run() {
+        let indexer = no_terminal(Role::Indexer, Some("--relay-passphrase-file"));
+        assert!(
+            indexer.contains("give --relay-passphrase-file"),
+            "{indexer}"
+        );
+        assert!(indexer.contains("a started indexer"), "{indexer}");
+        assert!(indexer.contains("`indexer run`"), "{indexer}");
+        let restarted = no_terminal(Role::Relay, None);
+        assert!(
+            restarted.contains("`relay start --passphrase-file PATH`"),
+            "{restarted}"
+        );
+        assert!(!restarted.contains("give --"), "{restarted}");
+        let core = no_terminal(Role::Core, Some("--passphrase-file"));
+        assert!(core.contains("`core run`"), "{core}");
+    }
+
     mod curve;
 
     /// A scratch root with `data/run`, `temp` (mode 755) and the pool's file in `data/pool`.
     fn pool_scratch(name: &str) -> (PathBuf, PathBuf, heartwood_pool::Options) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!(
+        let root = crate::app::testing::scratch_base().join(format!(
             "heartwood-pool-marker-{name}-{}",
             std::process::id()
         ));
@@ -1587,6 +1723,7 @@ mod tests {
             bus: EventBus::new(),
             clock: Arc::new(heartwood_kernel::SystemClock),
             api_port: 0,
+            activations: None,
         })
         .await
         .unwrap();

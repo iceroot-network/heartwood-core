@@ -5,7 +5,8 @@
 //! is not followed), the descriptor's after the open and the path's again must name the same
 //! regular file owned by the user the command runs as (or by root), and neither group nor others
 //! may have any permission over it (mode `0600`, or stricter). A file replaced between the checks fails them. A pipe put in a file's place is not
-//! waited on.
+//! waited on. A passphrase file may also be a systemd credential of a system unit
+//! ([`read_passphrase_file`]); a key file never.
 //!
 //! A key file is written beside its target and renamed over it (or hard-linked into place, which
 //! fails when the target exists), after the data and the directory have been synced: the target
@@ -99,18 +100,49 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> KeystoreError + '_ {
 /// seed file's must be.
 pub fn read_private(path: &Path, max: u64) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
     let trusted = effective_uid().map_err(io(path))?;
-    read_private_with(path, max, trusted, &mut || {}, &mut || {})
+    read_private_with(path, max, trusted, None, &mut || {}, &mut || {})
 }
 
-/// [`read_private`] for files that `trusted` (a user id) or root owns, calling `after_stat` once the path has been checked and before it is opened,
-/// and `after_open` once it is open: the tests replace the file there.
+/// A passphrase file, read as [`read_private`] reads a private file, or a credential systemd hands
+/// the service of a system unit with `User=`: root's (uid 0, gid 0), mode 0400 with an access
+/// control list entry for the service's user, which shows as group read. Such a file is accepted
+/// only in the directory `$CREDENTIALS_DIRECTORY` names (an absolute path; the two compared after
+/// both are canonicalised), with no group write or execute bit and no bit for others. A key file
+/// is never read this way.
+pub fn read_passphrase_file(path: &Path, max: u64) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
+    let trusted = effective_uid().map_err(io(path))?;
+    let dir = std::env::var_os("CREDENTIALS_DIRECTORY");
+    let credential = in_credentials(path, dir.as_deref().map(Path::new)).then_some((0, 0));
+    read_private_with(path, max, trusted, credential, &mut || {}, &mut || {})
+}
+
+/// Whether the directory of `path` is `dir`, an absolute path, both canonicalised.
+pub(crate) fn in_credentials(path: &Path, dir: Option<&Path>) -> bool {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let canonical = |path: &Path| fs::canonicalize(path).ok();
+    let dir = dir.filter(|dir| dir.is_absolute()).and_then(canonical);
+    dir.is_some() && dir == canonical(parent.unwrap_or(Path::new(".")))
+}
+
+/// [`read_private`] for files that `trusted` (a user id) or root owns, or, with `credential`, a
+/// credential held by the user and group ids of `credential` ([`read_passphrase_file`]); calling
+/// `after_stat` once the path has been checked and before it is opened, and `after_open` once it
+/// is open: the tests replace the file there.
 pub(crate) fn read_private_with(
     path: &Path,
     max: u64,
     trusted: u32,
+    credential: Option<(u32, u32)>,
     after_stat: &mut dyn FnMut(),
     after_open: &mut dyn FnMut(),
 ) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
+    let private = |meta: &fs::Metadata| {
+        (meta.mode() & 0o077 == 0 && owned_by(meta, trusted))
+            || (credential.is_some_and(|ids| (meta.uid(), meta.gid()) == ids)
+                && meta.mode() & 0o037 == 0)
+    };
     let unsafe_file = || KeystoreError::Unsafe(path.to_path_buf());
     let before = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -119,7 +151,7 @@ pub(crate) fn read_private_with(
         found => found.map_err(io(path))?,
     };
     // A file others can reach is refused before it is opened, whoever may open it.
-    if !before.file_type().is_file() || before.mode() & 0o077 != 0 || !owned_by(&before, trusted) {
+    if !before.file_type().is_file() || !private(&before) {
         return Err(unsafe_file());
     }
     after_stat();
@@ -138,7 +170,7 @@ pub(crate) fn read_private_with(
     if !opened.file_type().is_file() || !same(&before, &opened) || !same(&after, &opened) {
         return Err(unsafe_file());
     }
-    if opened.mode() & 0o077 != 0 || !owned_by(&opened, trusted) {
+    if !private(&opened) {
         return Err(unsafe_file());
     }
     let bytes = read_wiped(file, opened.len(), max).map_err(io(path))?;

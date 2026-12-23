@@ -36,8 +36,8 @@ use std::time::Duration;
 use crate::doctor::checks::config::loader_gate;
 use crate::doctor::report::HostFacts;
 use crate::doctor::seams::{
-    BuildFacts, FileFacts, ForgerFacts, FsError, FsStats, NodeViewError, ProbeError, ProcFile,
-    RelayFacts, RoleState, StoreWindow, SupervisorFacts, WindowStart, World, role_state,
+    BuildFacts, FileFacts, ForgerFacts, FsError, FsStats, NodeViewError, Probe, ProbeError,
+    ProcFile, RelayFacts, RoleState, StoreWindow, SupervisorFacts, WindowStart, World, role_state,
 };
 use crate::doctor::sources::api::{
     self, ApiBlock, ApiConfiguration, ApiContext, ApiNetwork, ApiNetworkStatus, ApiPeers,
@@ -545,6 +545,8 @@ pub trait View {
     fn api_last_block(&self) -> Result<&ApiBlock, Unknown>;
     /// The block at `height`, from `POST /block`; `None` when the chain has none.
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown>;
+    /// A registered validator's address from the local relay, when available.
+    fn validator_address(&self, name: &str) -> Option<String>;
 
     /// A role's log in the window.
     fn log(&self, role: Role) -> Result<&LogWindow, Unknown>;
@@ -671,7 +673,7 @@ impl<'w> Gathered<'w> {
     /// A probe's output, parsed.
     fn probe<T>(
         &self,
-        probe: crate::doctor::seams::Probe,
+        probe: Probe,
         parse: fn(&[u8]) -> Result<T, ParseError>,
     ) -> Result<T, Unknown> {
         self.time(Source::Probes)?;
@@ -920,32 +922,33 @@ impl View for Gathered<'_> {
 
     fn roles_present(&self) -> Result<RolePresence, Unknown> {
         let slot = self.cells.presence.get_or_init(|| {
+            let exists = |path: &Path| match self.world.fs().facts(path) {
+                Ok(_) => Ok(true),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(Unknown::from_fs(Source::Files, &FsError::Io(error.kind()))),
+            };
+            let files = |role: Role| -> Result<[bool; 3], Unknown> {
+                let i = self.scope.instance(role);
+                Ok([
+                    exists(&i.lock_path())?,
+                    exists(&i.pid_path())?,
+                    exists(&i.state_path())?,
+                ])
+            };
+            // A role is here when its process runs or its run files are. A role whose lock a core
+            // or an indexer holds (`Role::held_by`) counts only by what is its own: not while that
+            // one runs, and not by the lock file alone when that one has run files.
             let run = |role: Role| -> Result<bool, Unknown> {
-                let running = self
-                    .process(role)
-                    .map(|facts| facts.state != RoleState::Stopped);
-                if running? {
-                    return Ok(true);
-                }
-                let instance = self.scope.instance(role);
-                let files = [
-                    instance.lock_path(),
-                    instance.pid_path(),
-                    instance.state_path(),
-                ];
-                for path in files {
-                    match self.world.fs().facts(&path) {
-                        Ok(_) => return Ok(true),
-                        Err(error) if error.kind() == ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(Unknown::from_fs(
-                                Source::Files,
-                                &FsError::Io(error.kind()),
-                            ));
-                        }
+                let mut held = false;
+                for holder in role.held_by() {
+                    if self.process(holder)?.row.status.is_running() {
+                        return Ok(false);
                     }
+                    held |= files(holder)?.contains(&true);
                 }
-                Ok(false)
+                let [lock, pid, state] = files(role)?;
+                let running = self.process(role)?.state != RoleState::Stopped;
+                Ok(running || pid || state || (lock && !held))
             };
             let indexer =
                 self.roles.wants(crate::doctor::seams::Subject::Indexer) && run(Role::Indexer)?;
@@ -955,10 +958,8 @@ impl View for Gathered<'_> {
                     ..RolePresence::default()
                 });
             }
-            // An indexer holds the relay lock to protect its database. It is not a relay.
-            let holds_relay = indexer && self.process(Role::Indexer)?.row.status.is_running();
             Ok(RolePresence {
-                relay: !holds_relay && run(Role::Relay)?,
+                relay: run(Role::Relay)?,
                 forger: run(Role::Forger)?,
                 indexer,
             })
@@ -1195,10 +1196,8 @@ impl View for Gathered<'_> {
     }
 
     fn api_configuration(&self) -> Result<&ApiConfiguration, Unknown> {
-        get(self
-            .cells
-            .configuration
-            .get_or_init(|| self.read_configuration()))
+        let read = || self.read_configuration();
+        get(self.cells.configuration.get_or_init(read))
     }
 
     fn api_peers(&self) -> Result<&ApiPeers, Unknown> {
@@ -1213,6 +1212,11 @@ impl View for Gathered<'_> {
                 .map(|status| api::tip_of(status, epoch_ms))
         };
         get(self.cells.last_block.get_or_init(read))
+    }
+
+    fn validator_address(&self, name: &str) -> Option<String> {
+        self.api_network_status().ok()?;
+        api::validator_address(&self.api_context().ok()?, self.api_network().ok()?, name)
     }
 
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {
@@ -1235,7 +1239,7 @@ impl View for Gathered<'_> {
             slot.get_or_init(|| {
                 self.time(Source::ErrorCapture)?;
                 let since = self.process(role).ok();
-                let since = since.and_then(|facts| facts.supervisor.as_ref()?.started_at_ms);
+                let since = since.and_then(crate::doctor::checks::process::capture_since);
                 logs::read_capture(&self.log_context(role), since)
             })
         });
@@ -1246,30 +1250,18 @@ impl View for Gathered<'_> {
     }
 
     fn ntp(&self) -> Result<&NtpState, Unknown> {
-        get(self.cells.ntp.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::Timedatectl,
-                probes::parse_timedatectl,
-            )
-        }))
+        let read = || self.probe(Probe::Timedatectl, probes::parse_timedatectl);
+        get(self.cells.ntp.get_or_init(read))
     }
 
     fn chrony(&self) -> Result<&ChronyTracking, Unknown> {
-        get(self.cells.chrony.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::ChronyTracking,
-                probes::parse_chrony_tracking,
-            )
-        }))
+        let read = || self.probe(Probe::ChronyTracking, probes::parse_chrony_tracking);
+        get(self.cells.chrony.get_or_init(read))
     }
 
     fn firewall(&self) -> Result<&FirewallServices, Unknown> {
-        get(self.cells.firewall.get_or_init(|| {
-            self.probe(
-                crate::doctor::seams::Probe::FirewallServices,
-                probes::parse_is_active,
-            )
-        }))
+        let read = || self.probe(Probe::FirewallServices, probes::parse_is_active);
+        get(self.cells.firewall.get_or_init(read))
     }
 
     fn ufw_conf(&self) -> Result<Option<&UfwConf>, Unknown> {

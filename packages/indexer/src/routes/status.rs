@@ -54,6 +54,12 @@ pub fn indexer_status(context: &Context, _fields: &Fields) -> Answer {
             let events = json!({ "oldest_id": oldest, "newest_id": newest });
             answer.insert("events".into(), events);
         }
+        if context.reader.activation.is_some() {
+            let (index, primary) = crate::sealing::cursors(snapshot.connection)?;
+            answer.insert("sealing".into(),json!({
+                "primary_cursor":primary, "index_cursor":index, "lag":primary.saturating_sub(index),
+            }));
+        }
         Ok(answer)
     })
 }

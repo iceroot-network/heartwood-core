@@ -183,6 +183,9 @@ fn the_messages_say_what_to_do() {
     }
     .to_string();
     assert!(below.contains("below"), "{below}");
+    assert!(below.contains("heartwood forger confirm-record"), "{below}");
+    assert!(!below.contains("--never-signed"), "{below}");
+    assert!(missing.contains("recovery procedure"), "{missing}");
 }
 
 #[test]

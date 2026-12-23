@@ -23,6 +23,29 @@ pub const BLOCKS_PER_READ: u32 = 400;
 
 /// What a node reads from its store.
 pub trait ChainRead {
+    /// Cursor for a configured reader, including zero before the first seal.
+    fn seal_cursor(&self) -> Result<Option<u32>, DatabaseError> {
+        Ok(None)
+    }
+    /// An explicitly tagged historical block.
+    fn history_at(
+        &self,
+        height: u32,
+    ) -> Result<Option<crate::sealing::HistoryBlock>, DatabaseError> {
+        Ok(self
+            .block_at(height)?
+            .map(crate::sealing::HistoryBlock::full))
+    }
+    /// The historical block identified by its original header id.
+    fn history_by_id(
+        &self,
+        id: &[u8; 32],
+    ) -> Result<Option<crate::sealing::HistoryBlock>, DatabaseError> {
+        Ok(self
+            .block_by_id(id)?
+            .map(crate::sealing::HistoryBlock::full))
+    }
+
     /// The last block, with its transactions.
     fn last_block(&self) -> Result<Option<StoredBlock>, DatabaseError>;
     /// The height of the last block.
@@ -272,20 +295,38 @@ pub trait ChainWrite {
 /// The reads of both implementations: one body, over the connection the store runs on.
 macro_rules! chain_read {
     ($self:ident, $connection:expr) => {
+        fn seal_cursor(&$self)->Result<Option<u32>, DatabaseError>{
+            if $self.activation.is_none(){return Ok(None);}
+            crate::sealing::cursor($connection).map(Some)
+        }
+        fn history_at(&$self,height:u32)->Result<Option<crate::sealing::HistoryBlock>,DatabaseError>{
+            let c=$connection;
+            crate::sealing::history(c,$self.activation,||read::block_at(c,height))
+        }
+        fn history_by_id(&$self,id:&[u8;32])->Result<Option<crate::sealing::HistoryBlock>,DatabaseError>{
+            let c=$connection;
+            crate::sealing::history(c,$self.activation,||read::block_by_id(c,id))
+        }
         fn last_block(&$self) -> Result<Option<StoredBlock>, DatabaseError> {
-            read::last_block($connection)
+            if $self.activation.is_none(){return read::last_block($connection);}
+            let c=$connection;
+            crate::sealing::history(c,$self.activation,||read::last_block(c))?.map(crate::sealing::HistoryBlock::require_full).transpose()
         }
         fn tip_height(&$self) -> Result<Option<u32>, DatabaseError> {
             read::tip_height($connection)
         }
         fn block_at(&$self, height: u32) -> Result<Option<StoredBlock>, DatabaseError> {
-            read::block_at($connection, height)
+            if $self.activation.is_none(){return read::block_at($connection,height);}
+            $self.history_at(height)?.map(crate::sealing::HistoryBlock::require_full).transpose()
         }
         fn block_by_id(&$self, id: &[u8; 32]) -> Result<Option<StoredBlock>, DatabaseError> {
-            read::block_by_id($connection, id)
+            if $self.activation.is_none(){return read::block_by_id($connection,id);}
+            $self.history_by_id(id)?.map(crate::sealing::HistoryBlock::require_full).transpose()
         }
         fn blocks(&$self, from: u32, to: u32, limit: u32) -> Result<Vec<StoredBlock>, DatabaseError> {
-            read::blocks($connection, from, to, limit)
+            if $self.activation.is_none(){return read::blocks($connection,from,to,limit);}
+            let c=$connection;
+            read::in_snapshot(c,||read::blocks(c,from,to,limit)?.into_iter().map(|b|crate::sealing::materialize(c,b)?.require_full()).collect())
         }
         fn block_id_at(&$self, height: u32) -> Result<Option<[u8; 32]>, DatabaseError> {
             read::block_id_at($connection, height)
@@ -303,7 +344,9 @@ macro_rules! chain_read {
             types: &[(u32, u16)],
             limit: u32,
         ) -> Result<Vec<TransactionRow>, DatabaseError> {
-            read::transactions_of_types($connection, from, to, types, limit)
+            if $self.activation.is_none(){return read::transactions_of_types($connection, from, to, types, limit);}
+            let c=$connection;
+            read::in_snapshot(c,||crate::sealing::transactions(c,read::transactions_of_types(c,from, to, types, limit)?))
         }
         fn sender_transactions(
             &$self,
@@ -311,7 +354,9 @@ macro_rules! chain_read {
             types: &[(u32, u16)],
             limit: u32,
         ) -> Result<Vec<TransactionRow>, DatabaseError> {
-            read::sender_transactions($connection, sender, types, limit)
+            if $self.activation.is_none(){return read::sender_transactions($connection, sender, types, limit);}
+            let c=$connection;
+            read::in_snapshot(c,||crate::sealing::transactions(c,read::sender_transactions(c,sender, types, limit)?))
         }
         fn forged_transaction_ids(
             &$self,
@@ -322,7 +367,9 @@ macro_rules! chain_read {
             read::forged_transaction_ids($connection, from, to, limit)
         }
         fn transaction(&$self, id: &[u8; 32]) -> Result<Option<TransactionRow>, DatabaseError> {
-            read::transaction($connection, id)
+            if $self.activation.is_none(){return read::transaction($connection,id);}
+            let c=$connection;
+            read::in_snapshot(c,||read::transaction(c,id)?.map(|t|crate::sealing::transaction(c,t)).transpose())
         }
         fn transactions_by_sender_type(
             &$self,
@@ -332,7 +379,9 @@ macro_rules! chain_read {
             after: Option<(u32, u32)>,
             limit: u32,
         ) -> Result<Vec<TransactionRow>, DatabaseError> {
-            read::transactions_by_sender_type($connection, sender, group, id, after, limit)
+            if $self.activation.is_none(){return read::transactions_by_sender_type($connection, sender, group, id, after, limit);}
+            let c=$connection;
+            read::in_snapshot(c,||crate::sealing::transactions(c,read::transactions_by_sender_type(c,sender, group, id, after, limit)?))
         }
         fn state_records(&$self) -> Result<StoredState, DatabaseError> {
             read::state_records($connection)
@@ -423,7 +472,7 @@ macro_rules! chain_read {
             read::escrow_index_after($connection, filter, after, limit)
         }
         fn integrity(&$self) -> Result<IntegrityReport, DatabaseError> {
-            integrity::integrity($connection)
+            integrity::integrity($connection, $self.activation)
         }
     };
 }
@@ -517,6 +566,9 @@ fn connection_of<'a>(chunk: &'a Chunk<'_>) -> &'a Connection {
 
 impl ChainWrite for Chunk<'_> {
     fn put_block(&mut self, block: &StoredBlock) -> Result<(), DatabaseError> {
+        if self.activation.is_some() && block.block.height > 1 {
+            return crate::sealing::put(connection_of(self), block);
+        }
         write::put_block(connection_of(self), block)
     }
     fn put_state(&mut self, state: &StateWrite) -> Result<(), DatabaseError> {
@@ -541,6 +593,9 @@ impl ChainWrite for Chunk<'_> {
         write::delete_undo_below(connection_of(self), height)
     }
     fn delete_blocks_above(&mut self, height: u32) -> Result<(), DatabaseError> {
+        if self.activation.is_some() {
+            crate::sealing::guard_rollback(connection_of(self), height)?;
+        }
         write::delete_blocks_above(connection_of(self), height)
     }
     fn put_round(&mut self, row: &RoundRow) -> Result<(), DatabaseError> {
@@ -559,7 +614,7 @@ impl ChainWrite for Chunk<'_> {
         write::delete_milestone_entries(connection_of(self))
     }
     fn put_meta(&mut self, meta: &ChainMeta) -> Result<(), DatabaseError> {
-        write::put_meta(connection_of(self), meta)
+        write::put_meta(connection_of(self), meta, self.activation)
     }
     fn put_milestone_entry(&mut self, row: &MilestoneEntryRow) -> Result<(), DatabaseError> {
         write::put_milestone_entry(connection_of(self), row)
