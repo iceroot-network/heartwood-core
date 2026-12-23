@@ -1176,7 +1176,10 @@ CHECKS=(
     # heartwood-forger goes from 5,400 to 5,500 for the slot check's read of the relay's network state outside the
     # own slots (#227): when the loop comes to a relay, then once a round, never twice within 30 s, with the pass-over
     # and its warning once a run, and the link's count of relays; it measures 5,454, nothing trimmed.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5500"
+    # heartwood-forger goes from 5,500 to 5,550 for the attestation of the round of the relay's tip after a standstill
+    # (the tip round the service tells each key's schedule, and the attester's rule for it); it measures 5,513,
+    # nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5550"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
