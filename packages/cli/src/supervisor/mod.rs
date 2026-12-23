@@ -45,7 +45,7 @@ use heartwood_kernel::{Clock, SystemClock};
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
 use nix::sys::signal::SigSet;
-use nix::sys::signal::Signal::{self, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGTERM};
+use nix::sys::signal::Signal::{self, SIGCHLD, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGTERM};
 use nix::sys::stat::Mode;
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid, waitpid};
 use nix::unistd::{Pid, UnlinkatFlags, unlinkat};
@@ -670,9 +670,11 @@ fn version_of(program: &str) -> Option<String> {
 }
 
 /// Start the node with `argv`: in a process group of its own when `own_group`, its input
-/// `/dev/null`, its output and errors into the pipes returned, no signal blocked, and SIGHUP,
-/// SIGINT, SIGQUIT, SIGPIPE and SIGTERM at their defaults, whatever the supervisor (which blocks
-/// them) and its caller (a shell may ignore SIGINT) had.
+/// `/dev/null`, its output and errors into the pipes returned, no signal blocked, and SIGCHLD,
+/// SIGHUP, SIGINT, SIGQUIT, SIGPIPE and SIGTERM at their defaults, whatever the supervisor (which
+/// blocks some of them) and its caller (a shell may ignore SIGINT, a job runner SIGCHLD) had: a
+/// process that inherits an ignored SIGCHLD cannot wait for its children, as the kernel removes
+/// them by itself.
 fn spawn(
     argv: &[String],
     own_group: bool,
@@ -691,7 +693,7 @@ fn spawn(
     }
     let mut attributes = PosixSpawnAttr::init()?;
     attributes.set_sigmask(&SigSet::empty())?;
-    let defaults = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM];
+    let defaults = [SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM];
     attributes.set_sigdefault(&defaults.into_iter().collect())?;
     let mut flags =
         PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;

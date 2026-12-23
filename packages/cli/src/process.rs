@@ -210,14 +210,16 @@ pub fn start(
 /// to start did; it then points it at `/dev/null`), with SIGHUP, SIGINT and SIGTERM blocked from
 /// its first instruction, which std's spawn would unblock: a Ctrl-C sent to the caller's process
 /// group before the supervisor leaves it then waits, and the supervisor drops it
-/// ([`SuperviseArgs::run`]).
+/// ([`SuperviseArgs::run`]). SIGCHLD, SIGHUP, SIGINT, SIGPIPE and SIGTERM start at their defaults,
+/// whatever its caller had: a supervisor that inherits an ignored SIGCHLD (from a job runner that
+/// never waits for its children) cannot wait for its node, which the kernel then removes by itself.
 fn spawn_daemon(
     program: &OsString,
     args: &[OsString],
     env: &Env,
 ) -> Result<(nix::unistd::Pid, std::io::PipeReader), Box<dyn std::error::Error>> {
     use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
-    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    use nix::sys::signal::Signal::{SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM};
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let (pipe, writer) = std::io::pipe()?;
@@ -232,7 +234,7 @@ fn spawn_daemon(
     actions.add_dup2(writer.as_raw_fd(), 2)?;
     let mut attributes = PosixSpawnAttr::init()?;
     attributes.set_sigmask(&[SIGHUP, SIGINT, SIGTERM].into_iter().collect())?;
-    let defaults = [SIGHUP, SIGINT, SIGPIPE, SIGTERM];
+    let defaults = [SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM];
     attributes.set_sigdefault(&defaults.into_iter().collect())?;
     let flags = PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;
     attributes.set_flags(flags)?;

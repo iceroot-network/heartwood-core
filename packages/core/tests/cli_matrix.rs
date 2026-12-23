@@ -1600,3 +1600,64 @@ fn restart_all_names_a_relay_its_supervisor_still_starts_apart_from_the_roles_le
     home.env = vec![];
     ok(&home.run(&["relay", "stop", "-q"]));
 }
+
+/// `command` run through a Perl program that first sets SIGCHLD to be ignored, as a job runner
+/// that never waits for its children does (an ignored signal stays ignored across `exec`); `None`
+/// where there is no Perl.
+fn ignoring_sigchld(command: &Command) -> Option<Command> {
+    let perl = Command::new("perl").args(["-e", "1"]).output();
+    if !perl.is_ok_and(|out| out.status.success()) {
+        return None;
+    }
+    let mut ignoring = Command::new("perl");
+    ignoring
+        .args([
+            "-e",
+            "$SIG{CHLD} = 'IGNORE'; exec { $ARGV[0] } @ARGV or die $!",
+        ])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .stdin(Stdio::null());
+    if let Some(dir) = command.get_current_dir() {
+        ignoring.current_dir(dir);
+    }
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => ignoring.env(name, value),
+            None => ignoring.env_remove(name),
+        };
+    }
+    Some(ignoring)
+}
+
+/// A role started by a program that ignores SIGCHLD: its supervisor and its node start with the
+/// signal at its default all the same, so a node killed as a crash kills it is started again.
+/// Before, the supervisor inherited the ignored signal, the kernel removed the ended node by
+/// itself, and the supervisor gave up with ECHILD.
+#[test]
+fn a_role_started_by_a_program_that_ignores_sigchld_is_started_again_after_a_crash() {
+    let home = Home::new("sigchld", "m30");
+    let Some(mut start) = ignoring_sigchld(&home.command(&["relay", "start", "-q"])) else {
+        eprintln!("skipped, SIGCHLD ignored by the caller: perl is not installed");
+        return;
+    };
+    ok(&start.output().unwrap());
+    home.online("relay");
+    let pid = home.pid("relay");
+    let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    assert!(killed.unwrap().success());
+    let mut again = None;
+    for _ in 0..200 {
+        let state = home.state("relay").unwrap();
+        if state["status"] == "errored" {
+            panic!("the supervisor gave up: {state}");
+        }
+        if state["status"] == "online" && state["pid"].as_u64().is_some_and(|p| p != pid) {
+            again = Some(state);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let again = again.expect("the node was not started again");
+    assert_eq!(again["restarts"], 1, "{again}");
+}
