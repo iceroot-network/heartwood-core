@@ -1142,7 +1142,9 @@ CHECKS=(
     # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
     # heartwood-update goes from 1,450 to 1,500 for the reinstall that keeps heartwood.prev and the way back of the
     # record, with its own undo; it measures 1,488 (1,449 before), nothing trimmed.
-    "heartwood-update:packages/update/src:1500"
+    # heartwood-update goes from 1,500 to 1,550 for the rollback broken off between its record and its rename, finished
+    # by the next one (rollback_unfinished, the kept binary shared with the rollback); it measures 1,516, nothing trimmed.
+    "heartwood-update:packages/update/src:1550"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
