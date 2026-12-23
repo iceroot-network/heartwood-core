@@ -531,6 +531,92 @@ fn an_expired_or_missing_channel_file_is_an_error_and_never_up_to_date() {
 }
 
 #[test]
+fn a_channel_file_issued_before_one_already_accepted_is_refused() {
+    let home = Home::new("older-channel");
+    home.channel(TAG, -2 * 86_400, 180);
+    home.publish(&script(TAG, "none"), &home.key);
+    // A run that stops after reading the channel file (no stamp, no --yes) remembers it.
+    refused(&home.update(&[]), 1, "no release stamp");
+    let seen = home.update_dir().join("channel-seen.json");
+    assert_eq!(fs::metadata(&seen).unwrap().mode() & 0o777, 0o600);
+    // A newer file is accepted, and `--check` remembers it where the directory exists.
+    home.channel(TAG, -86_400, 180);
+    ok(&home.update(&["--check"]));
+    // An older file, still valid, is refused by `--check` and by an install.
+    home.channel(TAG, -2 * 86_400, 180);
+    let before = home.inode(&home.bin());
+    for args in [&["--check"][..], &["--yes"][..]] {
+        let out = home.update(args);
+        refused(&out, 1, "before the channel file already accepted here");
+        assert!(!text(&out.stdout).contains("update available"));
+        // The refusal names the record and what to do.
+        let said = text(&out.stderr);
+        assert!(said.contains(seen.to_str().unwrap()), "{said}");
+        assert!(said.contains("run again once it is current"), "{said}");
+        assert!(said.contains("delete that file only if"), "{said}");
+    }
+    assert_eq!(home.inode(&home.bin()), before);
+    assert!(!home.update_dir().join("installed.json").exists());
+}
+
+#[test]
+fn a_missing_damaged_or_unreadable_channel_record_is_a_warning_and_written_anew() {
+    let home = Home::new("damaged-channel-record");
+    home.good_release();
+    let dir = home.update_dir();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let seen = dir.join("channel-seen.json");
+    let issued = |seen: &Path| {
+        let record: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(seen).unwrap()).unwrap();
+        record["issued"]["testnet"].as_str().map(str::to_owned)
+    };
+    // Missing: written, no warning.
+    let out = home.update(&["--check"]);
+    assert!(ok(&out).contains("update available"));
+    assert!(
+        !text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(issued(&seen).is_some());
+    // Damaged (not JSON, or a date that is no date): a warning, and the record is written anew, by
+    // `--check` and by an update (which stops later here, for want of a stamp).
+    for (damage, args) in [
+        ("not json", &["--check"][..]),
+        (r#"{"issued": {"testnet": "yesterday"}}"#, &[][..]),
+    ] {
+        fs::write(&seen, damage).unwrap();
+        let out = home.update(args);
+        let said = text(&out.stderr);
+        match args.is_empty() {
+            true => refused(&out, 1, "no release stamp"),
+            false => assert!(ok(&out).contains("update available")),
+        }
+        assert!(
+            said.contains("warning:") && said.contains(seen.to_str().unwrap()),
+            "{said}"
+        );
+        assert!(said.contains("written anew"), "{said}");
+        assert!(issued(&seen).is_some(), "{damage}");
+    }
+    // Unreadable (a directory in its place): a warning, and the check goes on.
+    fs::remove_file(&seen).unwrap();
+    fs::create_dir(&seen).unwrap();
+    let out = home.update(&["--check"]);
+    assert!(ok(&out).contains("update available"));
+    assert!(
+        text(&out.stderr).contains("warning:"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
 fn an_update_installs_the_release_and_keeps_the_old_binary_for_a_rollback() {
     let home = Home::new("install");
     home.good_release();

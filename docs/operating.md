@@ -2323,7 +2323,11 @@ heartwood update --network testnet --reinstall             download, check and i
    signature file is missing says `its signature <name> cannot be read, so it is not trusted`). When it has expired it
    says `channel file is stale (issued <date>): the release list may be withheld` and exits with 1:
    a list that someone holds back is an error, not "up to date". `--to TAG` still works then. A tag
-   below the lowest supported release is refused.
+   below the lowest supported release is refused. The updater records, per network, when the newest
+   channel file it accepted was issued (`<binary>.d/update/channel-seen.json`; `--check` writes it only
+   once an update has made that directory), and refuses an older file, still valid or not, naming the
+   record, both dates and what to do. A missing, damaged or unreadable record never stops an update: it
+   is a warning, and the record is written anew.
 3. **The installed release** is the binary's release stamp (`version --verbose`, section 3). A binary
    without one (`v0.1.0-testnet.2` and earlier, or one built by hand) cannot be ordered against a
    tag: `update` says `installed binary has no release stamp: cannot tell if <tag> is older` and

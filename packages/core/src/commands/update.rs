@@ -41,7 +41,7 @@ use heartwood_database::{Reader, Settings};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
 use heartwood_update::decide::{self, Installed, Step};
-use heartwood_update::record::InstalledRecord;
+use heartwood_update::record::{InstalledRecord, SEEN_NAME, SeenChannels};
 use heartwood_update::staging::{self, DirSource, Source, StagedRelease};
 use heartwood_update::swap::{self, InstallRequest, KeepOld};
 use heartwood_update::{ReleaseTag, TrustedKeys, UpdateError, facts, hex, sha256_file};
@@ -234,11 +234,8 @@ impl Run {
         // Refuse a pre-existing directory that others can redirect or write to.
         let uid = self.target.metadata().map_err(message)?.uid();
         for path in [&self.data_root, &self.update_dir()] {
-            if path.try_exists().map_err(message)? {
-                let meta = path.symlink_metadata().map_err(message)?;
-                if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
-                    return Err(format!("{}: expected a private directory", path.display()));
-                }
+            if path.try_exists().map_err(message)? && !private_dir(path, uid) {
+                return Err(format!("{}: expected a private directory", path.display()));
             }
         }
         let _lock = heartwood_update::lock::acquire(&self.update_dir()).map_err(message)?;
@@ -286,11 +283,39 @@ impl Run {
         done
     }
 
-    /// The network's channel file, checked.
+    /// The network's channel file, checked, and refused when it was issued before the newest one
+    /// accepted here (`channel-seen.json`), which a newer one replaces. A record that is missing,
+    /// damaged or cannot be read is a warning and is written anew; `--check` writes it only where an
+    /// update has made the private directories. Writing it never stops the run.
     fn channel(&self) -> Result<Channel, String> {
         let mut source = self.source("channel")?;
         let channel = Channel::fetch(source.as_mut(), &self.keys, &self.network, now());
-        channel.map_err(|e| format!("could not check for updates: {e}"))
+        let channel = channel.map_err(|e| format!("could not check for updates: {e}"))?;
+        let dir = self.update_dir();
+        let file = dir.join(SEEN_NAME).display().to_string();
+        let mut seen = SeenChannels::read(&dir).unwrap_or_else(|e| {
+            eprintln!("warning: {file} cannot be read ({e}): it is written anew");
+            SeenChannels::default()
+        });
+        let changed = match seen.admit(&channel) {
+            Err(e @ UpdateError::ChannelOlder { .. }) => {
+                return Err(format!(
+                    "could not check for updates: {e}. The newest file accepted is recorded in {file}: check where the channel file comes from (a `--release-dir` copy may be behind) and run again once it is current; delete that file only if you know the older channel file is the right one"
+                ));
+            }
+            changed => changed.unwrap_or(false),
+        };
+        let private = || {
+            let mine = |uid| [&self.data_root, &dir].iter().all(|p| private_dir(p, uid));
+            self.target.metadata().is_ok_and(|meta| mine(meta.uid()))
+        };
+        if changed
+            && (!self.update.check || private())
+            && let Err(e) = seen.write(&dir)
+        {
+            eprintln!("warning: {e}: the newest channel file accepted is not remembered");
+        }
+        Ok(channel)
     }
 
     /// `--check`: the newest release against the installed one.
@@ -1038,6 +1063,12 @@ fn plain_step(
         }
         decided => decided.map(|step| (step, None)).map_err(message),
     }
+}
+
+/// Whether `path` is a directory of the user `uid` that no one else can write to.
+fn private_dir(path: &Path, uid: u32) -> bool {
+    let meta = path.symlink_metadata();
+    meta.is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
 }
 
 /// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a
