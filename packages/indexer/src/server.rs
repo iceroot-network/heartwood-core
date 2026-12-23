@@ -160,7 +160,7 @@ fn client_of(clients: &Clients, request: &Request) -> Option<std::net::IpAddr> {
                 .map(|info| info.0.ip())
         })?;
     let lines = request.headers().get_all("x-forwarded-for");
-    let forwarded = forwarded_list(lines.iter().filter_map(|value| value.to_str().ok()));
+    let forwarded = forwarded_list(lines.iter().map(|value| value.as_bytes()));
     Some(clients.client_of(peer, forwarded.as_deref()))
 }
 

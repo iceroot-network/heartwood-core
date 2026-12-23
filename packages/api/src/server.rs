@@ -475,7 +475,7 @@ fn peer_of(request: &Request) -> IpAddr {
 /// (`heartwood_kernel::ip::forwarded_list`).
 fn forwarded_of(request: &Request) -> Option<String> {
     let headers = request.headers().get_all("x-forwarded-for");
-    heartwood_kernel::ip::forwarded_list(headers.iter().filter_map(|value| value.to_str().ok()))
+    heartwood_kernel::ip::forwarded_list(headers.iter().map(|value| value.as_bytes()))
 }
 
 /// The mark of the connection a request came on; a mark nothing reads when it is not known.
@@ -980,6 +980,40 @@ mod tests {
         let (status, _, _) = answer(router.clone(), from("198.51.100.1")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _, _) = answer(router, from("198.51.100.2")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_line_with_a_byte_over_ascii_keeps_the_client_the_proxy_appended() {
+        let mut config = ApiConfig::new(([127, 0, 0, 1], 0).into());
+        config.trusted_proxies = vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))];
+        config.rate_limit = RateLimitConfig {
+            enabled: true,
+            requests: 1,
+            window_seconds: 60,
+        };
+        let router = router(context_with(config));
+        // The client writes a line with a byte over 0x7f in it, and the proxy appends the
+        // client's address to that same line: the request is still the client's, not the proxy's.
+        let from = |line: &[u8]| {
+            let mut request = post("/api/nothing", &json!({}));
+            request.headers_mut().append(
+                "x-forwarded-for",
+                axum::http::HeaderValue::from_bytes(line).unwrap_or_else(|_| unreachable!()),
+            );
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 5000))));
+            request
+        };
+        let (status, _, _) = answer(router.clone(), from(b"203.0.113.5")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = answer(router.clone(), from(b"198.51.100.\xff, 203.0.113.5")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        // A line of odd bytes only names no client: the request counts for the proxy.
+        let (status, _, _) = answer(router.clone(), from(b"\xfe\xff")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = answer(router, from(b"\xfe\xff")).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 
