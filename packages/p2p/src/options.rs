@@ -16,6 +16,7 @@ use crate::devnet::Addressing;
 use crate::errors::OptionsError;
 use crate::hidden::HiddenEntry;
 use crate::sentry::Role;
+use crate::utils::is_valid_peer;
 
 /// A peer the operator pinned to a node id (`pinnedPeers`): the node at `ip` must prove that it
 /// holds the key whose id is `node_id`.
@@ -156,9 +157,10 @@ pub struct P2pOptions {
     /// minute (`docs/finality.md` section 7, Conflicting peers; [`crate::conflict`]); 600 s, 1 to
     /// 86,400 s. It has no environment name.
     pub finality_conflict_disconnect: Duration,
-    /// `whitelist`: the addresses a peer must match (the kernel's globs); `*`.
+    /// `whitelist`: the addresses a peer must match (the kernel's globs, or addresses kept in the
+    /// text a peer's address is compared in); `*`.
     pub whitelist: Vec<String>,
-    /// `blacklist`: the addresses a peer must not match; none.
+    /// `blacklist`: the addresses a peer must not match, read as `whitelist`; none.
     pub blacklist: Vec<String>,
     /// `rateLimit` (`HEARTWOOD_P2P_RATE_LIMIT`): the requests per second to one peer; 100.
     pub rate_limit: u32,
@@ -399,18 +401,13 @@ impl P2pOptions {
         let posts = int("rateLimitPostTransactions", 1)?;
         o.rate_limit_post_transactions = posts.map_or(o.rate_limit_post_transactions, small);
         o.minimum_versions = list("minimumVersions")?.unwrap_or(o.minimum_versions);
-        o.whitelist = list("whitelist")?.unwrap_or(o.whitelist);
-        o.blacklist = list("blacklist")?.unwrap_or(o.blacklist);
-        if let Some(entry) = o
-            .blacklist
-            .iter()
-            .find(|e| !heartwood_kernel::ip::is_supported_entry(e))
-        {
-            let why = format!(
-                "entry {entry:?} is not a glob this node can match, so it would ban no one"
-            );
-            return Err(invalid("blacklist", &why));
-        }
+        let globs = |key: &str| {
+            list(key)?
+                .map(|entries| address_globs(key, entries))
+                .transpose()
+        };
+        o.whitelist = globs("whitelist")?.unwrap_or(o.whitelist);
+        o.blacklist = globs("blacklist")?.unwrap_or(o.blacklist);
         list("ntp")?;
         o.remote_access = list("remoteAccess")?.unwrap_or(o.remote_access);
         for entry in &o.remote_access {
@@ -438,6 +435,34 @@ impl P2pOptions {
 
 /// The longest `finalityConflictDisconnectSeconds` and `idleAfterHelloSeconds`: a day.
 const MAX_SECONDS: u64 = 86_400;
+
+/// The entries of `whitelist` or `blacklist` (`key`) in the text a peer's address is compared in:
+/// an address in any spelling as the address rules write it (an IPv4-mapped address as IPv4, an
+/// IPv6 address in lower case with its zeros run as `::`), and a glob the kernel can match in
+/// lower case. Any other entry (a CIDR block, a range, a name) would match no peer, and is refused.
+fn address_globs(key: &str, entries: Vec<String>) -> Result<Vec<String>, OptionsError> {
+    let read = |entry: String| {
+        let trimmed = entry.trim();
+        let address = trimmed
+            .parse::<IpAddr>()
+            .ok()
+            .map(|address| address.to_string());
+        if let Some(text) = address.as_deref().and_then(is_valid_peer::process) {
+            return Ok(text);
+        }
+        let glob = trimmed.to_ascii_lowercase();
+        let is_glob = glob.starts_with(['!', '.']) || glob.contains(['*', '?', '[', ']']);
+        if is_glob && heartwood_kernel::ip::is_supported_entry(&glob) {
+            return Ok(glob);
+        }
+        let why = format!(
+            "entry {entry:?} is neither an address nor a glob this node can match, so it would \
+             match no peer; write a range as a glob, such as \"203.0.113.*\""
+        );
+        Err(invalid(key, &why))
+    };
+    entries.into_iter().map(read).collect()
+}
 
 fn invalid(key: &str, reason: &str) -> OptionsError {
     OptionsError {
@@ -811,6 +836,49 @@ mod tests {
             assert_eq!(error.key, key, "{options}");
         }
         assert!(P2pOptions::from_json(&json!([])).is_err());
+    }
+
+    #[test]
+    fn list_entries_are_read_as_the_peer_s_address_is_written_and_others_are_refused() {
+        let read = |key: &str, entry: &str| {
+            let options = P2pOptions::from_json(&json!({ key: [entry] }))?;
+            let list = if key == "whitelist" {
+                options.whitelist
+            } else {
+                options.blacklist
+            };
+            Ok::<_, OptionsError>(list)
+        };
+        for key in ["whitelist", "blacklist"] {
+            // An address in any spelling is kept in the text a peer's address is compared in.
+            for (entry, kept) in [
+                ("203.0.113.7", "203.0.113.7"),
+                ("203.0.113.7 ", "203.0.113.7"),
+                ("::ffff:203.0.113.7", "203.0.113.7"),
+                ("2001:DB8::7", "2001:db8::7"),
+                ("2001:db8:0:0:0:0:0:7", "2001:db8::7"),
+                ("203.0.113.*", "203.0.113.*"),
+                ("2001:DB8::*", "2001:db8::*"),
+            ] {
+                assert_eq!(read(key, entry).unwrap(), [kept], "{key} {entry:?}");
+            }
+            // An entry that would match no peer stops the start, and names the form that works.
+            for entry in [
+                "203.0.113.0/24",
+                "203.0.113.7/32",
+                "203.0.113.0-203.0.113.255",
+                "peer.example",
+                "10.0.0.(1|2)",
+            ] {
+                let error = read(key, entry).unwrap_err();
+                assert_eq!(error.key, key, "{entry:?}");
+                assert!(error.reason.contains("203.0.113.*"), "{entry:?}");
+            }
+        }
+        // The kept text matches the peer's address as the address rules write it.
+        let blacklist = read("blacklist", "2001:DB8:0:1:1:1:1:1").unwrap();
+        let peer = is_valid_peer::process("2001:db8:0:1:1:1:1:1").unwrap();
+        assert!(heartwood_kernel::ip::is_blacklisted(&blacklist, &peer));
     }
 
     #[test]
