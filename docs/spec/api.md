@@ -424,8 +424,8 @@ not rules of a block, so no block is refused for them):
 |---|---|---|
 | `already_in_pool` | inside `invalid`, code 3000 | An identical transaction is already in the pool |
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
-| `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid |
-| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid |
+| `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
+| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
 | `validator_offline` | inside `invalid`, code 3000 | A vote names an active validator seated in the current or next round with neither a retained attestation nor recent block production. A revoke requires the sender's retained attestation. |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
@@ -1062,7 +1062,7 @@ W` as bytes, or `{ "transaction": object }`, the typed form of section 6. Respon
 |---|---|
 | `accepted` | List of `TransactionIdentifier`: the transactions admitted to the pool, in request order |
 | `broadcast` | The accepted transactions that were forwarded to peers |
-| `excess` | List of `{ "transaction_identifier", "reason" }` for transactions that were valid but not admitted: `reason` is `pool_full` (the pool is full) or `sender_pool_limit` (the sender's share of the pool is full); retry later |
+| `excess` | List of `{ "transaction_identifier", "reason" }` for transactions that found no room in the pool: `reason` is `pool_full` (the pool is full) or `sender_pool_limit` (the sender's share of the pool is full); retry later. The room does not depend on the sender's pending transactions, so for a transaction at its sender's next nonce it is judged before the sender's view is built (after the witness check of `operations.md` section 3), and such a transaction was not shown to be valid; any other transaction in the list was valid |
 | `invalid` | List of `{ "index": number, "transaction_identifier": optional, "error": Error }`; `index` is the submission's position, `transaction_identifier` is present when the transaction could be decoded, `error` is code 3000 with the refusal in `details.refusal` |
 
 The HTTP status is 200 when at least one transaction is accepted and 422 when none is; the body has

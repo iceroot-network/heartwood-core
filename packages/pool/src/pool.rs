@@ -592,21 +592,6 @@ impl Pool {
         if self.refusals.get(&sender).copied().unwrap_or(0) >= REFUSAL_BUDGET {
             return refused(Some(id), admission::refusal_budget_spent());
         }
-        // Refusals of a transaction whose witness was not verified first are not counted against
-        // its sender, so the views built for the sender's held queue are bounded for the peer.
-        if !witness_checked
-            && !alone
-            && self.index.queue_len(&sender) > 0
-            && !self.unchecked_views.take(source, ctx.tip())
-        {
-            return refused(Some(id), admission::unchecked_views_spent());
-        }
-        if let Err(refusal) = self.judge(&transaction, alone, witness_checked, online, ctx, views) {
-            if witness_checked && !stale && !refusal.attributable {
-                *self.refusals.entry(sender).or_insert(0) += 1;
-            }
-            return refused(Some(id), refusal);
-        }
         // A transaction of the holder voids the authorization of a claim for it, and the claimant's
         // later transactions with it; the room they leave counts.
         let voided = self
@@ -643,7 +628,6 @@ impl Pool {
                 }
             }
         }
-        let mut evicted = Vec::new();
         let mut going: Vec<TransactionId> = voided.clone();
         going.extend(
             leaving
@@ -651,8 +635,43 @@ impl Pool {
                 .map(|(gone, _)| *gone)
                 .filter(|gone| !voided.contains(gone)),
         );
-        if let Some(refusal) = self.make_room(&transaction, &going, &mut evicted)? {
+        // The room (the sender's share, the pool's size) does not depend on the view, so a
+        // transaction at its sender's next nonce is answered on it before the view is built. Any
+        // other nonce is judged on its view first: its answer is its nonce's, room or not.
+        let next = views
+            .confirmed()
+            .is_some_and(|ledger| transaction.unsigned().nonce == self.next_nonce(ledger, &sender));
+        let room = match self.room_for(&transaction, &going) {
+            Err(refusal) if next => return refused(Some(id), refusal),
+            room => room,
+        };
+        // Refusals of a transaction whose witness was not verified first are not counted against
+        // its sender, so the views built for the sender's held queue are bounded for the peer.
+        if !witness_checked
+            && !alone
+            && self.index.queue_len(&sender) > 0
+            && !self.unchecked_views.take(source, ctx.tip())
+        {
+            return refused(Some(id), admission::unchecked_views_spent());
+        }
+        if let Err(refusal) = self.judge(&transaction, alone, witness_checked, online, ctx, views) {
+            if witness_checked && !stale && !refusal.attributable {
+                *self.refusals.entry(sender).or_insert(0) += 1;
+            }
             return refused(Some(id), refusal);
+        }
+        let mut evicted = Vec::new();
+        match room {
+            Err(refusal) => return refused(Some(id), refusal),
+            Ok(Some(victim)) => evicted.extend(
+                self.remove_with_dependants(&victim)?
+                    .into_iter()
+                    .map(|id| Evicted {
+                        id,
+                        cause: Cause::Room,
+                    }),
+            ),
+            Ok(None) => {}
         }
         for (gone, cause) in leaving {
             if self.index.contains(&gone) {
@@ -725,13 +744,7 @@ impl Pool {
         };
         let pending = self.index.queue(&transaction.unsigned().sender);
         let key_change = admission::key_change_among(pending.iter().map(|p| &p.tx));
-        let sender = transaction.unsigned().sender;
-        let next_nonce = self
-            .index
-            .highest_nonce(&sender)
-            .unwrap_or(0)
-            .max(confirmed_nonce(confirmed, &sender))
-            .saturating_add(1);
+        let next_nonce = self.next_nonce(confirmed, &transaction.unsigned().sender);
         let tip = ctx.tip();
         let off_nonce = &mut self.off_nonce;
         let outcome = admission::witness_first(
@@ -875,26 +888,26 @@ impl Pool {
         }
     }
 
-    /// Room for a valid transaction, with `voided` the transactions that leave with it: the sender's share, then the pool's size. At the size a
-    /// transaction enters only with a fee per byte strictly above the lowest one in the pool (the
-    /// newest of equals), and that transaction is evicted with the later transactions of its
-    /// sender, which cannot apply without it. The newcomer's own sender and what already leaves
-    /// with the newcomer are not victims.
-    fn make_room(
-        &mut self,
+    /// Room for `transaction`, with `voided` the transactions that leave with it: the sender's
+    /// share, then the pool's size. At the size a transaction enters only with a fee per byte
+    /// strictly above the lowest one in the pool (the newest of equals): that transaction is the
+    /// victim returned, to be evicted with the later transactions of its sender, which cannot apply
+    /// without it. The newcomer's own sender and what already leaves with the newcomer are not
+    /// victims. It reads the pool alone, not the sender's view.
+    fn room_for(
+        &self,
         transaction: &Transaction<Operation>,
         voided: &[TransactionId],
-        evicted: &mut Vec<Evicted>,
-    ) -> Result<Option<Refusal>, StorageError> {
+    ) -> Result<Option<TransactionId>, Refusal> {
         let unsigned = transaction.unsigned();
         let sender = unsigned.sender;
         let allowed = self.options.allowed_senders.contains(&sender);
         if !allowed && self.index.queue_len(&sender) >= self.options.max_transactions_per_sender {
-            return Ok(Some(Refusal::new(
+            return Err(Refusal::new(
                 PoolCode::ExceedsMaxCount,
                 "sender_pool_limit",
                 "sender_pool_limit: the sender has as many transactions in the pool as it may",
-            )));
+            ));
         }
         if self.index.counted_len().saturating_sub(voided.len())
             < self.options.max_transactions_in_pool
@@ -925,19 +938,18 @@ impl Pool {
             .map(|held| (held.id(), (held.fee, held.tx.len())));
         let newcomer = (unsigned.fee, transaction.len());
         match victim {
-            Some((id, rate)) if fee_rate_order(newcomer, rate) == Ordering::Greater => {
-                evicted.extend(
-                    self.remove_with_dependants(&id)?
-                        .into_iter()
-                        .map(|id| Evicted {
-                            id,
-                            cause: Cause::Room,
-                        }),
-                );
-                Ok(None)
-            }
-            _ => Ok(Some(displaced(Cause::Room))),
+            Some((id, rate)) if fee_rate_order(newcomer, rate) == Ordering::Greater => Ok(Some(id)),
+            _ => Err(displaced(Cause::Room)),
         }
+    }
+
+    /// The nonce `sender`'s next transaction carries: after its pooled ones and its confirmed one.
+    fn next_nonce(&self, confirmed: &Ledger, sender: &[u8; 32]) -> u64 {
+        self.index
+            .highest_nonce(sender)
+            .unwrap_or(0)
+            .max(confirmed_nonce(confirmed, sender))
+            .saturating_add(1)
     }
 
     /// Take `id` out of the index and the storage, and with it the later transactions of its
