@@ -217,6 +217,60 @@ fn a_node_admits_every_pair_its_own_milestones_state_at_some_tip_and_no_other() 
     assert!(accepted.unknown_activation);
 }
 
+/// Milestones that set protocol 1 from height 1 and 2 from 1000: a release that knows only the
+/// first of the steps of [`two_steps`].
+fn first_step_only() -> Milestones {
+    let text = serde_json::json!({"milestones": [
+        {"height": 1, "activeValidators": 53, "blockTime": 8, "protocolVersion": 1},
+        {"height": 1000, "protocolVersion": 2},
+    ]});
+    Milestones::load(&text.to_string(), heartwood_crypto::managers::Hrp::Tice).unwrap()
+}
+
+#[test]
+fn an_ordinary_peer_at_this_nodes_own_next_step_is_admitted_and_no_later_one() {
+    let schedule = first_step_only();
+    // Behind the step it knows, the node states (1, next 1000 -> 2); its peers are past that step
+    // and announce one it does not know, or none.
+    let behind = with_versions(1, Some((1000, 2)));
+    for next in [Some((2000, 3)), Some((5000, 7)), None] {
+        let past = with_versions(2, next);
+        assert!(at_own_next_step(behind.next, &past));
+        assert!(compatible_on(Some(&schedule), &behind, &past), "{next:?}");
+        // A forger link (no schedule) keeps the hellos' own rule: only the peer that announces
+        // nothing meets it.
+        assert_eq!(
+            compatible_on(None, &behind, &past),
+            next.is_none(),
+            "{next:?}"
+        );
+    }
+    // A version above the one of the node's own next step: not admitted this way.
+    for next in [None, Some((3000, 4))] {
+        let later = with_versions(3, next);
+        assert!(!at_own_next_step(behind.next, &later));
+        assert!(!compatible_on(Some(&schedule), &behind, &later), "{next:?}");
+    }
+    // Past its own step the node announces nothing: no next step admits anything more.
+    let past_own = with_versions(2, None);
+    assert!(!at_own_next_step(past_own.next, &with_versions(3, None)));
+    assert!(!compatible_on(
+        Some(&schedule),
+        &past_own,
+        &with_versions(3, None)
+    ));
+    // The peer's announcement the node does not know stays a warning.
+    let (key, mut hello) = peer(2);
+    (hello.protocol_version, hello.next) = (2, Some((2000, 3)));
+    let ours = LocalHello { hello: behind };
+    let accepted = check_hello(Some(&schedule), &ours, &hello, NodeId::of(&key)).unwrap();
+    assert!(accepted.unknown_activation);
+    assert_eq!(
+        check_hello(None, &ours, &hello, NodeId::of(&key)),
+        Err(HelloRefusal::IncompatibleProtocol)
+    );
+}
+
 #[test]
 fn an_announced_activation_this_node_does_not_know_is_a_warning_and_nothing_else() {
     let (key, mut hello) = peer(2);

@@ -179,7 +179,7 @@ carries these fields:
 |---|---|
 | `chainId` | The network's chain id; a different value disconnects (`chain_id_mismatch`) |
 | `genesisHash` | The genesis hash; a different value disconnects (`genesis_mismatch`) |
-| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal; or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed; or when the peer's `protocolVersion` and `next` are exactly the pair the judging node's own milestones give at some tip at or above height 1 (the version at that tip and the first entry above it that sets one, or none above the last): the peer is only behind or ahead on the same schedule, such as a node syncing from genesis. Each side judges with its own milestones; the hello carries no tip height. This third case is for ordinary peers: a forger link is judged by the first two and by its own rule for the next block. Otherwise `incompatible_protocol` |
+| `protocolVersion` | The `protocolVersion` of the latest milestone entry at or below the sender's tip that sets it (`config.md`). Peers are compatible when the two `protocolVersion` values are equal; or when exactly one side announces an activation (`next` set) whose version equals the other side's `protocolVersion`: the announcing side is about to pass what the other has passed; or when the peer's `protocolVersion` and `next` are exactly the pair the judging node's own milestones give at some tip at or above height 1 (the version at that tip and the first entry above it that sets one, or none above the last): the peer is only behind or ahead on the same schedule, such as a node syncing from genesis; or when the peer's `protocolVersion` is the version of the judging node's own `next`, whatever the peer announces: the peer has passed the step the node is about to take, such as peers past the first of two scheduled steps judged by a node whose release knows only that first step and that is still behind it (a version of a later step is not admitted this way). Each side judges with its own milestones; the hello carries no tip height. The third and fourth cases are for ordinary peers: a forger link is judged by the first two and by its own rule for the next block. Otherwise `incompatible_protocol` |
 | `next` | Height and `protocolVersion` of the first milestone entry above the tip that sets one, or none; an unknown one (not the node's own, above its version, and not an entry of its milestones) is only a warning, never a disconnect |
 | `nodeId` | Must equal the id of the key the transport authenticated (`node_id_mismatch`) |
 | `validator` | Optional: the validator address the peer claims (`validator_key_mismatch` if its node key is not the presented one) |
@@ -250,7 +250,7 @@ such announcements in seats, not in peers. A seated validator of the node's roun
 `(H, v)` when one of the node keys it registered (role 3) is the key the transport authenticated
 for a peer whose hello announces `(H, v)`, or who announced exactly `(H, v)` and has since crossed
 it (its hello states a `protocolVersion` of `v` or more, which the node refuses as
-`incompatible_protocol`). A seat counts only toward an activation it named: a peer that runs `v`
+`incompatible_protocol` unless it is the version of the node's own next step). A seat counts only toward an activation it named: a peer that runs `v`
 or later without the node ever having heard it name `(H, v)` names no height and counts for
 nothing through its hello (its own attestation, below, carries the height). A relay that hosts
 several validators counts once for each of them; a peer whose key no seated validator registered
@@ -550,7 +550,7 @@ events, scores and tests. A refused hello is the one refusal that is also answer
 | `bad_hello` | The hello does not parse |
 | `chain_id_mismatch` | The hello's chain id differs |
 | `genesis_mismatch` | The hello's genesis hash differs |
-| `incompatible_protocol` | The protocols are neither equal, nor related by an announced activation, nor a pair the node's own milestones give at some tip, or the hello misses the active coordinated software floor |
+| `incompatible_protocol` | The protocols are neither equal, nor related by an announced activation, nor a pair the node's own milestones give at some tip, nor (for an ordinary peer) the peer's version the version of the node's own next step, or the hello misses the active coordinated software floor |
 | `node_id_mismatch` | The hello's node id is not the id of the key the transport authenticated |
 | `validator_key_mismatch` | The claimed validator's registered node key is not the presented key |
 | `bad_attestation` | An attestation object is malformed |
