@@ -1965,6 +1965,19 @@ start the forger.
   every validator host; the hosts need not wait for each other, and a relay with no peer yet is
   taken so after its minute too. A forger still produces only when its relay's network state allows
   it (enough validators reached), so the chain moves on once enough forgers are back.
+  On a chain that counts its rounds by slot, as the testnet does, a relay counts the validators of
+  other hosts only from the online attestations its peers pass on, and relays keep those in memory
+  alone. While the network stands still, therefore, never stop every relay at once: restart the
+  relays one after the other, and restart the next only when the one before is back and has peers,
+  that is, when its `/api/network/status` holds a `target_index` (a connected peer reports a
+  height). A forger of this release signs the attestation for the round of its relay's tip also
+  when that round lies rounds behind its clock after a standstill (never a round ahead of the
+  clock), so the chain moves on after every relay has been down once enough validator hosts run
+  this release or a later one. Until enough of them do, set `minimumValidatorReach` (section 15,
+  "The other peer-to-peer options") on enough relays to the number of validators their own
+  forgers host, restart those relays, and take the option out again, with another restart, once
+  the chain moves: set so, a relay lets its forgers produce without the attestations of other
+  hosts. Set it only while the network stands still.
 - A bare `start`, `stop` or `restart` is a usage error (exit status 2), because a command that
   changes what runs must name what it changes; a bare `status` is `status all`. The error shows the
   verb's own usage line, and the role must come right after the verb, before any flag
