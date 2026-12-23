@@ -317,7 +317,11 @@ fn a_next_nonce_beyond_the_senders_share_is_answered_without_a_view() {
         let valid = world.transfer(&a, 4, b.address, ONE_ROOT + n);
         for transaction in [&valid, &valid, &unaffordable(&world, &a, 4, n)] {
             let refused = post(&mut pool, &mut world, transaction).expect_err("no room");
-            assert_eq!(refused.refusal.code, PoolCode::ExceedsMaxCount, "refusal {n}");
+            assert_eq!(
+                refused.refusal.code,
+                PoolCode::ExceedsMaxCount,
+                "refusal {n}"
+            );
             assert_eq!(refused.refusal.reason, "sender_pool_limit");
             assert!(!refused.refusal.attributable);
         }

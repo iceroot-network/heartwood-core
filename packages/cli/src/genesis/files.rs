@@ -104,7 +104,10 @@ pub(crate) fn parse_json(text: &str, file: &str) -> Result<Value, GenesisCliErro
     let value = serde_json::from_str(text)
         .map_err(|error| GenesisCliError::input(file, error.to_string()))?;
     match name_given_twice(text) {
-        Some(name) => Err(bad(file, format!("the name {name:?} is given twice in one object"))),
+        Some(name) => Err(bad(
+            file,
+            format!("the name {name:?} is given twice in one object"),
+        )),
         None => Ok(value),
     }
 }
@@ -138,8 +141,8 @@ fn name_given_twice(text: &str) -> Option<String> {
                     .is_some_and(|rest| rest.trim_start().starts_with(':'));
                 if is_name && let Some(Some(names)) = open.last_mut() {
                     // Compared as text, after the escapes: `"a"` and `"\u0061"` are one name.
-                    let name = serde_json::from_str::<String>(token)
-                        .unwrap_or_else(|_| token.to_owned());
+                    let name =
+                        serde_json::from_str::<String>(token).unwrap_or_else(|_| token.to_owned());
                     if !names.insert(name.clone()) {
                         return Some(name);
                     }

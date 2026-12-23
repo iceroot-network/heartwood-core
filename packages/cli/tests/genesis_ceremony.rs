@@ -459,7 +459,11 @@ fn a_name_given_twice_in_a_ceremony_file_is_refused_by_both_sides() {
     // built from other values than a reader from the top sees: both sides refuse it.
     let other = pool_account("other");
     both_refuse_the_text("twice-pool", "distribution.json", |text| {
-        text.replacen("\"pools\":{", &format!("\"pools\":{{\"developer\":{other},"), 1)
+        text.replacen(
+            "\"pools\":{",
+            &format!("\"pools\":{{\"developer\":{other},"),
+            1,
+        )
     });
     both_refuse_the_text("twice-lines", "distribution.json", |text| {
         let body = text.trim_end().strip_suffix('}').expect("an object");

@@ -663,14 +663,14 @@ impl Pool {
         let mut evicted = Vec::new();
         match room {
             Err(refusal) => return refused(Some(id), refusal),
-            Ok(Some(victim)) => evicted.extend(
-                self.remove_with_dependants(&victim)?
-                    .into_iter()
-                    .map(|id| Evicted {
+            Ok(Some(victim)) => {
+                evicted.extend(self.remove_with_dependants(&victim)?.into_iter().map(|id| {
+                    Evicted {
                         id,
                         cause: Cause::Room,
-                    }),
-            ),
+                    }
+                }))
+            }
             Ok(None) => {}
         }
         for (gone, cause) in leaving {
