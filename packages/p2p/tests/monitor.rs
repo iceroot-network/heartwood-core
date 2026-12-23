@@ -3417,6 +3417,39 @@ async fn a_last_chunk_s_first_peer_is_waited_for_as_its_empty_answer_would_be_th
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_last_chunk_s_slow_first_peer_costs_four_times_the_download_s_quickest_reply() {
+    let s = Duration::from_secs;
+    // Three chunks over three peers replying in 1 s, and peer 3, the last chunk's first, stalls:
+    // at 5 s (four times the quickest reply of the download, at least 5 s) the chunk's next peer
+    // is asked, and the download does not wait for the configured timeout.
+    let net = node_serving(3, 1_200);
+    for n in 1..=2 {
+        net.answers().delays.insert(ip(n), s(1));
+    }
+    net.answers().delays.insert(ip(3), s(60));
+    let started = Instant::now();
+    assert_eq!(
+        heights(&download(&net, 0).await),
+        (1..=1_200).collect::<Vec<_>>()
+    );
+    assert_eq!(started.elapsed(), s(6));
+    // With a fourth peer that has no block to give as the last chunk's next: its empty answer
+    // is not the chunk's while the first attempt runs, and peer 3's late blocks are.
+    let net = node_serving(4, 1_200);
+    for n in 1..=2 {
+        net.answers().delays.insert(ip(n), s(1));
+    }
+    net.answers().delays.insert(ip(3), s(20));
+    net.answers().tops.insert(ip(4), 0);
+    let started = Instant::now();
+    assert_eq!(
+        heights(&download(&net, 0).await),
+        (1..=1_200).collect::<Vec<_>>()
+    );
+    assert_eq!(started.elapsed(), s(20));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stalled_first_peer_costs_its_deadline_and_its_chunk_goes_on_to_the_next_peer() {
     let (s, ms) = (Duration::from_secs, Duration::from_millis);
     // Two chunks over three peers, each replying in 1 s: peers 1 and 2 serve them three times.
