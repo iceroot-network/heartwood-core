@@ -2219,8 +2219,7 @@ mod tests {
         let unlock = Unlocker::new(None);
         for network in ["testnet", "mainnet"] {
             let error = open_node_key(&dir, network, "heartwood", &unlock)
-                .err()
-                .expect("refused")
+                .expect_err("refused")
                 .to_string();
             assert!(error.contains("is missing"), "{error}");
             assert!(error.contains("heartwood key new"), "{error}");
@@ -2232,8 +2231,7 @@ mod tests {
             );
         }
         let error = open_node_key(&dir, "devnet", "t", &unlock)
-            .err()
-            .expect("refused")
+            .expect_err("refused")
             .to_string();
         assert!(error.contains("`heartwood config node-key`"), "{error}");
         assert!(!error.contains("--keystore"), "{error}");
