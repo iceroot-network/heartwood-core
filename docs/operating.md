@@ -1265,13 +1265,18 @@ the peer address of the connection (an IPv6 address by its /64 prefix). Behind a
 the proxy's exact address in `options.clients.trustedProxies` of the `heartwood-indexer` entry, as
 `plugins.trustedProxies` for the API: a request through it then counts against the client the proxy
 reports in `X-Forwarded-For`, so each user has their own share. For example, for a proxy on the
-same machine that connects over loopback:
+same machine that connects over loopback, the entry in the `indexer` profile of `app.json`:
 
 ```json
-"heartwood-indexer": {
-  "options": { "clients": { "trustedProxies": ["127.0.0.1", "::1"] } }
+{
+    "package": "heartwood-indexer",
+    "options": {"options": {"clients": {"trustedProxies": ["127.0.0.1", "::1"]}}}
 }
 ```
+
+The option's name begins with `options`, and it stands inside the entry's own `options`, so the word
+comes twice. With one `options` the indexer warns at its start that "the heartwood-indexer option
+clients is not known and is not read", and it trusts no proxy.
 
 The indexer reads the header only from a listed proxy, so a client that reaches the indexer directly
 cannot choose its own address. Make the proxy set or append the header; a request through a listed
