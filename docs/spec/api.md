@@ -517,7 +517,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
-`metadata.release` is the exact build stamp, for example `v0.2.1-testnet.1`. The field is absent
+`metadata.release` is the exact build stamp, for example `v0.2.2-testnet.1`. The field is absent
 when the stamp is missing or cannot be announced under the length and character rules in
 [wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
@@ -545,7 +545,7 @@ block, its forgers sign nothing, and `sync_status` says `synced: false` with sta
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.1", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.2", "round": 2, "seats": 1 }
 }
 ```
 
@@ -581,7 +581,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.2.1" },
+  "version": { "api_version": "2", "node_version": "0.2.2" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -1128,7 +1128,7 @@ By slot, the parent of the round opener supplies the snapshot, with genesis for 
 By height, the last block of each round takes the next round's snapshot.
 
 On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
-For example, `"software_version": "0.2.1"` can appear alongside `"release": "v0.2.1-testnet.1"`.
+For example, `"software_version": "0.2.2"` can appear alongside `"release": "v0.2.2-testnet.1"`.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
@@ -1177,7 +1177,7 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.1" },
+      "attestation": { "round": 2, "software_version": "0.2.2" },
       "vote_offline": false
     }
   ],

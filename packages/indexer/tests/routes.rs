@@ -581,7 +581,7 @@ fn the_status_and_the_block_event_log_are_read_from_the_index() {
     assert_eq!(body["ceremony_id"], "55".repeat(32));
     assert_eq!(body["indexed_block_identifier"]["index"], 4);
     assert_eq!(body["state"], "catching_up");
-    assert_eq!(body["software_version"], "0.2.1");
+    assert_eq!(body["software_version"], "0.2.2");
     assert_eq!(body["events"]["oldest_id"], 1);
     c.fixture.index.set_relay(4, true).expect("a relay tip");
     let status = c.fixture.ask("/indexer/status", json!({}));

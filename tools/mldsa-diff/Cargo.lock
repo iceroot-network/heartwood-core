@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-primitives"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",

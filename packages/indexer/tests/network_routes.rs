@@ -194,7 +194,7 @@ fn both_status_routes_report_the_indexers_own_release_only_when_stamped() {
         let network = chain.ask("/network/status", json!({}));
         let indexer = chain.ask("/indexer/status", json!({}));
         for version in [&answered(&network)["metadata"], answered(&indexer)] {
-            assert_eq!(version["software_version"], "0.2.1");
+            assert_eq!(version["software_version"], "0.2.2");
             assert_eq!(version.get("release"), release.map(Value::from).as_ref());
         }
     }

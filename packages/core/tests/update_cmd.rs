@@ -428,7 +428,7 @@ fn version_verbose_names_the_release_stamp_the_store_schema_and_the_index_schema
     let out = Command::new(BIN).args(["version", "--verbose"]).output();
     let stdout = ok(&out.unwrap());
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "0.2.1");
+    assert_eq!(lines[0], "0.2.2");
     assert_eq!(lines[1], "release: none (built without a release stamp)");
     assert!(lines[3].starts_with("features: ") && lines[3].contains("test-program"));
     assert!(lines[4].starts_with("store_schema: "), "{stdout}");
