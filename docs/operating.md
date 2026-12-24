@@ -853,8 +853,7 @@ chmod 700 ~/.config/heartwood/testnet
 On the first machine, stop the forger and copy the network's `crypto` directory, `validators.json`
 with the encrypted key files it names (each `keystore` in it; the names are plain file names of the
 configuration directory), and the record directory. Each `sha256sum -c` checks on the second machine
-the files the first machine holds: every line must end in `OK`, and nothing is deleted otherwise.
-Then delete the keys and the record from the first machine.
+the files the first machine holds:
 
 ```text
 heartwood forger stop --network testnet
@@ -866,8 +865,16 @@ sha256sum $files | ssh forger-host 'cd ~/.config/heartwood/testnet && sha256sum 
 cd ~/.local/share/heartwood/testnet/forger
 scp -p -r signing-record-by-validator forger-host:.local/share/heartwood/testnet/forger/
 sha256sum signing-record-by-validator/* | ssh forger-host 'cd ~/.local/share/heartwood/testnet/forger && sha256sum -c'
-rm -r signing-record-by-validator
-cd ~/.config/heartwood/testnet && rm $files
+```
+
+Every line of both checks must end in `OK`. If one says `FAILED` or a file is missing, delete
+nothing: copy that file again and run the check again. Only when every line ends in `OK`, delete the
+keys and the record from the first machine:
+
+```text
+rm -r ~/.local/share/heartwood/testnet/forger/signing-record-by-validator
+cd ~/.config/heartwood/testnet
+rm $(grep -o '"keystore": *"[^"]*"' validators.json | cut -d '"' -f 4) validators.json
 ```
 
 The first machine's relay then holds no consensus key and no `validators.json`, which is what a relay's
@@ -876,10 +883,11 @@ second machine as section 7 says ("Never signed and no record"). If a record did
 and copy it; never start the moved forger with `--first-start-without-record` in its place.
 
 On a chain that does not run its rounds by slot, such as the practice network of section 5, the record
-is the marker `signing-record-by-key.json` and the directory `signing-record-by-key` beside it: copy,
-check and delete both in place of `signing-record-by-validator`
+is the marker `signing-record-by-key.json` and the directory `signing-record-by-key` beside it: copy
+and check both in place of `signing-record-by-validator`
 (`scp -p -r signing-record-by-key.json signing-record-by-key forger-host:...`, and
-`sha256sum signing-record-by-key.json signing-record-by-key/*`).
+`sha256sum signing-record-by-key.json signing-record-by-key/*`), and delete them, with `rm -r`, only
+when every line of the check ends in `OK`.
 
 **2. Let the relay admit the forger's address.** A relay answers the forger's internal routes only to a
 connection whose key is the registered consensus key of a validator it hosts, or, on a relay without
