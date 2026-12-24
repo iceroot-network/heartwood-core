@@ -1759,8 +1759,8 @@ port cannot be reached from outside (a closed port, NAT without a forward, a for
 port, a second relay behind an address that already has one) can follow the chain, and its forgers forge
 normally, but its validators' attestations reach no other node. Its own API shows them attested; every
 other relay shows no attestation for them, does not count them toward its forging gate, and refuses
-a revoke they send as `validator_offline` (a resigned validator makes no blocks, so others have to admit
-its revoke).
+a revoke they send as `validator_offline` (a block that the validator made does not count for a
+revoke, only its attestation does).
 
 The relay says so in its log. When forgers are linked to it and it holds peers of its own, but no peer
 has asked it for its status for 20 minutes, it warns "No peer has asked this relay for its status for N
@@ -3031,6 +3031,30 @@ the round or pending for the next, of a validator that has not resigned for good
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
+
+**The validator holds no seat after its host was away, although relay and forger run.** A seated validator
+that makes no block for 24 whole rounds in a row (about 2 hours 50 minutes with 53 seats and 8-second
+slots) is temporarily resigned by the network once those rounds are final ([finality.md](finality.md)
+section 11). It keeps its seat, and forges when its host is back, until an election replaces it; after
+that it cannot be elected again until the resignation is revoked. Ask a relay for the validator:
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "testnet"}, "validator_identifier": {"name": "<name>"}}' \
+    http://127.0.0.1:17669/api/validator
+```
+
+`status` is then `resigned_temporary`, and `resignation` holds `"reason": "inactivity"`, the last round without a
+block and `earliest_revoke_height`. A resignation that the validator sent itself has no `resignation`
+record. A relay that applies the block with the resignation logs the warning "Validator <name>
+automatically resigned for inactivity through round N".
+
+To come back, let the relay and the forger run, because a revoke is taken only while the validator is
+attested (otherwise `validator_offline`, see the next entry). From block `earliest_revoke_height` on, send the
+revoke from the validator's account: in the Desktop Wallet it is "Revoke the resignation" on the
+Validator page. A revoke in an earlier block is refused as `revoke_too_early`. The validator can be elected again from
+the next election check, if its rank allows it; a replacement that was recorded before the revoke still
+takes its seat.
 
 **The validator is attested on its own relay but not on others.** Its relay's API shows an attestation,
 while a public relay's `/validator` answer shows none, and votes or revokes naming it are refused as
