@@ -601,8 +601,10 @@ of the key's safety:
 - **Never restore a signing record from an old copy or a backup.** An old record can let the forger
   sign a block it should refuse.
 - When you move a forger to another machine, stop the old forger first, then move the keys and their
-  signing record (the marker and the directory) together, delete both from the old machine, and start
-  the new forger.
+  signing record together, delete both from the old machine, and start the new forger. On a chain
+  that runs its rounds by slot (the public testnet is one) the record is the directory
+  `<data>/forger/signing-record-by-validator`; on a chain by height it is the marker
+  `signing-record-by-key.json` and its directory. Section 9 shows both forms.
 
 The record of the earlier node (`signing-record.json`, `signing-record/`, keyed by public key) is not
 read or written. A key file of a retired key is kept for 10,000 slots and then removed.
@@ -818,22 +820,41 @@ relay attests a forger on another machine as it does one on the same machine.
 The forger moves to the second machine, with its keys and its signing record, and the relay learns to
 admit it.
 
-**1. Move the keys and their signing record together.** Stop the forger, make the second machine's
-directories private before the keys arrive, copy `validators.json`, the encrypted key files it names and
-the signing record (the marker and its directory), and delete all of them from the old machine. The
-first machine's relay then holds no consensus key, which is what a relay's machine should hold.
+**1. Move the keys and their signing record together.** Stop the forger, publish the configuration
+on the second machine and make its directories private before the keys arrive, copy `validators.json`,
+the encrypted key files it names and the signing record, and delete all of them from the old machine.
+The first machine's relay then holds no consensus key, which is what a relay's machine should hold.
+
+Which signing record to copy depends on the chain. On a chain that runs its rounds by slot, the
+public testnet included, the record is one file per validator in
+`<data>/forger/signing-record-by-validator`; copy that whole directory, with the forger stopped:
+
+```text
+heartwood forger stop --network testnet
+ssh forger-host 'heartwood config publish --network testnet && mkdir -p -m 700 ~/.config/heartwood/testnet ~/.local/share/heartwood/testnet/forger'
+scp -p ~/.config/heartwood/testnet/validators.json forger-host:.config/heartwood/testnet/
+scp -p ~/.config/heartwood/testnet/consensus-1.key forger-host:.config/heartwood/testnet/
+scp -p -r ~/.local/share/heartwood/testnet/forger/signing-record-by-validator forger-host:.local/share/heartwood/testnet/forger/
+```
+
+Copy every encrypted key file `validators.json` names (the example copies one,
+`consensus-1.key`); a sealed entry whose key file did not arrive cannot sign. On a chain by height,
+such as this guide's practice network, the record is instead the marker and its directory:
 
 ```text
 heartwood forger stop --network devnet-guide
-ssh forger-host 'mkdir -p -m 700 ~/.config/heartwood ~/.local/share/heartwood/devnet-guide/forger'
+ssh forger-host 'heartwood config publish --network devnet-guide && mkdir -p -m 700 ~/.config/heartwood/devnet-guide ~/.local/share/heartwood/devnet-guide/forger'
 scp -p -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/heartwood/devnet-guide/
 scp -p ~/.config/heartwood/devnet-guide/validators.json forger-host:.config/heartwood/devnet-guide/
+scp -p ~/.config/heartwood/devnet-guide/consensus-1.key forger-host:.config/heartwood/devnet-guide/
 scp -p -r ~/.local/share/heartwood/devnet-guide/forger/signing-record-by-key.json ~/.local/share/heartwood/devnet-guide/forger/signing-record-by-key forger-host:.local/share/heartwood/devnet-guide/forger/
 ```
 
 **2. Let the relay admit the forger's address.** A relay answers the forger's internal routes only to a
-connection whose key is a registered consensus key of a validator in its own configuration, and only
-for addresses in the `remoteAccess` option of its `heartwood-p2p` entry in `app.json`. The default is
+connection whose key is the registered consensus key of a validator it hosts, or, without a
+`validators.json` of its own (step 1 has just removed it from this relay), of any registered
+validator that has not resigned for good, and only for
+addresses in the `remoteAccess` option of its `heartwood-p2p` entry in `app.json`. The default is
 loopback only. Put the forger's plain IP address in the list and restart the relay. An entry
 with a prefix length (`10.90.0.0/24`) is accepted by the option and matches no address: the relay
 warns that it "admits no forger", so list plain IP addresses. An empty list admits nobody
