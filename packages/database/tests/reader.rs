@@ -34,6 +34,44 @@ fn schema_preflight_sees_committed_wal_frames_before_and_after_checkpoint() {
     assert_eq!(Reader::store_version(&settings).unwrap(), 27);
 }
 
+/// The files a first start leaves when it is stopped while SQLite writes the new file in its
+/// rollback journal mode: the file, part written, and a hot journal. Only a connection that may
+/// write rolls the journal back; the start's version check is read-only and must still read the
+/// file, then and at every later start.
+#[test]
+fn the_version_check_reads_a_file_whose_first_write_was_interrupted() {
+    let (source, scratch) = (
+        Scratch::new("hot-journal-source"),
+        Scratch::new("hot-journal"),
+    );
+    let (from, to) = (source.settings(), scratch.settings());
+    let journal = |path: &std::path::Path| {
+        let mut name = path.as_os_str().to_owned();
+        name.push("-journal");
+        std::path::PathBuf::from(name)
+    };
+    std::fs::create_dir_all(from.path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(to.path.parent().unwrap()).unwrap();
+    let writer = rusqlite::Connection::open(&from.path).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; PRAGMA user_version = 5;
+             CREATE TABLE t (x BLOB); INSERT INTO t VALUES (zeroblob(9000));
+             BEGIN; PRAGMA user_version = 9;
+             INSERT INTO t SELECT zeroblob(9000) FROM t; INSERT INTO t SELECT zeroblob(9000) FROM t;
+             INSERT INTO t SELECT zeroblob(9000) FROM t; INSERT INTO t SELECT zeroblob(9000) FROM t;",
+        )
+        .unwrap();
+    // The process ends here: its files are what it leaves.
+    std::fs::copy(&from.path, &to.path).unwrap();
+    std::fs::copy(journal(&from.path), journal(&to.path)).unwrap();
+    drop(writer);
+    for start in ["the next start", "a start after it"] {
+        assert_eq!(Reader::store_version(&to).expect(start), 5, "{start}");
+    }
+    assert!(!journal(&to.path).exists(), "the journal was rolled back");
+}
+
 #[test]
 fn a_reader_cannot_open_a_file_that_does_not_exist_and_creates_nothing() {
     let scratch = Scratch::new("reader-missing");

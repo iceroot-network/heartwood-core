@@ -476,7 +476,7 @@ pub fn start_through_unit(
     node_flags: bool,
     say: &mut dyn FnMut(String),
 ) -> Result<bool, ProcessError> {
-    let Some(unit) = unit_node(instance, &mut |w| eprintln!("warning: {w}"))? else {
+    let Some(unit) = unit_node(instance, &mut warn)? else {
         return Ok(false);
     };
     let refused = |reason: String| ProcessError::Refused {
@@ -506,10 +506,16 @@ pub fn start_through_unit(
     Ok(true)
 }
 
+/// `warning: <line>` on standard error; a terminal that closed is no error.
+fn warn(line: String) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "warning: {line}");
+}
+
 /// The unit of `instance` for `stop`, `restart` and `log`, a stale record warned about on
 /// standard error.
 pub fn unit_of(instance: &Instance) -> Result<Option<UnitNode>, ProcessError> {
-    unit_node(instance, &mut |w| eprintln!("warning: {w}"))
+    unit_node(instance, &mut warn)
 }
 
 /// `log` of `instance` through its unit's journal, when it has a unit: `Ok` when it has none;

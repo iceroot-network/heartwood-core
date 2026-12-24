@@ -9,7 +9,7 @@
 //! | `genesis-block` | none | every node's block at height 1 has the id of the assembled genesis block |
 //! | `genesis-supply` | none | the genesis block of every node issues 10^26 base units, and the ROOT counters keep `hosted = issued - burned`, nothing has migrated out, and `issued` is 10^26 plus the block rewards |
 //! | `pool-authentication` | `threshold`, `members` | the six pool accounts and the two donation accounts are `multisig` on every node, with that threshold, that many members, and the member key ids of the ceremony's member keys in member order |
-//! | `pool-balances` | none | every pool account holds its pool less the lines charged to it (the reserve also the participation pool's remainder), and every line's recipient holds its line, on every node |
+//! | `pool-balances` | none | every pool account holds its pool less the lines charged to it, and every line's recipient holds its line, on every node |
 
 use std::fs;
 use std::path::Path;
@@ -27,21 +27,14 @@ use crate::scenario_id::format::CheckSpec;
 
 /// The pools and their allocations in whole ROOT, as the distribution profile has them. They are
 /// written here a second time, not read from the library, so that a changed constant is seen.
-pub const POOL_ROOT: [(&str, u128); 7] = [
+pub const POOL_ROOT: [(&str, u128); 6] = [
     ("security", 30_000_000),
-    ("team", 20_000_000),
-    ("developer", 15_000_000),
-    ("participation", 10_000_000),
+    ("developer", 20_000_000),
+    ("participation", 20_000_000),
     ("campaigns", 10_000_000),
     ("reserve", 10_000_000),
-    ("community", 5_000_000),
+    ("community", 10_000_000),
 ];
-
-/// The pool that holds what the participation pool does not issue.
-const REMAINDER_TO: &str = "reserve";
-
-/// The pool without an account.
-const NO_ACCOUNT: &str = "participation";
 
 /// The pools lines may be charged to.
 const TAKES_LINES: [&str; 3] = ["participation", "security", "developer"];
@@ -98,18 +91,17 @@ fn whole(pool: &str) -> Option<u128> {
 }
 
 /// What every address holds after the genesis block: each pool account its allocation less the
-/// lines charged to its pool (the reserve also what the participation pool does not issue), and
-/// each line's recipient its line. The total is 10^26.
+/// lines charged to its pool, and each line's recipient its line. The total is 10^26.
 pub fn holdings(accounts: &[(String, [u8; 32])], lines: &[Line], hrp: Hrp) -> Res<Vec<Held>> {
     let text = |a: &[u8; 32]| Address::from_bytes(*a).to_text(hrp);
-    // The accounts are exactly the six pools that hold one, each once.
+    // The accounts are exactly those of the six pools, each once.
     let mut named = std::collections::BTreeSet::new();
     for (key, _) in accounts {
-        if whole(key).is_none() || *key == NO_ACCOUNT || !named.insert(key.as_str()) {
+        if whole(key).is_none() || !named.insert(key.as_str()) {
             return Err(format!("the accounts name the pool {key} wrongly"));
         }
     }
-    if named.len() != POOL_ROOT.len() - 1 {
+    if named.len() != POOL_ROOT.len() {
         return Err(format!("{} pool accounts, wanted 6", named.len()));
     }
     let mut charged = std::collections::BTreeMap::<&str, u128>::new();
@@ -127,27 +119,16 @@ pub fn holdings(accounts: &[(String, [u8; 32])], lines: &[Line], hrp: Hrp) -> Re
             .and_then(|root| root.checked_mul(ONE_ROOT))
             .ok_or_else(|| format!("no pool {pool}"))
     };
-    let remainder = allocation(NO_ACCOUNT)?
-        .checked_sub(charged.get(NO_ACCOUNT).copied().unwrap_or(0))
-        .ok_or("the participation pool is charged more than it holds")?;
     let mut held = Vec::new();
     for (pool, _) in POOL_ROOT {
-        if pool == NO_ACCOUNT {
-            continue;
-        }
         let address = accounts
             .iter()
             .find(|(key, _)| key == pool)
             .map(|(_, a)| a)
             .ok_or_else(|| format!("no account for the pool {pool}"))?;
-        let mut amount = allocation(pool)?
+        let amount = allocation(pool)?
             .checked_sub(charged.get(pool).copied().unwrap_or(0))
             .ok_or_else(|| format!("the pool {pool} is charged more than it holds"))?;
-        if pool == REMAINDER_TO {
-            amount = amount
-                .checked_add(remainder)
-                .ok_or("the reserve overflows")?;
-        }
         held.push(Held {
             label: format!("pool/{pool}"),
             address: text(address),
@@ -434,7 +415,7 @@ pub fn pool_balances(reads: &mut dyn Reads) -> Res<Verdict> {
 
 #[cfg(test)]
 mod tests {
-    use heartwood_crypto::genesis::distribution::Pool;
+    use heartwood_crypto::genesis::distribution::Profile;
 
     use super::*;
     use crate::live_id::api::{
@@ -639,19 +620,19 @@ mod tests {
 
     #[test]
     fn the_pool_table_is_the_profiles_and_makes_ten_to_the_26() {
-        for pool in Pool::ALL {
-            assert_eq!(whole(pool.key()), Some(pool.whole_root()), "{}", pool.key());
+        let pools = Profile::V2.pools;
+        assert_eq!(POOL_ROOT.len(), pools.len());
+        for (pool, _, root) in pools {
+            assert_eq!(whole(pool.key()), Some(*root), "{}", pool.key());
         }
         assert_eq!(
             POOL_ROOT.iter().map(|(_, r)| r).sum::<u128>() * ONE_ROOT,
             GENESIS_SUPPLY
         );
-        assert_eq!(REMAINDER_TO, Pool::Reserve.key());
-        assert_eq!(NO_ACCOUNT, Pool::Participation.key());
     }
 
     #[test]
-    fn the_holdings_are_the_pools_less_their_lines_with_the_remainder_in_the_reserve() {
+    fn the_holdings_are_the_pools_less_their_lines() {
         let accounts: Vec<(String, [u8; 32])> = dist::pool_keys()
             .into_iter()
             .enumerate()
@@ -671,11 +652,11 @@ mod tests {
         let held = holdings(&accounts, &lines, Hrp::Tice).unwrap();
         let by = |label: &str| held.iter().find(|h| h.label == label).unwrap().amount / ONE_ROOT;
         assert_eq!(by("pool/security"), 30_000_000 - 25_000);
-        assert_eq!(by("pool/team"), 20_000_000);
-        assert_eq!(by("pool/developer"), 15_000_000 - 10_000);
+        assert_eq!(by("pool/developer"), 20_000_000 - 10_000);
+        assert_eq!(by("pool/participation"), 20_000_000 - 3_000_000);
         assert_eq!(by("pool/campaigns"), 10_000_000);
-        assert_eq!(by("pool/reserve"), 10_000_000 + 7_000_000);
-        assert_eq!(by("pool/community"), 5_000_000);
+        assert_eq!(by("pool/reserve"), 10_000_000);
+        assert_eq!(by("pool/community"), 10_000_000);
         assert_eq!(by("line/0/participation"), 1_000_000);
         assert_eq!(held.len(), 6 + 4);
         assert_eq!(held.iter().map(|h| h.amount).sum::<u128>(), GENESIS_SUPPLY);
@@ -693,7 +674,7 @@ mod tests {
             recipient: [200; 32],
             amount: 1,
         };
-        for pool in ["team", "reserve", "campaigns", "community"] {
+        for pool in ["reserve", "campaigns", "community", "team"] {
             assert!(
                 holdings(&accounts, &[to(pool)], Hrp::Tice).is_err(),
                 "{pool}"
@@ -705,9 +686,9 @@ mod tests {
                 "{pool}"
             );
         }
-        let mut with_participation = accounts.clone();
-        with_participation.push(("participation".to_owned(), [50; 32]));
-        assert!(holdings(&with_participation, &[], Hrp::Tice).is_err());
+        let mut with_team = accounts.clone();
+        with_team.push(("team".to_owned(), [50; 32]));
+        assert!(holdings(&with_team, &[], Hrp::Tice).is_err());
         let mut twice = accounts.clone();
         twice.push(accounts[0].clone());
         assert!(holdings(&twice, &[], Hrp::Tice).is_err());

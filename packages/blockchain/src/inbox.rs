@@ -89,8 +89,9 @@ pub enum PoolQuery {
 /// What a [`PoolQuery`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolFound {
-    /// Ids, in the order of arrival.
-    Ids(Vec<[u8; 32]>),
+    /// Ids, in the order of arrival, and the number of transactions the pool held as they were
+    /// read.
+    Page(Vec<[u8; 32]>, usize),
     /// The wire bytes of one transaction, when it is held.
     Bytes(Option<Vec<u8>>),
     /// A nonce, when the sender has a transaction held.

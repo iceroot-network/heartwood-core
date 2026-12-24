@@ -12,6 +12,7 @@ use crate::doctor::seams::{RoleState, subject_of};
 use crate::doctor::sources::logs::{CaptureWindow, LineKind, LogEvent, StartError};
 use crate::doctor::view::{ProcessFacts, Reason, Source, Unknown, View};
 use crate::seams::Role;
+use heartwood_kernel::log::Level;
 
 /// The input of a check.
 pub(crate) type In<'a> = &'a CheckInput<'a>;
@@ -30,6 +31,9 @@ pub(crate) type Res = Result<Row, Unknown>;
 const RESTARTS: u32 = 3;
 /// How long a role must have run for its restarts not to count.
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
+/// How long a role that keeps restarting has run when it counts as started well, where its log's
+/// level hides the line of a good start.
+const STARTED_AFTER: Duration = Duration::from_secs(60);
 /// The most excerpts of the error capture a start error carries.
 const EXCERPTS: usize = 3;
 
@@ -171,7 +175,8 @@ pub(super) fn restarting(facts: &ProcessFacts) -> bool {
 /// Whether `role` fails at its starts: it is stopped or errored, or it keeps restarting
 /// ([`restarting`]) and, when it runs, its log shows no line of a good start (`lines`: the role's
 /// start line and the line of its good start) after its newest start, by its supervisor's record
-/// and by its log's last start line.
+/// and by its log's last start line. Those lines are info lines: when the log's level hides them,
+/// a role that has run for [`STARTED_AFTER`] has started well.
 pub(super) fn failing(
     view: &dyn View,
     role: Role,
@@ -183,6 +188,9 @@ pub(super) fn failing(
         let Ok(log) = view.log(role) else {
             return false;
         };
+        if log.shows(Level::Info).is_err() {
+            return facts.row.uptime.is_some_and(|up| up >= STARTED_AFTER);
+        }
         let since = facts.supervisor.as_ref().and_then(|s| s.started_at_ms);
         let newest = log.events.iter().rposition(|e| e.kind == start);
         let after = log.events.get(newest.map_or(0, |at| at + 1)..);

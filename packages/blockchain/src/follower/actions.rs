@@ -125,6 +125,10 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     }
 
     pub(super) async fn boot(&mut self) -> Result<Event, FollowerError> {
+        // The blocks the node holds at the start are not announced; a block it commits from now
+        // on is, also one committed before the follower is first idle (a validator's own block
+        // while the first download runs).
+        self.announced = Some(self.tip()?.height);
         self.p.network.boot().await?;
         self.booted = true;
         Ok(Event::BootDone)
@@ -739,8 +743,9 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     }
 
     /// Announce the newest [`ANNOUNCE_NEWEST`] blocks of `view` above the height announced last,
-    /// except the ones this follower handed to the node: the peers have those. The first call only
-    /// notes the tip. A block committed while the follower was not idle is announced when it is
+    /// except the ones this follower handed to the node: the peers have those. The height
+    /// announced starts at the tip of the follower's start. A block committed while the follower
+    /// was not idle (also before it was first idle) is announced when it is
     /// idle again, if the node still holds it among its newest blocks. Older blocks than the
     /// newest few are not announced: the peers download them, and the client's own limit (two
     /// postBlock requests per peer in four seconds) would cancel them anyway. A slow peer cannot

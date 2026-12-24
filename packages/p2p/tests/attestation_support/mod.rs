@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use heartwood_crypto::blocks::BlockHeader;
+use heartwood_crypto::blocks::{BlockHeader, encode_block};
 use heartwood_crypto::{Milestones, Network};
 use heartwood_p2p::chain::{ChainBlock, TransactionId};
 use heartwood_p2p::peer::{Peer, PeerState};
@@ -73,6 +73,8 @@ pub struct KeyedChain {
     seated: Vec<Address>,
     /// The registered validators that resigned for good.
     resigned_for_good: Vec<Address>,
+    /// The tip in place of the fake chain's own, when another block replaced it at its height.
+    replaced: Option<Arc<ChainBlock>>,
 }
 
 impl KeyedChain {
@@ -85,6 +87,7 @@ impl KeyedChain {
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
             resigned_for_good: Vec::new(),
+            replaced: None,
         }
     }
 
@@ -103,6 +106,7 @@ impl KeyedChain {
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
             resigned_for_good: Vec::new(),
+            replaced: None,
         }
     }
 
@@ -128,6 +132,7 @@ impl KeyedChain {
             node_keys: BTreeMap::new(),
             seated: Vec::new(),
             resigned_for_good: Vec::new(),
+            replaced: None,
         }
     }
 
@@ -167,6 +172,12 @@ impl KeyedChain {
         self
     }
 
+    /// The chain with its tip replaced by another block at the same height ([`replaced_tip`]).
+    pub fn with_replaced_tip(mut self) -> KeyedChain {
+        self.replaced = Some(replaced_tip(self.inner.last_block().height()));
+        self
+    }
+
     /// The seated validators.
     pub fn seated(&self) -> Vec<Address> {
         self.seated.clone()
@@ -199,6 +210,29 @@ pub fn state_at(height: u32) -> PeerState {
     }
 }
 
+/// The block that replaces the fake chain's tip at `height`: the same block a second later, so
+/// another id at the same height (a fork of one block).
+pub fn replaced_tip(height: u32) -> Arc<ChainBlock> {
+    let (milestones, network) = devnet();
+    let tip = FakeChain::at(height, milestones, network)
+        .unwrap()
+        .last_block();
+    let mut header = tip.header;
+    header.timestamp = header.timestamp.saturating_add(1);
+    let none: [&[u8]; 0] = [];
+    let bytes = encode_block(&header, &tip.witness, &none).unwrap();
+    Arc::new(ChainBlock::decode(&bytes).unwrap())
+}
+
+/// The state of a peer whose tip is the block [`replaced_tip`] at `height`.
+pub fn replaced_state_at(height: u32) -> PeerState {
+    let tip = replaced_tip(height);
+    PeerState {
+        header: tip.header,
+        id: tip.id,
+    }
+}
+
 /// The header of a block at `height` (for tests that need only a header).
 pub fn header_at(height: u32) -> BlockHeader {
     state_at(height).header
@@ -214,10 +248,13 @@ pub fn peer(last: u8, height: u32, validators: &[Address]) -> Peer {
 
 impl ChainView for KeyedChain {
     fn last_block(&self) -> Arc<ChainBlock> {
-        self.inner.last_block()
+        (self.replaced.clone()).unwrap_or_else(|| self.inner.last_block())
     }
     fn last_blocks(&self) -> Vec<Arc<ChainBlock>> {
-        self.inner.last_blocks()
+        match &self.replaced {
+            Some(tip) => vec![Arc::clone(tip)],
+            None => self.inner.last_blocks(),
+        }
     }
     fn milestones(&self) -> &Milestones {
         self.inner.milestones()

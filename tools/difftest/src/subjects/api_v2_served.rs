@@ -615,11 +615,12 @@ impl StateView for Served {
 }
 
 impl PoolView for Served {
-    fn size(&self) -> usize {
-        0
-    }
-    fn by_arrival(&self, _offset: usize, _limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    fn by_arrival(
+        &self,
+        _offset: usize,
+        _limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
     }
     fn get(&self, _id: [u8; 32]) -> BoxFuture<'_, Read<Option<Vec<u8>>>> {
         Box::pin(async { Ok(None) })

@@ -67,8 +67,8 @@ milestones, recovery decisions and external anchor. It checks the index pin, epo
 and tip. Only after all selected profiles pass does it commit each primary, then each
 index. A v5/v8 interruption can resume while the primary cursor is zero. A v4/v9
 pair is refused before startup can honor a state clear. An index of an earlier version (v6,
-or v7 for a v6 index with sealed history) is not converted: the pair is refused as unsupported,
-and the index is rebuilt (operating.md section 12). A failed transition leaves
+or v7 for a v6 index with sealed history) is not converted: the indexer and the upgrade both
+refuse it, whatever the primary's version, and say to rebuild it (operating.md section 12). A failed transition leaves
 incompatible binaries stopped. Retain the original backup, current external trust and
 private signing records independently. Restore in isolation and check against current
 trust before serving. An executable downgrade cannot recover removed witnesses.

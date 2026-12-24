@@ -239,3 +239,44 @@ fn a_file_with_no_version_at_all_is_not_told_to_be_deleted() {
         assert!(!message.contains("delete"), "{message}");
     }
 }
+
+/// The files a first start leaves when it is stopped while SQLite writes the new index in its
+/// rollback journal mode: the file, part written, and a hot journal beside it. Only a connection
+/// that may write rolls the journal back; the start's check must still read the file, then and at
+/// every later start, and the writer then makes the index.
+#[test]
+fn an_index_whose_first_write_was_broken_off_is_rolled_back_and_made_at_the_next_start() {
+    let (source, scratch) = (
+        Scratch::new("index-hot-journal-source"),
+        Scratch::new("index-hot-journal"),
+    );
+    std::fs::create_dir_all(&source.0).unwrap();
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let (from, to) = (source.file(), scratch.file());
+    let journal = |path: &std::path::Path| {
+        let mut name = path.as_os_str().to_owned();
+        name.push("-journal");
+        std::path::PathBuf::from(name)
+    };
+    let writer = rusqlite::Connection::open(&from).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1;
+             BEGIN; PRAGMA user_version = 8; CREATE TABLE t (x BLOB);
+             INSERT INTO t VALUES (zeroblob(9000)); INSERT INTO t SELECT zeroblob(9000) FROM t;
+             INSERT INTO t SELECT zeroblob(9000) FROM t; INSERT INTO t SELECT zeroblob(9000) FROM t;
+             INSERT INTO t SELECT zeroblob(9000) FROM t;",
+        )
+        .unwrap();
+    // The process ends here: its files are what it leaves.
+    std::fs::copy(&from, &to).unwrap();
+    std::fs::copy(journal(&from), journal(&to)).unwrap();
+    drop(writer);
+    assert!(std::fs::metadata(&to).unwrap().len() > 0);
+    for start in ["the next start", "a start after it"] {
+        heartwood_indexer::reader::check_existing(&to).expect(start);
+    }
+    assert!(!journal(&to).exists(), "the journal was rolled back");
+    drop(Index::open(&to).expect("the writer makes the index"));
+    assert_eq!(version_of(&to), 8);
+}

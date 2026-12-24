@@ -3,13 +3,14 @@
 //! Every file is JSON with a `format` member. None carries a seed, a key phrase or a passphrase,
 //! except the seed files `genesis request` writes, which are 64 hexadecimal digits, mode 0600.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use heartwood_crypto::genesis::KeyExclusionList;
-use heartwood_crypto::genesis::distribution::{DistributionPlan, Pool, PoolLine};
+use heartwood_crypto::genesis::distribution::{DistributionPlan, PoolLine, Profile};
 use heartwood_crypto::{Network, managers::Hrp};
 use heartwood_primitives::{Address, hex, signing};
 use nix::fcntl::OFlag;
@@ -23,8 +24,6 @@ pub const CEREMONY_FORMAT: &str = "heartwood-genesis-ceremony/1";
 pub const REQUEST_FORMAT: &str = "heartwood-genesis-request/1";
 /// The `format` member of an unsigned registration that waits for a wallet's signature.
 pub const UNSIGNED_FORMAT: &str = "heartwood-genesis-unsigned/1";
-/// The `format` member of the distribution file.
-pub const DISTRIBUTION_FORMAT: &str = "heartwood-genesis-distribution/1";
 /// The `format` member of the exclusion list.
 pub const EXCLUSION_FORMAT: &str = "heartwood-genesis-exclusion/1";
 
@@ -46,16 +45,6 @@ pub(crate) fn read_text(path: &Path) -> Result<String, GenesisCliError> {
 
 /// Write `bytes` to the new file `path`, mode `mode`; an existing file or link is never replaced.
 pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), GenesisCliError> {
-    write_exclusive(path, bytes, mode, false)
-}
-
-/// A public schedule keeps its specified mode even under a private umask.
-pub(super) fn write_exclusive(
-    path: &Path,
-    bytes: &[u8],
-    mode: u32,
-    exact: bool,
-) -> Result<(), GenesisCliError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -66,13 +55,7 @@ pub(super) fn write_exclusive(
             std::io::ErrorKind::AlreadyExists => GenesisCliError::Exists(path.to_path_buf()),
             _ => GenesisCliError::io(path, &error),
         })?;
-    let written = (|| {
-        if exact {
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
-        }
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     if let Err(error) = written {
         // The file is this call's own: a part of it is not left behind.
         let _ = fs::remove_file(path);
@@ -115,8 +98,61 @@ pub(crate) fn json_text(value: &Value) -> Result<String, GenesisCliError> {
     Ok(text)
 }
 
+/// A ceremony file's JSON. A name given twice in one object is refused: the parser would keep the
+/// last, and the file would be read as other values than a reader from the top sees.
 pub(crate) fn parse_json(text: &str, file: &str) -> Result<Value, GenesisCliError> {
-    serde_json::from_str(text).map_err(|error| GenesisCliError::input(file, error.to_string()))
+    let value = serde_json::from_str(text)
+        .map_err(|error| GenesisCliError::input(file, error.to_string()))?;
+    match name_given_twice(text) {
+        Some(name) => Err(bad(
+            file,
+            format!("the name {name:?} is given twice in one object"),
+        )),
+        None => Ok(value),
+    }
+}
+
+/// The first name that one object of `text`, a JSON text that parses, gives twice.
+fn name_given_twice(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    // The names of each open object and `None` for each open list, the innermost last.
+    let mut open: Vec<Option<BTreeSet<String>>> = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'{' => open.push(Some(BTreeSet::new())),
+            b'[' => open.push(None),
+            b'}' | b']' => {
+                open.pop();
+            }
+            b'"' => {
+                let start = at;
+                at += 1;
+                while let Some(&inner) = bytes.get(at) {
+                    match inner {
+                        b'"' => break,
+                        b'\\' => at += 2,
+                        _ => at += 1,
+                    }
+                }
+                let token = text.get(start..=at)?;
+                let is_name = text
+                    .get(at + 1..)
+                    .is_some_and(|rest| rest.trim_start().starts_with(':'));
+                if is_name && let Some(Some(names)) = open.last_mut() {
+                    // Compared as text, after the escapes: `"a"` and `"\u0061"` are one name.
+                    let name =
+                        serde_json::from_str::<String>(token).unwrap_or_else(|_| token.to_owned());
+                    if !names.insert(name.clone()) {
+                        return Some(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 fn bad(file: &str, reason: impl Into<String>) -> GenesisCliError {
@@ -415,22 +451,27 @@ fn canonical_amount(text: &str) -> Option<u128> {
     }
 }
 
-/// Read the distribution file: the six pool accounts and the lines charged to pools.
+/// Read the distribution file: its version, the six pool accounts and the lines charged to pools.
 pub(crate) fn parse_distribution(
     text: &str,
     hrp: Hrp,
     file: &str,
 ) -> Result<DistributionPlan, GenesisCliError> {
     let value = parse_json(text, file)?;
-    check_format(&value, DISTRIBUTION_FORMAT, file)?;
+    let profile = value
+        .get("format")
+        .and_then(Value::as_str)
+        .and_then(Profile::from_format)
+        .ok_or_else(|| bad(file, "format: not a version of the distribution file"))?;
     let pools = value
         .get("pools")
         .and_then(Value::as_object)
         .ok_or_else(|| bad(file, "pools: an object"))?;
     let mut accounts = Vec::new();
     for (key, entry) in pools {
-        let pool =
-            Pool::from_key(key).ok_or_else(|| bad(file, format!("pools.{key}: not a pool")))?;
+        let pool = profile
+            .pool(key)
+            .ok_or_else(|| bad(file, format!("pools.{key}: not a pool")))?;
         let text = entry
             .as_str()
             .ok_or_else(|| bad(file, format!("pools.{key}: an address")))?;
@@ -445,7 +486,7 @@ pub(crate) fn parse_distribution(
     for (index, entry) in listed.iter().enumerate() {
         let at = |what: &str| format!("lines[{index}].{what}");
         let key = text_member(entry, "pool", file)?;
-        let pool = Pool::from_key(key).ok_or_else(|| bad(file, at("pool")))?;
+        let pool = profile.pool(key).ok_or_else(|| bad(file, at("pool")))?;
         let recipient = address(
             text_member(entry, "recipient", file)?,
             hrp,
@@ -460,7 +501,11 @@ pub(crate) fn parse_distribution(
             amount,
         });
     }
-    Ok(DistributionPlan { accounts, lines })
+    Ok(DistributionPlan {
+        profile,
+        accounts,
+        lines,
+    })
 }
 
 /// Read the exclusion list exported from the earlier public network's indexer.
@@ -496,7 +541,30 @@ pub(crate) fn parse_exclusion(
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_amount;
+    use super::{canonical_amount, parse_json};
+
+    #[test]
+    fn a_name_given_twice_in_one_object_is_refused() {
+        for text in [
+            r#"{"a": 1, "a": 2}"#,
+            r#"{"pools": {"developer": "x", "security": "y", "developer": "z"}}"#,
+            r#"{"lines": [{"pool": "p", "amount": "1"}], "lines": []}"#,
+            r#"{"lines": [{"amount": "1", "pool": "p", "amount": "2"}]}"#,
+            "{\"a\": 1, \"\\u0061\" : 2}",
+        ] {
+            let error = parse_json(text, "f.json").expect_err(text);
+            assert_eq!(error.code(), "bad_input", "{text}");
+            assert!(error.to_string().contains("twice"), "{error}");
+        }
+        // The same name in other objects, a name as a value or inside a text is not given twice.
+        for text in [
+            r#"{"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": "a"}"#,
+            r#"{"a": "\"a\": 1, \"a\": 2", "b": ["a", "a"], "c": {}}"#,
+            r#"[{"a": 1}, {"a": 1}]"#,
+        ] {
+            parse_json(text, "f.json").expect(text);
+        }
+    }
 
     #[test]
     fn an_amount_is_plain_digits_without_sign_space_separator_or_leading_zero() {

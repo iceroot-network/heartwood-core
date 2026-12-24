@@ -190,7 +190,7 @@ const ONBOARDING: &[DoctorProfile] = &[DoctorProfile::Onboarding];
 
 /// Every check, in the report's order.
 #[rustfmt::skip]
-pub static ENTRIES: [CheckEntry; 47] = [
+pub static ENTRIES: [CheckEntry; 48] = [
     // Processes.
     CheckEntry { id: "process.roles", area: Area::Process, subjects: &[RELAY, FORGER, Subject::Indexer], sources: &[S::Process, S::Files], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::process::roles },
     CheckEntry { id: "process.core-role", area: Area::Process, subjects: &[HOST], sources: &[S::Process], statuses: &[K], profiles: DEFAULT, run: checks::process::core_role },
@@ -248,6 +248,7 @@ pub static ENTRIES: [CheckEntry; 47] = [
     CheckEntry { id: "host.resources", area: Area::Host, subjects: &[HOST], sources: &[S::Proc, S::Process], statuses: &[P, W, U], profiles: DEFAULT, run: checks::host::resources },
     CheckEntry { id: "host.memory", area: Area::Host, subjects: &[HOST], sources: &[S::Proc], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::host::memory },
     CheckEntry { id: "host.user", area: Area::Host, subjects: &[HOST], sources: &[S::Proc, S::Files], statuses: &[P, W, U], profiles: DEFAULT, run: checks::host::user },
+    CheckEntry { id: "host.open-files", area: Area::Host, subjects: &[HOST], sources: &[S::Proc, S::Config, S::Process], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::host::open_files },
     // Onboarding.
     CheckEntry { id: "onboarding.sync-proof", area: Area::Onboarding, subjects: &[RELAY], sources: &[S::Api, S::Sockets], statuses: &[P, F, U, K], profiles: ONBOARDING, run: checks::onboarding::sync_proof },
 ];

@@ -25,9 +25,10 @@ use crate::text;
 /// `/mempool`.
 pub async fn mempool(context: &ApiContext, fields: &Fields) -> Answer {
     let paging = fields.paging()?;
-    let total = context.pool.size();
     let (offset, limit) = paging.bounds();
-    let ids = context.pool.by_arrival(offset, limit).await?;
+    // The page and the count are read in one moment, so a block or an arrival cannot come
+    // between them (`docs/spec/api.md` section 4.8).
+    let (ids, total) = context.pool.by_arrival(offset, limit).await?;
     let identifiers: Vec<Value> = ids.iter().map(transaction_identifier).collect();
     let mut answer = Map::new();
     answer.insert("transaction_identifiers".into(), Value::Array(identifiers));

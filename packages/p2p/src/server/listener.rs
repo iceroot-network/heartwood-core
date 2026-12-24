@@ -242,7 +242,7 @@ pub async fn upgrade_with(mut stream: Box<dyn Stream>, budget: Arc<ReplyBudget>)
         answer.push_str(&format!("Sec-WebSocket-Protocol: {first}\r\n"));
     }
     answer.push_str("\r\n");
-    if stream.write_all(answer.as_bytes()).await.is_err() {
+    if stream.write_all(answer.as_bytes()).await.is_err() || stream.flush().await.is_err() {
         return Upgrade::Failed;
     }
     let (read, write) = tokio::io::split(stream);
@@ -616,6 +616,14 @@ impl FrameWriter {
                     written.written.fetch_add(n as u64, Ordering::AcqRel);
                     written.discharge(n as u64);
                     written.drained.notify_one();
+                }
+                // The TLS stream keeps what a full socket did not take until its next write or a
+                // flush: without the flush, the end of the last frame waits for the next one. A
+                // flush that fails is a write that failed.
+                if half.flush().await.is_err() {
+                    written.written.store(u64::MAX, Ordering::Release);
+                    written.drained.notify_one();
+                    return;
                 }
             }
             let _ = half.shutdown().await;

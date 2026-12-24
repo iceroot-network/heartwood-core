@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use heartwood_crypto::genesis::devnet::{self, DevnetSeeds};
 use heartwood_crypto::genesis::distribution::{
-    DistributionPlan, Pool, PoolLine, build_distribution, request_context,
+    DistributionPlan, Pool, PoolLine, Profile, build_distribution, request_context,
 };
 use heartwood_crypto::genesis::{
     GenesisInputs, GenesisOutput, GenesisProfile, SignedRegistration, SignedTransaction,
@@ -42,8 +42,8 @@ pub const NONCE: [u8; 32] = [
 pub const OTHER_NONCE: [u8; 32] = [0xb1; 32];
 pub const POOL_ACCOUNTS: [Pool; 6] = [
     Pool::Security,
-    Pool::Team,
     Pool::Developer,
+    Pool::Participation,
     Pool::Campaigns,
     Pool::Reserve,
     Pool::Community,
@@ -94,6 +94,11 @@ pub fn donation_labels() -> [String; 2] {
 
 /// The development milestones with synthetic donation accounts.
 pub fn milestones(seats: u8) -> Milestones {
+    Milestones::load(&milestones_text(seats), Hrp::Tice).expect("milestones load")
+}
+
+/// The text of [`milestones`].
+pub fn milestones_text(seats: u8) -> String {
     let text = devnet::milestones_json(&fixture(), Hrp::Tice, seats).expect("milestones");
     let mut value: Value = serde_json::from_str(&text).expect("json");
     let mut donations: Vec<[u8; 32]> = donation_labels()
@@ -105,7 +110,7 @@ pub fn milestones(seats: u8) -> Milestones {
         .iter()
         .map(|a| json!({"address": Address::from_bytes(*a).to_text(Hrp::Tice), "basisPoints": 500}))
         .collect();
-    Milestones::load(&value.to_string(), Hrp::Tice).expect("milestones load")
+    value.to_string()
 }
 
 pub fn letter(index: usize) -> char {
@@ -124,7 +129,12 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(nonce: [u8; 32]) -> Desk {
-        let context = request_context(&network(), &milestones(53), nonce).expect("context");
+        Desk::on(&network(), nonce)
+    }
+
+    /// The desk of a ceremony on `network`.
+    pub fn on(network: &Network, nonce: [u8; 32]) -> Desk {
+        let context = request_context(network, &milestones(53), nonce).expect("context");
         Desk {
             scope: context.scope,
             rules: context.rules,
@@ -247,6 +257,7 @@ impl Desk {
 /// The synthetic plan: six pool accounts, five bound lines.
 pub fn plan() -> DistributionPlan {
     DistributionPlan {
+        profile: Profile::V2,
         accounts: POOL_ACCOUNTS
             .iter()
             .map(|pool| (*pool, address(&format!("pool/{}/account", pool.key()))))

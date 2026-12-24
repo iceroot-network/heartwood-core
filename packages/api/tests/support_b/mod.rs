@@ -188,19 +188,16 @@ impl Pooled {
 }
 
 impl PoolView for Pooled {
-    fn size(&self) -> usize {
-        self.handle.pool_size()
-    }
-
-    fn by_arrival(&self, offset: usize, limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>> {
+    fn by_arrival(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
         Box::pin(async move {
             let held = self.held().await?;
-            Ok(self
-                .ids(&held)
-                .into_iter()
-                .skip(offset)
-                .take(limit)
-                .collect())
+            let ids = self.ids(&held);
+            let total = ids.len();
+            Ok((ids.into_iter().skip(offset).take(limit).collect(), total))
         })
     }
 

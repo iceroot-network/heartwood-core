@@ -4,7 +4,7 @@
 //! [`MixCommand`] as one flattened group of subcommands and hands the arguments it shares to [`run`].
 //!
 //! - `ladder-give`, `ladder-timelock`, `ladder-swap`, `ladder-exit` ([`crate::ladder`]).
-//! - `gen1-team-vote`, `gen1-team-lock`, `gen1-flagship` ([`crate::gen1`]).
+//! - `gen1-flagship` ([`crate::gen1`]).
 //! - `soak-setup`, `soak-mix` ([`crate::soak`]).
 //! - `load-setup` ([`crate::rootmix`]): phase 1 of `soak-setup` only, the pay of the 12 senders (or
 //!   `--senders N`, up to 1,024), ROOT only.
@@ -33,7 +33,7 @@ use crate::api::{Api, Http, SUBMIT_LIMIT, account_state, block_transactions, sub
 use crate::assets::Staged;
 use crate::devnet::Devnet;
 use crate::edge::Edge;
-use crate::gen1::{self, Account, Tranche};
+use crate::gen1;
 use crate::ladder::{self, Params};
 use crate::locks::asset_of;
 use crate::make::Maker;
@@ -70,16 +70,14 @@ pub struct LadderArgs {
     pub tag: Option<String>,
 }
 
-/// The arguments of a stage of the first-generation rehearsal.
+/// The arguments of the stage of the first-generation rehearsal.
 #[derive(Debug, Args)]
 pub struct Gen1Args {
-    /// The ceremony's keys directory: `pool_team_account.seed`, `pool_team_member_0.seed` and so on.
+    /// The ceremony's keys directory: `pool_reserve_account.seed`, `pool_reserve_member_0.seed` and
+    /// so on.
     #[arg(long)]
     pub keys: PathBuf,
-    /// The schedule file of `heartwood genesis team-lock build` (`gen1-team-lock`).
-    #[arg(long)]
-    pub schedule: Option<PathBuf>,
-    /// The pool that pays the flagship rehearsal's accounts (`gen1-flagship`).
+    /// The pool that pays the rehearsal's accounts.
     #[arg(long, default_value = gen1::DEFAULT_FUNDING_POOL)]
     pub funding_pool: String,
 }
@@ -250,12 +248,6 @@ pub enum MixCommand {
     /// The third party exits the claimed units of the token with a memo.
     #[command(name = "ladder-claimed-exit")]
     LadderClaimedExit(LadderArgs),
-    /// The Team account votes with 20 entries.
-    #[command(name = "gen1-team-vote")]
-    Gen1TeamVote(Gen1Args),
-    /// The 16 drafts of the schedule, signed by two of the Team account's three members.
-    #[command(name = "gen1-team-lock")]
-    Gen1TeamLock(Gen1Args),
     /// The flagship-shaped rehearsal under a neutral name.
     #[command(name = "gen1-flagship")]
     Gen1Flagship(Gen1Args),
@@ -428,9 +420,7 @@ pub fn run(common: &Common<'_>, command: &MixCommand) -> Result<ExitCode> {
         | MixCommand::LadderCreate(args)
         | MixCommand::LadderRevoke(args)
         | MixCommand::LadderClaimedExit(args) => run_ladder(common, command, args),
-        MixCommand::Gen1TeamVote(args)
-        | MixCommand::Gen1TeamLock(args)
-        | MixCommand::Gen1Flagship(args) => run_gen1(common, command, args),
+        MixCommand::Gen1Flagship(args) => run_gen1(common, args),
         MixCommand::SoakSetup => run_setup(common),
         MixCommand::LoadSetup(args) => run_load_setup(common, args),
         MixCommand::SoakMix(args) => run_soak(common, args),
@@ -485,47 +475,25 @@ fn run_ladder(common: &Common<'_>, command: &MixCommand, args: &LadderArgs) -> R
     drive(common, &mode, &dev, &staged)
 }
 
-fn run_gen1(common: &Common<'_>, command: &MixCommand, args: &Gen1Args) -> Result<ExitCode> {
+fn run_gen1(common: &Common<'_>, args: &Gen1Args) -> Result<ExitCode> {
     let dev = gen1::load_chain(common.dir)?;
     let mode = mode_of(common)?;
-    let name = match command {
-        MixCommand::Gen1TeamVote(_) => "gen1-team-vote",
-        MixCommand::Gen1TeamLock(_) => "gen1-team-lock",
-        _ => "gen1-flagship",
-    };
-    let team: Account = gen1::pool_account(&args.keys, "team")?;
-    let funder: Account = if name == "gen1-flagship" {
-        gen1::pool_account(&args.keys, &args.funding_pool)?
-    } else {
-        gen1::pool_account(&args.keys, "team")?
-    };
-    let tip = tip_of(&mode, &dev, &team.account.address)?;
-    let schedule: Vec<Tranche> = match (&args.schedule, name) {
-        (Some(path), "gen1-team-lock") => gen1::read_schedule(
-            &std::fs::read_to_string(path).map_err(fail(&format!("reading {}", path.display())))?,
-        )?,
-        (None, "gen1-team-lock") => {
-            return Err(Error("gen1-team-lock needs --schedule".to_owned()));
-        }
-        _ => Vec::new(),
-    };
+    let name = "gen1-flagship";
+    let funder = gen1::pool_account(&args.keys, &args.funding_pool)?;
+    let tip = tip_of(&mode, &dev, &funder.account.address)?;
     let mut nonces = Vec::new();
-    for address in gen1::actors(name, &team, &funder, common.seed)? {
+    for address in gen1::actors(name, &funder, common.seed)? {
         nonces.push((address, pool_nonce(&mode, &dev, &address)?));
     }
-    let validators = gen1::validator_names();
     let ctx = gen1::Ctx {
         dev: &dev,
         seed: common.seed,
         tip,
         activation: common.activation,
-        team: &team,
         funder: &funder,
-        validators: &validators,
         nonces: &nonces,
         slot: common.slot,
         expiry: common.expiry,
-        schedule: &schedule,
     };
     let staged = gen1::stage(name, &ctx)?;
     drive(common, &mode, &dev, &staged)
@@ -1140,17 +1108,16 @@ mod tests {
         {
             assert!(names.contains(stage), "{stage}: {names:?}");
         }
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 12);
     }
 
     #[test]
     fn the_arguments_are_read_as_documented() {
         assert!(parse(&["ladder-give"]).is_ok());
         assert!(parse(&["ladder-swap", "--lock-seed", "other"]).is_ok());
-        assert!(parse(&["gen1-team-vote"]).is_err(), "the keys are needed");
-        let lock =
-            parse(&["gen1-team-lock", "--keys", "k", "--schedule", "s.json"]).expect("parses");
-        assert!(matches!(lock, MixCommand::Gen1TeamLock(a) if a.funding_pool == "reserve"));
+        assert!(parse(&["gen1-flagship"]).is_err(), "the keys are needed");
+        let flagship = parse(&["gen1-flagship", "--keys", "k"]).expect("parses");
+        assert!(matches!(flagship, MixCommand::Gen1Flagship(a) if a.funding_pool == "reserve"));
         let soak = parse(&["soak-mix"]).expect("parses");
         assert!(matches!(soak, MixCommand::SoakMix(a) if a.blocks == 265 && a.per_block == 24));
         assert!(parse(&["soak-mix", "--blocks", "x"]).is_err());

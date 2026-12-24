@@ -36,11 +36,17 @@
 pub mod body;
 pub mod finality_rules;
 pub mod header_fields;
+mod twin;
+
+pub use twin::Twin;
 
 use heartwood_crypto::blocks::{
-    BLOCK_WITNESS_LEN, BlockError, BlockHead, BlockHeader, BlockId, BlockWitness, GENESIS_HEIGHT,
-    HEADER_V1_LEN, decode_block, decode_block_head, decode_header, validator_set_hash,
+    BLOCK_WITNESS_LEN, Block, BlockError, BlockHead, BlockHeader, BlockId, BlockWitness,
+    GENESIS_HEIGHT, HEADER_V1_LEN, decode_block, decode_block_head, decode_header,
+    validator_set_hash,
 };
+use heartwood_crypto::transactions::Transaction;
+use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::{Milestones, Params};
 use heartwood_database::StoredBlock;
 use heartwood_state::block_witness::WitnessVerdict;
@@ -306,6 +312,47 @@ fn witness_verdict(witness: impl FnOnce() -> WitnessVerdict) -> HeadVerdict {
     }
 }
 
+/// What rows 0 to 7 ask of the state at the block's parent: the header against rows 1 to 5, the
+/// rules of the lifted finality fields and the block witness. [`Judge`] answers on that state;
+/// the take-in's judge (`twin`) answers before a copy of the state is taken back to the parent, or answers
+/// the node's error, so that the copy judges the block.
+pub(crate) trait HeadJudge {
+    /// Rows 1 to 5 for `header` as the block after the parent.
+    fn header(&self, header: &BlockHeader) -> Result<(), StateError>;
+
+    /// The rules of the lifted finality fields; call it after [`HeadJudge::header`] passed.
+    fn fields(&self, header: &BlockHeader) -> Result<(), ProcessError>;
+
+    /// Row 7, the verdict, or the state's error when the key cannot be looked up.
+    fn witness_checked(
+        &self,
+        header: &BlockHeader,
+        id: &BlockId,
+        witness: &BlockWitness,
+    ) -> Result<WitnessVerdict, StateError>;
+
+    /// The header of a head: [`HeadJudge::header`], then [`HeadJudge::fields`].
+    fn head(&self, header: &BlockHeader) -> Result<(), ProcessError> {
+        self.header(header)?;
+        self.fields(header)
+    }
+
+    /// Row 7 for a block already refused for another reason: a key that cannot be looked up
+    /// because of the block does not verify; one that cannot be looked up because this node's
+    /// state is at fault is not judged, so the supplier is not blamed for it.
+    fn witness(
+        &self,
+        header: &BlockHeader,
+        id: &BlockId,
+        witness: &BlockWitness,
+    ) -> WitnessVerdict {
+        match self.witness_checked(header, id, witness) {
+            Ok(verdict) => verdict,
+            Err(error) => witness_of_error(error),
+        }
+    }
+}
+
 /// The one place that judges a header and checks a block witness against the state: the rows 1 to
 /// 5 of `blocks.md` under the rules of the chain's rounds, and row 7 under the key of the block's
 /// own round (by slot, a block that opens a round is judged against the order the round start
@@ -362,23 +409,6 @@ impl Judge<'_> {
         })
     }
 
-    /// Rows 1, 2, 4 and 5 for `header` as the block after the tip; at a round start with a due
-    /// recovery record that is not applicable, `recovery_not_applicable` before the producer.
-    pub(crate) fn header(&self, header: &BlockHeader) -> Result<(), StateError> {
-        let crossing = self.crossing(header)?;
-        let judged = (self.state).judge_header_planned(
-            self.rules,
-            &crossing,
-            self.params,
-            header,
-            &self.plans,
-        );
-        if let Err(StateError::Refused(Refusal::RecoveryNotApplicable)) = judged {
-            self.log_not_applicable(header, &crossing);
-        }
-        judged
-    }
-
     /// The node's log line of a block refused `recovery_not_applicable`: the record and the reason
     /// (`docs/finality.md` section 14.2).
     fn log_not_applicable(&self, header: &BlockHeader, crossing: &Crossing) {
@@ -401,11 +431,30 @@ impl Judge<'_> {
             );
         }
     }
+}
+
+impl HeadJudge for Judge<'_> {
+    /// Rows 1, 2, 4 and 5 for `header` as the block after the tip; at a round start with a due
+    /// recovery record that is not applicable, `recovery_not_applicable` before the producer.
+    fn header(&self, header: &BlockHeader) -> Result<(), StateError> {
+        let crossing = self.crossing(header)?;
+        let judged = (self.state).judge_header_planned(
+            self.rules,
+            &crossing,
+            self.params,
+            header,
+            &self.plans,
+        );
+        if let Err(StateError::Refused(Refusal::RecoveryNotApplicable)) = judged {
+            self.log_not_applicable(header, &crossing);
+        }
+        judged
+    }
 
     /// Rules 1 and 4 of the finality fields once they are lifted ([`header_fields`]), then rules
     /// 2 and 3 where finality is enforced ([`finality_rules`]); nothing before the lift. Call it
     /// after [`Judge::header`] passed.
-    pub(crate) fn fields(&self, header: &BlockHeader) -> Result<(), ProcessError> {
+    fn fields(&self, header: &BlockHeader) -> Result<(), ProcessError> {
         if !self.lifted {
             return Ok(());
         }
@@ -437,14 +486,8 @@ impl Judge<'_> {
         finality_rules::judge_enforced(header, (self.state.tally(), expected), self.chain)
     }
 
-    /// The header of a head: [`Judge::header`], then [`Judge::fields`].
-    pub(crate) fn head(&self, header: &BlockHeader) -> Result<(), ProcessError> {
-        self.header(header)?;
-        self.fields(header)
-    }
-
     /// Row 7, the verdict, or the state's error when the key cannot be looked up.
-    pub(crate) fn witness_checked(
+    fn witness_checked(
         &self,
         header: &BlockHeader,
         id: &BlockId,
@@ -463,21 +506,6 @@ impl Judge<'_> {
             id,
             witness,
         )
-    }
-
-    /// Row 7 for a block already refused for another reason: a key that cannot be looked up
-    /// because of the block does not verify; one that cannot be looked up because this node's
-    /// state is at fault is not judged, so the supplier is not blamed for it.
-    pub(crate) fn witness(
-        &self,
-        header: &BlockHeader,
-        id: &BlockId,
-        witness: &BlockWitness,
-    ) -> WitnessVerdict {
-        match self.witness_checked(header, id, witness) {
-            Ok(verdict) => verdict,
-            Err(error) => witness_of_error(error),
-        }
     }
 }
 
@@ -649,6 +677,156 @@ pub(crate) fn from_apply(error: ApplyError<heartwood_transactions::TxError>) -> 
     }
 }
 
+/// The values of the block's round that rows 0 to 7 read beside the judge's answers.
+#[derive(Clone, Copy)]
+pub(crate) struct RowValues<'a> {
+    /// The milestones, for the list of header versions at the height a header names.
+    pub(crate) milestones: &'a Milestones,
+    /// The rules of the chain's rounds at the block's height.
+    pub(crate) rules: &'a RoundRules,
+    /// The milestone values in force for the block.
+    pub(crate) params: &'a Params,
+    /// Whether the finality fields are lifted for the block.
+    pub(crate) lifted: bool,
+    /// The clock reading, in seconds since the network epoch.
+    pub(crate) now: u32,
+    /// The refusal of a slot that has no values, with the height and the id of the parent the
+    /// block is judged after: given after rows 1 and 2.
+    pub(crate) slot_refusal: Option<(Refusal, u32, BlockId)>,
+}
+
+/// A block that passed rows 0 to 7: its header, the decoded block and its transactions.
+pub(crate) struct Judged<'b> {
+    header: BlockHeader,
+    decoded: Block<'b>,
+    transactions: Vec<Transaction<Operation>>,
+}
+
+/// Rows 0 to 7 of the block `bytes`, in their order, under `values`, with the state's answers
+/// from `judge`: the first failing row names the refusal.
+pub(crate) fn judge_rows<'b>(
+    judge: &impl HeadJudge,
+    values: &RowValues<'_>,
+    bytes: &'b [u8],
+) -> Result<Judged<'b>, ProcessError> {
+    let RowValues {
+        milestones,
+        rules,
+        params,
+        lifted,
+        now,
+        slot_refusal,
+    } = *values;
+    let limits = BodyLimits::of(params);
+    let limits_unset =
+        || ProcessError::Internal("block.maxTransactions or block.maxPayload is unset".to_owned());
+
+    // Row 0: the bytes decode. The version is checked against the list at the height the
+    // header names, before anything is hashed; the finality fields are zero unless lifted.
+    let listed = |version, height| {
+        if rules.is_by_slot() {
+            params.lists_header_version(version)
+        } else {
+            milestones.at(height).lists_header_version(version)
+        }
+    };
+    // The head of a block whose body is at fault, judged as the block's own rows are, and in
+    // their order: a slot that has not started is `Later` before anything else is judged.
+    let head_of = |header: &BlockHeader, id: &BlockId, witness: &BlockWitness| {
+        match slot_start(params, header) {
+            Ok(slot_start) if slot_start > now => return HeadVerdict::Later(slot_start),
+            Ok(_) => {}
+            Err(error) => return HeadVerdict::Node(error),
+        }
+        let Some(limits) = limits else {
+            return HeadVerdict::Node(limits_unset());
+        };
+        head_verdict(
+            limits.holds(header.number_of_transactions, header.payload_length),
+            || judge.head(header),
+            || judge.witness(header, id, witness),
+        )
+    };
+    let decoded = decode_block(bytes, listed, lifted).map_err(|error| {
+        row_zero_error(error, bytes, (listed, lifted), |head| {
+            head_of(&head.header, &head.id, &head.witness)
+        })
+    })?;
+    let header = decoded.header;
+    // By height the transactions decode under the values of the height the header names;
+    // by slot under those of the block's round.
+    let tx_params = if rules.is_by_slot() {
+        params
+    } else {
+        milestones.at(header.height)
+    };
+    // A transaction that does not decode is held against the block only when the head is the
+    // block's own: the head is judged first, as for a framing fault. A body that is not the one
+    // the signed header commits to is the sender's fault (the transaction's id cannot be
+    // computed to compare it), so under a head that passes the copy is a bad body; under one
+    // that does not, the refusal is the block's with the transaction's code and position.
+    let transactions = decode_transactions(&decoded.transactions, &tx_rules(tx_params)).map_err(
+        |(index, code)| {
+            let head = head_of(&header, &decoded.id, &decoded.witness);
+            undecodable_transaction_error(index, code, head)
+        },
+    )?;
+
+    // Local behaviour, not a rule: a block whose slot has not started is judged when it has.
+    let slot_start = slot_start(params, &header)?;
+    if slot_start > now {
+        return Err(ProcessError::Later { slot_start });
+    }
+
+    // A slot with no values is refused after the height and the parent (rows 1 and 2), which
+    // come before the slot in the order of the table.
+    if let Some((refusal, tip_height, tip_id)) = slot_refusal {
+        if tip_height.checked_add(1) != Some(header.height) {
+            return Err(ProcessError::Refused(Refusal::BadHeight));
+        }
+        if header.previous_block != *tip_id.as_bytes() {
+            return Err(ProcessError::Refused(Refusal::BadPrevious));
+        }
+        return Err(ProcessError::Refused(refusal));
+    }
+
+    // Rows 1 to 5, then the rules of the lifted finality fields (after the producer): rules 1
+    // and 4, and where finality is enforced rules 2 and 3.
+    // A refusal of rule 2 or rule 3 is the supplier's fault only when the block witness
+    // verifies, which is checked here, on the refusal path.
+    judge.header(&header)?;
+    judge.fields(&header).map_err(|error| {
+        finality_rules::fault_by_witness(error, || {
+            judge.witness(&header, &decoded.id, &decoded.witness)
+        })
+    })?;
+
+    // Row 6.
+    let limits = limits.ok_or_else(limits_unset)?;
+    check_body(&header, &transactions, Some(limits)).map_err(|refusal| {
+        let within = limits.holds(header.number_of_transactions, header.payload_length);
+        body_error(refusal, within, || {
+            judge.witness(&header, &decoded.id, &decoded.witness)
+        })
+    })?;
+
+    // Row 7.
+    match judge.witness_checked(&header, &decoded.id, &decoded.witness)? {
+        WitnessVerdict::Accepted => {}
+        WitnessVerdict::Rejected => return Err(ProcessError::Block(BAD_BLOCK_SIGNATURE)),
+        WitnessVerdict::Unavailable => {
+            return Err(ProcessError::NotJudged(
+                "the block signature: the verifier is unavailable",
+            ));
+        }
+    }
+    Ok(Judged {
+        header,
+        decoded,
+        transactions,
+    })
+}
+
 /// Something that processes blocks, so that the node thread can be tested against a fake.
 pub trait BlockProcess {
     /// Judge `block` and, if it passes, apply it to `state`. A refused block leaves the state as it
@@ -659,6 +837,19 @@ pub trait BlockProcess {
         ctx: &ProcessContext<'_>,
         block: &IncomingBlock,
     ) -> Result<Processed, ProcessError>;
+
+    /// The refusal [`BlockProcess::process`] would give `block` on a copy of the state taken back
+    /// to its parent, found without the copy from `twin`, or `None` where only the copy can tell
+    /// (and for a block the rows 0 to 7 pass). `ctx` is the context the copy would be judged with.
+    /// The fakes find nothing.
+    fn refusal_before_copy(
+        &self,
+        _ctx: &ProcessContext<'_>,
+        _block: &IncomingBlock,
+        _twin: &Twin<'_>,
+    ) -> Option<ProcessError> {
+        None
+    }
 }
 
 /// The block processor.
@@ -666,6 +857,15 @@ pub trait BlockProcess {
 pub struct BlockProcessor;
 
 impl BlockProcess for BlockProcessor {
+    fn refusal_before_copy(
+        &self,
+        ctx: &ProcessContext<'_>,
+        block: &IncomingBlock,
+        twin: &Twin<'_>,
+    ) -> Option<ProcessError> {
+        twin::refusal_before_copy(ctx, block, twin)
+    }
+
     fn process(
         &self,
         state: &mut State,
@@ -722,110 +922,20 @@ impl BlockProcess for BlockProcessor {
             chain: ctx.chain,
             plans: OpeningPlans::new(),
         };
-        let limits = BodyLimits::of(params);
-        let limits_unset = || {
-            ProcessError::Internal("block.maxTransactions or block.maxPayload is unset".to_owned())
+        let tip = state.tip();
+        let values = RowValues {
+            milestones,
+            rules: &rules,
+            params,
+            lifted,
+            now: ctx.now,
+            slot_refusal: slot_refusal.map(|refusal| (refusal, tip.height, tip.id)),
         };
-
-        // Row 0: the bytes decode. The version is checked against the list at the height the
-        // header names, before anything is hashed; the finality fields are zero unless lifted.
-        let listed = |version, height| {
-            if rules.is_by_slot() {
-                params.lists_header_version(version)
-            } else {
-                milestones.at(height).lists_header_version(version)
-            }
-        };
-        // The head of a block whose body is at fault, judged as the block's own rows are, and in
-        // their order: a slot that has not started is `Later` before anything else is judged.
-        let head_of = |header: &BlockHeader, id: &BlockId, witness: &BlockWitness| {
-            match slot_start(params, header) {
-                Ok(slot_start) if slot_start > ctx.now => return HeadVerdict::Later(slot_start),
-                Ok(_) => {}
-                Err(error) => return HeadVerdict::Node(error),
-            }
-            let Some(limits) = limits else {
-                return HeadVerdict::Node(limits_unset());
-            };
-            head_verdict(
-                limits.holds(header.number_of_transactions, header.payload_length),
-                || judge.head(header),
-                || judge.witness(header, id, witness),
-            )
-        };
-        let decoded = decode_block(&block.bytes, listed, lifted).map_err(|error| {
-            row_zero_error(error, &block.bytes, (listed, lifted), |head| {
-                head_of(&head.header, &head.id, &head.witness)
-            })
-        })?;
-        let header = decoded.header;
-        // By height the transactions decode under the values of the height the header names;
-        // by slot under those of the block's round.
-        let tx_params = if rules.is_by_slot() {
-            params
-        } else {
-            milestones.at(header.height)
-        };
-        // A transaction that does not decode is held against the block only when the head is the
-        // block's own: the head is judged first, as for a framing fault. A body that is not the one
-        // the signed header commits to is the sender's fault (the transaction's id cannot be
-        // computed to compare it), so under a head that passes the copy is a bad body; under one
-        // that does not, the refusal is the block's with the transaction's code and position.
-        let transactions = decode_transactions(&decoded.transactions, &tx_rules(tx_params))
-            .map_err(|(index, code)| {
-                let head = head_of(&header, &decoded.id, &decoded.witness);
-                undecodable_transaction_error(index, code, head)
-            })?;
-
-        // Local behaviour, not a rule: a block whose slot has not started is judged when it has.
-        let slot_start = slot_start(params, &header)?;
-        if slot_start > ctx.now {
-            return Err(ProcessError::Later { slot_start });
-        }
-
-        // A slot with no values is refused after the height and the parent (rows 1 and 2), which
-        // come before the slot in the order of the table.
-        if let Some(refusal) = slot_refusal {
-            let tip = state.tip();
-            if tip.height.checked_add(1) != Some(header.height) {
-                return Err(ProcessError::Refused(Refusal::BadHeight));
-            }
-            if header.previous_block != *tip.id.as_bytes() {
-                return Err(ProcessError::Refused(Refusal::BadPrevious));
-            }
-            return Err(ProcessError::Refused(refusal));
-        }
-
-        // Rows 1 to 5, then the rules of the lifted finality fields (after the producer): rules 1
-        // and 4, and where finality is enforced rules 2 and 3.
-        // A refusal of rule 2 or rule 3 is the supplier's fault only when the block witness
-        // verifies, which is checked here, on the refusal path.
-        judge.header(&header)?;
-        judge.fields(&header).map_err(|error| {
-            finality_rules::fault_by_witness(error, || {
-                judge.witness(&header, &decoded.id, &decoded.witness)
-            })
-        })?;
-
-        // Row 6.
-        let limits = limits.ok_or_else(limits_unset)?;
-        check_body(&header, &transactions, Some(limits)).map_err(|refusal| {
-            let within = limits.holds(header.number_of_transactions, header.payload_length);
-            body_error(refusal, within, || {
-                judge.witness(&header, &decoded.id, &decoded.witness)
-            })
-        })?;
-
-        // Row 7.
-        match judge.witness_checked(&header, &decoded.id, &decoded.witness)? {
-            WitnessVerdict::Accepted => {}
-            WitnessVerdict::Rejected => return Err(ProcessError::Block(BAD_BLOCK_SIGNATURE)),
-            WitnessVerdict::Unavailable => {
-                return Err(ProcessError::NotJudged(
-                    "the block signature: the verifier is unavailable",
-                ));
-            }
-        }
+        let Judged {
+            header,
+            decoded,
+            transactions,
+        } = judge_rows(&judge, &values, &block.bytes)?;
 
         // Rows 8 to 10, after the round start (with the recovery records that are due).
         let input = BlockInput {

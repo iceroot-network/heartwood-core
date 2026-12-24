@@ -43,7 +43,8 @@ pub enum HelloRefusal {
     #[error("genesis_mismatch")]
     Genesis,
     /// The protocol versions are neither equal, nor related by an announced activation, nor a
-    /// state this node's own milestones give at some tip.
+    /// state this node's own milestones give at some tip, nor (for an ordinary peer) the version
+    /// of this node's own next step.
     #[error("incompatible_protocol")]
     IncompatibleProtocol,
     /// The hello's node id is not the id of the key the transport authenticated.
@@ -183,12 +184,22 @@ pub fn compatible(local: &Hello, remote: &Hello) -> bool {
 /// Whether this node, which states `local` and whose milestones are `schedule` (none for a side
 /// that judges by the hellos alone), and a peer that states `remote` can talk: [`compatible`], or
 /// the peer states exactly what a node on `schedule` states at some tip, so it is only behind or
-/// ahead on the same schedule. The hello carries no tip height, so any tip of the schedule will do.
+/// ahead on the same schedule, or the peer is at this node's own next step ([`at_own_next_step`]).
+/// The hello carries no tip height, so any tip of the schedule will do. Without `schedule` (a
+/// forger link) only the hellos' own rule applies.
 pub fn compatible_on(schedule: Option<&Milestones>, local: &Hello, remote: &Hello) -> bool {
     compatible(local, remote)
         || schedule.is_some_and(|milestones| {
             states_at_some_tip(milestones, remote.protocol_version, remote.next)
+                || at_own_next_step(local.next, remote)
         })
+}
+
+/// Whether `remote` states the protocol version of `next`, the step this node announces itself:
+/// the peer has passed the step this node is about to take, whatever it announces after it. Only
+/// that one step: a version of a later step of this node's milestones is not admitted this way.
+pub fn at_own_next_step(next: Option<(u32, u16)>, remote: &Hello) -> bool {
+    next.is_some_and(|(_, version)| version == remote.protocol_version)
 }
 
 /// The protocol version of the latest entry of `milestones` at or below `tip` that sets one (1

@@ -154,6 +154,17 @@ impl<'a> Reader<'a> {
         self.read(key, "must be a list of text", items)
     }
 
+    /// A list of IP addresses (the trusted proxies of the API and of the indexer), empty when
+    /// `key` is not there.
+    fn addresses(&self, key: &str) -> Result<Vec<IpAddr>, OptionsError> {
+        let texts = self.texts(key)?.unwrap_or_default();
+        let parse = |text: &String| {
+            text.parse()
+                .map_err(|_| self.refuse(key, "must list IP addresses"))
+        };
+        texts.iter().map(parse).collect()
+    }
+
     /// A count of at least 1 and at most `most`, or `was` when `key` is not there.
     fn size(&self, key: &str, most: u64, was: usize) -> Result<usize, OptionsError> {
         match self.integer(key, 1)? {
@@ -353,7 +364,9 @@ pub fn blockchain(entry: &Value) -> Result<BlockchainOptions, OptionsError> {
 /// - `options.edge.maxConnections`, `.maxInFlight` (the requests that read the index at once),
 ///   `.maxStreams` (the event streams open at once), `.idleSeconds` and `.bodySeconds`;
 /// - `options.clients.maxConnections`, `.maxStreams` and `.maxInFlight` (what one client may hold of
-///   those places) and `.trustLoopback` (default off: loopback peers are counted as clients).
+///   those places), `.trustLoopback` (default off: loopback peers are counted as clients) and
+///   `.trustedProxies` (addresses whose `X-Forwarded-For` names the client, read as the API's
+///   `plugins.trustedProxies`).
 ///
 /// The indexer has no rate limit and no HTTPS of its own: it is put behind the operator's edge
 /// when it is open to others.
@@ -397,6 +410,7 @@ pub fn indexer(
     )?;
     clients.streams = read.size("options.clients.maxStreams", 100_000, clients.streams)?;
     clients.requests = read.size("options.clients.maxInFlight", 100_000, clients.requests)?;
+    clients.trusted_proxies = read.addresses("options.clients.trustedProxies")?;
     // Behind a proxy on the machine every client is a loopback peer: they are counted unless the
     // operator says loopback peers are trusted.
     if !read
@@ -463,12 +477,7 @@ pub fn api(
     };
     limit.requests = whole("plugins.rateLimit.requests", 1, limit.requests)?;
     limit.window_seconds = whole("plugins.rateLimit.windowSeconds", 1, limit.window_seconds)?;
-    for proxy in read.texts("plugins.trustedProxies")?.unwrap_or_default() {
-        let address = proxy
-            .parse()
-            .map_err(|_| read.refuse("plugins.trustedProxies", "must list IP addresses"))?;
-        config.trusted_proxies.push(address);
-    }
+    config.trusted_proxies = read.addresses("plugins.trustedProxies")?;
     config.disclose_peers = read
         .boolean("options.disclosePeers")?
         .unwrap_or(config.disclose_peers);
@@ -567,6 +576,16 @@ mod tests {
             Some(1),
         );
         assert_eq!(refused.unwrap_err().key, "options.clients.maxInFlight");
+        // The trusted proxies are read as the API's: IP addresses, either form of IPv4.
+        assert!(given.trusted_proxies.is_empty());
+        let listed = clients(json!({"options": {"clients": {
+            "trustedProxies": ["127.0.0.1", "::ffff:10.0.0.1", "::1"]}}}));
+        assert_eq!(listed.trusted_proxies.len(), 3);
+        let refused = indexer(
+            &json!({"options": {"clients": {"trustedProxies": ["nowhere"]}}}),
+            Some(1),
+        );
+        assert_eq!(refused.unwrap_err().key, "options.clients.trustedProxies");
     }
 
     #[test]

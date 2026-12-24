@@ -41,7 +41,7 @@ use heartwood_database::{Reader, Settings};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
 use heartwood_update::decide::{self, Installed, Step};
-use heartwood_update::record::InstalledRecord;
+use heartwood_update::record::{InstalledRecord, SEEN_NAME, SeenChannels};
 use heartwood_update::staging::{self, DirSource, Source, StagedRelease};
 use heartwood_update::swap::{self, InstallRequest, KeepOld};
 use heartwood_update::{ReleaseTag, TrustedKeys, UpdateError, facts, hex, sha256_file};
@@ -234,11 +234,8 @@ impl Run {
         // Refuse a pre-existing directory that others can redirect or write to.
         let uid = self.target.metadata().map_err(message)?.uid();
         for path in [&self.data_root, &self.update_dir()] {
-            if path.try_exists().map_err(message)? {
-                let meta = path.symlink_metadata().map_err(message)?;
-                if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
-                    return Err(format!("{}: expected a private directory", path.display()));
-                }
+            if path.try_exists().map_err(message)? && !private_dir(path, uid) {
+                return Err(format!("{}: expected a private directory", path.display()));
             }
         }
         let _lock = heartwood_update::lock::acquire(&self.update_dir()).map_err(message)?;
@@ -261,6 +258,8 @@ impl Run {
                 if u.restart || named || u.restart_indexer {
                     let index = index_schema(&output(&self.target, &["version", "--verbose"])?);
                     self.restart(&self.target, index, &|| Ok(()), &|| Ok(()), say)?;
+                } else {
+                    self.name_stopped(&[], &[], say);
                 }
                 self.print_json(&format!(r#"{{"installed":"{tag}","up_to_date":true}}"#));
                 say(behind.unwrap_or_else(|| format!("up to date: {tag}")));
@@ -276,16 +275,47 @@ impl Run {
         let mut source = self.source(tag.as_str())?;
         let staged = staging::stage_release(&self.data_root, &tag, source.as_mut(), &self.keys);
         let staged = staged.map_err(message)?;
+        // Its runtime's threads are gone before the first stop: a signal held there ([`Run::restart`])
+        // could otherwise still end the process through one of them.
+        drop(source);
         let done = self.install(&staged, from.as_ref(), say);
         let _ = staged.staging.remove();
         done
     }
 
-    /// The network's channel file, checked.
+    /// The network's channel file, checked, and refused when it was issued before the newest one
+    /// accepted here (`channel-seen.json`), which a newer one replaces. A record that is missing,
+    /// damaged or cannot be read is a warning and is written anew; `--check` writes it only where an
+    /// update has made the private directories. Writing it never stops the run.
     fn channel(&self) -> Result<Channel, String> {
         let mut source = self.source("channel")?;
         let channel = Channel::fetch(source.as_mut(), &self.keys, &self.network, now());
-        channel.map_err(|e| format!("could not check for updates: {e}"))
+        let channel = channel.map_err(|e| format!("could not check for updates: {e}"))?;
+        let dir = self.update_dir();
+        let file = dir.join(SEEN_NAME).display().to_string();
+        let mut seen = SeenChannels::read(&dir).unwrap_or_else(|e| {
+            eprintln!("warning: {file} cannot be read ({e}): it is written anew");
+            SeenChannels::default()
+        });
+        let changed = match seen.admit(&channel) {
+            Err(e @ UpdateError::ChannelOlder { .. }) => {
+                return Err(format!(
+                    "could not check for updates: {e}. The newest file accepted is recorded in {file}: check where the channel file comes from (a `--release-dir` copy may be behind) and run again once it is current; delete that file only if you know the older channel file is the right one"
+                ));
+            }
+            changed => changed.unwrap_or(false),
+        };
+        let private = || {
+            let mine = |uid| [&self.data_root, &dir].iter().all(|p| private_dir(p, uid));
+            self.target.metadata().is_ok_and(|meta| mine(meta.uid()))
+        };
+        if changed
+            && (!self.update.check || private())
+            && let Err(e) = seen.write(&dir)
+        {
+            eprintln!("warning: {e}: the newest channel file accepted is not remembered");
+        }
+        Ok(channel)
     }
 
     /// `--check`: the newest release against the installed one.
@@ -305,7 +335,7 @@ impl Run {
 
     fn print_json(&self, text: &str) {
         if self.update.json {
-            println!("{text}");
+            super::say(false, text.to_owned());
         }
     }
 
@@ -391,9 +421,11 @@ impl Run {
         };
         let record = found.ok_or_else(|| refuse("update has installed nothing here"))?;
         let prev = swap::prev_path(&self.target);
+        // A rollback broken off between its record and its rename is finished.
+        let unfinished = swap::rollback_unfinished(&self.target, &record);
         let wanted = record.prev_sha256.as_deref();
         let hash = sha256_file(&prev).map(|h| hex(&h));
-        if !prev.is_file() || wanted.is_none() || hash.as_deref().ok() != wanted {
+        if !unfinished && (!prev.is_file() || wanted.is_none() || hash.as_deref().ok() != wanted) {
             return Err(refuse(&format!(
                 "{} is missing or does not match the SHA-256 in installed.json",
                 prev.display()
@@ -404,7 +436,7 @@ impl Run {
         let current = sha256_file(&self.target)
             .map(|h| hex(&h))
             .map_err(message)?;
-        if current != record.sha256 {
+        if !unfinished && current != record.sha256 {
             let tag = record.tag.as_deref().unwrap_or("an unstamped binary");
             return Err(refuse(&format!(
                 "{} is not the binary update installed (installed.json names {tag}); install the release you want with `heartwood update --to <tag>`",
@@ -417,10 +449,19 @@ impl Run {
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
         self.schema(schema)?;
-        let previous = record.previous_tag.as_deref();
+        // A broken-off rollback's record already names the release it goes back to.
+        let previous = match unfinished {
+            true => record.tag.as_deref(),
+            false => record.previous_tag.as_deref(),
+        };
         let back = previous.unwrap_or("an unstamped binary");
-        let tag = record.tag.as_deref().unwrap_or("?");
-        say(format!("roll back {tag} -> {back}"));
+        match unfinished {
+            true => say(format!("finish the rollback to {back}")),
+            false => say(format!(
+                "roll back {} -> {back}",
+                record.tag.as_deref().unwrap_or("?")
+            )),
+        }
         // The binary the rollback replaces is kept, so that a rollback whose restart fails is undone.
         let kept = std::cell::RefCell::new(None);
         let swap_in = || {
@@ -466,7 +507,7 @@ impl Run {
             unread.push(profile);
             match read && !current {
                 true => refused.push(line),
-                false => eprintln!("warning: {line}"),
+                false => super::tell(format!("warning: {line}")),
             }
         }
         if !refused.is_empty() {
@@ -507,7 +548,7 @@ impl Run {
         let names: Vec<String> = chosen.iter().map(|k| k.instance.name()).collect();
         let chain = |k: &Known| matches!(k.instance.role, Role::Relay | Role::Core);
         let unchanged = self.known.iter().filter(|k| !chosen.contains(k));
-        let running = unchanged.clone().filter(|k| k.running && !current);
+        let running = unchanged.filter(|k| k.running && !current);
         let kept: Vec<_> = running.map(|k| k.instance.name()).collect();
         let pids = chosen.iter().flat_map(|k| update_run::pids(&k.instance));
         let pids: Vec<_> = pids.collect();
@@ -522,15 +563,7 @@ impl Run {
         let list = names.join(", ");
         let shown = if list.is_empty() { "nothing" } else { &list };
         say(format!("restart: {shown}"));
-        for k in unchanged {
-            let line = format!(
-                "{} is not running: update leaves it stopped",
-                k.instance.name()
-            );
-            if k.instance.role == Role::Forger && !k.running && !notes.contains(&line) {
-                say(line);
-            }
-        }
+        self.name_stopped(&chosen, &notes, say);
         if !self.yes() {
             let asked = stdin().is_terminal().then(|| stdin().confirm("go on?"));
             match asked.flatten() {
@@ -581,12 +614,19 @@ impl Run {
         let timeout = self.update.sync_timeout;
         if current {
             prepare()?;
-            // On the release installed, a relay or core left running is waited for before its
-            // forger stops, so that no forger is stopped that cannot start again; a relay or core
-            // restarted itself keeps the order of the plan, its forger stopped first.
-            lifecycle::check_sync_readable(&plan, &ops)?;
-            let left = |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if !chosen.iter().any(|k| k.instance == *i));
-            let (waits, plan): (Vec<_>, Vec<_>) = plan.into_iter().partition(left);
+            // On the release installed, the start checks come first, as they refuse at once. Then
+            // a relay or core left running whose own forger the plan stops is waited for before
+            // that forger stops, so that no forger is stopped that cannot start again. Every other
+            // wait keeps its place: a relay or core restarted itself stops its forger first, and
+            // one behind its peers does not hold up the start of the other stopped roles.
+            lifecycle::check_plan(&plan, &ops).map_err(message)?;
+            let stops = |i: &Instance| {
+                let forger = |s: &lifecycle::Step| matches!(s, lifecycle::Step::Stop(f) if f.role == Role::Forger && f.token == i.token && f.network == i.network);
+                !chosen.iter().any(|k| k.instance == *i) && plan.iter().any(forger)
+            };
+            let early =
+                |s: &lifecycle::Step| matches!(s, lifecycle::Step::WaitSynced(i) if stops(i));
+            let (waits, plan): (Vec<_>, Vec<_>) = plan.iter().cloned().partition(early);
             for i in waits.iter().filter_map(|s| match s {
                 lifecycle::Step::WaitSynced(i) => Some(i),
                 _ => None,
@@ -601,7 +641,7 @@ impl Run {
                 let unit = heartwood_cli::systemctl::unit_of(i).ok().flatten();
                 update_run::forger_start_command(i, unit.as_ref(), ops.file(i))
             };
-            return lifecycle::execute(&plan, &ops, timeout, say)
+            return lifecycle::execute_checked(&plan, &ops, timeout, say)
                 .map_err(|mut e| {
                     let left = |i: &&Instance| {
                         i.role == Role::Forger && e.left_stopped.contains(&i.name())
@@ -631,6 +671,44 @@ impl Run {
             ));
         }
         Ok(names)
+    }
+
+    /// Name each known role that does not run and that `taken` does not start, unless `notes` say
+    /// so already, and how to start them: after a run that was broken off (a kill, a power cut),
+    /// the next update says what is left stopped, also when it has nothing to install.
+    fn name_stopped(&self, taken: &[Known], notes: &[String], say: &mut dyn FnMut(String)) {
+        let stopped: Vec<&Instance> = (self.known.iter())
+            .filter(|k| !k.running && !taken.contains(k))
+            .map(|k| &k.instance)
+            .collect();
+        let line = |i: &&Instance| format!("{} is not running: update leaves it stopped", i.name());
+        let lines: Vec<String> = stopped.iter().map(line).collect();
+        let lines: Vec<String> = lines.into_iter().filter(|l| !notes.contains(l)).collect();
+        if lines.is_empty() {
+            return;
+        }
+        lines.into_iter().for_each(&mut *say);
+        // One command per network, naming each token and the network, as the other start commands
+        // printed here do: `start all` alone reads them from config.json, which may name neither.
+        let mut networks: Vec<&str> = Vec::new();
+        for i in &stopped {
+            if !networks.contains(&i.network.as_str()) {
+                networks.push(&i.network);
+            }
+        }
+        for network in networks {
+            let mut tokens: Vec<&str> = Vec::new();
+            for i in stopped.iter().filter(|i| i.network == network) {
+                if !tokens.contains(&i.token.as_str()) {
+                    tokens.push(&i.token);
+                }
+            }
+            let tokens: String = tokens.iter().map(|t| format!(" --token {t}")).collect();
+            let all = format!("heartwood start all{tokens} --network {network}");
+            say(format!(
+                "start what is stopped with `{all}`, and a forger or a core with `{all} --forger` only if no other machine forges with its keys"
+            ));
+        }
     }
 
     /// The instances chosen by restart flags or individually at the terminal, and the notes of the
@@ -748,7 +826,7 @@ impl Run {
         if !self.yes() {
             return Err(format!("{why}: pass --yes to go on"));
         }
-        eprintln!("warning: {why}");
+        super::tell(format!("warning: {why}"));
         Ok(())
     }
 }
@@ -828,25 +906,46 @@ fn way_out(known: &[Known], instance: &Instance, reads: u32) -> String {
     }
 }
 
-/// Refuse the restart of the indexer `i` (`heartwood indexer restart`) before it stops, when the
-/// binary its restart runs (its unit's or its supervisor's program) does not read its index, or
-/// its index cannot be read: that binary would refuse the index at its start. A program that does
-/// not answer `version --verbose` is not judged here; its restart says why it fails.
-pub(crate) fn refuse_unread_index(i: &Instance) -> Result<(), heartwood_cli::ProcessError> {
-    let argv = update_run::restart_argv(i, None).unwrap_or_default();
-    let Some(program) = argv.first().map(PathBuf::from) else {
-        return Ok(());
+/// The line that names the index of the indexer `i` when the binary its start runs does not read
+/// it, or it cannot be read: `program`, by default the program its restart runs (its unit's or its
+/// supervisor's). `None` otherwise, and for a program that does not answer `version --verbose`:
+/// its start says why it fails. An empty index is what a first start broken off while SQLite made
+/// the file leaves: with no store beside it, a store with no block after the genesis block, or one
+/// this binary cannot read (the start then says why), nothing was indexed yet and the start makes
+/// the index, so it is `None`; beside a store with blocks it is named, as that indexer would halt.
+pub(crate) fn unread_index_of(i: &Instance, program: Option<PathBuf>) -> Option<String> {
+    let index = crate::app::indexer::index_path(&i.paths.data);
+    let empty = fs::metadata(&index).is_ok_and(|m| m.is_file() && m.len() == 0);
+    if empty && store_tip(i).is_none_or(|tip| tip <= heartwood_crypto::blocks::GENESIS_HEIGHT) {
+        return None;
+    }
+    let recorded = || {
+        update_run::restart_argv(i, None)
+            .ok()?
+            .first()
+            .map(PathBuf::from)
     };
-    let Ok(text) = output(&program, &["version", "--verbose"]) else {
-        return Ok(());
-    };
+    let program = program.or_else(recorded)?;
+    let text = output(&program, &["version", "--verbose"]).ok()?;
     let instances = lifecycle::instances(std::slice::from_ref(&i.token), Some(&i.network));
     let known = lifecycle::known_of(&instances.unwrap_or_default()).unwrap_or_default();
     let binary = program.display().to_string();
-    match unread_index(&known, i, index_schema(&text), &binary) {
-        Some((line, _)) => Err(heartwood_cli::ProcessError::Refused {
+    unread_index(&known, i, index_schema(&text), &binary).map(|(line, _)| line)
+}
+
+/// Refuse the start of the indexer `i` before anything stops (`verb`: `restarted` for `heartwood
+/// indexer restart`, `started` for `heartwood indexer start`), when the binary its start runs
+/// ([`unread_index_of`]) does not read its index, or its index cannot be read: that binary would
+/// refuse the index at its start.
+pub(crate) fn refuse_unread_index(
+    i: &Instance,
+    program: Option<PathBuf>,
+    verb: &str,
+) -> Result<(), heartwood_cli::ProcessError> {
+    match unread_index_of(i, program) {
+        Some(line) => Err(heartwood_cli::ProcessError::Refused {
             name: i.name(),
-            reason: format!("not restarted: {line}"),
+            reason: format!("not {verb}: {line}"),
         }),
         None => Ok(()),
     }
@@ -879,8 +978,9 @@ fn index_version(path: &Path) -> std::io::Result<Option<u32>> {
     }
 }
 
-/// The tip of the store of `relay`, opened read-only; `None` when there is no store, no block or
-/// the store cannot be read by this binary.
+/// The tip of the store of `relay` (or of an indexer, which keeps one in its data directory too),
+/// opened read-only; `None` when there is no store, no block or the store cannot be read by this
+/// binary.
 fn store_tip(relay: &Instance) -> Option<u32> {
     use heartwood_database::ChainRead;
     let settings = Settings::in_data_dir(&relay.paths.data);
@@ -939,7 +1039,7 @@ fn retire_copies(profile: &Instance) -> Result<(), String> {
         let dest = backup.display();
         let error = |e| format!("cannot move join bundle copies to {dest}: {e}");
         fs::create_dir(&backup).map_err(error)?;
-        eprintln!("keeping join bundle copies in {dest}");
+        super::tell(format!("keeping join bundle copies in {dest}"));
         for name in files {
             fs::rename(dir.join(name), backup.join(name)).map_err(error)?;
         }
@@ -963,6 +1063,12 @@ fn plain_step(
         }
         decided => decided.map(|step| (step, None)).map_err(message),
     }
+}
+
+/// Whether `path` is a directory of the user `uid` that no one else can write to.
+fn private_dir(path: &Path, uid: u32) -> bool {
+    let meta = path.symlink_metadata();
+    meta.is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
 }
 
 /// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a

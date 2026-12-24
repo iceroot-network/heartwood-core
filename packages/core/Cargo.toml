@@ -50,8 +50,9 @@ malicious = ["heartwood-forger/malicious"]
 # Test seam: with `HEARTWOOD_TEST_STUB_NODE` set, `<role> run` is a stub node that holds the role's
 # locks and waits for a signal, so the binary's command tests (`tests/cli_matrix.rs`) drive the real
 # supervisor without a chain. Only those tests enable it; a release build never does
-# (`make release-check`, `heartwood version --verbose`).
-test-program = []
+# (`make release-check`, `heartwood version --verbose`). It also turns on the supervisor's seam
+# that holds each exit of its node (`HEARTWOOD_TEST_EXIT_HOLD_MS`).
+test-program = ["heartwood-cli/test-exit-hold"]
 
 # The composition roots depend on every crate of the node, the forger and the commands.
 [dependencies]

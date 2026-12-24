@@ -1,5 +1,5 @@
 //! The rehearsal chain of the distribution profile, in process: the distribution genesis (53
-//! validators, the seven pools, the two donation accounts, the team's names) is applied by the
+//! validators, the six pools, the two donation accounts, the team's names) is applied by the
 //! production block processor, and the blocks are made by the production block builder of the
 //! forger crate (`BlockRules`, `assemble`, `seal`) and signed with the validators' consensus keys.
 //! The rehearsal checks the chain-bound items 1, 2, 3, 4 and 6 of the battery on the distribution
@@ -7,8 +7,8 @@
 //!
 //! 1. a one-signature spend of each of the eight 2-of-3 accounts is refused and a two-signature
 //!    spend is accepted (the donation accounts after block rewards credit them);
-//! 2. the vote of the Community pool counts at the next round's snapshot, and the votes of the
-//!    pools above the supply threshold count nothing;
+//! 2. the vote of a pool account above the supply threshold counts nothing at the next round's
+//!    snapshot, and the vote of a pool account that has spent its way below it counts;
 //! 3. the team's names with `iceroot` or `heartwood` are in the genesis and the same kind of name
 //!    from a fresh account is refused after height 1;
 //! 4. the genesis block replayed into a state gives the 2-of-3 authentication of the eight
@@ -387,8 +387,7 @@ fn bare(label: &str) -> Address {
     Address::from_bytes(distribution_world::raw_address(label))
 }
 
-/// The 2-of-3 account labels: six pools (not the participation pool, which holds no account) and
-/// the two donation accounts.
+/// The 2-of-3 account labels: the six pools and the two donation accounts.
 fn eight_labels() -> Vec<String> {
     POOL_ACCOUNTS
         .iter()
@@ -628,39 +627,50 @@ fn vote_for(builder: &Builder<'_>, first: usize) -> UnsignedTransaction<Operatio
     builder.vote(&entries).expect("a vote")
 }
 
-/// What each pool holds in the rehearsal genesis, in whole ROOT (the plan of the shared module:
-/// the Security and Developer pools less their bound lines, the reserve with the unearned part of
-/// the participation pool).
+/// What each pool account holds in the rehearsal genesis, in whole ROOT (the plan of the shared
+/// module: the Security, Developer and Participation pools less the lines charged to them).
 fn genesis_root(pool: Pool) -> u128 {
     match pool {
         Pool::Security => 30_000_000 - 25_000,
-        Pool::Team => 20_000_000,
-        Pool::Developer => 15_000_000 - 10_000,
-        Pool::Campaigns => 10_000_000,
-        Pool::Reserve => 10_000_000 + 6_500_000,
-        Pool::Community => 5_000_000,
-        other => panic!("{} holds no account", other.key()),
+        Pool::Developer => 20_000_000 - 10_000,
+        Pool::Participation => 20_000_000 - 3_500_000,
+        Pool::Campaigns | Pool::Reserve | Pool::Community => 10_000_000,
+        other => panic!("{} is no pool of the distribution", other.key()),
     }
 }
 
+/// What the Community pool sends away before its vote, in whole ROOT: it then holds less than 5%
+/// of the supply.
+const COMMUNITY_SPENDS: u128 = 6_000_000;
+
 #[test]
-fn the_community_vote_counts_at_the_next_snapshot_and_larger_pools_count_nothing() {
+fn a_pool_vote_counts_nothing_above_the_threshold_and_counts_once_the_pool_holds_less() {
     let (chain, mut state) = start();
-    // Block 2: the Community pool votes for validators 0 to 19 and the five pools above the
-    // threshold vote for validators 20 to 39. Nothing else is spent, so each pool holds its
-    // genesis amount less the fee of its vote.
+    // Every pool account of the genesis is above the threshold of 5%.
+    for pool in POOL_ACCOUNTS {
+        assert!(genesis_root(pool) > 5_000_000, "{}", pool.key());
+    }
+    // Block 2: the Community pool sends 6,000,000 ROOT to a fresh account and votes for validators 0
+    // to 19. The five other pools vote for validators 20 to 39 and spend nothing else, so each holds
+    // its genesis amount less the fee of its vote.
     let big = [
         Pool::Security,
-        Pool::Team,
         Pool::Developer,
+        Pool::Participation,
         Pool::Campaigns,
         Pool::Reserve,
     ];
     let mut votes = Vec::new();
     let mut fees: BTreeMap<&str, u128> = BTreeMap::new();
     let community = Signer::converted(&pool_label(Pool::Community), &[0, 1]);
-    let tx = chain.tx(&state, &community, 2, &|b| vote_for(b, 0));
-    fees.insert(Pool::Community.key(), tx.unsigned().fee);
+    let fresh = bare("to/community-spend");
+    let spend = chain.transfer(&state, &community, 2, fresh, COMMUNITY_SPENDS * ONE_ROOT);
+    let tx = chain.tx(&state, &community, 3, &|b| vote_for(b, 0));
+    fees.insert(
+        Pool::Community.key(),
+        spend.unsigned().fee + tx.unsigned().fee,
+    );
+    votes.push(spend);
     votes.push(tx);
     for pool in big {
         let signer = Signer::converted(&pool_label(pool), &[1, 2]);
@@ -707,25 +717,29 @@ fn the_community_vote_counts_at_the_next_snapshot_and_larger_pools_count_nothing
             Address::from_bytes(address(&format!("{}/account", pool_label(pool)))),
         )
     };
-    for pool in big.iter().chain(std::iter::once(&Pool::Community)) {
+    for pool in POOL_ACCOUNTS {
+        let spent = if pool == Pool::Community {
+            COMMUNITY_SPENDS
+        } else {
+            0
+        };
         assert_eq!(
-            held(*pool),
-            genesis_root(*pool) * ONE_ROOT - fees[pool.key()],
+            held(pool),
+            (genesis_root(pool) - spent) * ONE_ROOT - fees[pool.key()],
             "{}",
             pool.key()
         );
     }
-    // The Community pool holds 5,000,000 ROOT less one fee, within the threshold that the
-    // issued rewards have raised; each of the others holds 10,000,000 ROOT or more and is above.
+    // The Community pool holds 4,000,000 ROOT less two fees and is not above the threshold; each of
+    // the others is above it. The fresh account is above it too, and casts no vote.
     assert!(
         held(Pool::Community) <= threshold,
         "the Community pool is not above"
     );
-    assert!(threshold - held(Pool::Community) < 100 * ONE_ROOT);
     for pool in big {
-        assert!(genesis_root(pool) >= 9_990_000, "{}", pool.key());
         assert!(held(pool) > threshold, "{} is above", pool.key());
     }
+    assert_eq!(balance(&state, fresh), COMMUNITY_SPENDS * ONE_ROOT);
     let snapshot = take_snapshot(
         ledger,
         &heartwood_state::accounts::VoteWeightRules::from_params(params).expect("rules"),

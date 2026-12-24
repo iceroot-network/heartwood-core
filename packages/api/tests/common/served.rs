@@ -307,11 +307,13 @@ impl StateView for Served {
 }
 
 impl PoolView for Served {
-    fn size(&self) -> usize {
-        self.pooled.len()
-    }
-    fn by_arrival(&self, _offset: usize, _limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    fn by_arrival(
+        &self,
+        _offset: usize,
+        _limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
+        let total = self.pooled.len();
+        Box::pin(async move { Ok((Vec::new(), total)) })
     }
     fn get(&self, id: [u8; 32]) -> BoxFuture<'_, Read<Option<Vec<u8>>>> {
         let found = self.pool_bytes.get(&id).cloned();

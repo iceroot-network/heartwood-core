@@ -122,6 +122,28 @@ fn text_that_only_looks_like_an_address_is_kept() {
     }
 }
 
+/// A longer dotted run in which four fields in a row make an address holds that address (a port
+/// or another number glued to it, a malformed copy): the whole run is masked. A run in which no
+/// four fields make one, such as a version, is kept.
+#[test]
+fn a_longer_dotted_run_that_holds_an_address_is_masked_whole() {
+    let identity = identity();
+    let mut redactor = Redactor::new(&identity, true);
+    let cases = [
+        ("five 1.2.3.4.5 fields", "five addr-1 (public) fields"),
+        ("peer 192.0.2.7.4002 left", "peer addr-2 (public) left"),
+        ("x 300.10.0.0.1 y", "x addr-3 (private) y"),
+        ("again 1.2.3.4.5.6.", "again addr-1 (public)."),
+        (
+            "version 1.2.3 and 4.3.1.300.7",
+            "version 1.2.3 and 4.3.1.300.7",
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(redactor.untrusted(text), expected, "{text}");
+    }
+}
+
 #[test]
 fn hex_runs_of_64_characters_or_more_are_replaced() {
     let identity = identity();

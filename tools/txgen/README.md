@@ -91,12 +91,10 @@ the cast's own keys and prints `fact<TAB>kind<TAB>label<TAB>value` lines for wha
   `lock-spam` (32 one-entry transfers at the floor; tells the bytes of a transaction and the fee floor of an
   entry).
 - First generation (`txgen-gen1`), on a chain of the distribution profile (no `wallets.json`; `--keys` is the
-  ceremony's keys directory): `gen1-team-vote` (the Team account votes with 20 entries), `gen1-team-lock
-  --schedule FILE` (the 16 tranches of `heartwood genesis team-lock build`, one time-locked transfer each, signed
-  by members 0 and 1), `gen1-flagship` (a plain account converted to 2-of-3 creates an asset with a fixed
-  supply, a metadata pointer and a list, hands its authority to a second 2-of-3 account, vests, distributes,
-  hash-locks and exits, under a neutral name; paid by `--funding-pool`, `reserve` unless told otherwise, so
-  that the Team account's balance moves only by its own fees).
+  ceremony's keys directory): `gen1-flagship` (a plain account converted to 2-of-3 creates an asset with a
+  fixed supply, a metadata pointer and a list, hands its authority to a second 2-of-3 account, vests,
+  distributes, hash-locks and exits, under a neutral name; paid by `--funding-pool`, `reserve` unless told
+  otherwise).
 - Soak (`txgen-soak-mix`): `soak-setup` pays the cast, makes and gives the asset and puts every key on chain;
   `soak-mix --blocks N --per-block 24` posts, once a block, a batch of the full mix (ROOT transfers and burns,
   votes, asset transfers, burns and metadata updates, time-locked transfers and claims, hash locks and claims,

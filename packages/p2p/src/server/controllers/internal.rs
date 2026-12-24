@@ -8,12 +8,15 @@
 //! address. Each then reads its body with the route's JSON reader; a body the reader refuses (a
 //! field of another type than the reference's forger writes) is a 400 "Validation failed".
 
+use std::time::Duration;
+
 use heartwood_kernel::{debug, warning};
 use heartwood_p2p_wire::internal::finality_view::{decode_request, encode_view};
 use heartwood_p2p_wire::internal::{
     self, AttestationPost, EmitEvent, NetworkStateRequest, OwnLatest, OwnLatestRequest, SlotNumber,
     SlotNumberRequest,
 };
+use tokio::time::Instant;
 
 use super::{ControllerParts, internal as failed, invalid};
 use crate::monitor::CleanseOptions;
@@ -24,6 +27,9 @@ use crate::server::seams::{ServerRefusal, ServerRequest};
 
 /// The answer of the routes that answer `true`.
 const TRUE: &[u8] = b"true";
+
+/// The longest network state read whose peers are asked again when the own tip moved during it.
+const ASK_AGAIN_WITHIN: Duration = Duration::from_secs(1);
 
 /// The link of the request, admitted and counted.
 fn admitted(parts: &ControllerParts, request: &ServerRequest) -> Result<Link, ServerRefusal> {
@@ -126,7 +132,10 @@ pub async fn get_finality_view(
 /// getNetworkState: a forced fast cleanse without common blocks, then the network state's
 /// analysis. The answer waits for the peers that can change the quorum and for no other: a slow
 /// peer that carries no validator (an indexer, an explorer, a wallet) is pinged in the background
-/// and costs the forger no time of its slot.
+/// and costs the forger no time of its slot. When a block moved or replaced the own tip (another
+/// id, at a new height or at the same one) during a cleanse of less than a second, the peers may
+/// have named their tips before it reached them: they are asked once more, once only. A carrier
+/// still counts only at the own tip.
 pub async fn get_network_state(
     parts: &ControllerParts,
     request: &ServerRequest,
@@ -141,7 +150,12 @@ pub async fn get_network_state(
         skip_common_blocks: true,
         quorum_only: true,
     };
+    let (before, started) = (parts.node.chain().last_block().id, Instant::now());
     parts.peers.cleanse(cleanse).await;
+    let moved = parts.node.chain().last_block().id != before;
+    if moved && started.elapsed() < ASK_AGAIN_WITHIN {
+        parts.peers.cleanse(cleanse).await;
+    }
     let (chain, peers) = (parts.node.chain(), parts.peers.peers());
     let attested = parts.attestation.attested();
     let active = parts.node.active_validators_next_round().map_err(failed)?;

@@ -164,6 +164,13 @@ pub fn make_private_dir(dir: &Path) -> Result<(), ConfigError> {
     fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(|error| io(dir, error))
 }
 
+/// Whether this process may make and remove entries in the directory `dir`, asked without making
+/// anything (`access(2)` with write and search).
+pub fn can_write_in(dir: &Path) -> bool {
+    use nix::unistd::{AccessFlags, access};
+    access(dir, AccessFlags::W_OK | AccessFlags::X_OK).is_ok()
+}
+
 /// Write `instance`'s configuration files from the template; with `force`, over an existing
 /// directory's.
 pub fn publish(instance: &Instance, force: bool) -> Result<Published, ConfigError> {

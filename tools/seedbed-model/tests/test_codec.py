@@ -187,15 +187,15 @@ class Fees(unittest.TestCase):
         self.assertEqual(units, 419)
         self.assertAlmostEqual(floor / ROOT, 0.0131, places=4)
 
-    def test_team_lock(self):
+    def test_a_schedule_of_sixteen_entries(self):
         two = [{"member": 0, "key": "alice"}, {"member": 1, "key": "alice"}]
         n, units, root = self.fee("time_lock_transfer", {"asset": "ROOT", "entries": [
-            {"amount": "1125000000000000000000000", "recipient": "team", "unlock_slot": 99}]}, signers=two)
+            {"amount": "1000000000000000000000", "recipient": "bob", "unlock_slot": 99}]}, signers=two)
         self.assertEqual(n, 6781)
         self.assertAlmostEqual(root, 1.0122, places=4)
         self.assertAlmostEqual(16 * root, 16.196, delta=6e-4)
         n, units, root = self.fee("time_lock_transfer", {"asset": "ROOT", "entries": [
-            {"amount": "1125000000000000000000000", "recipient": "team", "unlock_slot": 99 + i} for i in range(16)]},
+            {"amount": "1000000000000000000000", "recipient": "bob", "unlock_slot": 99 + i} for i in range(16)]},
             signers=two)
         self.assertAlmostEqual(root, 16.024, places=3)
 

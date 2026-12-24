@@ -56,7 +56,7 @@ pub struct PoolSpec {
     pub amount: u128,
 }
 
-/// The distribution profile's own inputs: the seven pools and the issuance lines.
+/// The distribution profile's own inputs: the pools and the issuance lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistributionSpec {
     /// The pools.

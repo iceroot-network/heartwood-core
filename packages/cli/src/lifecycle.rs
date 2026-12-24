@@ -34,7 +34,7 @@ use crate::errors::{InstanceError, ProcessError};
 use crate::instance::InstanceFlags;
 use crate::process::{self, Stopped};
 use crate::seams::{Instance, Role, StatusRow};
-use crate::supervisor::signals::is_locked;
+use crate::supervisor::signals::{Held, is_locked};
 use crate::supervisor::state::SupervisorState;
 
 /// How long `start all` and `restart all` wait for a relay's sync by default.
@@ -135,13 +135,49 @@ pub struct RunError {
     pub reason: String,
     /// The roles this run stopped and did not start again.
     pub left_stopped: Vec<String>,
+    /// The roles whose start failed while their supervisor still starts them again, each with the
+    /// command that ends it ([`Lifecycle::still_starting`]): not stopped, so not left stopped.
+    pub still_starting: Vec<String>,
     /// Commands to recover forgers left stopped after their relays are synced.
     pub forger_recovery: Vec<String>,
+}
+
+impl RunError {
+    /// The run that stopped for `reason`, having left the roles named `left` stopped, but for
+    /// those of `steps` whose supervisor still starts them ([`Lifecycle::still_starting`]).
+    pub fn new(reason: String, left: &[String], steps: &[Step], ops: &dyn Lifecycle) -> RunError {
+        let of = |name: &String| {
+            steps.iter().find_map(|step| match step {
+                Step::Start(i) | Step::Stop(i) if i.name() == *name => Some(i),
+                _ => None,
+            })
+        };
+        let starting = |name: &String| of(name).filter(|i| ops.still_starting(i));
+        let still_starting = left.iter().filter_map(starting).map(|i| {
+            let (role, token, network) = (i.role, &i.token, &i.network);
+            let stop = format!("heartwood {role} stop --token {token} --network {network}");
+            format!("{} (`{stop}` ends it)", i.name())
+        });
+        RunError {
+            reason,
+            still_starting: still_starting.collect(),
+            left_stopped: left
+                .iter()
+                .filter(|n| starting(n).is_none())
+                .cloned()
+                .collect(),
+            forger_recovery: Vec::new(),
+        }
+    }
 }
 
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.reason)?;
+        if !self.still_starting.is_empty() {
+            let starting = self.still_starting.join(", ");
+            write!(f, "\nstill being started by its supervisor: {starting}")?;
+        }
         if !self.left_stopped.is_empty() {
             write!(f, "\nleft stopped: {}", self.left_stopped.join(", "))?;
         }
@@ -187,6 +223,20 @@ pub trait Lifecycle {
         None
     }
 
+    /// The failed start of the relay or core `instance` when its supervisor has given up on it
+    /// (the role is `errored`), as [`crate::process::given_up`] says it: a wait for its sync then
+    /// ends at once, with that reason. `None` otherwise and by default.
+    fn given_up(&self, _instance: &Instance) -> Option<String> {
+        None
+    }
+
+    /// Whether the supervisor of `instance` still runs, starting its node again and again, after a
+    /// start that was not confirmed: such a role is not stopped, and a failed run does not name it
+    /// as left stopped ([`RunError::new`]). `false` by default.
+    fn still_starting(&self, _instance: &Instance) -> bool {
+        false
+    }
+
     /// How `instance` is started: `supervisor`, or `systemd` for a node its unit runs.
     fn how(&self, _instance: &Instance) -> &'static str {
         "supervisor"
@@ -195,6 +245,13 @@ pub trait Lifecycle {
     /// The relay that the unit of the forger `instance` wants and that does not run, when that is
     /// so: the manager starts it with the forger, which then does not wait for its sync.
     fn wants_stopped(&self, _instance: &Instance) -> Option<Instance> {
+        None
+    }
+
+    /// The signal that ends a sync wait, when one came since the last look: a Ctrl-C (SIGINT) or a
+    /// SIGTERM while a restart holds them ([`crate::supervisor::signals::interrupted`]). `None` by
+    /// default.
+    fn interrupted(&self) -> Option<&'static str> {
         None
     }
 
@@ -691,28 +748,42 @@ pub fn check_sync_readable(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), St
     Ok(())
 }
 
+/// The checks of `steps` made before any role is stopped, started or waited for: every start
+/// ([`Lifecycle::check_start`]), [`check_wants`] and [`check_sync_readable`].
+pub fn check_plan(steps: &[Step], ops: &dyn Lifecycle) -> Result<(), RunError> {
+    let fail = |reason: String| RunError::new(reason, &[], steps, ops);
+    for step in steps {
+        if let Step::Start(instance) = step {
+            ops.check_start(instance)
+                .map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+        }
+    }
+    check_wants(steps, ops).map_err(|e| fail(format!("{e}: nothing was stopped or started")))?;
+    check_sync_readable(steps, ops).map_err(fail)
+}
+
 /// Run `steps` on `ops`, each line said through `say`, a sync wait taking at most `sync_timeout`.
-/// Every start is checked first ([`Lifecycle::check_start`]); a failed check or step ends the run.
+/// The plan is checked first ([`check_plan`]); a failed check or step ends the run.
 pub fn execute(
     steps: &[Step],
     ops: &dyn Lifecycle,
     sync_timeout: Duration,
     say: &mut dyn FnMut(String),
 ) -> Result<(), RunError> {
-    let fail = |reason: String, left: &[String]| RunError {
-        reason,
-        left_stopped: left.to_vec(),
-        forger_recovery: Vec::new(),
-    };
-    for step in steps {
-        if let Step::Start(instance) = step {
-            ops.check_start(instance)
-                .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-        }
-    }
-    check_wants(steps, ops)
-        .map_err(|e| fail(format!("{e}: nothing was stopped or started"), &[]))?;
-    check_sync_readable(steps, ops).map_err(|why| fail(why, &[]))?;
+    check_plan(steps, ops)?;
+    execute_checked(steps, ops, sync_timeout, say)
+}
+
+/// [`execute`] of `steps` that [`check_plan`] has already passed (as part of a larger plan).
+pub fn execute_checked(
+    steps: &[Step],
+    ops: &dyn Lifecycle,
+    sync_timeout: Duration,
+    say: &mut dyn FnMut(String),
+) -> Result<(), RunError> {
+    let fail = |reason: String, left: &[String]| RunError::new(reason, left, steps, ops);
+    // Held from the first stop to the last start; a plan that stops nothing holds nothing.
+    let _held = (steps.iter().any(|s| matches!(s, Step::Stop(_)))).then(Held::new);
     let mut left: Vec<String> = Vec::new();
     let mut not_ours: Vec<String> = Vec::new();
     for step in steps {
@@ -780,7 +851,8 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 
 /// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
 /// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
-/// wait at once.
+/// wait at once, and one whose supervisor has given up on it ([`Lifecycle::given_up`]) at the next
+/// look, with the reason of a failed start.
 ///
 /// A network that has halted leaves every relay with a tip too old to be synced, and no relay
 /// becomes synced until a forger moves the chain on. The wait therefore also ends when the relay
@@ -805,6 +877,8 @@ pub fn wait_synced(
         };
         return Err(format!("{name} cannot be waited for ({why}){after}{skip}"));
     }
+    // A Ctrl-C or SIGTERM that came before the wait was meant for no wait: it is dropped.
+    let _ = ops.interrupted();
     // A timeout too long to add to the clock is waited for as long as the clock can count.
     let deadline = Instant::now().checked_add(timeout);
     // The height the relay last stood level at on an old tip, and the reads in a row it did.
@@ -815,6 +889,9 @@ pub fn wait_synced(
             Ok(false) => "behind its peers".to_owned(),
             Err(why) => why,
         };
+        if let Some(why) = ops.given_up(instance) {
+            return Err(format!("{why}{after}"));
+        }
         level = match (ops.level_on_old_tip(instance), level) {
             (Some(height), Some((at, reads))) if height == at => {
                 Some((at, reads.saturating_add(1)))
@@ -830,6 +907,11 @@ pub fn wait_synced(
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let waited = pretty_duration(timeout);
             return Err(format!("{name} not synced after {waited} ({last}){after}"));
+        }
+        if let Some(signal) = ops.interrupted() {
+            return Err(format!(
+                "{name} not synced: the wait was ended by {signal} ({last}){after}"
+            ));
         }
         ops.pause(SYNC_POLL.min(timeout));
     }

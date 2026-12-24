@@ -928,6 +928,16 @@ impl<L: RelayLink + 'static> Inner<L> {
         self.round_of_slot(slots::slot_number(now, block_time))
     }
 
+    /// Under rounds by slot, the round of the relay's tip: the round of the slot of its timestamp,
+    /// by the block time at its height, the round a relay asks its forgers' attestations for.
+    /// `None` by height and when the answer names no timestamp.
+    fn tip_round(&self, round: &CurrentRound) -> Option<u32> {
+        self.scheme.origin()?;
+        let block_time = self.block_time(round.last_block.height).ok()?;
+        let timestamp = (round.last_block.fields.get("timestamp")).and_then(Value::as_i64)?;
+        self.round_of_slot(slots::slot_number(timestamp, block_time))
+    }
+
     /// The most round a chain by height can be in at the slot of this forger's own clock: a block's
     /// slot is strictly above its parent's, so the tip is at a height of at most one more than the
     /// slot ([`height_ceiling`]), and the block after it one more again.
@@ -967,7 +977,9 @@ impl<L: RelayLink + 'static> Inner<L> {
         // Before anything else: the attesters read the schedules, and the relay's next request
         // may be for this round.
         if let Some(number) = self.observed_round(&round) {
+            let tip = self.tip_round(&round);
             for key in self.validators.iter().flat_map(|v| &v.keys) {
+                key.schedule.observe_tip(tip);
                 key.schedule.observe(number);
             }
         }

@@ -1,6 +1,5 @@
-//! `heartwood genesis ceremony|request|attach|assemble|verify|team-lock`: the commands of a
-//! distribution genesis ceremony and the schedule of the team's lock. DRAFT profile: not approved
-//! for a public network.
+//! `heartwood genesis ceremony|request|attach|assemble|verify`: the commands of a distribution
+//! genesis ceremony. DRAFT profile: not approved for a public network.
 //!
 //! The work is `heartwood_cli::genesis`; this module is the command line over it. No command
 //! prints a seed or a key, and none reads a phrase.
@@ -10,7 +9,6 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand, ValueEnum};
 use heartwood_cli::genesis::request::{self, AccountSource, RequestOptions};
-use heartwood_cli::genesis::team_lock::{self, TeamLockCommand};
 use heartwood_cli::genesis::{GenesisCliError, RequestKind, assemble, verify};
 
 /// A `genesis` command.
@@ -26,12 +24,6 @@ pub enum GenesisCommand {
     Assemble(Assemble),
     /// Rebuild the genesis from the published inputs and compare it with the published files.
     Verify(Verify),
-    /// Build or verify the team lock schedule and draft an unsigned transfer.
-    TeamLock {
-        /// Which team-lock command.
-        #[command(subcommand)]
-        command: TeamLockCommand,
-    },
 }
 
 /// The kind of request.
@@ -260,7 +252,6 @@ fn act(command: GenesisCommand) -> Result<(), Box<dyn std::error::Error>> {
                 found.genesis_hash, found.ceremony_id, found.transactions
             );
         }
-        GenesisCommand::TeamLock { command } => println!("{}", team_lock::run(&command)?),
     }
     Ok(())
 }
@@ -279,7 +270,7 @@ mod tests {
     const FILES: &str = "--network n.json --milestones m.json --ceremony c.json";
 
     #[test]
-    fn the_six_commands_parse() {
+    fn the_five_commands_parse() {
         let ceremony = line("heartwood genesis ceremony --network n.json --out c.json").unwrap();
         assert!(matches!(
             ceremony,
@@ -314,26 +305,10 @@ mod tests {
             line(verify).unwrap(),
             Command::Genesis(GenesisCommand::Verify(_))
         ));
-        let build = "heartwood genesis team-lock build --epoch 2026-12-01T00:00:00Z --out s.json";
-        assert!(matches!(
-            line(build).unwrap(),
-            Command::Genesis(GenesisCommand::TeamLock {
-                command: TeamLockCommand::Build(_)
-            })
-        ));
-        let check = "heartwood genesis team-lock verify s.json --epoch 2026-12-01T00:00:00Z";
-        assert!(matches!(
-            line(check).unwrap(),
-            Command::Genesis(GenesisCommand::TeamLock {
-                command: TeamLockCommand::Verify(_)
-            })
-        ));
-        let colon = "heartwood genesis:team-lock:build --epoch 2026-12-01T00:00:00Z --out s.json";
+        let colon = "heartwood genesis:verify --inputs in --genesis out";
         assert!(matches!(
             line(colon).unwrap(),
-            Command::Genesis(GenesisCommand::TeamLock {
-                command: TeamLockCommand::Build(_)
-            })
+            Command::Genesis(GenesisCommand::Verify(_))
         ));
     }
 

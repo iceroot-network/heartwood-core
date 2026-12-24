@@ -76,8 +76,8 @@ a member the application does not know as an issuer claim at most, and never as 
 **Time-locked entries** (vesting). Show each entry with its calendar date: the epoch of the network plus the unlock
 slot times 8 seconds. Mark an entry claimable when its unlock slot is at or before the current slot
 (`claimable_now`). A claim button is available to anyone, because anyone may submit the claim; the units go to the
-entry's recipient and the submitter pays the fee. An entry payable to its own sender (every tranche of the team
-lock is one) appears in `as_recipient` and in `as_sender`; a page that totals them counts it once, as
+entry's recipient and the submitter pays the fee. An entry payable to its own sender (an account that locks its own
+units makes one) appears in `as_recipient` and in `as_sender`; a page that totals them counts it once, as
 locked while open and as unlocked once claimed. A lock moves units out of the sender's balance, so a lock lowers the
 balance shown and, for ROOT, the vote weight.
 
@@ -91,8 +91,9 @@ final on that branch; after that the sender may refund. When the next block's he
 claims: the claim is valid while the expiry is not final, but its block can still be lost to a branch on which the
 sender refunds. A claim counts as done only when its block is final.
 
-**Genesis distribution page.** The explorer's figures per pool (locked, unlocked, distributed) come from the
-account lock summaries, and every payout shows the program memo it carries.
+**Genesis distribution page.** The explorer's figures per pool (held, distributed) come from the balance and the
+payments of the pool's account, and every payout shows the program memo it carries. Units that a pool account puts
+in a time lock are shown from its lock summary.
 
 ## Authorities
 

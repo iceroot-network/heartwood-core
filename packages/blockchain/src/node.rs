@@ -295,12 +295,23 @@ impl NodeHandle {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<[u8; 32]>, NodeError> {
+        Ok(self.pool_page(offset, limit).await?.0)
+    }
+
+    /// As [`NodeHandle::pool_by_arrival`], with the number of transactions the pool held in the
+    /// same moment: one job of the node thread reads both, so a block or an arrival cannot come
+    /// between them.
+    pub async fn pool_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<[u8; 32]>, usize), NodeError> {
         let limit = limit.min(POOL_PAGE_MAX);
         match self
             .pool_read(PoolQuery::ByArrival { offset, limit })
             .await?
         {
-            PoolFound::Ids(ids) => Ok(ids),
+            PoolFound::Page(ids, total) => Ok((ids, total)),
             _ => Err(NodeError::Stopped(NodeStopped)),
         }
     }
@@ -339,7 +350,7 @@ impl NodeHandle {
     ) -> Result<Vec<[u8; 32]>, NodeError> {
         let limit = limit.min(POOL_PAGE_MAX);
         match self.pool_read_blocking(PoolQuery::ByArrival { offset, limit })? {
-            PoolFound::Ids(ids) => Ok(ids),
+            PoolFound::Page(ids, _) => Ok(ids),
             _ => Err(NodeError::Stopped(NodeStopped)),
         }
     }

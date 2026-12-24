@@ -98,7 +98,9 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     // that builds a feature's rules removes its switch from the list this reads.
     crate::config::refuse_unbuilt_seedbed_at_start(&forger.crypto.milestones).map_err(config)?;
     let base = &forger.base;
-    // Before a key is read: no core file, no attach, private directories.
+    // Before a key is read: no core file, no attach, private directories; and the limit of open
+    // files raised before a socket is opened.
+    let _ = heartwood_cli::open_files::raise();
     super::hardening::seed_holder(&base.paths, &base.network).map_err(config)?;
     let instance = lock::instance(Role::Forger, &base.token, &base.network, &base.paths);
     let locked = |error: &dyn std::fmt::Display| ForgerError::Locked(error.to_string());
@@ -626,26 +628,46 @@ pub(crate) fn never_signed(
 /// after its unlock, which takes longer than the second its supervisor counts as a failed start, and
 /// so would be started again without end. The check only reads: the forger may be running, and
 /// writing a temporary file of the record. A record not made yet is left for the forger's first
-/// start, and crypto files that do not load for the forger to name.
+/// start, and crypto files that do not load for the forger to name. A folder of the record that is
+/// there (a link too, also one that leads nowhere) must open, and must take what the start makes
+/// in it.
 pub(crate) fn check_record(
     config_dir: &Path,
     data_dir: &Path,
     network: &str,
 ) -> Result<(), ForgerError> {
     use heartwood_forger::forger_service::uses_records_by_validator;
-    use heartwood_forger::signing_record_by_key::{self, KeyIdRecord};
-    use heartwood_forger::signing_record_by_validator::ValidatorRecords;
-    let made = (signing_record_by_key::path(data_dir).parent()).is_some_and(Path::exists);
+    use heartwood_forger::signing_record_by_key::{self, KEYS, KeyIdRecord};
+    use heartwood_forger::signing_record_by_validator::{RECORD_DIRECTORY, ValidatorRecords};
+    let marker = signing_record_by_key::path(data_dir);
+    let folder = marker.parent().unwrap_or(data_dir);
+    let gone = |path: &Path| matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
     let files = crate::config::load_node_crypto(network, config_dir);
-    let (Some(files), true) = (files.ok(), made) else {
+    let (Some(files), false) = (files.ok(), gone(folder)) else {
         return Ok(());
     };
     let Ok(chain) = chain_of(&files) else {
         return Ok(());
     };
-    let checked = match uses_records_by_validator(&files.milestones) {
+    let by_validator = uses_records_by_validator(&files.milestones);
+    let shown = folder.display();
+    std::fs::read_dir(folder).map_err(|error| {
+        config(format!(
+            "the signing record's folder {shown} does not open: {error}"
+        ))
+    })?;
+    let made = match by_validator {
+        true => vec![folder.join(RECORD_DIRECTORY)],
+        false => vec![marker.clone(), folder.join(KEYS)],
+    };
+    if made.iter().any(|path| gone(path)) && !heartwood_cli::config::can_write_in(folder) {
+        return Err(config(format!(
+            "the signing record's folder {shown} cannot be written, and the forger's start makes its record there"
+        )));
+    }
+    let checked = match by_validator {
         true => ValidatorRecords::check(data_dir, &chain),
-        false => KeyIdRecord::check(&signing_record_by_key::path(data_dir), &chain),
+        false => KeyIdRecord::check(&marker, &chain),
     };
     checked.map_err(config)
 }
@@ -898,6 +920,64 @@ mod tests {
         std::fs::write(&writing, "{").unwrap();
         check_record(&tree.config(), &data, "devnet").unwrap();
         assert!(writing.exists(), "the check only reads");
+    }
+
+    /// The start opens the signing record's folder, and makes in it what is not there yet, so the
+    /// check refuses a folder the start could not use: a link that leads nowhere (a disk that is
+    /// not mounted), a folder that cannot be opened, and one that cannot be written when the start
+    /// has to make something in it. No folder at all, a full folder that cannot be written and a
+    /// link to a folder that is there are no refusal.
+    #[test]
+    fn a_signing_record_folder_the_start_could_not_use_refuses_the_start_of_a_forger() {
+        use heartwood_forger::forger_service::uses_records_by_validator;
+        use heartwood_forger::signing_record_by_key::{self, KeyIdRecord};
+        use heartwood_forger::signing_record_by_validator::ValidatorRecords;
+        use std::os::unix::fs::PermissionsExt;
+        let tree = crate::app::testing::Tree::new("forger-start-record-folder");
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let data = tree.root.path().join("data");
+        let folder = data.join("forger");
+        std::fs::create_dir_all(&data).unwrap();
+        mode(&data, 0o700);
+        let check = || check_record(&tree.config(), &data, "devnet");
+        let refused_naming_the_folder = |case: &str| {
+            let refused = check().expect_err(case).to_string();
+            assert!(
+                refused.contains(&folder.display().to_string()),
+                "{case}: {refused}"
+            );
+        };
+        // A link that leads nowhere.
+        std::os::unix::fs::symlink(tree.root.path().join("not-mounted"), &folder).unwrap();
+        refused_naming_the_folder("a link that leads nowhere");
+        std::fs::remove_file(&folder).unwrap();
+        // This user's modes hold only where the user is not uid 0.
+        std::fs::create_dir(&folder).unwrap();
+        mode(&folder, 0o500);
+        let enforced = std::fs::File::create(folder.join("probe")).is_err();
+        if enforced {
+            refused_naming_the_folder("an empty folder that cannot be written");
+            mode(&folder, 0o300);
+            refused_naming_the_folder("a folder that cannot be opened");
+        }
+        // A full folder that cannot be written: the start makes nothing in it.
+        mode(&folder, 0o700);
+        let files = crate::config::load_node_crypto("devnet", &tree.config()).unwrap();
+        let chain = chain_of(&files).unwrap();
+        match uses_records_by_validator(&files.milestones) {
+            true => drop(ValidatorRecords::open(&data, &chain).unwrap()),
+            false => drop(KeyIdRecord::open(&signing_record_by_key::path(&data), &chain).unwrap()),
+        }
+        mode(&folder, 0o500);
+        check().expect("a full folder that cannot be written");
+        mode(&folder, 0o700);
+        // A link to a folder that is there.
+        let elsewhere = tree.root.path().join("mounted");
+        std::fs::rename(&folder, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        check().expect("a link to a folder that is there");
     }
 
     #[test]

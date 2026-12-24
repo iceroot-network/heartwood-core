@@ -20,7 +20,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use attestation_support::{KeyedChain, address, attest, seed, seed_bytes};
+use attestation_support::{
+    KeyedChain, address, attest, height_of_round, replaced_state_at, seed, seed_bytes, state_at,
+};
 use futures_util::future::BoxFuture;
 use heartwood_crypto::blocks::{BlockHeader, BlockId};
 use heartwood_kernel::{ChainLink, Clock, ManualClock};
@@ -79,7 +81,12 @@ fn start() {
 /// registered and the next round seats it. Validator 10 is registered and no round seats it, and
 /// has a second key from round 3; validator 12 is registered and resigned for good.
 fn chain_in(round: u32) -> KeyedChain {
-    KeyedChain::in_round(round)
+    chain_at(height_of_round(round))
+}
+
+/// The chain of [`chain_in`] with its tip at `height`.
+fn chain_at(height: u32) -> KeyedChain {
+    KeyedChain::at(height)
         .with_seated([0, 2, 4, 6])
         .with_key(address(0), 3, key(0, 1))
         .with_key(address(8), 1, key(8, 0))
@@ -1938,7 +1945,7 @@ mod slow_peer {
     use heartwood_p2p::diversity::Sampler;
     use heartwood_p2p::errors::{DownloadError, PingError};
     use heartwood_p2p::monitor::MonitorParts;
-    use heartwood_p2p::peer::{Peer, PeerState, SharedPeer};
+    use heartwood_p2p::peer::{FastVerification, Peer, PeerState, SharedPeer};
     use heartwood_p2p::processor::AcceptOptions;
     use heartwood_p2p::seams::{PeerAcceptor, PeerClient, PeerRules};
     use heartwood_p2p::view::PeerEvents;
@@ -1961,7 +1968,16 @@ mod slow_peer {
         pub delays: HashMap<IpAddr, Duration>,
         pub finished: Mutex<Vec<IpAddr>>,
         pub forced: Mutex<Vec<bool>>,
+        /// The peers that name a height: their tip, and when the block above it reaches them.
+        pub tips: Mutex<HashMap<IpAddr, (u32, Option<Instant>)>>,
+        /// The peers at [`READ_TIP`] whose tip another block replaces at that height, and when it
+        /// reaches them; and when it reaches the relay. A peer's quick check compares the block it
+        /// names with the relay's block at that height in that moment.
+        pub replaced: Mutex<Replaced>,
     }
+
+    /// When the block that replaces the tip reaches each peer, and when it reaches the relay.
+    pub type Replaced = (HashMap<IpAddr, Option<Instant>>, Option<Instant>);
 
     impl PeerClient for Slow {
         async fn ping(
@@ -1973,8 +1989,42 @@ mod slow_peer {
             _: bool,
         ) -> Result<Option<PeerState>, PingError> {
             self.forced.lock().unwrap().push(force);
-            sleep(self.delays[&peer.ip()]).await;
-            peer.with(|p| p.last_pinged = Some(2_000));
+            // A peer that names a height names the one it has halfway through the ping.
+            let delay = self.delays[&peer.ip()];
+            sleep(delay / 2).await;
+            let tip = self.tips.lock().unwrap().get(&peer.ip()).copied();
+            let named = tip.map(|(tip, block)| {
+                state_at(tip + u32::from(block.is_some_and(|at| Instant::now() >= at)))
+            });
+            let has = |at: Option<Instant>| at.is_some_and(|at| Instant::now() >= at);
+            let checked = {
+                let replaced = self.replaced.lock().unwrap();
+                replaced.0.get(&peer.ip()).map(|&at| {
+                    let named = match has(at) {
+                        true => replaced_state_at(READ_TIP),
+                        false => state_at(READ_TIP),
+                    };
+                    let ours = match has(replaced.1) {
+                        true => replaced_state_at(READ_TIP).id,
+                        false => state_at(READ_TIP).id,
+                    };
+                    let fast = FastVerification {
+                        my_height: READ_TIP,
+                        their_height: READ_TIP,
+                        highest_common_height: (named.id == ours).then_some(READ_TIP),
+                    };
+                    (named, fast)
+                })
+            };
+            let named = named.or_else(|| checked.as_ref().map(|(named, _)| named.clone()));
+            sleep(delay - delay / 2).await;
+            peer.with(|p| {
+                p.last_pinged = Some(2_000);
+                p.state = named.or_else(|| p.state.take());
+                if let Some((_, fast)) = checked {
+                    p.fast_verification = Some(fast);
+                }
+            });
             self.finished.lock().unwrap().push(peer.ip());
             Ok(None)
         }
@@ -2097,6 +2147,8 @@ mod slow_peer {
                     .collect(),
                 finished: Mutex::default(),
                 forced: Mutex::default(),
+                tips: Mutex::default(),
+                replaced: Mutex::default(),
             });
             let monitor = NetworkMonitor::new(MonitorParts {
                 client: Arc::clone(&client),
@@ -2233,6 +2285,201 @@ async fn a_forger_read_of_the_network_state_waits_for_a_slow_peer_that_carries_a
     // fast ping's 2.5 s.
     assert_eq!(started.elapsed(), Duration::from_millis(2_400));
     assert!(side.client.finished.lock().unwrap().contains(&peer(1)));
+}
+
+// ---- the network state read while a block comes in --------------------------------------------
+
+/// The relay's tip in these reads: the first height of round 2.
+const READ_TIP: u32 = 54;
+
+/// When the block above the relay's tip reaches the relay, the near peer and the far one, in ms
+/// after the forger's question; `None` for a block that does not come.
+struct Arrival {
+    relay: Option<u64>,
+    near: Option<u64>,
+    far: Option<u64>,
+}
+
+/// One `getNetworkState` read on a relay with a near peer (a 40 ms ping) and a far one (`far_ms`),
+/// both carrying validator 8, the one validator the next round seats, whose attestation the relay's
+/// store verified (a reach of 1, so the count alone decides). What the forger reads: `hasQuorum`,
+/// whether it may forge, and how many pings the read made.
+async fn read_while_a_block_comes_in(far_ms: u64, block: &Arrival) -> (u32, bool, usize) {
+    let side = Arc::new(slow_peer::Monitored::new(&[(1, 40), (2, far_ms)]));
+    side.add(1, true, &[address(8)]);
+    side.add(2, true, &[address(8)]);
+    let options = P2pOptions {
+        minimum_validator_reach: Some(1),
+        ..P2pOptions::default()
+    };
+    let relay = Relay::over(2, options, |session| session, Some(side.clone()));
+    assert_eq!(relay.node.keyed().last_block().height(), READ_TIP);
+    let attestation = relay.attestation(8, 2);
+    let store = relay.status.store();
+    let verified = store.offer(relay.node.keyed().as_ref(), &attestation);
+    assert!(verified.is_ok(), "validator 8's attestation verifies");
+    relay.open(1);
+    let asked = Instant::now();
+    let at = |after: Option<u64>| after.map(|after| asked + ms(after));
+    {
+        let mut tips = side.client.tips.lock().unwrap();
+        tips.insert(peer(1), (READ_TIP, at(block.near)));
+        tips.insert(peer(2), (READ_TIP, at(block.far)));
+    }
+    let node = relay.node.clone();
+    let relay_gets = block.relay.map(|after| {
+        tokio::spawn(async move {
+            sleep(ms(after)).await;
+            node.set(chain_at(READ_TIP + 1));
+        })
+    });
+    let body = internal::encode(&NetworkStateRequest { log: false });
+    let answer = relay
+        .call(RouteId::GetNetworkState, 1, &key(0, 0), &body)
+        .await;
+    let state = internal::decode::<NetworkState>(&answer.expect("an answer")).expect("a state");
+    let pings = side.client.finished.lock().unwrap().len();
+    if let Some(task) = relay_gets {
+        task.await.unwrap();
+    }
+    (state.quorum_details.has_quorum, state.can_forge(53), pings)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_in_sync_allows_forging_also_while_its_next_block_comes_in() {
+    // The handler table of the report (near peer 40 ms, far 240 ms), the relay getting the block
+    // 30 ms after the question and the peers after it. A peer names its height halfway through
+    // its ping (near at 20 ms, far at 120 ms); the relay reads its own tip after the pings.
+    let never = Arrival {
+        relay: None,
+        near: None,
+        far: None,
+    };
+    let at = |relay, near, far| Arrival {
+        relay: Some(relay),
+        near: Some(near),
+        far: Some(far),
+    };
+    let rows = [
+        (240, never, (1, true, 2), "no block"),
+        (
+            240,
+            at(300, 320, 400),
+            (1, true, 2),
+            "the block after the answers",
+        ),
+        (
+            240,
+            at(30, 50, 100),
+            (1, true, 4),
+            "the far peer has it at its answer",
+        ),
+        // Before: the relay at 55 against both peers at 54, no to forging. Asked once more, at
+        // 240 ms, both name 55.
+        (
+            240,
+            at(30, 50, 170),
+            (1, true, 4),
+            "both peers answer before they have it",
+        ),
+        // Asked once only: both peers still name 54 in the second answers (near at 260 ms, far at
+        // 360 ms), and the answer stays no.
+        (
+            240,
+            at(30, 400, 500),
+            (0, false, 4),
+            "the peers have it after the second answers",
+        ),
+        // A read of a second or more is not asked again.
+        (1_200, at(30, 50, 700), (0, false, 2), "a slow far peer"),
+    ];
+    let (mut found, mut expected) = (Vec::new(), Vec::new());
+    for (far_ms, block, row, case) in rows {
+        found.push((case, read_while_a_block_comes_in(far_ms, &block).await));
+        expected.push((case, row));
+    }
+    assert_eq!(found, expected, "(hasQuorum, may forge, pings) per case");
+}
+
+/// One `getNetworkState` read on the relay of [`read_while_a_block_comes_in`], whose tip another
+/// block replaces at the same height (a fork of one block) `relay_ms` after the question; it reaches
+/// the near and the far peer at `near_ms` and `far_ms` (`None`: never). What the forger reads:
+/// `hasQuorum`, whether it may forge, and how many pings the read made.
+async fn read_while_the_tip_is_replaced(
+    relay_ms: u64,
+    near_ms: Option<u64>,
+    far_ms: Option<u64>,
+) -> (u32, bool, usize) {
+    let side = Arc::new(slow_peer::Monitored::new(&[(1, 40), (2, 240)]));
+    side.add(1, true, &[address(8)]);
+    side.add(2, true, &[address(8)]);
+    let options = P2pOptions {
+        minimum_validator_reach: Some(1),
+        ..P2pOptions::default()
+    };
+    let relay = Relay::over(2, options, |session| session, Some(side.clone()));
+    assert_eq!(relay.node.keyed().last_block().height(), READ_TIP);
+    let attestation = relay.attestation(8, 2);
+    let store = relay.status.store();
+    let verified = store.offer(relay.node.keyed().as_ref(), &attestation);
+    assert!(verified.is_ok(), "validator 8's attestation verifies");
+    relay.open(1);
+    let asked = Instant::now();
+    let at = |after: Option<u64>| after.map(|after| asked + ms(after));
+    {
+        let mut replaced = side.client.replaced.lock().unwrap();
+        replaced.0.insert(peer(1), at(near_ms));
+        replaced.0.insert(peer(2), at(far_ms));
+        replaced.1 = at(Some(relay_ms));
+    }
+    let node = relay.node.clone();
+    let relay_gets = tokio::spawn(async move {
+        sleep(ms(relay_ms)).await;
+        node.set(chain_at(READ_TIP).with_replaced_tip());
+    });
+    let body = internal::encode(&NetworkStateRequest { log: false });
+    let answer = relay
+        .call(RouteId::GetNetworkState, 1, &key(0, 0), &body)
+        .await;
+    let state = internal::decode::<NetworkState>(&answer.expect("an answer")).expect("a state");
+    let pings = side.client.finished.lock().unwrap().len();
+    relay_gets.await.unwrap();
+    (state.quorum_details.has_quorum, state.can_forge(53), pings)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_whose_tip_is_replaced_at_its_height_during_the_read_asks_its_peers_again() {
+    // Near peer 40 ms (names its block at 20 ms), far 240 ms (at 120 ms). The relay's tip is
+    // replaced at 150 ms, after both answered.
+    let rows = [
+        // Before: both peers named the new block while the relay still had the old one, so both
+        // were on another chain at the relay's tip, no to forging. Asked once more, at 240 ms,
+        // both name the block the relay has.
+        (
+            (150, Some(10), Some(10)),
+            (1, true, 4),
+            "the peers have the new block",
+        ),
+        // Asked once more, both peers name the old block, which the relay no longer has.
+        (
+            (150, None, None),
+            (0, false, 4),
+            "the peers keep the old block",
+        ),
+        // Replaced before any peer answered, and the peers have it: the first answers count, and
+        // the tip moved during the read, so it asks once more, as for a new block.
+        (
+            (10, Some(5), Some(5)),
+            (1, true, 4),
+            "replaced before the answers",
+        ),
+    ];
+    let (mut found, mut expected) = (Vec::new(), Vec::new());
+    for ((relay, near, far), row, case) in rows {
+        found.push((case, read_while_the_tip_is_replaced(relay, near, far).await));
+        expected.push((case, row));
+    }
+    assert_eq!(found, expected, "(hasQuorum, may forge, pings) per case");
 }
 
 // ---------------------------------------------------------------------------------------------

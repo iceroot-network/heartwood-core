@@ -269,6 +269,58 @@ fn a_key_signs_only_the_rounds_it_is_active_in_and_only_near_the_round_the_forge
     assert!(matches!(bad.attest(1), Err(AttestError::Object(_))));
 }
 
+/// By slot, the round of the relay's tip is signed when it is not above the round the forger saw,
+/// however far behind it lies (a chain that has stood still); a tip round above the clock opens
+/// nothing, the key must be active for the round, and without a tip (by height) the window alone
+/// is left.
+#[test]
+fn the_round_of_the_relays_tip_is_signed_behind_the_clock_and_never_above_it() {
+    mldsa::selftest::run().unwrap();
+    let (attester, _, schedule) = attester(
+        7,
+        Address::from_bytes([0x61; 32]),
+        chain(27_668, [1; 32]),
+        "0.4.2",
+        10,
+    );
+    schedule.observe_tip(Some(12));
+    schedule.observe(40);
+    assert_eq!(schedule.tip(), Some(12));
+    assert!(attester.attest(12).is_ok(), "the round of the tip");
+    for round in [11, 13, 37, 42] {
+        assert_eq!(
+            attester.attest(round),
+            Err(AttestError::Window { round, known: 40 }),
+            "round {round}"
+        );
+    }
+    for round in [39, 40, 41] {
+        assert!(attester.attest(round).is_ok(), "round {round}");
+    }
+    // A tip the key is not active in is not signed.
+    schedule.observe_tip(Some(9));
+    assert_eq!(attester.attest(9), Err(AttestError::NotActive { round: 9 }));
+    // A tip above the forger's round opens nothing.
+    schedule.observe_tip(Some(45));
+    assert_eq!(
+        attester.attest(45),
+        Err(AttestError::Window {
+            round: 45,
+            known: 40
+        })
+    );
+    // By height there is no tip round: the window alone.
+    schedule.observe_tip(None);
+    assert_eq!(schedule.tip(), None);
+    assert_eq!(
+        attester.attest(12),
+        Err(AttestError::Window {
+            round: 12,
+            known: 40
+        })
+    );
+}
+
 /// The relay's answers: round 7 once, then nothing to attest; an acknowledgement for every post.
 fn relay_answers() -> heartwood_p2p::testing::Answer {
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));

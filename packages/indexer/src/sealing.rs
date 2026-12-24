@@ -37,7 +37,21 @@ fn primary_path(path: &Path) -> Result<PathBuf, IndexError> {
 }
 
 /// Check this before even creating the index file, independently of the updater.
+/// An index of an earlier version is refused first, whatever the primary's version: it is not
+/// converted, but cleared and built again.
 pub(crate) fn primary_first(path: &Path, activation: u32) -> Result<(), IndexError> {
+    if path.is_file() {
+        let index = crate::reader::read_only(path)?;
+        let found: u32 = index.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if (1..crate::schema::SCHEMA_VERSION).contains(&found) {
+            let (file, found) = (path.to_path_buf(), found.to_string());
+            return Err(IndexError::SchemaVersion {
+                file,
+                found,
+                expected: VERSION,
+            });
+        }
+    }
     let db = crate::reader::read_only(&primary_path(path)?)?;
     let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     ensure(

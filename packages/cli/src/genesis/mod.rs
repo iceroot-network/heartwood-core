@@ -30,7 +30,6 @@
 pub mod assemble;
 mod files;
 pub mod request;
-pub mod team_lock;
 pub mod verify;
 
 use std::path::PathBuf;

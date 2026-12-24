@@ -20,6 +20,10 @@ devnet = ["heartwood-crypto/mldsa-deterministic"]
 # Test seam: the `test-child` binary, a child process whose behaviour the supervisor's tests
 # script. Only test code enables it; a release build never does.
 test-child = []
+# Test seam: `HEARTWOOD_TEST_EXIT_HOLD_MS` makes the supervisor hold each exit of its node before
+# it records it, so that its give-up comes later, as on a loaded machine. Only test code enables it
+# (heartwood-core's `test-program`); a release build never does.
+test-exit-hold = []
 
 # The commands depend on the crypto crate (the chain definition that `network generate` writes)
 # and the kernel (paths, `.env`, the clock) only, so they never link a node component. Every child

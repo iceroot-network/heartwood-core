@@ -129,6 +129,8 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
         IndexerError::Config(format!("{}: {error}", what.display()))
     };
     fs::create_dir_all(&paths.config).map_err(|error| io(error, &paths.config))?;
+    // Before a store or a socket is opened.
+    let files = heartwood_cli::open_files::raise();
     // The indexer holds a node key: it takes the precautions of a seed holder first.
     let precautions = seed_holder(paths, &config.network).map_err(IndexerError::Config)?;
     let runtime = Builder::new_multi_thread()
@@ -151,6 +153,7 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
     let (token, network) = (&config.token, &config.network);
     heartwood_kernel::info!("Heartwood Core {VERSION}: an indexer of {token} on {network}");
     log_warnings(&config.warnings);
+    super::open_files::warn_if_short(files, super::open_files::needed(&config, role));
     if !precautions.process {
         heartwood_kernel::warning!(
             "Could not turn off core files and attaches for this process (RLIMIT_CORE and PR_SET_DUMPABLE)"
@@ -203,19 +206,31 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
     result
 }
 
-/// Take the node's store back to the index's tip when the index is behind it.
+/// Take the node's store back to the last block it holds alike with the index, by id, when it holds
+/// any after that: the index is behind it, or the two stand on different branches, as a hard end
+/// during a switch to another branch leaves them (the index is saved block by block, the store
+/// after it at once). The follower then takes the index back to the store, and the relay brings
+/// the blocks again.
 fn catch_up_store(config: &RelayConfig, index: &Shared, prepared: &mut super::relay::Prepared) {
+    use heartwood_database::ChainRead;
     let node = prepared.restored.state.height();
-    let tip = index
+    let index = index
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .tip();
-    let Ok(Some(tip)) = tip else { return };
-    if tip.height >= node {
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ok(Some(tip)) = index.tip() else { return };
+    let database = prepared.store.database();
+    let common = last_common(
+        tip.height,
+        node,
+        |height| index.id_at(height).ok().flatten(),
+        |height| database.block_id_at(height).ok().flatten(),
+    );
+    drop(index);
+    if common >= node {
         return;
     }
     let milestones = &config.crypto.milestones;
-    let request = (Some(i64::from(tip.height)), None);
+    let request = (Some(i64::from(common)), None);
     let plan = rollback::plan_on(prepared.store.database(), request, node, milestones);
     // The finalized height of the tally at the stored tip: the indexer forges nothing and reads no
     // finality anchor file, so a store taken below it is synced again from its relay.
@@ -225,7 +240,7 @@ fn catch_up_store(config: &RelayConfig, index: &Shared, prepared: &mut super::re
     match plan.map(|plan| rollback::roll_back(&mut prepared.store, &plan)) {
         Ok(Ok(rolled)) => {
             heartwood_kernel::info!(
-                "The index holds {} blocks and the node's store {node}: the store goes back to block {}",
+                "The index holds {} blocks and the node's store {node}, alike up to block {common}: the store goes back to block {}",
                 tip.height,
                 rolled.target
             );
@@ -237,10 +252,22 @@ fn catch_up_store(config: &RelayConfig, index: &Shared, prepared: &mut super::re
             }
         }
         _ => heartwood_kernel::warning!(
-            "The index holds {} blocks and the node's store {node}, and the store cannot go back to the index's tip",
+            "The index holds {} blocks and the node's store {node}, alike up to block {common}, and the store cannot go back to that block",
             tip.height
         ),
     }
+}
+
+/// The last height at or below both the index's tip `index_tip` and the store's `node` whose block
+/// the index and the store hold alike, by id (`index_id`, `store_id`); 0 when they hold none alike.
+fn last_common(
+    index_tip: u32,
+    node: u32,
+    index_id: impl Fn(u32) -> Option<[u8; 32]>,
+    store_id: impl Fn(u32) -> Option<[u8; 32]>,
+) -> u32 {
+    let alike = |height: &u32| index_id(*height).is_some_and(|id| store_id(*height) == Some(id));
+    (1..=index_tip.min(node)).rev().find(alike).unwrap_or(0)
 }
 
 /// The finalized height of the store, `finalized`, when a rollback to `target` goes below it.
@@ -577,6 +604,40 @@ mod tests {
                 "step {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_store_goes_back_to_the_last_block_it_holds_alike_with_the_index_by_id() {
+        let block = |branch: u8, height: u32| [branch, height.to_le_bytes()[0], 0, 0].repeat(8);
+        let id = |branch: u8, height: u32| <[u8; 32]>::try_from(block(branch, height)).ok();
+        // One chain up to 57; from 58 the index holds another branch (to 60) than the store (to 59),
+        // as a hard end during a switch to another branch leaves them.
+        let index = |h: u32| {
+            (h <= 60)
+                .then(|| id(if h <= 57 { 1 } else { 2 }, h))
+                .flatten()
+        };
+        let store = |h: u32| {
+            (h <= 59)
+                .then(|| id(if h <= 57 { 1 } else { 3 }, h))
+                .flatten()
+        };
+        assert_eq!(last_common(60, 59, index, store), 57);
+        // Both at the same height on two branches.
+        let index = |h: u32| {
+            (h <= 59)
+                .then(|| id(if h <= 57 { 1 } else { 2 }, h))
+                .flatten()
+        };
+        assert_eq!(last_common(59, 59, index, store), 57);
+        // The same chain: the lower tip, as before (the index behind, or ahead of, the store).
+        let one = |h: u32| (h <= 59).then(|| id(1, h)).flatten();
+        let shorter = |h: u32| (h <= 50).then(|| id(1, h)).flatten();
+        assert_eq!(last_common(50, 59, shorter, one), 50);
+        assert_eq!(last_common(59, 50, one, shorter), 50);
+        // Nothing alike, not even the first block: 0.
+        let other = |h: u32| (h <= 59).then(|| id(4, h)).flatten();
+        assert_eq!(last_common(59, 59, other, one), 0);
     }
 
     #[test]

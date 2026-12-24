@@ -15,6 +15,10 @@
 //!
 //! A node started by a service manager records it beside its lock ([`record_manager`]).
 //!
+//! A command that stops roles and starts them again holds SIGHUP, SIGINT and SIGTERM from its first
+//! stop to its last start ([`Held`]), so that a terminal that closes, Ctrl-C or SIGTERM cannot end
+//! it between the two.
+//!
 //! The lock files are opened relative to their run directory's descriptor ([`RunDir`]): the
 //! functions of a path open the directory it is in without following a link, and their `_in`
 //! variants take a directory that was checked and is held, so that a directory swapped after the
@@ -29,7 +33,8 @@ use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
-use nix::sys::signal::{Signal, kill, killpg};
+use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGTERM};
+use nix::sys::signal::{SigSet, SigmaskHow, Signal, kill, killpg};
 use nix::unistd::{Pid, getpgid, getsid};
 
 use super::RunDir;
@@ -176,6 +181,89 @@ pub fn leads_session(pid: u32) -> bool {
 /// Whether `pid` leads a process group, as the node of a foreground supervisor does.
 pub fn leads_group(pid: u32) -> bool {
     process_id(pid).is_ok_and(|pid| getpgid(Some(pid)) == Ok(pid))
+}
+
+/// SIGHUP, SIGINT and SIGTERM held (blocked in the calling thread, before any other thread runs)
+/// while this lives: from the first stop of a restart to its last start, so that a terminal that
+/// closes (or a lost connection), Ctrl-C or SIGTERM cannot end the process between the stop of a
+/// role and its start. Held, not ignored: a node would inherit an ignored signal, while a child
+/// starts with none blocked. A signal that came while held is dropped when this is dropped; a sync
+/// wait asks for a Ctrl-C or SIGTERM before ([`interrupted`]).
+#[derive(Debug)]
+pub struct Held(SigSet);
+
+impl Held {
+    /// Hold the three signals until the value is dropped.
+    pub fn new() -> Held {
+        let held: SigSet = [SIGHUP, SIGINT, SIGTERM].into_iter().collect();
+        Held(held.thread_swap_mask(SigmaskHow::SIG_BLOCK).unwrap_or(held))
+    }
+}
+
+impl Default for Held {
+    fn default() -> Held {
+        Held::new()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let before = |s: &Signal| !self.0.contains(*s);
+        drop_pending(
+            &[SIGHUP, SIGINT, SIGTERM]
+                .into_iter()
+                .filter(before)
+                .collect::<Vec<_>>(),
+        );
+        let _ = self.0.thread_set_mask();
+    }
+}
+
+/// Take `signals` off where they wait for this thread or process: a signal waits only while it is
+/// blocked. What waits is read from `/proc/thread-self/status` (`SigPnd` and `ShdPnd`), and each
+/// signal that does is taken with `sigwait`, which then returns at once.
+pub fn drop_pending(signals: &[Signal]) -> Vec<Signal> {
+    let pending = status_mask(&["SigPnd:", "ShdPnd:"]);
+    let taken: Vec<Signal> = signals
+        .iter()
+        .filter(|s| has(pending, **s))
+        .copied()
+        .collect();
+    for signal in &taken {
+        let _ = SigSet::from(*signal).wait();
+    }
+    taken
+}
+
+/// The signals that the lines of `/proc/thread-self/status` named by `prefixes` hold, as one mask
+/// (bit `n - 1` for signal `n`); 0 where the file cannot be read.
+fn status_mask(prefixes: &[&str]) -> u64 {
+    let status = std::fs::read_to_string("/proc/thread-self/status").unwrap_or_default();
+    let mask = |line: &str| {
+        let bits = prefixes.iter().find_map(|p| line.strip_prefix(p))?;
+        u64::from_str_radix(bits.trim(), 16).ok()
+    };
+    status
+        .lines()
+        .filter_map(mask)
+        .fold(0, |all, bits| all | bits)
+}
+
+/// Whether `mask` ([`status_mask`]) holds `signal`.
+fn has(mask: u64, signal: Signal) -> bool {
+    (mask >> (signal as i32 - 1)) & 1 == 1
+}
+
+/// The Ctrl-C (SIGINT) or SIGTERM that came while the signals are held ([`Held`]), taken off; a
+/// hang-up (a terminal that closed) is taken off too and ends nothing. A signal the process
+/// ignores (`SigIgn`, as a script's `trap '' INT` or a shell's background job leaves it) waits
+/// while held all the same, as Linux keeps a blocked signal even when it is ignored; it is taken
+/// off and ends nothing either, as it would end nothing without the hold.
+pub fn interrupted() -> Option<Signal> {
+    let ignored = status_mask(&["SigIgn:"]);
+    drop_pending(&[SIGHUP, SIGINT, SIGTERM])
+        .into_iter()
+        .find(|s| *s != SIGHUP && !has(ignored, *s))
 }
 
 /// `pid` as a process id to signal: never 0 or negative, which would name a group.

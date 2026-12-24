@@ -44,7 +44,7 @@ list; this table groups it.
 
 | Level | What is compared | Command | Status |
 |---|---|---|---|
-| The reference | The Python reference's unit tests (333 at the tip, 1 skipped) and the worked examples of the specification (28 blocks) | `make idref-test` | runs; passed when this document was written |
+| The reference | The Python reference's unit tests (444 at the tip, 1 skipped) and the worked examples of the specification (28 blocks) | `make idref-test` | runs; passed when this document was written |
 | Vectors | The stored vectors `vectors/id` (classes I01 to I20, 1,643 records) against the generator and the manifest, offline | `make id-vectors-check` | runs; "0 problems" when this document was written |
 | Vectors | Every operation of the manifest against the production code, per gate | `make id-vec GATE=G-VEC` or `GATE=all`, `CLASS=I01,I02`, `STRICT=` | runs; see the table below |
 | Properties | Five rule properties (fee floor, vote body, names, forging order, amount text) against the model, seeded | `make id-props CASES=n SEED=s` | command exists; not run for this document |

@@ -103,6 +103,12 @@ required-features = ["node"]
 name = "tls_selftest"
 required-features = ["node"]
 
+# A large message over the TLS profile arrives whole with nothing written after it: the writers
+# flush each frame.
+[[test]]
+name = "tls_flush"
+required-features = ["node"]
+
 # The server and the client over wss:// on loopback, the handshake time limit and rate limits.
 [[test]]
 name = "wss"

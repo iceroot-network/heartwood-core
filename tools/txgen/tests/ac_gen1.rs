@@ -1,23 +1,21 @@
-//! The stages of the first-generation rehearsal (`txgen-gen1`) against the node's rules: the Team
-//! account votes with 20 entries, its 16 drafts of the schedule (the real schedule of
-//! `heartwood genesis team-lock build`) are admitted as ordinary transactions signed by two of its
-//! three members, and the flagship-shaped asset goes through its whole sequence under a neutral name.
-//! Every transaction is judged by the full rules of the state and transactions crates with its
-//! signatures verified. The accounts here are derived wallets converted to 2-of-3 on the ledger, as
-//! the distribution genesis converts its pools. Nothing is posted anywhere.
+//! The stage of the first-generation rehearsal (`txgen-gen1`) against the node's rules: the
+//! flagship-shaped asset goes through its whole sequence under a neutral name, paid by a pool account
+//! with the signatures of two of its three members. Every transaction is judged by the full rules of
+//! the state and transactions crates with its signatures verified. The accounts here are derived
+//! wallets converted to 2-of-3 on the ledger, as the distribution genesis converts its pools. Nothing
+//! is posted anywhere.
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use heartwood_cli::genesis::team_lock::{self, Inputs, Profile};
 use heartwood_crypto::transactions::MemberKey;
 use heartwood_primitives::{Address, Amount, AssetId, hex};
 use heartwood_state::Ledger;
 use heartwood_state::finality::stall::Pause;
 use heartwood_txgen::assets::{Fact, Staged};
 use heartwood_txgen::edge::{Edge, Phase};
-use heartwood_txgen::gen1::{self, Account, Ctx, Flagship, Tranche};
+use heartwood_txgen::gen1::{self, Account, Ctx, Flagship};
 use heartwood_txgen::keys::{Wallet, derived_seed};
 use heartwood_txgen::make::{Fee, Maker, built};
 use heartwood_txgen::plan::{ONE_ROOT, Planned, Stage};
@@ -58,11 +56,8 @@ fn before(height: u32) -> Block {
 
 struct World {
     ledger: Ledger,
-    team: Account,
     funder: Account,
     height: u32,
-    /// The Team account's balance after its conversion (the conversion pays its fee).
-    team_start: u128,
 }
 
 /// A transfer of ROOT made by hand from `sender` (a plain account): the setup the distribution
@@ -103,7 +98,6 @@ fn world() -> World {
     let fix = fixture();
     let mut ledger = fix.ledger.clone();
     let mut height = fix.activation;
-    let team = Account::derived(SEED, "pool-team");
     let funder = Account::derived(SEED, "pool-reserve");
     let source = &fix.dev.accounts[0];
     let start = nonce(&ledger, &source.address);
@@ -112,10 +106,7 @@ fn world() -> World {
         height + 1,
         source,
         start + 1,
-        &[
-            (team.account.address, 20_000_000 * ONE_ROOT),
-            (funder.account.address, 3_000_000 * ONE_ROOT),
-        ],
+        &[(funder.account.address, 3_000_000 * ONE_ROOT)],
     );
     let (codes, last) = judge(
         &fix.dev,
@@ -127,59 +118,44 @@ fn world() -> World {
     );
     assert!(codes.is_empty());
     height = last.height;
-    // Each pool is converted to 2-of-3, by its own key, as the distribution genesis does.
-    for pool in [&team, &funder] {
-        let publics = pool.publics().expect("members");
-        let maker = Maker::new(&fix.dev.scope, fix.dev.params(height + 1), height + 1);
-        let secret = [MemberKey {
-            member: 0,
-            secret: &pool.account.secret,
-        }];
-        let tx = maker
-            .make(pool.account.address, 1, &secret, Fee::Floor, &|b| {
-                built(b.builder.multisig_register(2, &publics))
-            })
-            .expect("a conversion");
-        let item = Planned {
-            sender: pool.account.address,
-            nonce: 1,
-            tx,
-            expect: None,
-            moved: None,
-        };
-        let (codes, last) = judge(
-            &fix.dev,
-            &staged_of("setup-convert", vec![item]),
-            &mut ledger,
-            before(height),
-            None,
-            Pause::Free,
-        );
-        assert!(codes.is_empty());
-        height = last.height;
-    }
-    let team_start = balance(&ledger, &team.account.address, AssetId::ROOT);
+    // The pool is converted to 2-of-3, by its own key, as the distribution genesis does.
+    let publics = funder.publics().expect("members");
+    let maker = Maker::new(&fix.dev.scope, fix.dev.params(height + 1), height + 1);
+    let secret = [MemberKey {
+        member: 0,
+        secret: &funder.account.secret,
+    }];
+    let tx = maker
+        .make(funder.account.address, 1, &secret, Fee::Floor, &|b| {
+            built(b.builder.multisig_register(2, &publics))
+        })
+        .expect("a conversion");
+    let item = Planned {
+        sender: funder.account.address,
+        nonce: 1,
+        tx,
+        expect: None,
+        moved: None,
+    };
+    let (codes, last) = judge(
+        &fix.dev,
+        &staged_of("setup-convert", vec![item]),
+        &mut ledger,
+        before(height),
+        None,
+        Pause::Free,
+    );
+    assert!(codes.is_empty());
+    height = last.height;
     World {
         ledger,
-        team,
         funder,
         height,
-        team_start,
     }
-}
-
-fn draft_schedule() -> Vec<Tranche> {
-    let inputs = Inputs {
-        epoch: "2026-12-01T00:00:00Z".to_owned(),
-        genesis_date: "2026-12-01T00:00:00Z".to_owned(),
-        block_time: 8,
-    };
-    let schedule = team_lock::build(&inputs, &Profile::DRAFT).expect("the draft schedule");
-    gen1::read_schedule(&schedule.to_json()).expect("the schedule file reads back")
 }
 
 fn nonces_of(w: &World, name: &str) -> Vec<(Address, u64)> {
-    gen1::actors(name, &w.team, &w.funder, SEED)
+    gen1::actors(name, &w.funder, SEED)
         .expect("actors")
         .into_iter()
         .map(|a| (a, nonce(&w.ledger, &a)))
@@ -196,84 +172,52 @@ fn fact(staged: &Staged, kind: &str, label: &str) -> String {
     found[0].value.clone()
 }
 
-fn built_stage(w: &World, name: &str, schedule: &[Tranche], nonces: &[(Address, u64)]) -> Staged {
-    let fix = fixture();
-    let validators = fix.dev.validators.clone();
+fn stage(w: &World, name: &str, nonces: &[(Address, u64)]) -> heartwood_txgen::Result<Staged> {
     let ctx = Ctx {
-        dev: &fix.dev,
+        dev: &fixture().dev,
         seed: SEED,
         tip: w.height,
         activation: None,
-        team: &w.team,
         funder: &w.funder,
-        validators: &validators,
         nonces,
         slot: Some(w.height + 1),
         expiry: None,
-        schedule,
     };
-    gen1::stage(name, &ctx).unwrap_or_else(|e| panic!("{name}: {e}"))
+    gen1::stage(name, &ctx)
+}
+
+fn built_stage(w: &World, name: &str, nonces: &[(Address, u64)]) -> Staged {
+    stage(w, name, nonces).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn fees_of(phase: &Phase) -> u128 {
+    phase
+        .stage()
+        .items
+        .iter()
+        .map(|i| i.tx.unsigned().fee)
+        .sum()
 }
 
 #[test]
-fn the_team_votes_locks_its_schedule_and_the_flagship_goes_through_its_sequence() {
+fn the_flagship_goes_through_its_sequence() {
     let fix = fixture();
     let mut w = world();
-    let schedule = draft_schedule();
-    assert_eq!(schedule.len(), 16);
-    let team = w.team.account.address;
+    let pool = w.funder.account.address;
+    let pool_start = balance(&w.ledger, &pool, AssetId::ROOT);
 
-    // The vote of 20 entries, signed by two of the three members.
-    let nonces = nonces_of(&w, "gen1-team-vote");
-    let vote = built_stage(&w, "gen1-team-vote", &schedule, &nonces);
-    let (codes, last) = judge(
-        &fix.dev,
-        &vote,
-        &mut w.ledger,
-        before(w.height),
-        None,
-        Pause::Free,
-    );
-    assert!(codes.is_empty());
-    w.height = last.height;
-    assert_eq!(fact(&vote, "votes", "gen1-team"), "20");
-
-    // The 16 drafts: one transaction each, 16 open entries of the tranche amount.
-    let before_lock = balance(&w.ledger, &team, AssetId::ROOT);
-    let nonces = nonces_of(&w, "gen1-team-lock");
-    let lock = built_stage(&w, "gen1-team-lock", &schedule, &nonces);
-    assert_eq!(lock.edge.phases[0].stage().items.len(), 16);
+    // Every phase is admitted, the exit of ROOT is refused.
+    let nonces = nonces_of(&w, "gen1-flagship");
+    let flagship = built_stage(&w, "gen1-flagship", &nonces);
+    let fund = &flagship.edge.phases[0];
+    assert_eq!(fund.stage().name, "gen1-flagship-fund");
     assert!(
-        lock.edge.phases[0]
-            .stage()
+        fund.stage()
             .items
             .iter()
             .all(|i| i.tx.signature_count() == 2),
-        "each draft is signed by two members"
+        "the pool's payment is signed by two members"
     );
-    let (codes, last) = judge(
-        &fix.dev,
-        &lock,
-        &mut w.ledger,
-        before(w.height),
-        None,
-        Pause::Free,
-    );
-    assert!(codes.is_empty());
-    w.height = last.height;
-    let locked: u128 = schedule.iter().map(|t| t.amount).sum();
-    assert_eq!(locked, 18_000_000 * ONE_ROOT);
-    // The entries pay themselves back to the Team account: what leaves its balance is the lock.
-    let after_lock = balance(&w.ledger, &team, AssetId::ROOT);
-    assert_eq!(before_lock - after_lock - locked, fees_of(&lock));
-    assert_eq!(
-        after_lock,
-        w.team_start - locked - fees_of(&vote) - fees_of(&lock)
-    );
-
-    // The flagship: every phase admitted, the exit of ROOT refused.
-    let nonces = nonces_of(&w, "gen1-flagship");
-    let flagship = built_stage(&w, "gen1-flagship", &schedule, &nonces);
     let (codes, last) = judge(
         &fix.dev,
         &flagship,
@@ -297,32 +241,20 @@ fn the_team_votes_locks_its_schedule_and_the_flagship_goes_through_its_sequence(
     assert_eq!(balance(&w.ledger, &issuer, asset), gen1::SUPPLY - spent);
     // The authority went to the second account, which holds no asset itself.
     assert_eq!(balance(&w.ledger, &cast.heir.account.address, asset), 0);
-    // The funder paid the two accounts and nothing else; the Team account paid only its own fees.
+    // The pool paid the two accounts and the fee of that payment, and nothing else.
     assert_eq!(
-        balance(&w.ledger, &w.team.account.address, AssetId::ROOT),
-        after_lock
+        pool_start - balance(&w.ledger, &pool, AssetId::ROOT),
+        2 * u128::from(gen1::FLAGSHIP_ROOT) * ONE_ROOT + fees_of(fund)
     );
     let fact_asset = fact(&flagship, "asset", "gen1-flagship");
     assert_eq!(fact_asset, hex::encode(asset.as_bytes()));
 }
 
-fn fees_of(staged: &Staged) -> u128 {
-    staged
-        .edge
-        .phases
-        .iter()
-        .flat_map(|p| p.stage().items.iter())
-        .map(|i| i.tx.unsigned().fee)
-        .sum()
-}
-
 #[test]
 fn a_stage_is_a_function_of_the_seed_and_the_nonces_it_is_given() {
     let w = world();
-    let schedule = draft_schedule();
-    let bytes = |name: &str| -> Vec<Vec<u8>> {
-        let nonces = nonces_of(&w, name);
-        built_stage(&w, name, &schedule, &nonces)
+    let bytes = |name: &str, nonces: &[(Address, u64)]| -> Vec<Vec<u8>> {
+        built_stage(&w, name, nonces)
             .edge
             .phases
             .iter()
@@ -330,61 +262,23 @@ fn a_stage_is_a_function_of_the_seed_and_the_nonces_it_is_given() {
             .collect()
     };
     for name in gen1::STAGES {
-        assert_eq!(bytes(name), bytes(name), "{name}");
+        let nonces = nonces_of(&w, name);
+        let later: Vec<(Address, u64)> = nonces.iter().map(|(a, n)| (*a, n + 1)).collect();
+        assert_eq!(bytes(name, &nonces), bytes(name, &nonces), "{name}");
+        assert_ne!(bytes(name, &nonces), bytes(name, &later), "{name}");
     }
-    assert_ne!(bytes("gen1-team-vote"), bytes("gen1-team-lock"));
 }
 
 #[test]
-fn a_missing_nonce_a_missing_schedule_and_another_stage_are_refused() {
+fn a_missing_nonce_and_another_stage_are_refused() {
     let w = world();
-    let fix = fixture();
-    let validators = fix.dev.validators.clone();
-    let make_ctx = |nonces: &'static [(Address, u64)], schedule: &'static [Tranche]| Ctx {
-        dev: &fix.dev,
-        seed: SEED,
-        tip: w.height,
-        activation: None,
-        team: &w.team,
-        funder: &w.funder,
-        validators: &validators,
-        nonces,
-        slot: None,
-        expiry: None,
-        schedule,
+    let refused = |name: &str, nonces: &[(Address, u64)]| {
+        stage(&w, name, nonces).err().expect("refused").to_string()
     };
-    let missing = gen1::stage("gen1-team-vote", &make_ctx(&[], &[]))
-        .err()
-        .expect("refused");
-    assert!(
-        missing.to_string().contains("no nonce was read"),
-        "{missing}"
-    );
-    let nonces = nonces_of(&w, "gen1-team-lock");
-    let leaked: &'static [(Address, u64)] = Box::leak(nonces.into_boxed_slice());
-    let no_schedule = gen1::stage("gen1-team-lock", &make_ctx(leaked, &[]))
-        .err()
-        .expect("refused");
-    assert!(
-        no_schedule.to_string().contains("needs a schedule"),
-        "{no_schedule}"
-    );
-    let other = gen1::stage("gen1-nothing", &make_ctx(leaked, &[]))
-        .err()
-        .expect("refused");
-    assert!(other.to_string().contains("not a gen1 stage"), "{other}");
-}
-
-#[test]
-fn the_schedule_file_is_read_strictly() {
-    let good = draft_schedule();
-    assert_eq!(good[0].index, 1);
-    assert_eq!(good[15].index, 16);
-    assert!(good.windows(2).all(|p| p[0].unlock_slot < p[1].unlock_slot));
-    assert!(gen1::read_schedule("{}").is_err());
-    assert!(gen1::read_schedule("{\"format\":\"heartwood-team-lock/1\",\"tranches\":[]}").is_err());
-    assert!(gen1::read_schedule("{\"format\":\"other\",\"tranches\":[]}").is_err());
-    assert!(gen1::read_schedule("not json").is_err());
+    let missing = refused("gen1-flagship", &[]);
+    assert!(missing.contains("no nonce was read"), "{missing}");
+    let other = refused("gen1-nothing", &nonces_of(&w, "gen1-flagship"));
+    assert!(other.contains("not a gen1 stage"), "{other}");
 }
 
 #[test]
@@ -421,10 +315,10 @@ fn a_chain_without_wallets_and_the_key_files_of_a_ceremony_load() {
     fs::create_dir_all(&keys).expect("a directory");
     let mut expected = Vec::new();
     for (label, index) in [
-        ("pool/team/account", 0_u32),
-        ("pool/team/member/0", 1),
-        ("pool/team/member/1", 2),
-        ("pool/team/member/2", 3),
+        ("pool/developer/account", 0_u32),
+        ("pool/developer/member/0", 1),
+        ("pool/developer/member/1", 2),
+        ("pool/developer/member/2", 3),
     ] {
         let seed = derived_seed("keys", "ceremony", index);
         fs::write(
@@ -434,10 +328,10 @@ fn a_chain_without_wallets_and_the_key_files_of_a_ceremony_load() {
         .expect("a file");
         expected.push(Wallet::from_seed(label, *seed).address);
     }
-    assert!(keys.join("pool_team_member_2.seed").exists());
-    let team = gen1::pool_account(&keys, "team").expect("the pool's account");
-    assert_eq!(team.account.address, expected[0]);
-    let members: Vec<Address> = team.members.iter().map(|m| m.address).collect();
+    assert!(keys.join("pool_developer_member_2.seed").exists());
+    let developer = gen1::pool_account(&keys, "developer").expect("the pool's account");
+    assert_eq!(developer.account.address, expected[0]);
+    let members: Vec<Address> = developer.members.iter().map(|m| m.address).collect();
     assert_eq!(members, expected[1..]);
     // A pool whose files are not there, and a file that is not a seed, are refused.
     assert!(gen1::pool_account(&keys, "reserve").is_err());

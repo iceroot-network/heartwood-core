@@ -133,6 +133,19 @@ pub enum ProcessError {
         /// The log file looked for.
         path: PathBuf,
     },
+    /// A start that the supervisor did not confirm in time: its node has not stayed up long enough,
+    /// and the supervisor has not given up on it.
+    #[error(
+        "{name}: not confirmed yet: its node has not stayed up for 1 s within {seconds} s, nor has its supervisor given up; look with `heartwood {role} status`"
+    )]
+    Unconfirmed {
+        /// The instance's name.
+        name: String,
+        /// The time waited.
+        seconds: u64,
+        /// The role's name, for the command to look with.
+        role: &'static str,
+    },
     /// A command on a role was refused before anything was changed.
     #[error("{name}: {reason}")]
     Refused {

@@ -19,6 +19,9 @@ use super::assemble::{
 };
 use super::files::{check_format, hex32, parse_json, read_text, text_member};
 
+#[cfg(test)]
+mod tests;
+
 /// What `genesis verify` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {

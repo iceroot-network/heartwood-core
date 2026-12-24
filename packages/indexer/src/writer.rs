@@ -803,7 +803,10 @@ impl Drop for Index {
 /// on the role, so a relay or core of the same token keeps its store in that `<data>/database`: the
 /// message says that the way out is only for an indexer whose token is its own.
 fn way_out(found: &str, file: &Path, expected: &u32) -> String {
-    if *expected == sealing::VERSION {
+    let earlier = found
+        .parse()
+        .is_ok_and(|version| (1..SCHEMA_VERSION).contains(&version));
+    if *expected == sealing::VERSION && !earlier {
         return ": stop the indexer and upgrade its primary database before the index".to_owned();
     }
     match found.parse::<u32>() {

@@ -673,6 +673,8 @@ SEAMS         += heartwood-forger:difftest heartwood-cli:test-child \
 SEAMS         += heartwood-core:devnet heartwood-core:difftest heartwood-cli:devnet heartwood-p2p:devnet
 # The binary's stub node for its command tests (tests/cli_matrix.rs).
 SEAMS         += heartwood-core:test-program
+# The supervisor's exit hold, which heartwood-core's test-program turns on (tests/cli_matrix.rs).
+SEAMS         += heartwood-cli:test-exit-hold
 SEAMS         += heartwood-crypto:migration-drill heartwood-state:migration-drill
 SEAMS         += heartwood-blockchain:recorder-switch
 SEAMS         += heartwood-crypto:list-override heartwood-blockchain:list-override
@@ -754,7 +756,7 @@ forge-replay: build ## the forge replay of CORPUS/NAME (TO=H); DIRECTION=oracle 
 # the loopback addresses of DEVNET_PREFIX.
 DEVNET_PREFIX ?= 127.10.0
 
-.PHONY: binary-tests devnet-smoke frozen-audit
+.PHONY: binary-tests devnet-smoke devnet-halted-by-slot devnet-next-step frozen-audit
 
 # The node binary's known gaps (tools/test-integration.sh): five ignored tests whose setup does not
 # exist yet, which binary-tests leaves out.
@@ -766,11 +768,26 @@ BINARY_TEST_GAPS := a_relay_imports_the_corpus_from_a_mock_peer_and_serves_its_t
 
 binary-tests: build ## the heartwood binary's tests, the slow ones too, but for its known gaps
 	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored \
-	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test))
+	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test)) --skip $(HALTED_BY_SLOT) --skip $(NEXT_STEP_PEERS)
 
 devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round, then a halted network's restart
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
-	    --test devnet_smoke --test halted_restart -- --ignored
+	    --test devnet_smoke --test halted_restart -- --ignored --skip $(HALTED_BY_SLOT)
+
+# The restarts of a network by slot that stood still for over two rounds (tests/halted_restart.rs): about
+# twenty minutes each, so binary-tests and devnet-smoke leave them out.
+HALTED_BY_SLOT := over_two_rounds
+devnet-halted-by-slot: build ## a devnet by slot halted for over two rounds: all stopped and started, and only its forgers
+	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
+	    --test halted_restart -- --ignored $(HALTED_BY_SLOT)
+
+# A node whose release knows only the first of two scheduled protocol steps, started while its peers
+# are past that step, syncs from them (tests/next_step_peers.rs): about twelve minutes, so binary-tests
+# leaves it out.
+NEXT_STEP_PEERS := a_node_that_knows_only_the_first_of_two_steps_syncs_from_peers_past_it
+devnet-next-step: build ## a node that knows only the first of two protocol steps syncs from four peers past it
+	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
+	    --test next_step_peers -- --ignored
 
 # The byte audit of a frozen devnet relay that serves (a two-node devnet of this tree's binary built with
 # `devnet`, and the transaction generator): the chain store is byte-identical and every other file it

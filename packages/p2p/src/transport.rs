@@ -119,6 +119,7 @@ pub async fn open(
     let (request, key) =
         generate_request(request.map_err(io::Error::other)?).map_err(io::Error::other)?;
     stream.write_all(&request).await?;
+    stream.flush().await?;
     let mut buffer = Vec::new();
     let response = loop {
         if let Some((size, response)) = Response::try_parse(&buffer).map_err(io::Error::other)? {
@@ -322,7 +323,9 @@ impl Writer {
         let (queue, mut frames) = mpsc::unbounded_channel::<Vec<u8>>();
         let task = tokio::spawn(async move {
             while let Some(frame) = frames.recv().await {
-                if half.write_all(&frame).await.is_err() {
+                // Flushed: the TLS stream keeps what a full socket did not take until its next
+                // write or a flush, so the end of the last frame would wait for the next one.
+                if half.write_all(&frame).await.is_err() || half.flush().await.is_err() {
                     return;
                 }
             }

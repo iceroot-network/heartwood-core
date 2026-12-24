@@ -13,6 +13,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use heartwood_kernel::Clock;
+/// The reading of the client behind proxies, shared with the indexer.
+pub use heartwood_kernel::ip::client_address;
 
 use crate::errors::{ApiCode, ApiError};
 use crate::server::RateLimitConfig;
@@ -49,39 +51,6 @@ pub fn client_key(address: IpAddr) -> ClientKey {
             }
         },
     }
-}
-
-/// The address a request counts against.
-///
-/// `peer` is the address of the connection. The forwarded-for list `forwarded` (the header value
-/// as the proxies built it, the address of the client first) is read only when the connection
-/// comes from one of the `trusted` proxies, and then from the right: each address that is itself a
-/// trusted proxy is skipped, and the first other one is the client. A list that ends in a text
-/// that is not an address, or that names only trusted proxies, leaves the client the nearest
-/// address that was read (never an address the client could have written itself). A proxy matches
-/// in either form of an IPv4 address: plain or IPv4-mapped IPv6.
-pub fn client_address(peer: IpAddr, forwarded: Option<&str>, trusted: &[IpAddr]) -> IpAddr {
-    let is_trusted = |address: IpAddr| {
-        let address = address.to_canonical();
-        trusted.iter().any(|proxy| proxy.to_canonical() == address)
-    };
-    let mut client = peer.to_canonical();
-    if !is_trusted(client) {
-        return client;
-    }
-    let Some(list) = forwarded else {
-        return client;
-    };
-    for part in list.rsplit(',') {
-        let Ok(address) = part.trim().parse::<IpAddr>() else {
-            break;
-        };
-        client = address.to_canonical();
-        if !is_trusted(client) {
-            break;
-        }
-    }
-    client
 }
 
 /// A client over its limit.

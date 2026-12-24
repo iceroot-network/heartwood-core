@@ -9,7 +9,7 @@ fn words(line: &str) -> Vec<OsString> {
 }
 
 /// Every colon spelling of the tree, and the words of each.
-const COMMANDS: [&str; 59] = [
+const COMMANDS: [&str; 55] = [
     "relay:run",
     "relay:start",
     "relay:stop",
@@ -65,10 +65,6 @@ const COMMANDS: [&str; 59] = [
     "genesis:attach",
     "genesis:assemble",
     "genesis:verify",
-    "genesis:team-lock",
-    "genesis:team-lock:build",
-    "genesis:team-lock:verify",
-    "genesis:team-lock:draft",
 ];
 
 #[test]

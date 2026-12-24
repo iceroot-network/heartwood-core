@@ -93,6 +93,7 @@ pub fn check_existing(path: &Path) -> Result<(), IndexError> {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })? {
+        roll_back_journal(path);
         let db = read_only(path)?;
         let empty = crate::writer::empty_index(&db, path, SEALING_HEIGHT)?;
         if let Some(activation) = SEALING_HEIGHT.filter(|_| !empty) {
@@ -101,6 +102,22 @@ pub fn check_existing(path: &Path) -> Result<(), IndexError> {
         }
     }
     Ok(())
+}
+
+/// Roll back the hot journal that an interrupted write left beside the index at `path` (a first
+/// start stopped while SQLite made the file), which only a connection that may write can do: the
+/// read-only check after it would refuse the file at this and every later start. Where no such
+/// connection opens, the read-only check says why.
+fn roll_back_journal(path: &Path) {
+    let mut journal = path.as_os_str().to_owned();
+    journal.push("-journal");
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if Path::new(&journal).is_file()
+        && let Ok(writer) = Connection::open_with_flags(path, flags)
+    {
+        let _ = writer.busy_timeout(Duration::from_millis(5000));
+        let _ = writer.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
+    }
 }
 
 pub(crate) fn read_only(path: &Path) -> Result<Connection, IndexError> {

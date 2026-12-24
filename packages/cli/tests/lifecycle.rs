@@ -66,6 +66,8 @@ struct Fake {
     climbing: bool,
     /// The reads of the level so far.
     level_reads: Cell<u32>,
+    /// Whether the relay's supervisor has given up on it (the role is `errored`).
+    given_up: bool,
 }
 
 impl Lifecycle for Fake {
@@ -135,6 +137,11 @@ impl Lifecycle for Fake {
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
         self.no_api
             .then(|| "it serves no API to read its sync from".to_owned())
+    }
+
+    fn given_up(&self, instance: &Instance) -> Option<String> {
+        let why = "it exited at its start (exit status: 1): the P2P server cannot listen";
+        self.given_up.then(|| format!("{}: {why}", instance.name()))
     }
 
     fn wants_stopped(&self, instance: &Instance) -> Option<Instance> {
@@ -752,6 +759,30 @@ fn a_failed_sync_wait_names_the_forger_only_when_one_follows() {
     let error = run(&followed, &fake).0.unwrap_err();
     assert!(error.contains("not synced after 3s"), "{error}");
     assert!(error.contains("no forger was started"), "{error}");
+}
+
+/// A relay whose supervisor has given up on it (it stayed up its first second, then kept failing)
+/// is never synced: the wait ends at its first look with the reason of a failed start, not at its
+/// timeout, and the forger is not started.
+#[test]
+fn a_sync_wait_ends_at_once_with_the_reason_when_the_relays_supervisor_has_given_up() {
+    let with_forger = [
+        known("heartwood", Role::Relay, false, Some(10)),
+        known("heartwood", Role::Forger, false, Some(11)),
+    ];
+    let steps = plan_start(&with_forger, true, true).unwrap();
+    let fake = Fake {
+        given_up: true,
+        ..Fake::default()
+    };
+    let error = run(&steps, &fake).0.unwrap_err();
+    let failed = "heartwood-devnet-relay: it exited at its start (exit status: 1): the P2P server cannot listen: no forger was started";
+    assert!(error.contains(failed), "{error}");
+    assert!(!error.contains("not synced"), "{error}");
+    let acts = acts(&fake);
+    let reads = acts.iter().filter(|c| c.starts_with("synced?")).count();
+    assert_eq!(reads, 1, "{acts:?}");
+    assert!(!acts.contains(&"start heartwood-devnet-forger".to_owned()));
 }
 
 #[test]

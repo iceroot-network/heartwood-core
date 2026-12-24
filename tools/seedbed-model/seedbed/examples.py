@@ -217,18 +217,18 @@ def ex_fees():
     claim = tx_of("htlc_claim", {"asset": GOLD, "escrow_id": bytes(32), "secret": SECRET})
     tclaim = tx_of("time_lock_claim", {"asset": GOLD, "ids": [bytes(32)]})
     swap = swap_tx(offer())
-    team1 = tx_of("time_lock_transfer", {"asset": ROOT_ASSET, "entries": [{"amount": 1_125_000 * ROOT, "recipient": addr("team"), "unlock_slot": 99}]},
+    lock1 = tx_of("time_lock_transfer", {"asset": ROOT_ASSET, "entries": [{"amount": 1_000 * ROOT, "recipient": addr("bob"), "unlock_slot": 99}]},
                   signers=("alice", "bob"))
-    team16 = tx_of("time_lock_transfer", {"asset": ROOT_ASSET, "entries": [{"amount": 1_125_000 * ROOT, "recipient": addr("team"), "unlock_slot": 99 + i} for i in range(16)]},
+    lock16 = tx_of("time_lock_transfer", {"asset": ROOT_ASSET, "entries": [{"amount": 1_000 * ROOT, "recipient": addr("bob"), "unlock_slot": 99 + i} for i in range(16)]},
                    signers=("alice", "bob"))
     for name, tx in (("asset_create", create), ("asset_create_256_entries", create_list), ("asset_exit", exit_), ("asset_exit_255_byte_memo", exit_memo),
                      ("htlc_lock", lock), ("htlc_claim", claim), ("time_lock_claim_one_entry", tclaim),
-                     ("swap_one_signature_each", swap), ("time_lock_transfer_one_entry_two_signatures", team1),
-                     ("time_lock_transfer_16_entries_two_signatures", team16)):
+                     ("swap_one_signature_each", swap), ("time_lock_transfer_one_entry_two_signatures", lock1),
+                     ("time_lock_transfer_16_entries_two_signatures", lock16)):
         u, f = fee_floor(tx, P)
         rows += [(f"{name}_length", len(tx.encode())), (f"{name}_signatures", codec.signature_count(tx)), (f"{name}_fee_units", u),
                  (f"{name}_fee_root", fee_text(f))]
-    rows.append(("sixteen_single_entry_transactions_root", fee_text(16 * fee_floor(team1, P)[1])))
+    rows.append(("sixteen_single_entry_transactions_root", fee_text(16 * fee_floor(lock1, P)[1])))
     return rows
 
 

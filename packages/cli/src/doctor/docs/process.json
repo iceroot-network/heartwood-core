@@ -60,8 +60,8 @@
         "the process table"
       ],
       "rules": {
-        "pass": "The relay runs, or it stopped without a start error; after 3 restarts or more within 10 minutes, it runs and its log shows \"The relay is serving\" after its newest start.",
-        "fail": "The relay is stopped, or keeps restarting (3 restarts or more, and it is starting again, or it has run for less than 10 minutes and its log shows no \"The relay is serving\" after its newest start), and its error capture since its last start (for a relay that keeps restarting, from 10 minutes before it), or its log after its last start line, shows a start error, which is named; or, while it is stopped or errored, its error capture holds lines that the doctor does not read.",
+        "pass": "The relay runs, or it stopped without a start error; after 3 restarts or more within 10 minutes, it runs and its log shows \"The relay is serving\" after its newest start, or, when its log's level hides info lines, it has run for a minute.",
+        "fail": "The relay is stopped, or keeps restarting (3 restarts or more, and it is starting again, or it has run for less than 10 minutes and its log shows no \"The relay is serving\" after its newest start, or, when its log's level hides info lines, for less than a minute), and its error capture since its last start (for a relay that keeps restarting, from 10 minutes before it), or its log after its last start line, shows a start error, which is named; or, while it is stopped or errored, its error capture holds lines that the doctor does not read.",
         "unknown": "Neither the error capture nor the log could be read.",
         "skipped": "This host does not run a relay."
       },

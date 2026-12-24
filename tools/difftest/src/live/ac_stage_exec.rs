@@ -12,8 +12,7 @@
 //! - AC-LADDER: the scenario files of the four milestones on one chain, the swap files shifted by
 //!   one round ([`ladder_files`]), and the five token steps of the recipe.
 //! - AC-GEN1: the distribution genesis (token `dist-genesis`, [`super::dist::build`], then the
-//!   chain started with `--keep-epoch`), the team lock's schedule (token `team-lock-tool`,
-//!   `heartwood genesis team-lock build` and `verify`), and the generator's Team-account stages.
+//!   chain started with `--keep-epoch`), and the generator's flagship stage.
 //! - AC-UPG: six forging nodes and two relay-only followers (token `seat-split-six`), the nodes of
 //!   the finality release started by that release's binary (token `fin-release-binary`, the
 //!   environment variable `AC_FIN_BIN`), the asset release written into the other nodes' milestones
@@ -24,9 +23,8 @@
 //!
 //! Nothing starts without both words to run (`AC_DRILL_GO=yes` and `ID_DEVNET_GO=yes`). Every
 //! process the executor starts is its own child, stopped by its handle or by the pid and start time
-//! it recorded, never by name. The reads that this executor cannot make yet are named in
-//! [`NOT_BUILT`] and a step that needs one ends with an error that says so: a run never passes on a
-//! fact it did not read.
+//! it recorded, never by name. A step whose read this executor cannot make ends with an error that
+//! says so: a run never passes on a fact it did not read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -35,12 +33,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::Duration;
 
-use heartwood_primitives::{Address, Hrp, hex};
 use serde_json::{Map, Value, json};
 
 use super::ac_checks::{self, Facts, Moment};
 use super::ac_exec::{self, AcDriver};
-use super::ac_gen1;
 use super::ac_ladder::{Finding, StageRecipe, StageRun, all_held, ladder_trigger};
 use super::ac_plan::DriverStep;
 use super::ac_reads::{ApiReads, TxIndex};
@@ -63,12 +59,6 @@ use crate::scenario_id::format::{Action, CheckSpec};
 /// The environment variable that names the finality release's binary (token `fin-release-binary`,
 /// made by `tools/campaign/ac/fin-release.sh`).
 pub const FIN_BIN_ENV: &str = "AC_FIN_BIN";
-
-/// What this executor does not read yet, by step: the step ends with an error naming it.
-pub const NOT_BUILT: [(&str, &str); 1] = [(
-    "team-weight",
-    "the vote weight the snapshot counted for the Team account alone is not a route the nodes answer",
-)];
 
 /// The seed of the asset cast whose first asset the ladder's token is (the first milestone's).
 pub const LADDER_ASSET_SEED: &str = "ac-1-assets";
@@ -408,10 +398,6 @@ pub struct StageCtx {
     pub fin_bin: Option<PathBuf>,
     /// The ceremony's keys directory (AC-GEN1).
     pub keys: Option<PathBuf>,
-    /// The schedule file of the team lock (AC-GEN1).
-    pub schedule: Option<PathBuf>,
-    /// The Team account's address text (AC-GEN1).
-    pub team: Option<String>,
     /// The entry files written for the upgrade (height, path).
     pub entries: Vec<(u32, PathBuf)>,
     /// The copy of node 5's configuration the finality release's forger runs on (AC-UPG).
@@ -653,118 +639,6 @@ impl StageDriver {
                 );
                 Ok(())
             }
-            "team-balance" => {
-                let team = self.ctx.team.clone().ok_or("no Team address")?;
-                let (node, _) = self.tip_best()?;
-                let balance = api::root_balance(&self.ac.live.api, node, self.ac.network(), &team)?;
-                let ok = balance == ac_gen1::root(ac_gen1::TEAM_INITIAL_ROOT);
-                self.push(
-                    "gen1-team-initial",
-                    ok,
-                    format!(
-                        "the Team account holds {balance} units, expected {} ROOT",
-                        ac_gen1::TEAM_INITIAL_ROOT
-                    ),
-                );
-                Ok(())
-            }
-            "team-vote" => {
-                let keys = self.keys_arg()?;
-                self.call(
-                    name,
-                    "gen1-team-vote",
-                    &["--keys", &keys, "--activation", "@activation"],
-                    GEN1_SEED,
-                    moment,
-                    facts,
-                )?;
-                let entries = facts
-                    .get("votes", "gen1-team")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(0);
-                self.push(
-                    "gen1-team-vote",
-                    entries >= ac_gen1::MIN_VOTE_ENTRIES,
-                    format!("{entries} entries, at least {}", ac_gen1::MIN_VOTE_ENTRIES),
-                );
-                Ok(())
-            }
-            "team-lock" => {
-                let keys = self.keys_arg()?;
-                let schedule = self
-                    .ctx
-                    .schedule
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .ok_or("no team-lock schedule")?;
-                self.call(
-                    name,
-                    "gen1-team-lock",
-                    &[
-                        "--keys",
-                        &keys,
-                        "--schedule",
-                        &schedule,
-                        "--activation",
-                        "@activation",
-                    ],
-                    GEN1_SEED,
-                    moment,
-                    facts,
-                )
-            }
-            "team-lock-judge" => {
-                let team = self.ctx.team.clone().ok_or("no Team address")?;
-                let (node, _) = self.tip_best()?;
-                let api = &self.ac.live.api;
-                let network = self.ac.network().to_owned();
-                let liquid = api::root_balance(api, node, &network, &team)?;
-                let mut index = TxIndex::default();
-                let mut reads = ApiReads::new(
-                    api,
-                    &network,
-                    vec![node],
-                    self.ac.live.root.clone(),
-                    &mut index,
-                );
-                use super::ac_checks::AcReads;
-                let answer = reads.account_locks(node, &team)?;
-                let open: Vec<u128> = answer
-                    .get("locks")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|r| {
-                        r.get("role").and_then(Value::as_str) == Some("sender")
-                            && r.get("kind").and_then(Value::as_str) == Some("time-lock")
-                    })
-                    .filter_map(|r| r.get("amount").and_then(Value::as_str))
-                    .filter_map(|a| a.parse().ok())
-                    .collect();
-                let initial = ac_gen1::root(ac_gen1::TEAM_INITIAL_ROOT);
-                let locked: u128 = open.iter().sum();
-                // The fees the Team account paid are what is missing from its balance and its locks.
-                let fees_paid = initial.saturating_sub(liquid + locked);
-                let facts = ac_gen1::TeamLockFacts {
-                    open_entries: open,
-                    liquid,
-                    fees_paid,
-                    initial,
-                    round1_weight: 0,
-                    vote_entries: ac_gen1::MIN_VOTE_ENTRIES,
-                };
-                // The initial balance, the vote and the round-1 weight were judged by their own steps.
-                let judged = ac_gen1::judge_team_lock(&facts);
-                for f in judged.into_iter().filter(|f| {
-                    matches!(
-                        f.name.as_str(),
-                        "gen1-team-entries" | "gen1-team-locked" | "gen1-team-liquid"
-                    )
-                }) {
-                    self.findings.push(f);
-                }
-                Ok(())
-            }
             "flagship-shape" => {
                 let keys = self.keys_arg()?;
                 self.call(
@@ -782,7 +656,7 @@ impl StageDriver {
     }
 
     /// Every node's `/asset/exits` shows the flagship rehearsal's exit with its memo, and the
-    /// first vested account holds its units of the asset the way the schedule gives them: in an
+    /// first vested account holds its units of the asset the way the vesting gives them: in an
     /// open time-locked entry (nothing claims it in the run), or as a balance once claimed. The
     /// reading is the same on every node.
     fn gen1_views(&mut self, facts: &Facts) -> Res<()> {
@@ -1197,11 +1071,7 @@ impl StageDriver {
 }
 
 fn not_built(step: &str) -> String {
-    let why = NOT_BUILT
-        .iter()
-        .find(|(name, _)| *name == step)
-        .map_or("this step's read is not built", |(_, why)| *why);
-    format!("not built: {step}: {why}")
+    format!("not built: {step}: this step's read is not built")
 }
 
 impl AcDriver for StageDriver {
@@ -1255,19 +1125,6 @@ fn read_manifest(root: &Path) -> Res<super::driver::Manifest> {
     super::setup::read_manifest(root)
 }
 
-/// The Team account's address text, from the ceremony's distribution file.
-pub fn team_address(layout: &Layout, hrp: Hrp) -> Res<String> {
-    let path = layout.inputs().join("distribution.json");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let hex_text = value
-        .pointer("/pools/team")
-        .and_then(Value::as_str)
-        .ok_or("distribution.json names no team pool")?;
-    let bytes: [u8; 32] = hex::decode_array(hex_text).map_err(|e| format!("{e:?}"))?;
-    Ok(Address::from_bytes(bytes).to_text(hrp))
-}
-
 /// Make the devnet of the run and start what starts before the forgers; the manifest it leaves.
 pub fn bring_up<S: Shell>(
     shell: &mut S,
@@ -1311,41 +1168,7 @@ pub fn bring_up<S: Shell>(
                 recipe.run.name(),
                 &manifest.epoch,
             )?;
-            let schedule = cfg.out.join("team-lock.json");
-            let epoch = manifest.epoch.clone();
-            run_cmd(
-                shell,
-                &cfg.heartwood,
-                vec![
-                    "genesis".to_owned(),
-                    "team-lock".to_owned(),
-                    "build".to_owned(),
-                    "--epoch".to_owned(),
-                    epoch.clone(),
-                    "--out".to_owned(),
-                    schedule.display().to_string(),
-                ],
-                "genesis team-lock build",
-            )?;
-            run_cmd(
-                shell,
-                &cfg.heartwood,
-                vec![
-                    "genesis".to_owned(),
-                    "team-lock".to_owned(),
-                    "verify".to_owned(),
-                    schedule.display().to_string(),
-                    "--epoch".to_owned(),
-                    epoch,
-                ],
-                "genesis team-lock verify",
-            )?;
-            let network =
-                fs::read_to_string(root.join("genesis").join("crypto").join("network.json"))
-                    .map_err(|e| e.to_string())?;
-            ctx.team = Some(team_address(&layout, dist::hrp_of(&network)?)?);
             ctx.keys = Some(layout.keys());
-            ctx.schedule = Some(schedule);
             run_cmd(
                 shell,
                 &cfg.heartwood,
@@ -2157,10 +1980,6 @@ mod tests {
 
     #[test]
     fn a_step_whose_read_is_not_built_says_so_and_never_passes() {
-        for (step, _) in NOT_BUILT {
-            let message = not_built(step);
-            assert!(message.starts_with("not built: "), "{message}");
-        }
         assert!(not_built("other").starts_with("not built: other"));
     }
 
@@ -2193,7 +2012,6 @@ mod tests {
     fn the_stage_runs_name_the_tokens_this_executor_makes() {
         let have: BTreeSet<String> = [
             "dist-genesis",
-            "team-lock-tool",
             "seat-split-six",
             "follower-refusal-log",
             "fin-release-binary",
@@ -2206,7 +2024,6 @@ mod tests {
             for (token, _) in recipe(run).needs {
                 if [
                     "dist-genesis",
-                    "team-lock-tool",
                     "seat-split-six",
                     "follower-refusal-log",
                     "fin-release-binary",

@@ -80,12 +80,14 @@ fn signed_version(activation: Option<(u32, u16)>) -> (String, Option<&'static st
     heartwood_pool::validator_versions::announcement(VERSION, RELEASE, activation, MAX_VERSION_LEN)
 }
 
-/// The exit status of a command's `result`: 0, or 1 with the error printed.
+/// The exit status of a command's `result`: 0, or 1 with the error printed (a terminal that
+/// closed, or a reader that ended, is no reason to end otherwise).
 pub fn exit<E: std::fmt::Display>(result: Result<(), E>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{error}");
             ExitCode::from(1)
         }
     }

@@ -103,6 +103,14 @@ pub fn run(command: IndexerCommand) -> ExitCode {
             |i| -> Result<(), super::RoleError> {
                 super::core::refuse_running(i, &[Role::Core, Role::Relay])?;
                 let args = start.run.relay().args();
+                // The index is looked at as `indexer restart` looks at it, before anything starts:
+                // the binary started is this one, or the unit's.
+                let unit = heartwood_cli::systemctl::unit_of(i)?.filter(|_| !start.supervisor);
+                let program = unit
+                    .is_none()
+                    .then(std::env::current_exe)
+                    .and_then(Result::ok);
+                super::update::refuse_unread_index(i, program, "started")?;
                 if super::unit_start(i, start.supervisor, &args, start.daemon, start.quiet)? {
                     return Ok(());
                 }

@@ -142,9 +142,12 @@ names none of its key fields, its `offset` is at least 1,000, or it uses `operat
 | `/search/votes` | `voter`, `validator_identifier` |
 
 Heavy reads use the shared pool of four read connections. After reading the request body, the
-indexer checks for one of two concurrent heavy read permits and, for a counted client, its one
-heavy read permit. If either required permit is unavailable, the indexer answers `unavailable`
-(503) immediately, before waiting for a reader. It remembers up to 256 totals of searches and lists
+indexer takes, for a counted client, its one heavy read permit, then one of two concurrent heavy
+read permits of the server. A client that already holds its heavy read permit is answered
+`unavailable` (503) at once. When both permits of the server are taken, the request waits up to
+2 seconds for one, holding its client's request in flight and heavy read permit, and is answered
+`unavailable` (503) if none frees in that time. It does not wait for a reader before it has a
+permit. It remembers up to 256 totals of searches and lists
 (and of holders) at the newest indexed tip: the same request at the same tip is counted once.
 
 Three routes read every row of one subject and page the answer in memory: `/validator/terms` and
@@ -836,7 +839,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.1"
+  "software_version": "0.2.2"
 }
 ```
 
@@ -1021,17 +1024,24 @@ index. One client, an IPv4 address or an IPv6 /64 prefix (an IPv4-mapped address
 address), holds at most 64 connections, 8 event streams and 3 requests in flight by default; one
 more stream or request is answered `unavailable` (503) and one more connection is closed at once.
 The three numbers are the options `options.clients.maxConnections`, `maxStreams` and `maxInFlight`
-(`spec/config.md`). The loopback addresses are counted like any other client unless the option
-`options.clients.trustLoopback` is on (it is off by default), so an indexer behind a proxy on the same
-machine sees one client, the proxy, for all its users. The indexer uses the connection's peer
-address even if the proxy sends a forwarded-client header. The proxy's users share the default
-three requests in flight and one heavy read, and one slow request makes the others of that proxy wait or
-be answered `unavailable`. The indexer has no request rate limit: whatever fronts it should limit
-the requests in flight per client address, not only their rate (`operating.md`, the indexer
-section). Use a separate indexer for an explorer or portal backend. Turn on
-`options.clients.trustLoopback` only where outside clients cannot reach the indexer through an
-exempt proxy. It exempts `127.0.0.1` and `::1` after IPv4-mapped addresses are treated as their
-IPv4 addresses.
+(`spec/config.md`). The client of a request is the connection's peer address, except when the
+connection comes from a proxy listed in `options.clients.trustedProxies`: then the client is read
+from its `X-Forwarded-For` header as the relay's API reads it (`api.md`, section 8). Every
+`X-Forwarded-For` line is read, joined in order; the list is read from the right, each address that
+is itself a listed proxy is skipped, and the first other address is the client. A list that ends in
+a text that is not an address, or names only listed proxies, leaves the client the nearest address
+read, and a request through a listed proxy with no header is the proxy's. A proxy matches in either
+form of an IPv4 address, plain or IPv4-mapped. The header of any other connection is ignored. A
+connection from a listed proxy is not counted against a client's connections (it carries many
+clients) and still takes a place among the server's connections. The list is empty by default, so an
+indexer behind a proxy that is not listed sees one client, the proxy, for all its users: they share
+the default three requests in flight and one heavy read. The loopback addresses are counted like any
+other client unless the option `options.clients.trustLoopback` is on (it is off by default); it
+exempts `127.0.0.1` and `::1`, after IPv4-mapped addresses are treated as their IPv4 addresses, from
+every per-client bound. Turn it on only where outside clients cannot reach the indexer through an
+exempt proxy. The indexer has no request rate limit: whatever fronts it should limit the requests
+in flight per client address, not only their rate (`operating.md`, the indexer section). Use a
+separate indexer for an explorer or portal backend.
 
 **Events.**
 

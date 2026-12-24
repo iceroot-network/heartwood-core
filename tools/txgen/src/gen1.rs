@@ -1,23 +1,16 @@
-//! The stages of the first-generation rehearsal (`txgen-gen1`): what the Team account of a chain
-//! built from the distribution profile does in its first rounds, and a flagship-shaped asset made
-//! under a neutral name. The accounts here are the 2-of-3 accounts of the distribution genesis; their
-//! seeds are the key files of the ceremony (`<ceremony>/keys/pool_team_account.seed`, `pool_team_member_0.seed`
-//! and so on), which a development run writes locally and which hold no production key.
+//! The stage of the first-generation rehearsal (`txgen-gen1`): a flagship-shaped asset made under a
+//! neutral name on a chain built from the distribution profile. The account that pays it is a 2-of-3
+//! pool account of the distribution genesis; its seeds are the key files of the ceremony
+//! (`<ceremony>/keys/pool_reserve_account.seed`, `pool_reserve_member_0.seed` and so on), which a
+//! development run writes locally and which hold no production key.
 //!
-//! - `gen1-team-vote`: the Team account votes for [`VOTE_ENTRIES`] genesis validators, signed by two of
-//!   its three members. (Its balance counts for the weight rule under the supply threshold.)
-//! - `gen1-team-lock`: the drafts of the schedule file (`heartwood genesis team-lock build`) are made
-//!   into time-locked transfers of ROOT from the Team account to itself, one per tranche, each signed by
-//!   two of the three members and posted as an ordinary transaction.
-//! - `gen1-flagship`: a rehearsal of the shape a launch asset takes, under a neutral name and paid by
-//!   a pool account that is not the Team account (so that the Team account's liquid balance, which the
-//!   run judges, moves only by its own fees): a plain account converted to 2-of-3 creates an asset with
-//!   a fixed supply, a hosted metadata pointer and a distribution list, proposes the authority to a
-//!   second 2-of-3 account which accepts, vests part of the supply to three accounts in time-locked
-//!   entries, distributes some by transfers, locks some in a hash lock and exits some with a memo; an
-//!   exit that names ROOT is refused.
+//! `gen1-flagship` rehearses the shape a launch asset takes: a plain account converted to 2-of-3
+//! creates an asset with a fixed supply, a hosted metadata pointer and a distribution list, proposes
+//! the authority to a second 2-of-3 account which accepts, vests part of the supply to three accounts
+//! in time-locked entries, distributes some by transfers, locks some in a hash lock and exits some
+//! with a memo; an exit that names ROOT is refused.
 //!
-//! Like the single actions of the lock stages, each stage reads the nonce of the accounts that act from
+//! Like the single actions of the lock stages, the stage reads the nonce of the accounts that act from
 //! the node (the caller passes what it read, 0 when nothing is posted). Every transaction is honestly
 //! signed with the keys of the accounts; nothing is altered after signing.
 
@@ -37,21 +30,15 @@ use crate::edge::{Edge, confirmed, refused};
 use crate::keys::Wallet;
 use crate::locks::HTLC_AMOUNT;
 use crate::make::{Maker, built};
-use crate::plan::{Plan, alone, key, root, vote_entries};
+use crate::plan::{Plan, alone, key, root};
 use crate::rng::Rng;
 use crate::{Error, Result, fail};
 
 /// The stages of this module.
-pub const STAGES: [&str; 3] = ["gen1-team-vote", "gen1-team-lock", "gen1-flagship"];
-
-/// The entries of the Team account's vote: the fewest the rehearsal asks for.
-pub const VOTE_ENTRIES: usize = 20;
+pub const STAGES: [&str; 1] = ["gen1-flagship"];
 
 /// The validators of the distribution genesis.
 pub const VALIDATORS: usize = 53;
-
-/// The `format` of a schedule file.
-pub const SCHEDULE_FORMAT: &str = "heartwood-team-lock/1";
 
 /// The pool that pays the flagship rehearsal's accounts when the caller names none.
 pub const DEFAULT_FUNDING_POOL: &str = "reserve";
@@ -132,7 +119,7 @@ pub fn validator_names() -> Vec<String> {
     (0..VALIDATORS).map(validator_name).collect()
 }
 
-/// The file a ceremony keeps the seed of `label` (such as `pool/team/account`) in: the label with `/`
+/// The file a ceremony keeps the seed of `label` (such as `pool/reserve/account`) in: the label with `/`
 /// as `_`, and `.seed`.
 pub fn seed_file(keys: &Path, label: &str) -> PathBuf {
     keys.join(format!("{}.seed", label.replace('/', "_")))
@@ -147,7 +134,7 @@ fn read_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     Ok(Zeroizing::new(seed))
 }
 
-/// The 2-of-3 account of pool `pool` (`team`, `reserve`, ...) from the key files in `keys`.
+/// The 2-of-3 account of pool `pool` (`developer`, `reserve`, ...) from the key files in `keys`.
 pub fn pool_account(keys: &Path, pool: &str) -> Result<Account> {
     let label = format!("pool/{pool}");
     let account = Wallet::from_seed(
@@ -212,56 +199,6 @@ pub fn load_chain(dir: &Path) -> Result<Devnet> {
     })
 }
 
-/// One tranche of a schedule file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tranche {
-    /// 1 to the number of tranches.
-    pub index: u32,
-    /// The slot at which it unlocks.
-    pub unlock_slot: u32,
-    /// Its amount, in base units.
-    pub amount: u128,
-}
-
-/// The tranches of the schedule file `text` (`heartwood genesis team-lock build`).
-pub fn read_schedule(text: &str) -> Result<Vec<Tranche>> {
-    let file: Value = serde_json::from_str(text).map_err(fail("the schedule"))?;
-    if file.get("format").and_then(Value::as_str) != Some(SCHEDULE_FORMAT) {
-        return Err(Error(format!(
-            "the schedule is not a {SCHEDULE_FORMAT} file"
-        )));
-    }
-    let listed = file
-        .get("tranches")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error("the schedule has no tranches".to_owned()))?;
-    let mut out = Vec::with_capacity(listed.len());
-    for entry in listed {
-        let number = |name: &str| {
-            entry
-                .get(name)
-                .and_then(Value::as_u64)
-                .ok_or_else(|| Error(format!("a tranche has no {name}")))
-        };
-        let amount: u128 = entry
-            .get("amount")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error("a tranche has no amount".to_owned()))?
-            .parse()
-            .map_err(fail("a tranche's amount"))?;
-        out.push(Tranche {
-            index: u32::try_from(number("index")?).map_err(fail("a tranche's index"))?,
-            unlock_slot: u32::try_from(number("unlockSlot")?)
-                .map_err(fail("a tranche's unlock slot"))?,
-            amount,
-        });
-    }
-    if out.is_empty() {
-        return Err(Error("the schedule has no tranche".to_owned()));
-    }
-    Ok(out)
-}
-
 /// The accounts and wallets of the flagship rehearsal.
 pub struct Flagship {
     /// The plain account that is converted, creates the asset and holds it.
@@ -298,20 +235,14 @@ pub struct Ctx<'a> {
     pub tip: u32,
     /// The block at which the release takes effect, when the chain's own reading is not right.
     pub activation: Option<u32>,
-    /// The Team account.
-    pub team: &'a Account,
     /// The pool account that pays the flagship rehearsal's accounts.
     pub funder: &'a Account,
-    /// The validators the Team account may vote for.
-    pub validators: &'a [String],
     /// The nonce of each account that acts, as the node shows it.
     pub nonces: &'a [(Address, u64)],
     /// The slot of the block after the tip, as the caller read it (the tip when none).
     pub slot: Option<u32>,
     /// The expiry of the rehearsal's hash lock (the least, plus [`HTLC_EXTRA`], when none).
     pub expiry: Option<u32>,
-    /// The tranches of the schedule file, for `gen1-team-lock`.
-    pub schedule: &'a [Tranche],
 }
 
 impl Ctx<'_> {
@@ -330,9 +261,8 @@ impl Ctx<'_> {
 }
 
 /// The accounts whose nonce the stage `name` needs.
-pub fn actors(name: &str, team: &Account, funder: &Account, seed: &str) -> Result<Vec<Address>> {
+pub fn actors(name: &str, funder: &Account, seed: &str) -> Result<Vec<Address>> {
     Ok(match name {
-        "gen1-team-vote" | "gen1-team-lock" => vec![team.account.address],
         "gen1-flagship" => {
             let cast = Flagship::new(seed);
             vec![
@@ -355,7 +285,7 @@ pub fn stage(name: &str, ctx: &Ctx<'_>) -> Result<Staged> {
     let maker = ctx.maker();
     let mut plan = Plan::new(&maker);
     let mut facts = Vec::new();
-    let acting = actors(name, ctx.team, ctx.funder, ctx.seed)?;
+    let acting = actors(name, ctx.funder, ctx.seed)?;
     let mut assumes = Vec::new();
     for address in &acting {
         let nonce = ctx
@@ -367,65 +297,7 @@ pub fn stage(name: &str, ctx: &Ctx<'_>) -> Result<Staged> {
         plan.nonces.0.push((*address, nonce));
         assumes.push((*address, nonce));
     }
-    let team = &ctx.team.account;
-    let signers = ctx.team.signers()?;
-    let phases = match name {
-        "gen1-team-vote" => {
-            let params = ctx.dev.params_in_force(ctx.height(), ctx.activation);
-            let limits = params
-                .vote
-                .ok_or_else(|| Error("the milestone sets no vote limits".to_owned()))?;
-            if ctx.validators.len() < VOTE_ENTRIES {
-                return Err(Error(format!(
-                    "the chain lists {} validators, the vote names {VOTE_ENTRIES}",
-                    ctx.validators.len()
-                )));
-            }
-            let mut rng = Rng::new(ctx.seed, "gen1-team-vote");
-            let entries = vote_entries(
-                &mut rng,
-                ctx.validators,
-                VOTE_ENTRIES,
-                limits.max_basis_points_per_validator,
-            );
-            let sum: u32 = entries.iter().map(|(_, points)| u32::from(*points)).sum();
-            if entries.len() != VOTE_ENTRIES || sum != 10_000 {
-                return Err(Error(format!(
-                    "no vote of {VOTE_ENTRIES} entries of at most {} basis points sums to 10,000",
-                    limits.max_basis_points_per_validator
-                )));
-            }
-            let refs: Vec<(&str, u16)> = entries.iter().map(|(n, bp)| (n.as_str(), *bp)).collect();
-            let items = vec![plan.item(team, &signers, &|b| built(b.builder.vote(&refs)))?];
-            facts.push(Fact::new("votes", "gen1-team", VOTE_ENTRIES.to_string()));
-            vec![confirmed("gen1-team-vote", items)]
-        }
-        "gen1-team-lock" => {
-            if ctx.schedule.is_empty() {
-                return Err(Error("gen1-team-lock needs a schedule".to_owned()));
-            }
-            let mut items = Vec::with_capacity(ctx.schedule.len());
-            for tranche in ctx.schedule {
-                let entry = [(team.address, tranche.amount, tranche.unlock_slot)];
-                let item = plan.item(team, &signers, &|b| {
-                    built(b.builder.time_lock_transfer(AssetId::ROOT, &entry))
-                })?;
-                facts.push(Fact::new(
-                    "lock",
-                    format!("gen1-team-{}", tranche.index),
-                    EscrowId::time_lock(&item.tx.id(), 0).to_hex(),
-                ));
-                items.push(item);
-            }
-            facts.push(Fact::new(
-                "account",
-                "gen1-team",
-                team.address.to_text(ctx.dev.hrp()),
-            ));
-            vec![confirmed("gen1-team-lock", items)]
-        }
-        _ => flagship(ctx, &mut plan, &mut facts)?,
-    };
+    let phases = flagship(ctx, &mut plan, &mut facts)?;
     Ok(Staged {
         edge: Edge {
             name: known,

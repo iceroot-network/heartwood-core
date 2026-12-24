@@ -43,6 +43,13 @@ fn versions(data: &Path, activation: u32) -> Result<(u32, u32)> {
     if p == 4 && i == SEALED {
         return Err(bad("reversed upgrade: primary must precede index"));
     }
+    // An index of an earlier version (6, or 7 for one with sealed history) is not converted.
+    if (1..PLAIN).contains(&i) {
+        let shown = index(data).display().to_string();
+        return Err(bad(format!(
+            "the index {shown} has version {i}: it is not converted; clear it and let the indexer build it again (operating.md section 12)"
+        )));
+    }
     if activation == 0
         || (primary.is_some() && p == 0)
         || (derived.is_some() && i == 0)
@@ -422,7 +429,8 @@ mod tests {
             let c = writer(&index(&dir)).unwrap();
             c.pragma_update(None, "user_version", old).unwrap();
             let error = require_ready(&dir, 23).unwrap_err().to_string();
-            assert!(error.contains("unsupported store pair"), "{error}");
+            assert!(error.contains("not converted"), "{error}");
+            assert!(!error.contains("unsupported store pair"), "{error}");
             assert!(plan(&dir).is_err());
         }
         assert!(!dir.join("before-history-0").exists());

@@ -139,8 +139,8 @@
         "the process table"
       ],
       "rules": {
-        "pass": "No start error in the error capture since the forger's last start, or the forger runs; after 3 restarts or more within 10 minutes, it runs and its log shows \"Forger Manager started\" after its newest start.",
-        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored or keeps restarting (3 restarts or more, and it is starting again, or it has run for less than 10 minutes and its log shows no \"Forger Manager started\" after its newest start); or, then, lines in the error capture that the doctor does not read.",
+        "pass": "No start error in the error capture since the forger's last start, or the forger runs; after 3 restarts or more within 10 minutes, it runs and its log shows \"Forger Manager started\" after its newest start, or, when its log's level hides info lines, it has run for a minute.",
+        "fail": "A start error (the key file, the signing record, an option or the configuration) while the forger is stopped or errored or keeps restarting (3 restarts or more, and it is starting again, or it has run for less than 10 minutes and its log shows no \"Forger Manager started\" after its newest start, or, when its log's level hides info lines, for less than a minute); or, then, lines in the error capture that the doctor does not read.",
         "unknown": "The error capture or the process table cannot be read, or the forger does not run and has no error capture: only the built-in supervisor writes one.",
         "skipped": "No forger runs on this host."
       },

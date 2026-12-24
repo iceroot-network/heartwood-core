@@ -71,6 +71,10 @@ struct Fake {
     incompatible: bool,
     /// Whether the previous binary is in place again.
     swapped_back: Cell<bool>,
+    /// The role whose supervisor gives up on it on the new binary, after its start.
+    gives_up: Option<&'static str>,
+    /// The role whose supervisor still starts it again and again after a failed start.
+    still_starting: Option<&'static str>,
 }
 
 impl Fake {
@@ -147,7 +151,7 @@ impl Lifecycle for Fake {
 
     fn synced(&self, instance: &Instance) -> Result<bool, String> {
         self.log(format!("synced? {}", instance.name()));
-        match self.synced {
+        match self.synced && self.given_up(instance).is_none() {
             true => Ok(true),
             false => Err("no API answer".into()),
         }
@@ -155,9 +159,19 @@ impl Lifecycle for Fake {
 
     fn pause(&self, _: Duration) {}
 
+    fn given_up(&self, instance: &Instance) -> Option<String> {
+        let why = "it exited at its start (exit status: 1): the P2P server cannot listen";
+        (self.is(self.gives_up, instance) && !self.swapped_back.get())
+            .then(|| format!("{}: {why}", instance.name()))
+    }
+
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
         self.no_api
             .then(|| "it serves no API to read its sync from".to_owned())
+    }
+
+    fn still_starting(&self, instance: &Instance) -> bool {
+        self.is(self.still_starting, instance)
     }
 }
 
@@ -628,6 +642,50 @@ fn a_relay_that_does_not_run_the_new_file_is_rolled_back_and_its_forger_waits_fo
             "swap",
             "start heartwood-devnet-relay",
             "exe? heartwood-devnet-relay",
+            "stop heartwood-devnet-relay",
+            "swap back",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
+            "start heartwood-devnet-forger",
+            "exe? heartwood-devnet-forger",
+        ]
+    );
+    assert!(lines.contains(&"put the previous binary back".to_owned()));
+}
+
+/// A relay that came up on the new binary and that its supervisor then gave up on during the wait
+/// for its sync failed its start: the update is undone, and the relay and its forger run on the
+/// earlier binary again, the forger after the relay's sync.
+#[test]
+fn a_relay_given_up_during_the_sync_wait_is_rolled_back_and_both_roles_start_again() {
+    let steps = plan(&relay_and_forger(), &chosen(&relay_and_forger(), &all()));
+    let fake = Fake {
+        synced: true,
+        gives_up: Some("relay"),
+        ..Fake::default()
+    };
+    let (done, lines) = run(&steps, &fake);
+    let error = done.unwrap_err();
+    assert!(
+        error.contains("heartwood-devnet-relay: it exited at its start (exit status: 1)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("rolled back to the previous binary"),
+        "{error}"
+    );
+    assert!(!error.contains("not synced"), "{error}");
+    assert!(!error.contains("left stopped"), "{error}");
+    assert_eq!(
+        fake.acts(),
+        [
+            "stop heartwood-devnet-forger",
+            "stop heartwood-devnet-relay",
+            "swap",
+            "start heartwood-devnet-relay",
+            "exe? heartwood-devnet-relay",
+            "synced? heartwood-devnet-relay",
             "stop heartwood-devnet-relay",
             "swap back",
             "start heartwood-devnet-relay",
@@ -1177,6 +1235,36 @@ fn failed_restoration_of_one_relay_does_not_block_another_profiles_forger() {
     let acts = fake.acts();
     assert!(!acts.contains(&"start one-devnet-forger".into()));
     assert!(acts.contains(&"start two-devnet-forger".into()));
+}
+
+/// A relay that fails on the new binary and again after the rollback, while its supervisor still
+/// starts it again and again, is not stopped: it is named as still being started by its
+/// supervisor, with the command that ends it, and only its forger is left stopped.
+#[test]
+fn a_relay_its_supervisor_still_starts_after_the_rollback_is_not_named_as_left_stopped() {
+    let roles = relay_and_forger();
+    let fake = Fake {
+        start_fails: Some("relay"),
+        restore_fails: Some("relay"),
+        still_starting: Some("relay"),
+        synced: true,
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(
+        why.contains(
+            "\nstill being started by its supervisor: heartwood-devnet-relay (`heartwood relay stop --token heartwood --network devnet` ends it)"
+        ),
+        "{why}"
+    );
+    assert!(
+        why.contains("\nleft stopped: heartwood-devnet-forger\n"),
+        "{why}"
+    );
+    assert!(
+        why.contains("heartwood forger start --token heartwood"),
+        "{why}"
+    );
 }
 
 #[test]

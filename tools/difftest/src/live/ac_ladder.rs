@@ -106,7 +106,7 @@ impl StageRun {
                 "two activations (rounds 2 and 3) and every scenario of the four milestones on one chain, the hash time-locked refund among them (round 3 or 4), and a fifth round so that the pool stages of the swap milestone (about 115 blocks from round 3 on) end before the run does and the refund and the claims after it still fall inside it",
             ),
             StageRun::Gen1 => Some(
-                "the Team account's vote weight after the team lock shows at round 2's snapshot, and a lock made in round 1 of a from-height-1 chain is refundable at about height 91 to 128, in round 2 or 3",
+                "the last step reads the views of every node at the start of round 3, after the rehearsal of round 1",
             ),
             StageRun::Upg => None,
             StageRun::Soak => Some(

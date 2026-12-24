@@ -689,10 +689,13 @@ pub struct RankEntry {
 
 /// The transaction pool, read.
 pub trait PoolView: Send + Sync {
-    /// The number of transactions in the pool.
-    fn size(&self) -> usize;
-    /// The ids of the pooled transactions by arrival.
-    fn by_arrival(&self, offset: usize, limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>>;
+    /// `limit` ids of the pooled transactions by arrival, from `offset`, and the number of
+    /// transactions the pool held when they were read: both from one moment of the pool.
+    fn by_arrival(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>>;
     /// The wire bytes of the pooled transaction `id`.
     fn get(&self, id: [u8; 32]) -> BoxFuture<'_, Read<Option<Vec<u8>>>>;
     /// The highest nonce among the pooled transactions of `sender`.

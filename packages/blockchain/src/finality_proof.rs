@@ -7,7 +7,11 @@
 //!   A segment the verifier closes before the next also runs on until the effect header of an
 //!   election it shows is final, where that header comes at or before the one that makes the
 //!   election's block final in its count: the verifier reads the effect first, so it never holds
-//!   the block final while the election is pending, and refuses a segment that ends there.
+//!   the block final while the election is pending, and refuses a segment that ends there. It runs
+//!   on likewise where the election pending at its finalized height has an entrant whose key update
+//!   is in force only after the effect, which a later round would take for one the election names.
+//!   A plan whose count silent seats cut is made once more with the effect header of each election
+//!   as a segment start of its own: an entrant is silent only until that header is final.
 //! - Changes: a consensus-key update of an account seated at its block or of the entrant of the
 //!   election pending there, and an account-record change of a seated account, from the stored
 //!   transactions; an election from the node-local table of the changes that took effect and from
@@ -462,7 +466,8 @@ impl<'a> Run<'a> {
     /// Count on until the verifier can close the segment at its finalized height: an election that
     /// is pending there and whose effect header lies at or below the header that makes its block
     /// final is read before that, so the verifier never holds the block final and wants the effect
-    /// header final too. The election's height when that passes the header cap.
+    /// header final too; and one pending there whose entrant holds a key update in force only after
+    /// the effect (`late_update`). The election's height when that passes the header cap.
     fn settle(&mut self, seg: &mut Seg) -> Result<Option<u32>, Halt> {
         loop {
             let fin = seg.tally.finalized_height();
@@ -470,6 +475,10 @@ impl<'a> Run<'a> {
                 .lost(seg)?
                 .into_iter()
                 .find(|(e, at)| *e <= fin && fin < *at);
+            let lost = match lost {
+                Some(lost) => Some(lost),
+                None => self.late_update(fin)?,
+            };
             let Some((election, effect)) = lost else {
                 return Ok(None);
             };
@@ -477,6 +486,58 @@ impl<'a> Run<'a> {
                 return Ok(Some(election));
             }
         }
+    }
+
+    /// An election pending at `fin` that has taken effect at the tip, whose entrant holds a
+    /// consensus-key update from its election on that is in force only after the effect: a segment
+    /// that the verifier opens with the state at `fin` in a later round would take the update, due
+    /// there, for one the election names, and keep the entrant's old key. The election's height and
+    /// its effect header, which the segment is to make final.
+    fn late_update(&mut self, fin: u32) -> Result<Option<(u32, u32)>, Halt> {
+        let round = self.round(fin)?;
+        let open: Vec<_> = (self.elections.iter())
+            .filter(|e| e.0.election_height <= fin && round < e.2 && e.2 < u32::MAX)
+            .map(|e| (e.0.election_height, *e.1.validator.as_bytes(), e.2))
+            .collect();
+        for (election, entrant, effect) in open {
+            for (u, _, tx) in self.held(entrant, election, fin)? {
+                let (r, next) = (self.round(u)?, self.round(u.saturating_add(1))?);
+                let due = r.saturating_add(if next > r { 2 } else { 1 });
+                if due > effect && self.change(entrant, u, &tx)? == Some(true) {
+                    let mut at = fin.saturating_add(1);
+                    while self.round(at)? < effect {
+                        at = at.saturating_add(1);
+                    }
+                    return Ok(Some((election, at)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The effect header of each election that took effect above the trusted block and at or below
+    /// `target`: the first header of its effect round.
+    fn effect_headers(&mut self, target: u32) -> Result<Vec<u32>, Halt> {
+        let taken = (self.elections.iter()).filter(|e| e.2 < u32::MAX);
+        let taken: Vec<_> = taken.map(|e| (e.0.election_height, e.2)).collect();
+        let mut found = Vec::new();
+        for (election, round) in taken {
+            // the round below the effect at `lo`, at or above it at `hi`
+            let (mut lo, mut hi) = (election.max(self.trusted), target);
+            if lo >= hi || self.round(lo)? >= round || self.round(hi)? < round {
+                continue;
+            }
+            while hi.saturating_sub(lo) > 1 {
+                let mid = lo.midpoint(hi);
+                if self.round(mid)? < round {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            found.push(hi);
+        }
+        Ok(found)
     }
 
     /// The elections `seg` shows whose effect header it shows at or below the header that makes
@@ -567,15 +628,24 @@ impl<'a> Run<'a> {
     }
 
     /// The segments of a proof of `target`, the finalizing blocks of the changes before it (where a
-    /// shorter proof may stop), and the change whose segment or count passed a limit.
+    /// shorter proof may stop), and the change whose segment or count passed a limit; with
+    /// `effects`, each election's effect header starts a segment too.
     #[allow(clippy::type_complexity, reason = "one private step of the builder")]
-    fn plan(&mut self, target: u32) -> Result<(Vec<Seg>, Vec<u32>, Option<u32>), Halt> {
+    fn plan(
+        &mut self,
+        target: u32,
+        effects: bool,
+    ) -> Result<(Vec<Seg>, Vec<u32>, Option<u32>), Halt> {
         let lo = self.trusted.saturating_add(1);
         let shown = (self.elections.iter()).map(|e| e.0.election_height);
         let shown = shown.filter(|e| lo <= *e && *e <= target);
         let mut starts: Vec<(u32, u32)> = shown.map(|e| (e.saturating_sub(1).max(lo), e)).collect();
         let changes = self.changes(target.saturating_sub(1))?;
         starts.extend(changes.into_iter().map(|h| (h, h)));
+        if effects {
+            let headers = self.effect_headers(target)?;
+            starts.extend(headers.into_iter().map(|h| (h, h)));
+        }
         starts.sort_unstable();
         starts.push((target, target));
         let (mut segs, mut stops): (Vec<Seg>, Vec<u32>) = (Vec::new(), Vec::new());
@@ -606,7 +676,16 @@ impl<'a> Run<'a> {
     /// The proof of `target` when the limits hold it, with the plan's stops and the change that
     /// passed a limit.
     fn attempt(&mut self, target: u32, successor: bool) -> Result<Attempt, Halt> {
-        let (segs, stops, over) = self.plan(target)?;
+        // A count cut by silent seats may still be closed by a proof that makes each election's
+        // effect header final in a segment of its own: an entrant is silent only until then.
+        let planned = match self.plan(target, false) {
+            Err(Halt::Cut(silent, margin)) => match self.plan(target, true) {
+                Err(Halt::Cut(..)) => Err(Halt::Cut(silent, margin)),
+                again => again,
+            },
+            planned => planned,
+        };
+        let (segs, stops, over) = planned?;
         let Some(last) = segs.last().filter(|_| over.is_none()) else {
             return Ok((None, stops, over));
         };

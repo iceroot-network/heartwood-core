@@ -127,7 +127,7 @@
   "records": 67,
   "sha256": "d32c37ad4c4121db408c99cc590658fee407573cfa104e2054aed380e6b24c90"
  },
- "spec_sha256": "0f99cb2af70149b87f6413cf3db4dbfb15a8d87eabe13f8cd54ce286043d8008",
+ "spec_sha256": "6a2910c5f392e8a38d0e5a0236c22b3c15313e8038ab9474a5c804690288e0c6",
  "status": "candidates: frozen only when the node agrees record by record",
  "synthetic_fixtures": "Public keys and signatures are the synthetic stand-ins defined in vectors/ac/README.md (not those of docs/spec/primitives.md, which defines the example keys of the worked examples); every other byte is exact.",
  "total_records": 3402

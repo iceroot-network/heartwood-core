@@ -116,8 +116,20 @@ impl Reader {
     }
 
     /// Read the committed SQLite schema number, including any frames still in the WAL.
-    /// Unlike opening a reader for chain queries, this also works for a different schema.
+    /// Unlike opening a reader for chain queries, this also works for a different schema. A
+    /// rollback journal that an interrupted write left (a first start stopped while SQLite made
+    /// the file) is rolled back first, which only a connection that may write can do; where none
+    /// may, the read-only read says why.
     pub fn store_version(settings: &Settings) -> Result<i64, DatabaseError> {
+        let mut journal = settings.path.as_os_str().to_owned();
+        journal.push("-journal");
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        if std::path::Path::new(&journal).is_file()
+            && let Ok(writer) = Connection::open_with_flags(&settings.path, flags)
+        {
+            let _ = writer.busy_timeout(Duration::from_millis(5000));
+            let _ = writer.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
+        }
         Self::read_only(settings).map(|(_, version)| version)
     }
 

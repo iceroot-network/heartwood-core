@@ -173,6 +173,8 @@ pub(crate) fn launch(role: Role, relay: RelayConfig, run: &RelayRun) -> Result<(
     // markers there.
     fs::create_dir_all(&paths.config)
         .map_err(|error| config(format!("{}: {error}", paths.config.display())))?;
+    // Before a store or a socket is opened.
+    let files = heartwood_cli::open_files::raise();
     let precautions = seed_holder(paths, &relay.network).map_err(config)?;
     let runtime = Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(component)?;
@@ -200,6 +202,7 @@ pub(crate) fn launch(role: Role, relay: RelayConfig, run: &RelayRun) -> Result<(
         _ => heartwood_kernel::info!("Heartwood Core {VERSION}: a relay of {token} on {network}"),
     }
     log_warnings(&relay.warnings);
+    super::open_files::warn_if_short(files, super::open_files::needed(&relay, role));
     if !precautions.process {
         // Said again here: the line of the precautions came before the logger.
         heartwood_kernel::warning!(
@@ -385,7 +388,8 @@ pub fn prepare_with(
         })
         .collect();
     p2p.sources.clone_from(&relay.peers.sources);
-    // One number is the post limit of the pool and the batch the node broadcasts in.
+    // The pool's post limit is what the server takes from a peer when it is above the batch of
+    // 40 that every relay posts in (`heartwood_p2p::options::POST_BATCH`).
     p2p.max_transactions_per_request = pool_options.max_transactions_per_request;
     options::blockchain(&relay.entry(Package::Blockchain)).map_err(config)?;
     let api = match relay.components.contains(&Package::Api) {
@@ -600,10 +604,16 @@ pub(crate) fn open_node_key(
 ) -> Result<Arc<NodeKey>, RelayError> {
     let refused_on = (!plaintext_allowed(network)).then_some(network);
     match node_key::load_stored(config_dir, refused_on) {
-        Err(NodeKeyError::Missing(path)) => Err(config(format!(
-            "{} is missing: the relay's wire is authenticated by its node key; make one with `heartwood config node-key`",
-            path.display()
-        ))),
+        Err(NodeKeyError::Missing(path)) => {
+            let make = match refused_on {
+                Some(network) => sealed_node_key_steps(config_dir, network, token),
+                None => "make one with `heartwood config node-key`".to_owned(),
+            };
+            Err(config(format!(
+                "{} is missing: the relay's wire is authenticated by its node key; {make}",
+                path.display()
+            )))
+        }
         Err(error) => Err(config(error)),
         Ok(Stored::Plain(key)) => {
             if refused_on.is_some() {
@@ -644,6 +654,16 @@ pub(crate) fn open_node_key(
             Ok(Arc::new(key))
         }
     }
+}
+
+/// The steps that make the node key of `config_dir` on `network`, where a node key must be
+/// sealed: an encrypted key file, named in `node-key.json`.
+pub(crate) fn sealed_node_key_steps(config_dir: &Path, network: &str, token: &str) -> String {
+    let token = heartwood_cli::instance::token_option(token);
+    format!(
+        "on {network} the node key is sealed: make an encrypted key file in {dir} (`heartwood key new {dir}/node.key`, or `heartwood key encrypt` for an existing seed) and name it with `heartwood config node-key --network {network} --keystore node.key{token}`",
+        dir = config_dir.display()
+    )
 }
 
 pub(super) fn warn_weak_key(path: &Path, weak: bool) {
@@ -894,11 +914,14 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
     })
     .with_discovery_ids(known);
     // One node id is one peer: each acceptance binds the id the address's handshake proved.
-    let acceptor = Arc::new(IdentifyingAcceptor::new(
-        Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
-        Arc::clone(&repository),
-        Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
-    ));
+    let acceptor = Arc::new(
+        IdentifyingAcceptor::new(
+            Arc::new(acceptor.with_conflicts(Arc::clone(&conflicts))),
+            Arc::clone(&repository),
+            Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
+        )
+        .with_own_id(node_id),
+    );
 
     // The services and the forger's attestation links.
     let services = Arc::new(RelayServices {
@@ -911,7 +934,7 @@ pub async fn assemble(parts: AssembleParts) -> Result<Relay, RelayError> {
         clock: Arc::clone(&clock),
         announce: Arc::new(Announcements::new(
             Arc::clone(&clock),
-            options.max_transactions_per_request,
+            heartwood_p2p::options::POST_BATCH,
         )),
         activations: Arc::clone(&activations),
     });
@@ -2193,6 +2216,33 @@ mod tests {
             .expect("refused");
         assert!(error.to_string().contains("node-key"), "{error}");
         assert!(error.to_string().contains("config node-key"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_node_key_names_the_sealed_key_steps_where_plaintext_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("heartwood-no-node-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let unlock = Unlocker::new(None);
+        for network in ["testnet", "mainnet"] {
+            let error = open_node_key(&dir, network, "heartwood", &unlock)
+                .expect_err("refused")
+                .to_string();
+            assert!(error.contains("is missing"), "{error}");
+            assert!(error.contains("heartwood key new"), "{error}");
+            assert!(
+                error.contains(&format!(
+                    "heartwood config node-key --network {network} --keystore node.key`"
+                )),
+                "{error}"
+            );
+        }
+        let error = open_node_key(&dir, "devnet", "t", &unlock)
+            .expect_err("refused")
+            .to_string();
+        assert!(error.contains("`heartwood config node-key`"), "{error}");
+        assert!(!error.contains("--keystore"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

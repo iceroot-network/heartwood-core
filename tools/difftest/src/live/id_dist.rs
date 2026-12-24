@@ -28,7 +28,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use heartwood_crypto::genesis::distribution::Pool;
+use heartwood_crypto::genesis::distribution::Profile;
 use heartwood_primitives::asset::ONE_ROOT;
 use heartwood_primitives::hash::sha256;
 use heartwood_primitives::keyid::node_id;
@@ -78,7 +78,7 @@ pub const CRYPTO_FILES: [&str; 4] = [
 const ASSEMBLED: [&str; 3] = ["genesisBlock.json", "genesis-manifest.json", "network.json"];
 
 /// The `format` member of the distribution file.
-const DISTRIBUTION_FORMAT: &str = "heartwood-genesis-distribution/1";
+const DISTRIBUTION_FORMAT: &str = "heartwood-genesis-distribution/2";
 
 /// The marking of the profile until it is approved.
 const DRAFT: &str = "DRAFT: not approved for a public network";
@@ -167,13 +167,10 @@ pub fn validator_index(name: &str) -> Option<usize> {
     (0..VALIDATORS).find(|i| validator_name(*i) == name)
 }
 
-/// The pools that hold an account, in the order of the specification.
+/// The pools, each of which holds an account, in the order of the specification.
 pub fn pool_keys() -> Vec<&'static str> {
-    Pool::ALL
-        .into_iter()
-        .filter(|pool| pool.holds_account())
-        .map(Pool::key)
-        .collect()
+    let pools = Profile::V2.pools.iter();
+    pools.map(|(pool, _, _)| pool.key()).collect()
 }
 
 /// The labels of the eight accounts that are converted to 2-of-3: the six pools and the two
@@ -1360,8 +1357,8 @@ mod tests {
             pool_keys(),
             [
                 "security",
-                "team",
                 "developer",
+                "participation",
                 "campaigns",
                 "reserve",
                 "community"
@@ -1411,18 +1408,18 @@ mod tests {
         assert_eq!(count("pub"), 8 * 3);
         for file in [
             layout.seed_file("validator/7/account"),
-            layout.seed_file("pool/team/member/2"),
+            layout.seed_file("pool/developer/member/2"),
         ] {
             assert_eq!(mode(&file), 0o600, "{}", file.display());
         }
         assert_eq!(mode(&layout.keys()), 0o700);
         assert_eq!(
-            fs::read(layout.seed_file("pool/team/account")).unwrap(),
-            fs::read(other.seed_file("pool/team/account")).unwrap()
+            fs::read(layout.seed_file("pool/developer/account")).unwrap(),
+            fs::read(other.seed_file("pool/developer/account")).unwrap()
         );
         assert_ne!(
-            fs::read(layout.seed_file("pool/team/account")).unwrap(),
-            fs::read(third.seed_file("pool/team/account")).unwrap()
+            fs::read(layout.seed_file("pool/developer/account")).unwrap(),
+            fs::read(third.seed_file("pool/developer/account")).unwrap()
         );
         // A key file of an earlier ceremony is never replaced.
         assert!(write_keys(&layout, "id-dist").is_err());
@@ -1462,10 +1459,11 @@ mod tests {
         assert!(donations.iter().all(|d| d["basisPoints"] == 500));
         let distribution = json_of(&layout.inputs().join("distribution.json"));
         assert_eq!(distribution["format"], DISTRIBUTION_FORMAT);
+        assert_eq!(DISTRIBUTION_FORMAT, Profile::V2.format);
         assert_eq!(distribution["status"], DRAFT);
         let pools = distribution["pools"].as_object().unwrap();
         assert_eq!(pools.len(), 6);
-        assert!(!pools.contains_key("participation"));
+        assert!(!pools.contains_key("team"));
         for (key, address) in &accounts.pools {
             assert_eq!(pools[*key], hex::encode(address));
         }

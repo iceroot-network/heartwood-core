@@ -27,7 +27,7 @@ use heartwood_cli::doctor::sources::fs::SigningRecordFacts;
 use heartwood_cli::doctor::sources::logs::{CaptureWindow, LogWindow};
 use heartwood_cli::doctor::sources::probes::{ChronyTracking, FirewallServices, NtpState, UfwConf};
 use heartwood_cli::doctor::sources::procfs::{
-    BlockDevice, MemInfo, MountRow, ProcStatus, SocketRow,
+    BlockDevice, MemInfo, MountRow, OpenFilesLimit, ProcStatus, SocketRow,
 };
 use heartwood_cli::doctor::view::{
     NodeDir, NodeFile, ProcessFacts, Reason, RolePresence, Source, Unknown, View, Window,
@@ -82,6 +82,8 @@ pub struct FakeView {
     pub processes: BTreeMap<Role, Result<ProcessFacts, Unknown>>,
     pub role_statuses: BTreeMap<Role, Result<ProcStatus, Unknown>>,
     pub role_inodes: BTreeMap<Role, Result<Vec<u64>, Unknown>>,
+    pub role_open_files: BTreeMap<Role, Result<OpenFilesLimit, Unknown>>,
+    pub open_files_needed: BTreeMap<Role, Result<u64, Unknown>>,
     pub relay_config: Result<RelayFacts, Unknown>,
     pub forger_config: Result<ForgerFacts, Unknown>,
     pub floors: BTreeMap<(String, u32), Result<FloorFacts, Unknown>>,
@@ -133,6 +135,8 @@ impl FakeView {
             processes: BTreeMap::new(),
             role_statuses: BTreeMap::new(),
             role_inodes: BTreeMap::new(),
+            role_open_files: BTreeMap::new(),
+            open_files_needed: BTreeMap::new(),
             relay_config: unset(Source::Config),
             forger_config: unset(Source::Config),
             floors: BTreeMap::new(),
@@ -228,6 +232,12 @@ impl View for FakeView {
     }
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown> {
         keyed(&self.role_inodes, &role, Source::Sockets).map(Vec::as_slice)
+    }
+    fn role_open_files(&self, role: Role) -> Result<OpenFilesLimit, Unknown> {
+        keyed(&self.role_open_files, &role, Source::Proc).copied()
+    }
+    fn open_files_needed(&self, role: Role) -> Result<u64, Unknown> {
+        keyed(&self.open_files_needed, &role, Source::Config).copied()
     }
     fn indexer_config(&self) -> Result<&[String], Unknown> {
         unset(Source::Config)

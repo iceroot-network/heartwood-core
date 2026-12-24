@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// The most transactions the pool takes in one batch from a peer when `maxTransactionsPerRequest`
+/// is lower: the batch every relay posts in (heartwood-p2p's `POST_BATCH`).
+pub const PEER_BATCH: usize = 40;
+
 /// The pool's settings. The fee floor is not here: it is the milestone's (`fees.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -17,7 +21,7 @@ pub struct Options {
     /// The senders without a per-sender limit (addresses).
     pub allowed_senders: Vec<[u8; 32]>,
     /// The most transactions one request may carry (read by the API and P2P): the pool's
-    /// per-request count, 40 by default.
+    /// per-request count, 40 by default. A batch from a peer may also hold [`PEER_BATCH`].
     pub max_transactions_per_request: usize,
     /// How many blocks a transaction may stay in the pool.
     pub max_transaction_age: u32,

@@ -8,9 +8,10 @@
 //! the relay's connection limits use.
 //!
 //! The counts are of the peer address of the connection. A server behind an operator's proxy sees
-//! the proxy's address for every client, so the addresses of the proxies are in
-//! [`ClientLimits::exempt`] and are not counted (the default is the loopback addresses); the
-//! operator's proxy then holds the per-client bounds for its own clients.
+//! the proxy's address for every client. When the proxy is in [`ClientLimits::trusted_proxies`],
+//! a request it brings is counted against the client its `X-Forwarded-For` header reports
+//! ([`Clients::client_of`], the relay API's reading); a peer in [`ClientLimits::exempt`] is not
+//! counted at all, and the operator's proxy then holds the per-client bounds for its own clients.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -34,6 +35,11 @@ pub struct ClientLimits {
     pub requests: usize,
     /// Peers that are not counted: the trusted proxies of the operator.
     pub exempt: Vec<IpAddr>,
+    /// The operator's proxies whose `X-Forwarded-For` names the client: a request that comes
+    /// through one counts against the client it reports ([`Clients::client_of`]), and a connection
+    /// from one is not counted against a client's connections (it carries many clients; it still
+    /// takes one of the server's places). None by default.
+    pub trusted_proxies: Vec<IpAddr>,
 }
 
 impl Default for ClientLimits {
@@ -46,6 +52,7 @@ impl Default for ClientLimits {
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
             ],
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -133,10 +140,20 @@ impl Clients {
         }
     }
 
+    /// The client a request from the connection at `peer` counts against, given the joined
+    /// `X-Forwarded-For` lines `forwarded`: the peer, or behind a trusted proxy the nearest
+    /// address that is not one (`heartwood_kernel::ip::client_address`).
+    pub fn client_of(&self, peer: IpAddr, forwarded: Option<&str>) -> IpAddr {
+        heartwood_kernel::ip::client_address(peer, forwarded, &self.limits.trusted_proxies)
+    }
+
     /// One more of `kind` for the client at `ip`: `Err` when the client holds its share, `Ok(None)`
-    /// for an exempt peer, and the slot (released when dropped) otherwise.
+    /// for an exempt peer (and for a connection from a trusted proxy), and the slot (released when
+    /// dropped) otherwise.
     pub fn take(self: &Arc<Self>, ip: IpAddr, kind: Kind) -> Result<Option<Slot>, Refused> {
-        if self.exempt.contains(&ip.to_canonical()) {
+        let ip = ip.to_canonical();
+        let proxy = || (self.limits.trusted_proxies.iter()).any(|p| p.to_canonical() == ip);
+        if self.exempt.contains(&ip) || (kind == Kind::Connection && proxy()) {
             return Ok(None);
         }
         let key = key_of(ip);
@@ -217,6 +234,7 @@ mod tests {
             streams,
             requests,
             exempt: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            trusted_proxies: Vec::new(),
         })
     }
 
@@ -268,6 +286,38 @@ mod tests {
         // The IPv4-mapped form of an exempt address is the same peer.
         let mapped = IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped());
         assert!(clients.take(mapped, Kind::Stream).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_trusted_proxys_connections_are_not_counted_but_the_clients_it_reports_are() {
+        let proxy = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let clients = Clients::new(ClientLimits {
+            trusted_proxies: vec![proxy],
+            ..table(1, 1, 1).limits.clone()
+        });
+        // The proxy carries many clients: its connections are not one client's.
+        let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 1).to_ipv6_mapped());
+        for peer in [proxy, proxy, mapped] {
+            assert!(clients.take(peer, Kind::Connection).unwrap().is_none());
+        }
+        // A request through it counts against the client it reports, each on its own.
+        let one = clients.client_of(proxy, Some("198.51.100.1"));
+        let two = clients.client_of(mapped, Some("198.51.100.2"));
+        assert_eq!((one, two), (ip_of("198.51.100.1"), ip_of("198.51.100.2")));
+        let held = clients.take(one, Kind::Heavy).unwrap();
+        assert!(held.is_some());
+        assert!(clients.take(two, Kind::Heavy).unwrap().is_some());
+        assert_eq!(clients.take(one, Kind::Heavy).unwrap_err(), Refused);
+        // Another peer's header is not read, and its connections are counted.
+        let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        assert_eq!(clients.client_of(other, Some("198.51.100.3")), other);
+        let first = clients.take(other, Kind::Connection).unwrap();
+        assert!(clients.take(other, Kind::Connection).is_err());
+        drop((held, first));
+    }
+
+    fn ip_of(text: &str) -> IpAddr {
+        text.parse().unwrap()
     }
 
     #[test]

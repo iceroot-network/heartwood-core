@@ -301,7 +301,7 @@ fn tools_list_gives_exactly_five_read_only_tools_with_closed_schemas() {
         assert!(!tool.to_string().contains("CHECK_IDS"));
     }
     let run = &tools[1]["inputSchema"]["properties"];
-    assert_eq!(run["checks"]["items"]["enum"].as_array().unwrap().len(), 47);
+    assert_eq!(run["checks"]["items"]["enum"].as_array().unwrap().len(), 48);
     assert_eq!(run["checks"]["maxItems"], 64);
     assert_eq!(
         (
@@ -315,7 +315,7 @@ fn tools_list_gives_exactly_five_read_only_tools_with_closed_schemas() {
         json!(["relay", "forger", "core", "indexer", "all"])
     );
     let explain = &tools[4]["inputSchema"]["properties"]["id"]["enum"];
-    assert_eq!(explain.as_array().unwrap().len(), 47);
+    assert_eq!(explain.as_array().unwrap().len(), 48);
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn every_tool_answers_over_the_fake_world() {
     let empty = structured(&answers[0]);
     assert_eq!(*empty, json!({"report": null, "cachedForSeconds": null}));
     let checks = structured(&answers[1])["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 47);
+    assert_eq!(checks.len(), 48);
     assert_eq!(
         checks[0]["docs"],
         "https://docs.iceroot.com/validators/doctor/#process-roles"

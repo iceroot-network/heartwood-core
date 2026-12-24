@@ -36,6 +36,7 @@ pub mod top;
 pub mod update;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -134,7 +135,7 @@ pub enum Command {
     /// A network's files.
     #[command(subcommand)]
     Network(network::NetworkCommand),
-    /// The commands of a distribution genesis ceremony and the team lock schedule (DRAFT profile).
+    /// The commands of a distribution genesis ceremony (DRAFT profile).
     #[command(subcommand)]
     Genesis(genesis::GenesisCommand),
     /// A local devnet on this host.
@@ -370,8 +371,14 @@ fn verb_help(verb: &str) -> clap::Error {
 /// Say `line` on standard output unless `quiet`.
 pub(crate) fn say(quiet: bool, line: String) {
     if !quiet {
-        println!("{line}");
+        let _ = writeln!(std::io::stdout(), "{line}");
     }
+}
+
+/// `line` on standard error. As in [`say`], a terminal that closed (a lost connection) or a reader
+/// that ended is no error: a run that has stopped a role goes on to start it again.
+pub(crate) fn tell(line: String) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// This program, which a supervisor runs as the node.
@@ -381,7 +388,9 @@ pub(crate) fn program() -> Result<PathBuf, String> {
 
 /// Run `act` on the instance of `role` that `flags` name, resolved with the process's
 /// environment, home directory and working directory.
-pub(crate) fn on_instance<E: std::fmt::Display>(
+///
+/// A start its supervisor did not confirm in time exits with [`process::UNCONFIRMED`].
+pub(crate) fn on_instance<E: std::fmt::Display + 'static>(
     role: Role,
     flags: &InstanceFlags,
     act: impl FnOnce(&Instance) -> Result<(), E>,
@@ -390,11 +399,26 @@ pub(crate) fn on_instance<E: std::fmt::Display>(
     let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
     let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
     let instance = heartwood_cli::instance::resolve(role, flags, &env, &home, &cwd);
-    crate::exit(
-        instance
-            .map_err(|e| e.to_string())
-            .and_then(|instance| act(&instance).map_err(|e| e.to_string())),
-    )
+    let done = instance
+        .map_err(|e| e.to_string())
+        .map(|instance| act(&instance));
+    match done {
+        Ok(Err(e)) if unconfirmed(&e) => {
+            tell(e.to_string());
+            ExitCode::from(process::UNCONFIRMED)
+        }
+        done => crate::exit(done.and_then(|done| done.map_err(|e| e.to_string()))),
+    }
+}
+
+/// Whether `error` is a start its supervisor did not confirm in time.
+fn unconfirmed(error: &dyn std::any::Any) -> bool {
+    let process = |e: Option<&ProcessError>| matches!(e, Some(ProcessError::Unconfirmed { .. }));
+    let role = match error.downcast_ref::<RoleError>() {
+        Some(RoleError::Process(e)) => Some(e),
+        _ => None,
+    };
+    process(error.downcast_ref()) || process(role)
 }
 
 /// Start `instance` under its supervisor, the node run as `<program> <role> run --token <token>
@@ -418,8 +442,7 @@ pub(crate) fn start(
     argv.extend(args);
     process::start(instance, &argv, &Vec::new(), daemon)?;
     if daemon {
-        process::settled(instance)?;
-        let row = process::started_row(instance)?;
+        let row = process::confirm_start(instance)?;
         say(quiet, started(&row.name, row.pid, "supervisor"));
     }
     Ok(())
@@ -438,6 +461,19 @@ pub(crate) fn unit_start(
     let node_flags = !args.is_empty() || !daemon;
     let mut out = |line| say(quiet, line);
     heartwood_cli::systemctl::start_through_unit(instance, supervisor, node_flags, &mut out)
+}
+
+/// Before a start through the unit of the forger or core `instance` (one is installed and
+/// `supervisor` is not asked): the unit is checked, then the forger's signing record is read, as
+/// `start all` reads it, since the unit's own command line runs and its node would refuse it.
+pub(crate) fn unit_record(instance: &Instance, supervisor: bool) -> Result<(), RoleError> {
+    match systemctl::unit_of(instance)? {
+        Some(unit) if !supervisor => {
+            unit.check(instance, "start")?;
+            check_record(instance)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The checks the start of `instance` with the node command line `argv` makes, as its own `start`
@@ -460,7 +496,9 @@ pub(crate) fn start_checks(
         }
         Role::Relay | Role::Indexer => node_key(instance, file, flag)?,
         Role::Core => {
-            check_keys(instance, file, flag)?;
+            if core_forges(instance) {
+                check_keys(instance, file, flag)?;
+            }
             check_record(instance)?;
             node_key(instance, file, flag)?;
         }
@@ -468,13 +506,28 @@ pub(crate) fn start_checks(
     Ok(())
 }
 
-/// The signing record of the forger of `instance`, a forger or a core role, only read as
-/// [`start_checks`] reads it; also before a unit's restart, whose own command line runs.
+/// The signing record of the forger of `instance`, a forger or a core role whose profile lists
+/// the forger, only read as [`start_checks`] reads it; also before a unit's restart, whose own
+/// command line runs.
 pub(crate) fn check_record(i: &Instance) -> Result<(), RoleError> {
-    if matches!(i.role, Role::Forger | Role::Core) {
+    let forges = match i.role {
+        Role::Forger => true,
+        Role::Core => core_forges(i),
+        Role::Relay | Role::Indexer => false,
+    };
+    if forges {
         crate::app::forger::check_record(&i.paths.config, &i.paths.data, &i.network)?;
     }
     Ok(())
+}
+
+/// Whether the core profile of `app.json` of `i` lists the forger: a core without one runs no
+/// forger, and `core run` reads none of its files. A profile that does not read counts as one
+/// that lists it (the core's own start names what is wrong with it).
+pub(crate) fn core_forges(i: &Instance) -> bool {
+    use heartwood_kernel::config::{Role as Profile, app};
+    let forger = |entry: &app::PluginEntry| entry.package == crate::config::FORGER_PACKAGE;
+    app::load(&i.paths.config, Profile::Core).map_or(true, |app| app.plugins.iter().any(forger))
 }
 
 /// Print the process table's row of `instance`, as JSON when asked.
@@ -567,7 +620,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
             on_instance(role, &flags.instance, |i| -> Result<(), RoleError> {
                 refuse_held(role, i, "restart")?;
                 if role == Role::Indexer {
-                    update::refuse_unread_index(i)?;
+                    update::refuse_unread_index(i, None, "restarted")?;
                 }
                 if let Some(unit) = systemctl::unit_of(i)? {
                     check_record(i)?;
@@ -585,10 +638,10 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
                 start_checks(i, &argv, None)?;
+                let _held = heartwood_cli::supervisor::signals::Held::new();
                 process::stop(i)?;
                 process::start(i, &argv, &Vec::new(), true)?;
-                process::settled(i)?;
-                let row = process::started_row(i)?;
+                let row = process::confirm_start(i)?;
                 say(flags.quiet, restarted(&row.name, row.pid));
                 note_manual_forger(i, flags.quiet);
                 Ok(())

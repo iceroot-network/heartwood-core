@@ -585,8 +585,8 @@ pub struct Follower<N, H> {
     downloaded: u64,
     booted: bool,
     synced: bool,
-    /// The height up to which the node's blocks were announced to the peers, once the follower
-    /// has been idle.
+    /// The height up to which the node's blocks were announced to the peers, from the follower's
+    /// start (the tip then).
     announced: Option<u32>,
     /// The number of the last second block of a slot sent to the peers (`Committed::pair_news`).
     pairs_sent: u64,

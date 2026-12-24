@@ -141,10 +141,10 @@ this file, and `TRANSFER` and `BURN`, is refused in it with `genesis_type_not_al
 `operations.md` section 8 give every type outside the four: the check is made while the transaction is decoded, as soon
 as the type pair is known and the type is active (a pair that is reserved or unknown keeps its own answer), before any
 later field is read, so the height-1 exceptions of the common checks (a zero fee) never apply to it. This is step 3 of
-the decoding order of `transactions.md`, after the type pair and before the header fields. A team lock and every other
-asset operation is therefore made in the first blocks after the genesis, with a signer, a fee and a nonce
-(`genesis.md`, Team lock schedule). That a reserved pair keeps `reserved_type` in the genesis block is the rule of
-`operations.md`, `transactions.md` and `genesis.md`: the registry answers before the genesis rule.
+the decoding order of `transactions.md`, after the type pair and before the header fields. Every asset operation, a
+time lock included, is therefore made after the genesis block, with a signer, a fee and a nonce. That a reserved pair
+keeps `reserved_type` in the genesis block is the rule of `operations.md`, `transactions.md` and `genesis.md`: the
+registry answers before the genesis rule.
 
 **The decode-time overflow of a `TRANSFER`.** `operations.md` section 3 and 7.4 refuse a `TRANSFER` of ROOT after its body
 is read and before its witness when the sum of the amounts plus the fee overflows `u128`. For a transfer of another asset
@@ -344,7 +344,7 @@ body_with_list_length = 188
 
 `asset_id` (32) ‖ `count` (2, `u16`, 1 to `timeLocks.maxEntries`) ‖ `count` × (`amount` (16) ‖ `recipient` (32) ‖
 `unlock_slot` (4)). The item order is that of `TRANSFER` (amount, then recipient) with the unlock slot appended.
-One transaction moves one asset; each entry names a recipient, and entries may name the same one (a team lock is 16 entries to one account).
+One transaction moves one asset; each entry names a recipient, and entries may name the same one (a vesting schedule can be 16 entries to one account).
 Each field of an entry is checked as soon as it is read (unlike the creation list of 4.1, whose entries are read whole): the amount (`amount_zero`) before the recipient and the unlock slot
 (`invalid_unlock_slot`) of that entry, and a count out of range before any entry. Entry `i` (counting from 0) gets the
 escrow id of section 5.
@@ -902,9 +902,9 @@ time_lock_transfer_16_entries_two_signatures_fee_root = 16.02440625
 sixteen_single_entry_transactions_root = 16.1955
 ```
 
-A first transaction of an account pays for the key it carries, as in `fees.md`. The 16 tranches of a team lock
-cost 16.1955 ROOT as 16 transactions of one entry each, or 16.0244 ROOT as one transaction of 16 entries, signed
-in both cases by two members of a multisig account.
+A first transaction of an account pays for the key it carries, as in `fees.md`. A schedule of 16 time-locked
+entries costs 16.1955 ROOT as 16 transactions of one entry each, or 16.0244 ROOT as one transaction of 16 entries,
+signed in both cases by two members of a multisig account.
 
 ## 9. State
 

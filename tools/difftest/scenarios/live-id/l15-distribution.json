@@ -1,6 +1,6 @@
 {
   "id": "S-ID-L15",
-  "title": "The distribution genesis rehearsal: 53 validators from signed request files on 5 nodes; the assembled genesis block on every node, the six pool accounts and both donation accounts 2-of-3 with the ceremony's members, the seven pools at the amounts of the distribution, 10^26 issued; two rounds forged by all hosted validators",
+  "title": "The distribution genesis rehearsal: 53 validators from signed request files on 5 nodes; the assembled genesis block on every node, the six pool accounts and both donation accounts 2-of-3 with the ceremony's members, the six pools at the amounts of the distribution, 10^26 issued; two rounds forged by all hosted validators",
   "run": "id-dist",
   "steps": [
     {

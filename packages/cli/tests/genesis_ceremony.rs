@@ -31,8 +31,8 @@ const NONCE: [u8; 32] = [0x5a; 32];
 const OTHER_NONCE: [u8; 32] = [0x6b; 32];
 const POOLS: [&str; 6] = [
     "security",
-    "team",
     "developer",
+    "participation",
     "campaigns",
     "reserve",
     "community",
@@ -181,7 +181,7 @@ fn distribution_text() -> String {
                "amount": (whole * one).to_string()})
     })
     .collect();
-    json!({"format": "heartwood-genesis-distribution/1",
+    json!({"format": "heartwood-genesis-distribution/2",
            "status": "DRAFT: not approved for a public network",
            "pools": pools, "lines": lines})
     .to_string()
@@ -424,39 +424,94 @@ fn a_names_list_that_the_builder_does_not_know_is_refused_by_both_sides() {
     );
 }
 
+/// The rehearsal with a changed distribution file: `assemble` and the reference refuse it with the
+/// code `expected`.
+fn both_refuse_the_distribution(name: &str, expected: &str, change: impl FnOnce(&mut Value)) {
+    let inputs = copy_inputs(name);
+    let mut file: Value = serde_json::from_str(&distribution_text()).expect("json");
+    change(&mut file);
+    write(&inputs.join("distribution.json"), &file.to_string(), 0o644);
+    let out = scratch(&format!("out-{name}"));
+    assert_eq!(code(assemble(&inputs, &out, "t")), expected, "{name}");
+    let (answer, status) = reference_answer(&inputs);
+    assert_eq!(status, Some(1), "{name}: {answer}");
+    assert_eq!(answer["refusal"], expected, "{name}");
+}
+
+/// The rehearsal with the text of the input `file` changed: `assemble` and the reference refuse it
+/// as `bad_input`.
+fn both_refuse_the_text(name: &str, file: &str, change: impl FnOnce(&str) -> String) {
+    let inputs = copy_inputs(name);
+    let text = fs::read_to_string(inputs.join(file)).expect("an input");
+    let changed = change(&text);
+    assert_ne!(changed, text, "{name}: the change applies");
+    write(&inputs.join(file), &changed, 0o644);
+    let out = scratch(&format!("out-{name}"));
+    assert_eq!(code(assemble(&inputs, &out, "t")), "bad_input", "{name}");
+    let (answer, status) = reference_answer(&inputs);
+    assert_eq!(status, Some(1), "{name}: {answer}");
+    assert_eq!(answer["refusal"], "bad_input", "{name}");
+}
+
+#[test]
+fn a_name_given_twice_in_a_ceremony_file_is_refused_by_both_sides() {
+    // A JSON parser keeps the last of a name given twice in one object, so such a file would be
+    // built from other values than a reader from the top sees: both sides refuse it.
+    let other = pool_account("other");
+    both_refuse_the_text("twice-pool", "distribution.json", |text| {
+        text.replacen(
+            "\"pools\":{",
+            &format!("\"pools\":{{\"developer\":{other},"),
+            1,
+        )
+    });
+    both_refuse_the_text("twice-lines", "distribution.json", |text| {
+        let body = text.trim_end().strip_suffix('}').expect("an object");
+        format!("{body},\"lines\":[]}}")
+    });
+    both_refuse_the_text("twice-amount", "distribution.json", |text| {
+        text.replacen("\"amount\":", "\"amount\":\"1\",\"amount\":", 1)
+    });
+    both_refuse_the_text("twice-epoch", "ceremony.json", |text| {
+        text.replacen('{', "{\"epoch\": 1,", 1)
+    });
+}
+
+fn pool_account(key: &str) -> Value {
+    json!(hex::encode(&address(&format!("pool/{key}/account"))))
+}
+
 #[test]
 fn a_key_under_pools_that_is_not_a_pool_is_refused_by_both_sides() {
-    // `pools` maps the seven pool keys to accounts. A key that names no pool is a file that does not
-    // describe what it says: `bad_input` on both sides. The participation pool is a pool that holds no
-    // account: an account for it is `pool_account_unexpected` on both sides.
-    let with_pool_key = |name: &str, key: &str| {
-        let inputs = copy_inputs(name);
-        let text = fs::read_to_string(inputs.join("distribution.json")).expect("a file");
-        let mut value: Value = serde_json::from_str(&text).expect("json");
-        value["pools"][key] = json!(hex::encode(&address(&format!("pool/{key}/account"))));
-        write(&inputs.join("distribution.json"), &value.to_string(), 0o644);
-        inputs
-    };
-    let unknown = with_pool_key("pools-unknown-key", "treasury");
-    assert_eq!(
-        code(assemble(&unknown, &scratch("out-pools-unknown"), "t")),
-        "bad_input"
-    );
-    let (answer, status) = reference_answer(&unknown);
-    assert_eq!(status, Some(1), "{answer}");
-    assert_eq!(answer["refusal"].as_str(), Some("bad_input"), "{answer}");
-    let held = with_pool_key("pools-participation", "participation");
-    assert_eq!(
-        code(assemble(&held, &scratch("out-pools-participation"), "t")),
-        "pool_account_unexpected"
-    );
-    let (answer, status) = reference_answer(&held);
-    assert_eq!(status, Some(1), "{answer}");
-    assert_eq!(
-        answer["refusal"].as_str(),
-        Some("pool_account_unexpected"),
-        "{answer}"
-    );
+    // `pools` maps the pool keys of the file's version to accounts, and a line names one of them. A
+    // key that names no pool is a file that does not describe what it says: `bad_input` on both
+    // sides. `team` is a pool of format 1 only.
+    for key in ["treasury", "team"] {
+        both_refuse_the_distribution(&format!("pools-{key}"), "bad_input", |file| {
+            file["pools"][key] = pool_account(key);
+        });
+        both_refuse_the_distribution(&format!("lines-{key}"), "bad_input", |file| {
+            file["lines"][0]["pool"] = json!(key);
+        });
+    }
+    // In format 1 the participation pool holds no account: an account for it is
+    // `pool_account_unexpected` on both sides.
+    both_refuse_the_distribution("format-1-held", "pool_account_unexpected", |file| {
+        file["format"] = json!("heartwood-genesis-distribution/1");
+        file["pools"]["team"] = pool_account("team");
+    });
+}
+
+#[test]
+fn a_format_that_names_no_version_is_refused_by_both_sides() {
+    for (name, format) in [
+        ("format-3", json!("heartwood-genesis-distribution/3")),
+        ("format-null", Value::Null),
+        ("format-list", json!([])),
+        ("format-object", json!({})),
+    ] {
+        both_refuse_the_distribution(name, "bad_input", |file| file["format"] = format);
+    }
 }
 
 #[test]
@@ -1134,7 +1189,8 @@ fn distinct_pools_share_one_credit_and_the_manifest_binds_its_sources() {
         |key: &str| Address::from_bytes(address(&format!("pool/{key}/account"))).to_text(Hrp::Tice);
     assert_eq!(paid(&recipient), 1_025_000 * one);
     assert_eq!(paid(&pool("security")), 29_975_000 * one);
-    assert_eq!(paid(&pool("reserve")), 17_000_000 * one);
+    assert_eq!(paid(&pool("participation")), 17_000_000 * one);
+    assert_eq!(paid(&pool("reserve")), 10_000_000 * one);
     assert_eq!(
         credits
             .iter()

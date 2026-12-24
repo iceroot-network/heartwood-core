@@ -34,6 +34,12 @@
 //! An empty whitelist allows everyone and an empty blacklist bans no one. Remote access lists
 //! instead match exact addresses, compared after [`normalise_address`], and an empty one allows no
 //! one.
+//!
+//! Behind proxies, the client of a request is read by [`client_address`] from the joined
+//! `X-Forwarded-For` lines ([`forwarded_list`]); the relay's API and the indexer both count their
+//! clients this way, each with its own list of trusted proxies.
+
+use std::net::IpAddr;
 
 /// The longest glob entry the reference compiles, in UTF-16 code units.
 const MAX_GLOB: usize = 65_536;
@@ -87,6 +93,53 @@ pub fn is_allowed_exactly(allowed: &[String], remote_address: &str) -> bool {
     allowed
         .iter()
         .any(|entry| normalise_address(entry) == remote)
+}
+
+/// The address a request counts against.
+///
+/// `peer` is the address of the connection. The forwarded-for list `forwarded` (the header value
+/// as the proxies built it, the address of the client first) is read only when the connection
+/// comes from one of the `trusted` proxies, and then from the right: each address that is itself a
+/// trusted proxy is skipped, and the first other one is the client. A list that ends in a text
+/// that is not an address, or that names only trusted proxies, leaves the client the nearest
+/// address that was read (never an address the client could have written itself). A proxy matches
+/// in either form of an IPv4 address: plain or IPv4-mapped IPv6.
+pub fn client_address(peer: IpAddr, forwarded: Option<&str>, trusted: &[IpAddr]) -> IpAddr {
+    let is_trusted = |address: IpAddr| {
+        let address = address.to_canonical();
+        trusted.iter().any(|proxy| proxy.to_canonical() == address)
+    };
+    let mut client = peer.to_canonical();
+    if !is_trusted(client) {
+        return client;
+    }
+    let Some(list) = forwarded else {
+        return client;
+    };
+    for part in list.rsplit(',') {
+        let Ok(address) = part.trim().parse::<IpAddr>() else {
+            break;
+        };
+        client = address.to_canonical();
+        if !is_trusted(client) {
+            break;
+        }
+    }
+    client
+}
+
+/// Every `X-Forwarded-For` line of a request (`lines`, their bytes in the order they came), joined
+/// into one list for [`client_address`], or none when there is no line. A proxy that adds its own
+/// line instead of editing the client's leaves the client's line first, and the walk from the right
+/// must start at the proxy's. Each line is read byte by byte: a byte that is not visible ASCII
+/// stays in its own part of the list (which is then not an address and ends the walk there), and
+/// never costs the part a proxy appended to the same line.
+pub fn forwarded_list<'a>(lines: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(", "))
 }
 
 /// `ipaddr.js`'s `IPv4.isValid`.

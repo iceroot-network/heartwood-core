@@ -65,6 +65,11 @@ With 500 basis points per recipient the shares of every reward amount above are 
 the rounding removes nothing; with other values the remainder stays with the producer. Every list
 entry is paid and hashed in the economic-results hash, an amount of zero included.
 
+The list is meant for two recipients, the Development Fund and the Ecosystem Fund, at 500 basis points
+each: 5% of each block reward goes to each fund. This is protocol-level funding. It is issued with the
+block and is no part of the genesis distribution. The node, its milestones and its API call these
+payments `donations`.
+
 ## Fee burn and the producer's payout
 
 Every fee, surcharges included, is paid in ROOT. For each transaction the burned part is

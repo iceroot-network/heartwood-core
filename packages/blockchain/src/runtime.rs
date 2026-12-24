@@ -717,11 +717,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             return Err(NodeError::PoolDisabled);
         };
         Ok(match query {
-            PoolQuery::ByArrival { offset, limit } => PoolFound::Ids(
+            PoolQuery::ByArrival { offset, limit } => PoolFound::Page(
                 pool.by_arrival(*offset, *limit)
                     .into_iter()
                     .map(|id| id.0)
                     .collect(),
+                pool.size(),
             ),
             PoolQuery::Get(id) => PoolFound::Bytes(pool.get(&TransactionId(*id))),
             PoolQuery::HighestNonce(sender) => PoolFound::Nonce(pool.highest_nonce(sender)),

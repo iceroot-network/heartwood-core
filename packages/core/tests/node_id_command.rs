@@ -277,3 +277,25 @@ fn the_help_of_the_node_key_command_names_both_uses() {
     assert!(line.contains("--show-node-id"), "{line}");
     assert!(!dir.config().exists());
 }
+
+#[test]
+fn a_plain_node_key_is_not_written_where_the_relay_refuses_one() {
+    let dir = Dir::new(&format!("plain-refused-{}", std::process::id()));
+    for network in ["testnet", "mainnet"] {
+        let refused = dir.heartwood(network, &["config", "node-key"]);
+        assert_eq!(refused.status.code(), Some(1), "{network}");
+        assert_eq!(text(&refused.stdout), "", "{network}");
+        let said = text(&refused.stderr);
+        assert!(said.contains("plaintext node key"), "{said}");
+        assert!(said.contains("nothing was written"), "{said}");
+        assert!(said.contains("heartwood key new"), "{said}");
+        assert!(
+            said.contains(&format!(
+                "heartwood config node-key --network {network} --keystore node.key --token t`"
+            )),
+            "{said}"
+        );
+        assert!(!dir.config().join("node-key.json").exists(), "{network}");
+    }
+    let _ = fs::remove_dir_all(&dir.0);
+}

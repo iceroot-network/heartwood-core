@@ -20,9 +20,11 @@
 //! per-client connection cap, with the same client key), so one address cannot take the places of
 //! all the others; heavy reads ([`crate::routes::is_heavy`]: measurements, searches not narrowed by
 //! a key, deep pages and the holders of an asset) have a share of their own, half of the
-//! index's read connections and one per client. It has not the relay's request rate limit: that uses the API crate's connection
-//! layer, which the indexer's dependencies do not include, so a public address is fronted by the
-//! operator's edge, which also sets the proxies the per-client share does not count.
+//! index's read connections and one per client; a heavy read waits a short bounded time for a
+//! place ([`ServerConfig::heavy_wait`]). Behind a trusted proxy a request counts against the
+//! client the proxy reports, read as the relay's API reads it. It has not the relay's request rate
+//! limit: that uses the API crate's connection layer, which the indexer's dependencies do not
+//! include, so a public address is fronted by the operator's edge.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -34,6 +36,7 @@ use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
+use heartwood_kernel::ip::forwarded_list;
 use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
@@ -77,12 +80,21 @@ pub struct ServerConfig {
     pub idle_timeout: Duration,
     /// The event streams that may be open at once (they share one connection of the index).
     pub max_streams: usize,
-    /// What one client (an IPv4 address or an IPv6 /64) may hold of the places above, and the
-    /// proxies that are not counted. The defaults are 64 connections, 8 event streams and 3
-    /// requests in flight (below the index's four read connections) per client, and the loopback
-    /// addresses as exempt peers.
+    /// What one client (an IPv4 address or an IPv6 /64) may hold of the places above, the
+    /// proxies that are not counted and the proxies whose `X-Forwarded-For` names the client. The
+    /// defaults are 64 connections, 8 event streams and 3 requests in flight (below the index's
+    /// four read connections) per client, the loopback addresses as exempt peers and no trusted
+    /// proxy.
     pub clients: ClientLimits,
+    /// How long a heavy read waits for one of the places for heavy reads before it is answered
+    /// `unavailable` ([`HEAVY_WAIT`]). It waits holding its client's share (a request in flight and
+    /// the one heavy read), so one client never has more than one heavy read waiting or running.
+    pub heavy_wait: Duration,
 }
+
+/// The default of [`ServerConfig::heavy_wait`]: short against a client's patience, long against
+/// the time a heavy read takes on a quiet server (well under a tenth of a second).
+pub const HEAVY_WAIT: Duration = Duration::from_secs(2);
 
 impl ServerConfig {
     /// The options of a server on `address` under `/api`.
@@ -96,6 +108,7 @@ impl ServerConfig {
             idle_timeout: Duration::from_secs(30),
             max_streams: 64,
             clients: ClientLimits::default(),
+            heavy_wait: HEAVY_WAIT,
         }
     }
 }
@@ -133,18 +146,22 @@ fn busy_of(request: &Request) -> Option<Busy> {
     (request.extensions().get::<ConnectInfo<Peer>>()).map(|info| info.0.1.clone())
 }
 
-/// The address a request came from, when the connection is known (a request made in process has
-/// none unless the caller sets one).
-fn peer_of(request: &Request) -> Option<std::net::IpAddr> {
+/// The client a request counts against, when the connection is known (a request made in process
+/// has none unless the caller sets one): the connection's address, or, when the connection comes
+/// from a trusted proxy, the address its `X-Forwarded-For` lines report.
+fn client_of(clients: &Clients, request: &Request) -> Option<std::net::IpAddr> {
     let extensions = request.extensions();
-    extensions
+    let peer = extensions
         .get::<ConnectInfo<Peer>>()
         .map(|info| info.0.0.ip())
         .or_else(|| {
             extensions
                 .get::<ConnectInfo<SocketAddr>>()
                 .map(|info| info.0.ip())
-        })
+        })?;
+    let lines = request.headers().get_all("x-forwarded-for");
+    let forwarded = forwarded_list(lines.iter().map(|value| value.as_bytes()));
+    Some(clients.client_of(peer, forwarded.as_deref()))
 }
 
 struct Shared {
@@ -156,6 +173,7 @@ struct Shared {
     work: Arc<Semaphore>,
     /// The places for heavy reads ([`is_heavy`]): half of the index's read connections.
     heavy: Arc<Semaphore>,
+    heavy_wait: Duration,
     streams: Arc<Semaphore>,
     /// The one connection to the index that every event stream reads through, opened by the first.
     events: tokio::sync::OnceCell<Arc<SharedEvents>>,
@@ -198,6 +216,7 @@ fn build(
         base: base_of(&config.base_path),
         work: Arc::new(Semaphore::new(config.max_in_flight.max(1))),
         heavy: Arc::new(Semaphore::new(heavy)),
+        heavy_wait: config.heavy_wait,
         streams: Arc::new(Semaphore::new(config.max_streams.max(1))),
         events: tokio::sync::OnceCell::new(),
         body_timeout: config.body_timeout,
@@ -243,7 +262,7 @@ fn take(
 }
 
 async fn handle(shared: &Shared, request: Request) -> Response {
-    let peer = peer_of(&request);
+    let peer = client_of(&shared.clients, &request);
     let busy = busy_of(&request);
     if request.method() == axum::http::Method::GET && is_events(shared, request.uri().path()) {
         // Only what the stream needs is taken from the request: it is not held across the awaits.
@@ -483,14 +502,17 @@ async fn answer(
     // The client's share of the requests in flight, then the server's: the slot goes with the
     // blocking task, which cannot be cancelled, so it is released when the read ends.
     let client = take(shared, peer, Kind::Request)?;
-    // A heavy read also needs one of the places for heavy reads, and the client's one: over
-    // either, it is answered `unavailable` at once and does not wait for a connection of the
-    // index, so the other connections stay for the requests that cost little.
+    // A heavy read also needs the client's one heavy read, and one of the places for heavy reads:
+    // over the client's share it is answered `unavailable` at once; for a place it waits a short
+    // bounded time holding that share, then is answered `unavailable`. It never waits for a
+    // connection of the index, so the other connections stay for the requests that cost little.
     let heavy = if is_heavy(spec, &bytes) {
         let client = take(shared, peer, Kind::Heavy)?;
-        let place = Arc::clone(&shared.heavy)
-            .try_acquire_owned()
-            .map_err(|_| ApiError::unavailable())?;
+        let place = Arc::clone(&shared.heavy).acquire_owned();
+        let place = (tokio::time::timeout(shared.heavy_wait, place).await)
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(ApiError::unavailable)?;
         Some((client, place))
     } else {
         None

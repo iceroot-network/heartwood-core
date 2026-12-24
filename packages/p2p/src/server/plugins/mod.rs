@@ -163,12 +163,7 @@ impl Plugins {
             });
         }
         let largest = BlockParams::largest(parts.node.chain().milestones());
-        check_derived_size(
-            route,
-            payload.len(),
-            &largest,
-            parts.options.max_transactions_per_request,
-        )?;
+        check_derived_size(route, payload.len(), &largest, parts.options.post_limit())?;
         if public {
             parts.ban_hammer.established(ip, session);
         }
@@ -178,7 +173,7 @@ impl Plugins {
             configured: &parts.options.minimum_versions,
             network_name: &chain.network().name,
         };
-        let limit = parts.options.max_transactions_per_request;
+        let limit = parts.options.post_limit();
         let checked = check_request(route, &payload, &gate, limit).inspect_err(|refusal| {
             if !from_forger && refusal.message.starts_with("Payload deserialising failed") {
                 parts.peers.record_violation(ip, Violation::RequestDecode);

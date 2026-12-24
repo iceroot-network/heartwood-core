@@ -268,6 +268,7 @@ fn a_unit_has_the_settings_the_plan_names_and_only_the_sandboxing_a_host_support
             "TimeoutStopSec=30",
             "UMask=0077",
             "NoNewPrivileges=yes",
+            "LimitNOFILE=65536",
             "StartLimitIntervalSec=10",
             "StartLimitBurst=5",
             "Environment=HEARTWOOD_SERVICE_MANAGER=systemd",

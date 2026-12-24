@@ -45,7 +45,7 @@ use heartwood_kernel::{Clock, SystemClock};
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
 use nix::sys::signal::SigSet;
-use nix::sys::signal::Signal::{self, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGTERM};
+use nix::sys::signal::Signal::{self, SIGCHLD, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGTERM};
 use nix::sys::stat::Mode;
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid, waitpid};
 use nix::unistd::{Pid, UnlinkatFlags, unlinkat};
@@ -107,9 +107,17 @@ impl SuperviseArgs {
     /// Leave the caller's session when a daemon, then supervise the instance, its directories
     /// taken from the environment; never returns.
     pub fn run(self) -> ! {
+        // Held from here on, as [`Supervisor::start`] holds them for good.
+        let _ = [SIGTERM, SIGINT, SIGHUP]
+            .into_iter()
+            .collect::<SigSet>()
+            .thread_block();
         if self.daemon {
             // Fails only for a process group leader, which `start` never spawns.
             let _ = nix::unistd::setsid();
+            // A Ctrl-C or hang-up sent to the caller's process group while this was still in it
+            // was meant for the caller (a restart, which holds them itself), not for the node.
+            signals::drop_pending(&[SIGINT, SIGHUP]);
             // Nothing of the caller's stays open in a process that outlives it, nor in its node.
             descriptors::close_inherited();
         }
@@ -559,6 +567,12 @@ impl Supervisor {
                 killed = true;
             }
         };
+        #[cfg(feature = "test-exit-hold")]
+        if let Some(hold) = exit_hold()
+            && matches!(self.signals.recv_timeout(hold), Ok(signal) if signal != SIGHUP)
+        {
+            interrupted = interrupted.or(Some(Instant::now()));
+        }
         let deadline = Instant::now() + DRAIN;
         while pumps.iter().any(|p| !p.is_finished()) && Instant::now() < deadline {
             thread::sleep(POLL);
@@ -612,6 +626,16 @@ impl Supervisor {
     }
 }
 
+/// Test seam (feature `test-exit-hold`): with `HEARTWOOD_TEST_EXIT_HOLD_MS` set, the supervisor
+/// holds each exit of its node that many milliseconds before it records the exit and decides what
+/// follows (a stop ends the hold), its state file still naming the node that exited: its restarts
+/// and its give-up come that much later, as on a loaded machine. A release build has no such seam.
+#[cfg(feature = "test-exit-hold")]
+fn exit_hold() -> Option<Duration> {
+    let ms = std::env::var("HEARTWOOD_TEST_EXIT_HOLD_MS").ok()?;
+    ms.parse().ok().map(Duration::from_millis)
+}
+
 /// The version of `program`, about to be started as the node: this build's while it is the file
 /// this supervisor runs, else (an update replaced it) the first line of its own `version`
 /// answer, given within 5 s, or `unknown`; `None` when the file cannot be looked at.
@@ -646,9 +670,11 @@ fn version_of(program: &str) -> Option<String> {
 }
 
 /// Start the node with `argv`: in a process group of its own when `own_group`, its input
-/// `/dev/null`, its output and errors into the pipes returned, no signal blocked, and SIGHUP,
-/// SIGINT, SIGQUIT, SIGPIPE and SIGTERM at their defaults, whatever the supervisor (which blocks
-/// them) and its caller (a shell may ignore SIGINT) had.
+/// `/dev/null`, its output and errors into the pipes returned, no signal blocked, and SIGCHLD,
+/// SIGHUP, SIGINT, SIGQUIT, SIGPIPE and SIGTERM at their defaults, whatever the supervisor (which
+/// blocks some of them) and its caller (a shell may ignore SIGINT, a job runner SIGCHLD) had: a
+/// process that inherits an ignored SIGCHLD cannot wait for its children, as the kernel removes
+/// them by itself.
 fn spawn(
     argv: &[String],
     own_group: bool,
@@ -667,7 +693,7 @@ fn spawn(
     }
     let mut attributes = PosixSpawnAttr::init()?;
     attributes.set_sigmask(&SigSet::empty())?;
-    let defaults = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM];
+    let defaults = [SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM];
     attributes.set_sigdefault(&defaults.into_iter().collect())?;
     let mut flags =
         PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;

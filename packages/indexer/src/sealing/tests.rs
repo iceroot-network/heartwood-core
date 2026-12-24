@@ -531,3 +531,51 @@ fn the_stopped_upgrade_knows_the_versions_this_indexer_writes() {
     tx.commit().unwrap();
     refused("reversed upgrade");
 }
+
+/// An index of version 6, or 7 (version 6 with sealed history), on a network with a sealing
+/// height is not converted: the indexer and the stopped upgrade both say to clear it and let it be
+/// built again, whatever the primary's version, and neither sends the user to the other.
+#[test]
+fn an_index_of_version_6_or_7_is_to_be_cleared_on_a_network_with_a_sealing_height() {
+    let fixture = Fixture::new("history-earlier-index");
+    let data = fixture.path.parent().unwrap().join("instance");
+    let path = data.join("indexer/index.sqlite");
+    std::fs::create_dir_all(data.join("indexer")).unwrap();
+    std::fs::create_dir_all(data.join("database")).unwrap();
+    let primary = Connection::open(primary_path(&path).unwrap()).unwrap();
+    for (primary_version, old) in [(4, 6), (4, 7), (5, 6), (5, 7)] {
+        primary
+            .execute_batch(&format!("PRAGMA user_version={primary_version}"))
+            .unwrap();
+        if primary_version == 5 {
+            primary
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS seal_line(singleton INTEGER PRIMARY KEY,
+                     activation INTEGER, through INTEGER, last_id BLOB);",
+                )
+                .unwrap();
+            primary
+                .execute(
+                    "INSERT OR IGNORE INTO seal_line VALUES (1, ?, 0, zeroblob(32))",
+                    [HEIGHT],
+                )
+                .unwrap();
+        }
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS t (x); PRAGMA user_version={old};"
+            ))
+            .unwrap();
+        let case = format!("a primary of version {primary_version}, an index of version {old}");
+        let Err(opened) = Index::open_for(&path, Some(HEIGHT)) else {
+            panic!("{case}: the index was opened");
+        };
+        let upgrade = sealing::require_ready(&data, HEIGHT).unwrap_err();
+        for said in [opened.to_string(), upgrade.to_string()] {
+            assert!(said.contains("not converted"), "{case}: {said}");
+            assert!(!said.contains("upgrade"), "{case}: {said}");
+            assert!(!said.contains("unsupported store pair"), "{case}: {said}");
+        }
+    }
+}

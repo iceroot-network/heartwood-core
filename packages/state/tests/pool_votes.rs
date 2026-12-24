@@ -1,15 +1,9 @@
-//! The vote weight rule on the balances of the distribution profile (DRAFT): the Community pool
-//! of 5,000,000 ROOT is not above `floor(S x 500 / 10,000)` and its vote counts at the snapshot,
-//! while every larger pool (Security 30,000,000, Team 20,000,000, Developer 15,000,000,
-//! Campaigns 10,000,000, the reserve) counts nothing.
+//! The vote weight rule on the balances of the distribution profile, version 2 (DRAFT): each of the
+//! six pools holds more than `floor(S x 500 / 10,000)` = 5,000,000 ROOT in the genesis block, so the
+//! vote of a pool account counts nothing, while the vote of an account of exactly 5,000,000 ROOT
+//! counts in full. That account is a participant's here, credited from the participation pool.
 //!
-//! The Team pool is taken as it is in the genesis block: 20,000,000 liquid ROOT, so it carries no
-//! weight. The team lock is not part of the genesis block; once the time-locked transfer type
-//! moves 18,000,000 of it into the lock, 2,000,000 liquid ROOT stay in the Team account, under the
-//! threshold, and its vote counts. The Team case below changes then and is to be rewritten with
-//! that transfer type (see `POOLS`).
-//!
-//! Plain values only: a ledger with the pool balances, twenty validators and recorded votes, read
+//! Plain values only: a ledger with these balances, twenty validators and recorded votes, read
 //! through `take_snapshot`. The same cases run on the reference's model in
 //! `tools/idref/tests/test_genesis_distribution.py` (`PoolVotesTest`).
 
@@ -23,17 +17,18 @@ const ONE: u128 = 10u128.pow(18);
 const RULES: VoteWeightRules = VoteWeightRules {
     supply_threshold_basis_points: 500,
 };
-/// The pools that hold an account, with the whole ROOT each holds when nothing is bound to the
-/// participation pool (its 10,000,000 go to the reserve).
-const POOLS: [(&str, u128); 6] = [
+/// The accounts of the genesis with the whole ROOT each holds: the six pools, and the participant
+/// whose line of 5,000,000 ROOT is charged to the participation pool of 20,000,000.
+const ACCOUNTS: [(&str, u128); 7] = [
     ("security", 30_000_000),
-    // Genesis balance; 2,000,000 once the team lock has been placed (the vote then counts).
-    ("team", 20_000_000),
-    ("developer", 15_000_000),
+    ("developer", 20_000_000),
+    ("participation", 15_000_000),
     ("campaigns", 10_000_000),
-    ("reserve", 20_000_000),
-    ("community", 5_000_000),
+    ("reserve", 10_000_000),
+    ("community", 10_000_000),
+    (PARTICIPANT, 5_000_000),
 ];
+const PARTICIPANT: &str = "participant";
 const VALIDATORS: usize = 20;
 
 fn label(index: usize) -> String {
@@ -44,8 +39,8 @@ fn name(label: &str) -> Name {
     Name::from_bytes(label.as_bytes()).unwrap()
 }
 
-fn pool_address(pool: &str) -> Address {
-    let at = POOLS.iter().position(|(p, _)| *p == pool).unwrap();
+fn address(account: &str) -> Address {
+    let at = ACCOUNTS.iter().position(|(a, _)| *a == account).unwrap();
     Address::from_bytes([10 + u8::try_from(at).unwrap(); 32])
 }
 
@@ -77,25 +72,25 @@ fn validator(index: usize) -> ValidatorRecord {
     }
 }
 
-/// The ledger after the distribution genesis: the six pool accounts hold their pools, twenty
-/// validators are registered, and the supply is 10^26 base units.
+/// The ledger after the distribution genesis: the accounts hold their issuance, twenty validators are
+/// registered, and the supply is 10^26 base units.
 fn genesis_ledger() -> Ledger {
     let mut ledger = Ledger::new();
     for index in 0..VALIDATORS {
         ledger.insert_validator(validator(index)).unwrap();
     }
-    for (pool, whole) in POOLS {
+    for (account, whole) in ACCOUNTS {
         let amount = Amount::new(whole * ONE);
         ledger.record_issued(AssetId::ROOT, amount).unwrap();
         ledger
-            .credit(pool_address(pool), AssetId::ROOT, amount)
+            .credit(address(account), AssetId::ROOT, amount)
             .unwrap();
     }
-    // Nothing else is issued: the six pools above hold the whole supply.
+    // Nothing else is issued: the accounts above hold the whole supply.
     ledger
 }
 
-fn vote_all(ledger: &mut Ledger, pool: &str) {
+fn vote_all(ledger: &mut Ledger, account: &str) {
     let entries: Vec<VoteEntry> = (0..VALIDATORS)
         .map(|index| VoteEntry {
             validator: name(&label(index)),
@@ -103,7 +98,7 @@ fn vote_all(ledger: &mut Ledger, pool: &str) {
         })
         .collect();
     ledger
-        .modify_account(pool_address(pool), |account| {
+        .modify_account(address(account), |account| {
             account.set_vote(Some(entries));
             Ok(())
         })
@@ -111,37 +106,41 @@ fn vote_all(ledger: &mut Ledger, pool: &str) {
 }
 
 #[test]
-fn the_genesis_pools_hold_their_amounts_and_the_supply_is_ten_to_the_26() {
+fn the_supply_is_ten_to_the_26_and_every_pool_is_above_the_threshold() {
     let ledger = genesis_ledger();
     let snapshot = take_snapshot(&ledger, &RULES).unwrap();
     assert_eq!(snapshot.supply, Amount::new(10u128.pow(26)));
     assert_eq!(snapshot.threshold, Amount::new(5_000_000 * ONE));
-}
-
-#[test]
-fn the_community_vote_counts_in_full_at_the_threshold_and_larger_pools_change_nothing() {
-    let mut ledger = genesis_ledger();
-    assert!(take_snapshot(&ledger, &RULES).unwrap().weights.is_empty());
-    vote_all(&mut ledger, "community");
-    let alone = take_snapshot(&ledger, &RULES).unwrap().weights;
-    // Twenty entries of 500 basis points share the 5,000,000 ROOT of the pool equally.
-    assert_eq!(alone.len(), VALIDATORS);
-    assert!(alone.values().all(|w| *w == Amount::new(250_000 * ONE)));
-    for (pool, _) in POOLS.iter().filter(|(pool, _)| *pool != "community") {
-        vote_all(&mut ledger, pool);
-        let snapshot = take_snapshot(&ledger, &RULES).unwrap();
-        assert_eq!(snapshot.weights, alone, "the {pool} pool");
+    for (account, whole) in ACCOUNTS {
+        let above = Amount::new(whole * ONE) > snapshot.threshold;
+        assert_eq!(above, account != PARTICIPANT, "{account}");
     }
 }
 
 #[test]
-fn a_pool_above_the_threshold_by_one_unit_counts_nothing() {
+fn a_vote_counts_in_full_at_the_threshold_and_the_votes_of_the_pools_change_nothing() {
     let mut ledger = genesis_ledger();
-    vote_all(&mut ledger, "community");
-    // One base unit more in the pool: the supply is 10^26 + 1 and the threshold is unchanged.
+    let pools = ACCOUNTS.iter().map(|(account, _)| *account);
+    for pool in pools.filter(|account| *account != PARTICIPANT) {
+        vote_all(&mut ledger, pool);
+        let snapshot = take_snapshot(&ledger, &RULES).unwrap();
+        assert!(snapshot.weights.is_empty(), "the {pool} pool");
+    }
+    vote_all(&mut ledger, PARTICIPANT);
+    let weights = take_snapshot(&ledger, &RULES).unwrap().weights;
+    // Twenty entries of 500 basis points share the 5,000,000 ROOT of the account equally.
+    assert_eq!(weights.len(), VALIDATORS);
+    assert!(weights.values().all(|w| *w == Amount::new(250_000 * ONE)));
+}
+
+#[test]
+fn an_account_above_the_threshold_by_one_unit_counts_nothing() {
+    let mut ledger = genesis_ledger();
+    vote_all(&mut ledger, PARTICIPANT);
+    // One base unit more in the account: the supply is 10^26 + 1 and the threshold is unchanged.
     ledger.record_issued(AssetId::ROOT, Amount::new(1)).unwrap();
     ledger
-        .credit(pool_address("community"), AssetId::ROOT, Amount::new(1))
+        .credit(address(PARTICIPANT), AssetId::ROOT, Amount::new(1))
         .unwrap();
     let snapshot = take_snapshot(&ledger, &RULES).unwrap();
     assert_eq!(snapshot.threshold, Amount::new(5_000_000 * ONE));

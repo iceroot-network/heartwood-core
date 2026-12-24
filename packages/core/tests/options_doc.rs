@@ -176,6 +176,7 @@ impl Package for Indexer {
             "options.clients.maxStreams" => config.clients.streams.to_string(),
             "options.clients.maxInFlight" => config.clients.requests.to_string(),
             "options.clients.trustLoopback" => (!config.clients.exempt.is_empty()).to_string(),
+            "options.clients.trustedProxies" => config.clients.trusted_proxies.len().to_string(),
             _ => return None,
         })
     }

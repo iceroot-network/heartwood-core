@@ -13,7 +13,7 @@
 //!   before the view is published, so a snapshot started after the view was read is at its tip
 //!   or ahead; when it is ahead (a commit not yet published) the read waits a moment and
 //!   starts again, and when the chain keeps moving the answer is `Busy` (the API's `unavailable`).
-//! - The pool is asked through the node thread ([`NodeHandle::pool_by_arrival`] and its
+//! - The pool is asked through the node thread ([`NodeHandle::pool_page`] and its
 //!   siblings), a bounded read that waits its turn in the pool's lane.
 //!
 //! The voters of a validator are found by walking the accounts one row at a time (the store has
@@ -1437,18 +1437,17 @@ async fn within<T>(call: impl std::future::Future<Output = T>) -> Result<T, View
 }
 
 impl PoolView for ApiViews {
-    fn size(&self) -> usize {
-        self.node.pool_size()
-    }
-
-    fn by_arrival(&self, offset: usize, limit: usize) -> BoxFuture<'_, Read<Vec<[u8; 32]>>> {
+    fn by_arrival(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> BoxFuture<'_, Read<(Vec<[u8; 32]>, usize)>> {
         Box::pin(async move {
-            // An offset past the pool is an empty page: the node thread is not asked to skip
-            // more entries than the pool holds.
-            let offset = offset.min(self.node.pool_size());
-            match within(self.node.pool_by_arrival(offset, limit)).await? {
-                Ok(ids) => Ok(ids),
-                Err(NodeError::PoolDisabled) => Ok(Vec::new()),
+            // One job of the node thread reads the page and the pool's size; an offset past the
+            // pool is an empty page, as the pool's page ends at its last entry.
+            match within(self.node.pool_page(offset, limit)).await? {
+                Ok(page) => Ok(page),
+                Err(NodeError::PoolDisabled) => Ok((Vec::new(), 0)),
                 Err(error) => Err(node_error(error)),
             }
         })

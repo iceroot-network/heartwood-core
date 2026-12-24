@@ -222,16 +222,24 @@ impl<'a> Redactor<'a> {
         })
     }
 
-    /// `text` with every dotted IPv4 address labelled.
+    /// `text` with every dotted IPv4 address labelled. A longer run in which four fields in a row
+    /// make an address (`1.2.3.4.5`, an address with a number glued to it) is masked whole, with
+    /// the label of the first such address.
     fn v4(&mut self, text: &str) -> String {
         map_runs(
             text,
             |c| c.is_ascii_digit() || c == '.',
             |run, _, _| {
                 let trimmed = run.trim_matches('.');
-                match trimmed.parse::<Ipv4Addr>() {
-                    Ok(ip) => (run.replacen(trimmed, &self.address(IpAddr::V4(ip)), 1), 0),
-                    Err(_) => (run.to_owned(), 0),
+                let fields: Vec<&str> = trimmed.split('.').collect();
+                let held = || {
+                    fields
+                        .windows(4)
+                        .find_map(|four| four.join(".").parse().ok())
+                };
+                match trimmed.parse::<Ipv4Addr>().ok().or_else(held) {
+                    Some(ip) => (run.replacen(trimmed, &self.address(IpAddr::V4(ip)), 1), 0),
+                    None => (run.to_owned(), 0),
                 }
             },
         )

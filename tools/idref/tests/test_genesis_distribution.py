@@ -10,6 +10,7 @@ block from Rust-signed inputs is the Rust test `idref_rebuilds_the_distribution_
 
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,15 +25,17 @@ from idref import model as M  # noqa: E402
 from idref.model import Entry, Refusal, Tx  # noqa: E402
 
 ONE = 10**18
-ACCOUNT_POOLS = ("security", "team", "developer", "campaigns", "reserve", "community")
+V1, V2 = G.DISTRIBUTION_V1, G.DISTRIBUTION_V2
+ACCOUNT_POOLS = ("security", "developer", "participation", "campaigns", "reserve", "community")
+ACCOUNT_POOLS_V1 = ("security", "team", "developer", "campaigns", "reserve", "community")
 
 
 def addr(label):
     return M.address_of(M.example_key("addr-" + label))
 
 
-def accounts():
-    return {p: addr("pool-" + p) for p in ACCOUNT_POOLS}
+def accounts(pools=ACCOUNT_POOLS):
+    return {p: addr("pool-" + p) for p in pools}
 
 
 def conversion(sender_label, threshold=2, members=3, sender=None):
@@ -63,56 +66,116 @@ def world():
 FIXTURE = (set(), set())
 
 
+BOUND = [("participation", addr("p0"), 1_000_000 * ONE), ("participation", addr("p1"), 2_000_000 * ONE),
+         ("security", addr("h0"), 25_000 * ONE), ("developer", addr("c0"), 10_000 * ONE)]
+
+
 class PoolsTest(unittest.TestCase):
-    def test_the_figures_are_the_seven_pools_of_the_specification(self):
-        self.assertEqual([p[0] for p in G.POOLS],
-                         ["security", "team", "developer", "participation", "campaigns", "reserve", "community"])
-        self.assertEqual(sum(p[2] for p in G.POOLS), 100_000_000)
-        self.assertEqual(sum(p[2] for p in G.POOLS) * ONE, 10**26)
+    def held(self, pools, lines, fmt):
+        """What each pool account holds in whole ROOT; the whole issuance is 10^26 base units."""
+        acc = accounts(pools)
+        out = dict(G.distribution_issuance(acc, lines, fmt))
+        self.assertEqual(sum(out.values()), 10**26)
+        return {pool: out[a] // ONE for pool, a in acc.items() if a in out}
+
+    def test_version_2_has_the_six_pools_of_the_specification(self):
+        self.assertEqual([(key, whole) for key, _, whole, _, _ in G.POOLS_V2], [
+            ("security", 30_000_000), ("developer", 20_000_000), ("participation", 20_000_000),
+            ("campaigns", 10_000_000), ("reserve", 10_000_000), ("community", 10_000_000)])
+        self.assertEqual(sum(p[2] for p in G.POOLS_V2) * ONE, 10**26)
+        self.assertTrue(all(p[3] for p in G.POOLS_V2), "every pool has an account")
+        self.assertEqual([p[0] for p in G.POOLS_V2 if p[4]], ["security", "developer", "participation"])
+        self.assertEqual(G.POOLS_V2[0][1], "Security and bug bounties")
         self.assertTrue(G.DRAFT.startswith("DRAFT"))
 
-    def test_nothing_bound_sends_the_whole_participation_pool_to_the_reserve(self):
-        acc = accounts()
-        lines = G.distribution_issuance(acc, [])
-        self.assertEqual(sum(a for _, a in lines), 10**26)
-        self.assertEqual(dict(lines)[acc["reserve"]], 20_000_000 * ONE)
+    def test_version_1_keeps_its_seven_pools(self):
+        self.assertEqual([(key, whole) for key, _, whole, _, _ in G.POOLS_V1], [
+            ("security", 30_000_000), ("team", 20_000_000), ("developer", 15_000_000), ("participation", 10_000_000),
+            ("campaigns", 10_000_000), ("reserve", 10_000_000), ("community", 5_000_000)])
+        self.assertEqual(sum(p[2] for p in G.POOLS_V1) * ONE, 10**26)
+        self.assertEqual([p[0] for p in G.POOLS_V1 if not p[3]], ["participation"])
+        self.assertEqual([p[0] for p in G.POOLS_V1 if p[4]], ["security", "developer", "participation"])
+        self.assertEqual(G.POOLS_V1[0][1], "Security and bug bounty")
 
-    def test_lines_are_charged_to_their_pool(self):
-        acc = accounts()
-        bound = [("participation", addr("p0"), 1_000_000 * ONE), ("participation", addr("p1"), 2_000_000 * ONE),
-                 ("security", addr("h0"), 25_000 * ONE), ("developer", addr("c0"), 10_000 * ONE)]
-        out = dict(G.distribution_issuance(acc, bound))
-        self.assertEqual(sum(out.values()), 10**26)
-        self.assertEqual(out[acc["security"]], (30_000_000 - 25_000) * ONE)
-        self.assertEqual(out[acc["developer"]], (15_000_000 - 10_000) * ONE)
-        self.assertEqual(out[acc["reserve"]], (10_000_000 + 7_000_000) * ONE)
-        self.assertEqual(out[acc["team"]], 20_000_000 * ONE)
+    def test_nothing_bound_leaves_every_pool_of_version_2_whole(self):
+        self.assertEqual(self.held(ACCOUNT_POOLS, [], V2), {
+            "security": 30_000_000, "developer": 20_000_000, "participation": 20_000_000,
+            "campaigns": 10_000_000, "reserve": 10_000_000, "community": 10_000_000})
+
+    def test_lines_are_charged_to_their_pool_and_the_reserve_of_version_2_stays(self):
+        self.assertEqual(self.held(ACCOUNT_POOLS, BOUND, V2), {
+            "security": 30_000_000 - 25_000, "developer": 20_000_000 - 10_000,
+            "participation": 20_000_000 - 3_000_000, "campaigns": 10_000_000, "reserve": 10_000_000,
+            "community": 10_000_000})
+        # credited in full, the participation pool has no line for its account
+        whole = [("participation", addr("p0"), 20_000_000 * ONE)]
+        held = self.held(ACCOUNT_POOLS, whole, V2)
+        self.assertNotIn("participation", held)
+        self.assertEqual(held["reserve"], 10_000_000)
+
+    def test_the_reserve_of_version_1_takes_what_the_participation_pool_does_not_issue(self):
+        self.assertEqual(self.held(ACCOUNT_POOLS_V1, [], V1)["reserve"], 20_000_000)
+        self.assertEqual(self.held(ACCOUNT_POOLS_V1, BOUND, V1), {
+            "security": 30_000_000 - 25_000, "team": 20_000_000, "developer": 15_000_000 - 10_000,
+            "campaigns": 10_000_000, "reserve": 10_000_000 + 7_000_000, "community": 5_000_000})
 
     def test_the_refusals_of_the_plan(self):
-        acc = accounts()
-        cases = [
-            ("pool_overdrawn", acc, [("participation", addr("x"), 10_000_001 * ONE)]),
-            ("pool_not_chargeable", acc, [("team", addr("x"), ONE)]),
-            ("amount_zero", acc, [("security", addr("x"), 0)]),
-            ("pool_account_missing", {k: v for k, v in acc.items() if k != "team"}, []),
-            ("pool_account_unexpected", dict(acc, participation=addr("q")), []),
-            ("pool_account_duplicate", dict(acc, team=acc["security"]), []),
-            # More than one defect: the order is unexpected, then duplicate, then missing.
-            ("pool_account_duplicate", {k: v for k, v in dict(acc, team=acc["security"]).items()
-                                        if k != "community"}, []),
-            ("pool_account_unexpected", dict(acc, team=acc["security"], participation=addr("q")), []),
-            # Two lines of 2^127 base units each, written as plain digits, sum beyond a u128.
-            ("amount_overflow", acc, [("participation", addr("x"), 2**127), ("participation", addr("y"), 2**127)]),
-        ]
-        for code, plan, lines in cases:
-            with self.assertRaises(Refusal, msg=code) as raised:
-                G.distribution_issuance(plan, lines)
-            self.assertEqual(raised.exception.code, code)
+        # an account the version has none for, and the last amount the participation pool holds
+        for fmt, pools, none, whole in ((V1, ACCOUNT_POOLS_V1, "participation", 10_000_000),
+                                        (V2, ACCOUNT_POOLS, "team", 20_000_000)):
+            acc = accounts(pools)
+            shared = dict(acc, developer=acc["security"])
+            unexpected = {none: addr("q")}
+            cases = [
+                ("pool_overdrawn", acc, [("participation", addr("x"), (whole + 1) * ONE)]),
+                ("pool_not_chargeable", acc, [("team", addr("x"), ONE)]),
+                ("pool_not_chargeable", acc, [("campaigns", addr("x"), ONE)]),
+                ("amount_zero", acc, [("security", addr("x"), 0)]),
+                ("pool_account_missing", {k: v for k, v in acc.items() if k != "developer"}, []),
+                ("pool_account_unexpected", dict(acc, **unexpected), []),
+                ("pool_account_duplicate", shared, []),
+                # More than one defect: the order is unexpected, then duplicate, then missing.
+                ("pool_account_duplicate", {k: v for k, v in shared.items() if k != "community"}, []),
+                ("pool_account_unexpected", dict(shared, **unexpected), []),
+                # Two lines of 2^127 base units each, written as plain digits, sum beyond a u128.
+                ("amount_overflow", acc, [("participation", addr("x"), 2**127), ("participation", addr("y"), 2**127)]),
+            ]
+            for code, plan, lines in cases:
+                with self.assertRaises(Refusal, msg=(fmt, code)) as raised:
+                    G.distribution_issuance(plan, lines, fmt)
+                self.assertEqual((fmt, raised.exception.code), (fmt, code))
+
+    def test_another_format_is_no_version(self):
+        for fmt in ("heartwood-genesis-distribution/3", "heartwood-genesis-distribution", "", None, [], {}):
+            with self.assertRaises(Refusal, msg=repr(fmt)) as raised:
+                G.distribution_issuance(accounts(), [], fmt)
+            self.assertEqual(raised.exception.code, "bad_input")
+
+    def test_version_1_is_refused_for_mainnet_and_no_other_network(self):
+        # The version is judged after the plan and before the signed inputs, which are empty here.
+        def answer(fmt, chain_id, hrp, **pools):
+            acc = accounts(ACCOUNT_POOLS_V1 if fmt == V1 else ACCOUNT_POOLS)
+            bundle = {
+                "format": fmt, "chainId": chain_id, "hrp": hrp, "networkName": "rehearsal", "epoch": 0,
+                "nonce": "01" * 32, "donations": [bytes([i] * 32).hex() for i in (1, 2)],
+                "pools": {k: v.hex() for k, v in dict(acc, **pools).items()}, "lines": [],
+                "conversions": [], "names": [], "validators": [],
+            }
+            with self.assertRaises(Refusal) as raised:
+                G.rebuild_distribution(bundle, FIXTURE)
+            return raised.exception.code
+
+        for chain_id, hrp in ((7668, "ice"), (7668, "tice"), (27668, "ice")):
+            self.assertEqual(answer(V1, chain_id, hrp), "distribution_profile", (chain_id, hrp))
+            self.assertEqual(answer(V1, chain_id, hrp, team=addr("pool-security")), "pool_account_duplicate")
+        # past the version, the first thing missing is the conversions
+        for fmt, chain_id, hrp in ((V1, 17668, "tice"), (V1, 27668, "tice"), (V2, 7668, "ice"), (V2, 27668, "tice")):
+            self.assertEqual(answer(fmt, chain_id, hrp), "conversion_missing", (fmt, chain_id, hrp))
 
 
 class PolicyTest(unittest.TestCase):
     def check(self, acc, donations, conv, vals, issuance=None, names=(), seats=53, fixture=FIXTURE, exclusion=None):
-        issuance = issuance if issuance is not None else G.distribution_issuance(acc, [])
+        issuance = issuance if issuance is not None else G.distribution_issuance(acc, [], V2)
         G.distribution_policy(donations, acc, issuance, seats, conv, list(names), vals, fixture, exclusion)
 
     def refused(self, code, *args, **kw):
@@ -135,15 +198,16 @@ class PolicyTest(unittest.TestCase):
     def test_the_donation_accounts(self):
         acc, don, conv, vals = world()
         self.refused("distribution_donations", acc, don[:1], conv, vals)
-        self.refused("donation_not_distinct", dict(acc, team=don[0]), don, conv, vals)
-        paid = G.distribution_issuance(acc, [("security", don[1], ONE)])
+        self.refused("donation_not_distinct", dict(acc, developer=don[0]), don, conv, vals)
+        paid = G.distribution_issuance(acc, [("security", don[1], ONE)], V2)
         self.refused("donation_allocated", acc, don, conv, vals, issuance=paid)
 
     def test_a_pool_or_donation_account_does_not_register(self):
         # PROVISIONAL (pool-account-registrations): a name or a validator sent by one of the eight accounts.
         acc, don, conv, vals = world()
-        member = [M.example_key("pool-team-member-%d" % i) for i in range(3)]
-        named = Tx(4, 0, 2, acc["team"], 0, {"name": b"treasuryname"}, witness=[Entry(0, member[0]), Entry(2, member[2])])
+        member = [M.example_key("pool-developer-member-%d" % i) for i in range(3)]
+        named = Tx(4, 0, 2, acc["developer"], 0, {"name": b"treasuryname"},
+                   witness=[Entry(0, member[0]), Entry(2, member[2])])
         self.refused("protocol_account_registration", acc, don, conv, vals, names=[named])
         registered = Tx(1, 2, 2, don[0], 0, {"name": b"treasuryone", "consensus_key": M.example_key("extra-c"),
                                             "node_key": M.example_key("extra-n")},
@@ -174,21 +238,23 @@ class PolicyTest(unittest.TestCase):
             fixture = json.load(f)
         for role in ("consensusKey", "nodeKey"):
             address = M.address_of(bytes.fromhex(fixture["validators"][0][role]))
-            paid = G.distribution_issuance(acc, [("participation", address, ONE)])
+            paid = G.distribution_issuance(acc, [("participation", address, ONE)], V2)
             self.refused("devnet_fixture_key", acc, don, conv, vals, issuance=paid, fixture=banned)
 
     def test_a_validator_key_that_is_an_account_key(self):
         acc, don, conv, vals = world()
         own = vals[:3] + [validator(3, consensus=M.example_key("val-3-account"))] + vals[4:]
         self.refused("key_equals_account_key", acc, don, conv, own)
-        paid = G.distribution_issuance(acc, [("participation", M.address_of(M.example_key("val-4-node")), ONE)])
+        node = M.address_of(M.example_key("val-4-node"))
+        paid = G.distribution_issuance(acc, [("participation", node, ONE)], V2)
         self.refused("key_equals_account_key", acc, don, conv, vals, issuance=paid)
 
     def test_the_exclusion_list(self):
         acc, don, conv, vals = world()
         key = M.example_key("val-5-consensus")
         self.refused("excluded_key", acc, don, conv, vals, exclusion={"keyIds": [M.key_id(key).hex()], "addresses": []})
-        self.refused("excluded_key", acc, don, conv, vals, exclusion={"keyIds": [], "addresses": [acc["team"].hex()]})
+        self.refused("excluded_key", acc, don, conv, vals,
+                     exclusion={"keyIds": [], "addresses": [acc["developer"].hex()]})
         self.check(acc, don, conv, vals, exclusion={"keyIds": [M.key_id(M.example_key("nobody")).hex()], "addresses": []})
 
 
@@ -269,21 +335,17 @@ class ConvertedKeyTest(unittest.TestCase):
 
 
 class PoolVotesTest(unittest.TestCase):
-    """Votes of the pool accounts at the snapshot (votes.md sections 2 to 4; the Community pool of
-    5,000,000 ROOT is not above floor(S x 500 / 10,000) and counts, every larger pool counts nothing).
+    """Votes of the pool accounts at the snapshot (votes.md sections 2 to 4).  The supply threshold is
+    floor(S x 500 / 10,000) = 5,000,000 ROOT.  Each of the six pools of version 2 is above it, so a vote from a
+    pool account has zero weight.  An account of exactly 5,000,000 ROOT is not above it and counts; here it is
+    a participant's account, credited from the participation pool.
 
     The state is the one the reference rebuilds from the distribution genesis; the votes are ordinary
-    VOTE requests of the six pool accounts (two members of three) with the model's stand-in witnesses,
-    applied by the model's blocks.  No real key, signature or altered byte.
+    VOTE requests (two members of three for a pool account, the account key for the participant) with the
+    model's stand-in witnesses, applied by the model's blocks.  No real key, signature or altered byte."""
 
-    The Team pool is taken as it is in the genesis block: 20,000,000 liquid ROOT, so it carries no
-    weight.  The team lock is not part of the genesis block; once the time-locked transfer type has
-    placed 18,000,000 ROOT in the lock, 2,000,000 liquid ROOT stay in the Team account, under the
-    threshold, and its vote counts.  The Team entry of BIG changes then and is to be rewritten."""
-
-    CAN = ("community",)
-    # "team" is a genesis balance here (see the class text); it leaves this list with the team lock.
-    BIG = ("security", "team", "developer", "campaigns", "reserve")
+    HOLDER_KEY = M.example_key("holder-account")
+    HOLDER = M.address_of(HOLDER_KEY)
 
     @classmethod
     def setUpClass(cls):
@@ -294,10 +356,10 @@ class PoolVotesTest(unittest.TestCase):
         cls.acc = acc
         cls.donations = donations
         bundle = {
-            "chainId": 27668, "networkName": "rehearsal", "epoch": 0, "nonce": "01" * 32,
-            "donations": [d.hex() for d in donations],
+            "format": V2, "chainId": 27668, "hrp": "tice", "networkName": "rehearsal", "epoch": 0,
+            "nonce": "01" * 32, "donations": [d.hex() for d in donations],
             "pools": {k: v.hex() for k, v in acc.items()},
-            "lines": [],
+            "lines": [{"pool": "participation", "recipient": cls.HOLDER.hex(), "amount": str(5_000_000 * ONE)}],
             "conversions": [M.encode_t(t, None).hex() for t in conv],
             "names": [],
             "validators": [M.encode_t(t, None).hex() for t in vals],
@@ -315,83 +377,91 @@ class PoolVotesTest(unittest.TestCase):
         ranked = sorted(st.validators)
         return sorted(st.validators[a].name for a in ranked[first:first + count])
 
-    def vote(self, st, pool, names):
-        a = self.acc[pool]
-        t = Tx(2, 2, st.accounts[a].nonce + 1, a, 0, {"entries": [(n, 500) for n in names]},
-               witness=[Entry(0), Entry(1)])
+    def vote(self, st, sender, names, witness):
+        t = Tx(2, 2, st.accounts[sender].nonce + 1, sender, 0, {"entries": [(n, 500) for n in names]},
+               witness=witness)
         t.fee = self.model.fee_floor(t, st.height + 1)
         return t
 
     def by_name(self, st, weights):
         return {st.validators[a].name: w for a, w in weights.items()}
 
-    def test_the_genesis_holds_the_pools_and_the_community_pool_is_exactly_at_the_threshold(self):
+    def test_every_pool_is_above_the_threshold_and_the_participant_is_exactly_at_it(self):
         st = self.fresh()
-        self.assertEqual(st.accounts[self.acc["community"]].root(), 5_000_000 * ONE)
-        self.assertEqual(st.accounts[self.acc["security"]].root(), 30_000_000 * ONE)
+        held = {pool: st.accounts[a].root() for pool, a in self.acc.items()}
+        self.assertEqual(held, {"security": 30_000_000 * ONE, "developer": 20_000_000 * ONE,
+                                "participation": 15_000_000 * ONE, "campaigns": 10_000_000 * ONE,
+                                "reserve": 10_000_000 * ONE, "community": 10_000_000 * ONE})
         self.assertEqual(M.supply_now(st), 10**26)
         threshold = M.mul_div(M.supply_now(st), 500, 10_000)
         self.assertEqual(threshold, 5_000_000 * ONE)
-        for pool in self.BIG:
-            self.assertGreaterEqual(st.accounts[self.acc[pool]].root(), 10_000_000 * ONE)
+        self.assertGreater(min(held.values()), threshold)
+        self.assertEqual(st.accounts[self.HOLDER].root(), threshold)
 
-    def test_the_community_vote_counts_and_a_larger_pool_changes_nothing(self):
+    def test_a_vote_at_the_threshold_counts_and_a_pool_changes_nothing(self):
         st = self.fresh()
         names = self.picks(st, 0)
+        for a in self.acc.values():
+            st.accounts[a].vote = [(n, 500) for n in names]
         self.assertEqual(self.model.vote_weights(st), {})
-        st.accounts[self.acc["community"]].vote = [(n, 500) for n in names]
+        st.accounts[self.HOLDER].vote = [(n, 500) for n in names]
         weights = self.by_name(st, self.model.vote_weights(st))
         self.assertEqual(sorted(weights), names)
-        # exactly at the threshold: the whole pool is shared, 5% of 5,000,000 ROOT to each of the twenty
+        # exactly at the threshold: the whole account is shared, 5% of 5,000,000 ROOT to each of the twenty
         self.assertEqual(sum(weights.values()), 5_000_000 * ONE)
         self.assertEqual(set(weights.values()), {250_000 * ONE})
-        before = self.model.vote_weights(st)
-        for pool in self.BIG:
-            st.accounts[self.acc[pool]].vote = [(n, 500) for n in names]
-            self.assertEqual(self.model.vote_weights(st), before, pool)
 
     def test_one_unit_above_the_threshold_counts_nothing(self):
         st = self.fresh()
         names = self.picks(st, 0)
-        community = st.accounts[self.acc["community"]]
-        community.vote = [(n, 500) for n in names]
-        # one more base unit issued to the pool: S = 10^26 + 1, floor(S x 500 / 10,000) is unchanged
-        community.balances[M.ROOT] += 1
+        holder = st.accounts[self.HOLDER]
+        holder.vote = [(n, 500) for n in names]
+        # one more base unit issued to the account: S = 10^26 + 1, floor(S x 500 / 10,000) is unchanged
+        holder.balances[M.ROOT] += 1
         st.supply[M.ROOT]["issued"] += 1
         st.supply[M.ROOT]["hosted"] += 1
         self.assertEqual(M.mul_div(M.supply_now(st), 500, 10_000), 5_000_000 * ONE)
         self.assertEqual(self.model.vote_weights(st), {})
 
-    def test_the_votes_of_the_pools_in_a_block_rank_the_validators_of_the_community_vote_first(self):
+    def test_the_votes_of_the_pools_change_no_rank(self):
+        st = self.fresh()
+        before = st.copy()
+        self.model.start_round(before, 2)
+        for a in self.acc.values():
+            st.accounts[a].vote = [(n, 500) for n in self.picks(st, 33)]
+        self.model.start_round(st, 2)
+        self.assertEqual(st.round.seated, before.round.seated)
+
+    def test_the_votes_in_a_block_rank_the_validators_of_the_counted_vote_first(self):
         st = self.fresh()
         m = self.model
-        by_address = sorted(st.validators)
-        community_names = self.picks(st, 33)  # the twenty validators with the highest addresses
-        other_names = self.picks(st, 0)
-        # without a vote the round-2 ranking is by address: the community's picks are not among the first twenty
+        counted = self.picks(st, 33)  # the twenty validators with the highest addresses
+        others = self.picks(st, 0)
+        # the control: before the votes none of the counted picks is among the first twenty
         control = st.copy()
         m.start_round(control, 2)
-        self.assertEqual(control.round.seated[:20], by_address[:20])
-        txs = [self.vote(st, "community", community_names)] + [self.vote(st, p, other_names) for p in self.BIG]
+        self.assertFalse(set(counted) & {st.validators[a].name for a in control.round.seated[:20]})
+        txs = [self.vote(st, self.HOLDER, counted, [Entry(0, self.HOLDER_KEY)])]
+        txs += [self.vote(st, a, others, [Entry(0), Entry(1)]) for a in self.acc.values()]
         timestamp = lambda s: s.last_timestamp + self.cfg.block_time  # noqa: E731
         blk = m.forge_block(st, txs, timestamp(st))
         st, _ = m.apply_block(st, blk)
         while st.height < 53:
             st, _ = m.apply_block(st, m.forge_block(st, [], timestamp(st)))
         self.assertEqual(st.round.number, 2)
-        paid = st.accounts[self.acc["community"]].root()
+        paid = st.accounts[self.HOLDER].root()
         self.assertEqual(5_000_000 * ONE - paid, txs[0].fee)
-        # the supply has grown by the rewards, the threshold with it; the pool is still not above it
+        # the supply has grown by the rewards, the threshold with it; the account is still not above it
         self.assertLessEqual(paid, M.mul_div(M.supply_now(st), 500, 10_000))
         weights = self.by_name(st, m.vote_weights(st))
-        self.assertEqual(sorted(weights), community_names)
+        self.assertEqual(sorted(weights), counted)
         self.assertEqual(sum(weights.values()), paid)
         by_weight = sorted(st.validators, key=lambda a: (-m.vote_weights(st).get(a, 0), a))
         self.assertEqual(st.round.seated, by_weight[:53])
-        self.assertEqual(sorted(st.validators[a].name for a in st.round.seated[:20]), community_names)
-        # the votes of the larger pools are recorded and carry no weight
-        for pool in self.BIG:
-            self.assertEqual([n for n, _ in st.accounts[self.acc[pool]].vote], other_names)
+        self.assertEqual(sorted(st.validators[a].name for a in st.round.seated[:20]), counted)
+        # the votes of the pools are recorded and carry no weight
+        for a in self.acc.values():
+            self.assertEqual([n for n, _ in st.accounts[a].vote], others)
 
 
 class InputsTest(unittest.TestCase):
@@ -404,6 +474,27 @@ class InputsTest(unittest.TestCase):
         with self.assertRaises(Refusal) as raised:
             G._address_input(A.address_text(raw, "ice"), "tice")
         self.assertEqual(raised.exception.code, "bad_input")
+
+    def test_a_name_given_twice_in_one_object_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "distribution.json")
+
+            def read(text):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                return G._read_json(path)
+
+            for text in ('{"a": 1, "a": 2}',
+                         '{"pools": {"developer": "x", "security": "y", "developer": "z"}}',
+                         '{"lines": [{"pool": "p", "amount": "1"}], "lines": []}',
+                         '{"lines": [{"amount": "1", "pool": "p", "amount": "2"}]}',
+                         '{"a": 1, "\\u0061" : 2}'):
+                with self.assertRaises(Refusal, msg=text) as raised:
+                    read(text)
+                self.assertEqual(raised.exception.code, "bad_input")
+            # the same name in other objects, a name as a value or inside a text is not given twice
+            text = '{"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": "\\"a\\": 1, \\"a\\": 2"}'
+            self.assertEqual(read(text), {"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": '"a": 1, "a": 2'})
 
     def test_an_amount_is_plain_digits(self):
         self.assertEqual(parse_amount_text("1000"), 1000)

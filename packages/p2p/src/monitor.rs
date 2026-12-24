@@ -41,6 +41,7 @@ use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::limits::DOWNLOAD_PARALLEL;
 use heartwood_p2p_wire::replies::{DiscoveryCandidate as Candidate, PeerAddress};
 use indexmap::IndexMap;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::broadcaster::{self, grouped, plural};
@@ -206,15 +207,25 @@ impl AdaptiveTimeout {
     /// known, `factor` times their median clamped to `min` to `max` and never above `configured`;
     /// else the timeout itself, which is no deadline.
     pub fn first_attempt(self, attempts: &[Duration], configured: Duration) -> Duration {
-        match (self, median(attempts)) {
-            (AdaptiveTimeout::Median { factor, min, max }, Some(typical))
-                if attempts.len() >= ADAPT_AFTER =>
-            {
+        match median(attempts).filter(|_| attempts.len() >= ADAPT_AFTER) {
+            Some(typical) => self.of_typical(typical, configured),
+            None => self.later_attempts(configured),
+        }
+    }
+
+    /// For `Median`, `factor` times `typical` clamped to `min` to `max` and never above
+    /// `configured`: the deadline of a chunk's first getBlocks to a peer whose median attempt is
+    /// `typical`, and of a last chunk's first one once another chunk of the same download gave
+    /// blocks in `typical`, its quickest reply. For `Fixed`, its timeout, which is no deadline.
+    pub fn of_typical(self, typical: Duration, configured: Duration) -> Duration {
+        match self {
+            AdaptiveTimeout::Median { factor, min, max } => {
                 let ceiling = max.min(configured);
-                let floor = min.min(ceiling);
-                typical.saturating_mul(factor).clamp(floor, ceiling)
+                typical
+                    .saturating_mul(factor)
+                    .clamp(min.min(ceiling), ceiling)
             }
-            _ => self.later_attempts(configured),
+            AdaptiveTimeout::Fixed(fixed) => fixed,
         }
     }
 
@@ -328,6 +339,11 @@ struct Chunk<'a> {
     timeout: Option<Duration>,
     /// When the chunk's next peer is asked while the first attempt still runs (`None`: never).
     deadline: Option<Duration>,
+    /// Whether the first attempt of a last chunk has the deadline of the download's quickest
+    /// reply ([`AdaptiveTimeout::of_typical`]), once another chunk has given blocks.
+    late_deadline: bool,
+    /// The quickest reply of the download that gave blocks so far.
+    quickest: &'a watch::Sender<Option<Duration>>,
     /// The lowest index of a chunk that failed (`usize::MAX`: none yet).
     failed: &'a AtomicUsize,
 }
@@ -1110,7 +1126,9 @@ where
         let chunks = missing.max(1).min(peers.len()).min(parallel);
         let start = |i: usize| from.saturating_add(u64::from(size).saturating_mul(i as u64));
         let end = |i: usize| start(i).saturating_add(size.into());
+        let (quickest, adaptive) = (watch::Sender::new(None), timeout.is_none());
         let (failed, mut jobs, mut names) = (AtomicUsize::new(usize::MAX), Vec::new(), Vec::new());
+        let adaptive = adaptive && matches!(self.policy.timeout, AdaptiveTimeout::Median { .. });
         for (i, first) in peers.iter().take(chunks).enumerate() {
             let last = i.saturating_add(1) == chunks;
             let key = range_key(start(i).saturating_add(1), (!last).then(|| end(i)));
@@ -1136,8 +1154,11 @@ where
                 last,
                 request,
                 timeout,
-                // A last chunk's empty answer is its answer, and a lone peer has no next one.
+                // A last chunk's empty answer is its answer only once its first attempt has
+                // ended, and a lone peer has no next one.
                 deadline: deadline.filter(|_| !last && to_try.len() > 1),
+                late_deadline: adaptive && last && to_try.len() > 1,
+                quickest: &quickest,
                 failed: &failed,
             };
             jobs.push(self.download_chunk(cached, chunk, to_try));
@@ -1251,6 +1272,31 @@ where
         (timeout, (first < later).then_some(first))
     }
 
+    /// When the first attempt of a last chunk, asked at `asked` with the timeout `had`, passes its
+    /// deadline: the policy's multiple of the download's quickest reply that gave blocks
+    /// ([`AdaptiveTimeout::of_typical`]), waited for; never while there is none, or while the
+    /// deadline is not shorter than `had`.
+    async fn quickest_deadline(
+        &self,
+        quickest: &watch::Sender<Option<Duration>>,
+        asked: Instant,
+        had: Duration,
+    ) -> Duration {
+        let (mut seen, configured) = (quickest.subscribe(), self.p.options.get_blocks_timeout);
+        loop {
+            let typical = *seen.borrow_and_update();
+            let wait = typical.map(|typical| self.policy.timeout.of_typical(typical, configured));
+            let wait = wait.filter(|wait| *wait < had);
+            let left = wait.map(|wait| wait.saturating_sub(asked.elapsed()));
+            tokio::select! {
+                () = sleep(left.unwrap_or_default()), if left.is_some() => {
+                    return wait.unwrap_or(had);
+                }
+                _ = seen.changed() => {}
+            }
+        }
+    }
+
     /// Remember an attempt of the peer at `ip` that took `time`: its reply time, or the timeout
     /// it had when it `failed` to give blocks.
     fn remember_attempt(&self, ip: IpAddr, time: Duration, failed: bool) {
@@ -1268,7 +1314,9 @@ where
     /// failed, and the chunk goes on. A first attempt that passes the chunk's deadline is
     /// remembered as failed at the deadline and runs on to its own timeout, as the reference's
     /// would, so the peer sees no shorter timeout; meanwhile the next peers are asked, and when
-    /// none gives blocks the first attempt's answer is the chunk's.
+    /// none gives blocks the first attempt's answer is the chunk's. A last chunk's first attempt
+    /// has a deadline once another chunk gave blocks (the policy's multiple of the quickest
+    /// reply), and a later peer's empty answer is the chunk's only once the first has ended.
     async fn download_chunk(
         &self,
         cached: Option<Vec<DownloadedBlock>>,
@@ -1287,7 +1335,7 @@ where
         };
         let had = chunk.timeout.filter(|timeout| !timeout.is_zero());
         let had = had.unwrap_or(self.p.options.get_blocks_timeout);
-        let mut running = None;
+        let (mut running, mut empty_later) = (None, false);
         for (attempt, peer) in peers.iter().enumerate() {
             printed = format!("{}:{}", peer.ip(), peer.port());
             // An attempt is timed from its emission, after the outgoing limiter's wait.
@@ -1296,35 +1344,53 @@ where
             }
             let asked = Instant::now();
             let deadline = chunk.deadline.filter(|_| attempt == 0);
-            let reply = match deadline {
-                None => self.p.client.get_peer_blocks(peer, request).await,
-                Some(deadline) => {
-                    let (client, asking) = (Arc::clone(&self.p.client), peer.clone());
-                    let ask = async move { client.get_peer_blocks(&asking, request).await };
-                    let mut task = self.p.runtime.spawn(ask);
-                    match timeout(deadline, &mut task).await {
-                        Ok(joined) => joined_reply(joined),
-                        Err(_) => {
-                            self.remember_attempt(peer.ip(), deadline, true);
-                            running = Some((task, peer.clone(), asked));
-                            if !reference && failed.load(SeqCst) < index {
-                                if log {
-                                    report_attempt(key, None, true);
-                                }
-                                break;
-                            }
-                            if log {
-                                let ms = deadline.as_millis();
-                                debug!(
-                                    "Asking another peer for blocks {key}: no answer in {ms} ms"
-                                );
-                            }
-                            continue;
+            let raced = attempt == 0 && (deadline.is_some() || chunk.late_deadline);
+            let reply = if !raced {
+                self.p.client.get_peer_blocks(peer, request).await
+            } else {
+                let (client, asking) = (Arc::clone(&self.p.client), peer.clone());
+                let ask = async move { client.get_peer_blocks(&asking, request).await };
+                let mut task = self.p.runtime.spawn(ask);
+                let passed = async {
+                    match deadline {
+                        Some(deadline) => {
+                            sleep(deadline).await;
+                            deadline
                         }
+                        None => self.quickest_deadline(chunk.quickest, asked, had).await,
+                    }
+                };
+                let outcome = tokio::select! {
+                    biased;
+                    joined = &mut task => Ok(joined),
+                    deadline = passed => Err(deadline),
+                };
+                match outcome {
+                    Ok(joined) => joined_reply(joined),
+                    Err(deadline) => {
+                        self.remember_attempt(peer.ip(), deadline, true);
+                        running = Some((task, peer.clone(), asked));
+                        if !reference && failed.load(SeqCst) < index {
+                            if log {
+                                report_attempt(key, None, true);
+                            }
+                            break;
+                        }
+                        if log {
+                            let ms = deadline.as_millis();
+                            debug!("Asking another peer for blocks {key}: no answer in {ms} ms");
+                        }
+                        continue;
                     }
                 }
             };
             let why = match self.judge(&chunk, peer, reply, asked, had) {
+                // A later peer's empty answer to a last chunk counts only once its first attempt
+                // has ended: a peer that is behind has nothing for it.
+                Ok(blocks) if blocks.is_empty() && running.is_some() => {
+                    (returned, empty_later) = (true, true);
+                    "Peer did not return any block".to_owned()
+                }
                 Ok(blocks) => return Ok(blocks),
                 Err((why, empty)) => {
                     returned |= empty;
@@ -1355,6 +1421,9 @@ where
                     }
                 }
             }
+        }
+        if empty_later {
+            return Ok(Vec::new());
         }
         failed.fetch_min(index, SeqCst);
         if !returned {
@@ -1402,6 +1471,12 @@ where
                 ("Peer returned fewer blocks than asked".to_owned(), false)
             }
             Ok(blocks) if !blocks.is_empty() || chunk.last => {
+                let took = asked.elapsed();
+                chunk.quickest.send_if_modified(|quickest| {
+                    let quicker = !blocks.is_empty() && quickest.is_none_or(|q| took < q);
+                    *quickest = if quicker { Some(took) } else { *quickest };
+                    quicker
+                });
                 let replied = peer.with(|p| p.latency).filter(|_| !blocks.is_empty());
                 if self.fell_short_of_claim(chunk, peer, &blocks) {
                     // The last chunk has no length to compare against, so the blocks are taken;
@@ -1565,9 +1640,10 @@ where
         join_all(peers.iter().map(|peer| client.post_block(peer, block))).await;
     }
 
-    /// Broadcast `transactions` to every peer, in batches of `maxTransactionsPerRequest`.
+    /// Broadcast `transactions` to every peer, in batches of [`crate::options::POST_BATCH`],
+    /// whatever `maxTransactionsPerRequest` is.
     pub fn broadcast_transactions(&self, transactions: &[ChainTransaction]) {
-        let (peers, batch) = (self.all(), self.p.options.max_transactions_per_request);
+        let (peers, batch) = (self.all(), crate::options::POST_BATCH);
         broadcaster::broadcast_transactions(self.p.client.as_ref(), &peers, transactions, batch);
     }
 

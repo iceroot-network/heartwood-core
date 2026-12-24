@@ -140,6 +140,19 @@ fn forger_restarting(state: RoleState, kinds: Vec<LineKind>) -> FakeView {
     view
 }
 
+/// A running forger after 4 restarts and `seconds` run, whose log is written at level warning:
+/// it holds no line of a good start, whether the start was good or not.
+fn quiet_log(seconds: u64) -> FakeView {
+    let mut view = forger_restarting(RUNNING, Vec::new());
+    if let Some(Ok(facts)) = view.processes.get_mut(&Role::Forger) {
+        facts.row.uptime = Some(std::time::Duration::from_secs(seconds));
+    }
+    if let Some(Ok(log)) = view.logs.get_mut(&Role::Forger) {
+        log.file_level = Some(Level::Warning);
+    }
+    view
+}
+
 /// A forger in `state` whose error capture holds a line the doctor does not read.
 fn unread_capture(state: RoleState) -> FakeView {
     let mut view = captured(Vec::new(), state);
@@ -618,6 +631,18 @@ pub fn cases() -> Vec<Case> {
                 }
                 view
             },
+            &[(F, Status::Fail, "record-invalid")],
+        ),
+        case(
+            "start: the forger restarted, its log hides info lines, a minute run",
+            "forger.start-errors",
+            quiet_log(60),
+            &[(F, Status::Pass, "none")],
+        ),
+        case(
+            "start: the forger restarted, its log hides info lines, 20 s run",
+            "forger.start-errors",
+            quiet_log(20),
             &[(F, Status::Fail, "record-invalid")],
         ),
         case(

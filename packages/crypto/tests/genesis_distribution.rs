@@ -7,6 +7,8 @@
 //! another ceremony by a valid key. A case that needs an altered byte, a changed signature or a
 //! changed block is not here; a separate list of cases to run by hand holds it.
 
+#[path = "common/distribution_v1.rs"]
+mod distribution_v1;
 #[path = "common/distribution_world.rs"]
 mod distribution_world;
 
@@ -15,7 +17,6 @@ use distribution_world::*;
 use std::collections::HashMap;
 use std::process::Command;
 
-use heartwood_crypto::Milestones;
 use heartwood_crypto::blocks::decode_genesis_block;
 use heartwood_crypto::genesis::devnet;
 use heartwood_crypto::genesis::distribution::{
@@ -30,6 +31,7 @@ use heartwood_crypto::transactions::builders::Builder;
 use heartwood_crypto::transactions::codec::TxRules;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{MemberKey, public_key_of};
+use heartwood_crypto::{Milestones, Network};
 use heartwood_primitives::mldsa::MlDsaSeed;
 use heartwood_primitives::signing::AnySecretKey;
 use heartwood_primitives::{Address, Amount, Hrp, KeyRole, hex};
@@ -113,7 +115,7 @@ fn the_body_holds_the_four_groups_and_only_section_4_7_types() {
 }
 
 #[test]
-fn the_seven_pools_hold_their_amounts_and_the_supply_is_ten_to_the_26() {
+fn the_six_pools_hold_their_amounts_and_the_supply_is_ten_to_the_26() {
     let world = world();
     let mut issued: HashMap<[u8; 32], u128> = HashMap::new();
     for tx in decoded(&world.output) {
@@ -126,12 +128,16 @@ fn the_seven_pools_hold_their_amounts_and_the_supply_is_ten_to_the_26() {
     assert_eq!(issued.values().sum::<u128>(), 10u128.pow(26));
     let held = |pool: Pool| issued[&world.plan.account(pool).expect("an account")];
     assert_eq!(held(Pool::Security), (30_000_000 - 25_000) * ONE_ROOT);
-    assert_eq!(held(Pool::Team), 20_000_000 * ONE_ROOT);
-    assert_eq!(held(Pool::Developer), (15_000_000 - 10_000) * ONE_ROOT);
+    assert_eq!(held(Pool::Developer), (20_000_000 - 10_000) * ONE_ROOT);
+    // What is not credited to participants stays in the pool's own account. The reserve does not take it.
+    assert_eq!(
+        held(Pool::Participation),
+        (20_000_000 - 3_500_000) * ONE_ROOT
+    );
     assert_eq!(held(Pool::Campaigns), 10_000_000 * ONE_ROOT);
-    assert_eq!(held(Pool::Community), 5_000_000 * ONE_ROOT);
-    // The reserve: its 10,000,000 and the 6,500,000 of the participation pool nobody earned.
-    assert_eq!(held(Pool::Reserve), (10_000_000 + 6_500_000) * ONE_ROOT);
+    assert_eq!(held(Pool::Reserve), 10_000_000 * ONE_ROOT);
+    assert_eq!(held(Pool::Community), 10_000_000 * ONE_ROOT);
+    assert_eq!(world.plan.account(Pool::Team), None);
     for line in &world.plan.lines {
         assert_eq!(issued[&line.recipient], line.amount);
     }
@@ -167,7 +173,7 @@ fn a_request_signed_under_another_ceremony_by_a_valid_key_is_refused() {
     inputs.validator_requests[7] = elsewhere.validator(7);
     assert_eq!(build_code(&inputs, &world.plan), "bad_signature");
     let mut inputs = world.inputs.clone();
-    inputs.pool_conversions[2] = elsewhere.two_of_three("pool/developer");
+    inputs.pool_conversions[1] = elsewhere.two_of_three("pool/developer");
     assert_eq!(build_code(&inputs, &world.plan), "bad_signature");
 }
 
@@ -237,7 +243,7 @@ fn a_conversion_of_another_account_or_a_second_conversion_is_refused() {
 fn a_donation_account_equal_to_a_pool_account_or_allocated_is_refused() {
     let world = world();
     let mut same = world.plan.clone();
-    same.accounts[1] = (Pool::Team, address("donation/0/account"));
+    same.accounts[1].1 = address("donation/0/account");
     assert_eq!(build_code(&world.inputs, &same), "donation_not_distinct");
     let mut paid = world.plan.clone();
     paid.lines.push(PoolLine {
@@ -256,7 +262,7 @@ fn the_pool_accounts_must_be_six_and_the_lines_within_their_pools() {
     assert_eq!(build_code(&world.inputs, &short), "pool_account_missing");
     let mut over = world.plan.clone();
     over.lines
-        .push(line(Pool::Participation, "participant/9", 7_000_000));
+        .push(line(Pool::Participation, "participant/9", 17_000_000));
     assert_eq!(build_code(&world.inputs, &over), "pool_overdrawn");
 }
 
@@ -283,7 +289,7 @@ fn a_key_on_the_exclusion_list_is_refused() {
         ),
         (
             "a pool member key",
-            listed(vec![key_id("pool/team/member/1")], vec![]),
+            listed(vec![key_id("pool/developer/member/1")], vec![]),
         ),
         (
             "a donation member key",
@@ -295,7 +301,7 @@ fn a_key_on_the_exclusion_list_is_refused() {
         ),
         (
             "a pool account address",
-            listed(vec![], vec![address("pool/team/account")]),
+            listed(vec![], vec![address("pool/developer/account")]),
         ),
     ] {
         assert_eq!(build_code(&inputs, &world.plan), "excluded_key", "{what}");
@@ -335,7 +341,7 @@ fn a_validator_key_equal_to_an_account_key_is_refused() {
     member.validator_requests[2] = desk.registration(
         "validator/2/account",
         &validator_name(2),
-        "pool/team/member/0",
+        "pool/developer/member/0",
         "validator/2/node",
     );
     assert_eq!(build_code(&member, &world.plan), "key_in_use");
@@ -437,7 +443,7 @@ fn two_pool_accounts_may_share_their_three_member_keys() {
         .map(|i| format!("shared-signers/member/{i}"))
         .collect();
     let mut inputs = world.inputs.clone();
-    for (slot, pool) in [(1, "team"), (2, "developer")] {
+    for (slot, pool) in [(1, "developer"), (2, "participation")] {
         inputs.pool_conversions[slot] = desk.conversion(&format!("pool/{pool}"), 2, &shared);
     }
     let output = build_distribution(&inputs, &world.plan, &fixture()).expect("it builds");
@@ -545,7 +551,9 @@ fn bundle(inputs: &GenesisInputs, plan: &DistributionPlan) -> Value {
         .map(|label| hex::encode(&donation_account(label)))
         .collect();
     json!({
+        "format": plan.profile.format,
         "chainId": inputs.network.chain_id,
+        "hrp": inputs.network.hrp.as_str(),
         "networkName": inputs.network.name,
         "epoch": inputs.network.epoch_seconds,
         "nonce": hex::encode(&inputs.ceremony_nonce),
@@ -614,7 +622,10 @@ fn a_pool_or_donation_account_registering_a_name_or_a_validator_is_refused_by_bo
     // the three members of the converted account; the profile refuses them by the sender.
     let world = world();
     let desk = Desk::new(NONCE);
-    for (name, label) in [("pool-name", "pool/team"), ("donation-name", "donation/1")] {
+    for (name, label) in [
+        ("pool-name", "pool/developer"),
+        ("donation-name", "donation/1"),
+    ] {
         let mut inputs = world.inputs.clone();
         inputs
             .names
@@ -725,7 +736,7 @@ fn idref_refuses_what_the_policy_refuses() {
     );
 
     let mut same = plan.clone();
-    same.accounts[1] = (Pool::Team, address("donation/0/account"));
+    same.accounts[1].1 = address("donation/0/account");
     both_refuse("same", inputs, &same, "donation_not_distinct");
 
     let mut extra = inputs.clone();
@@ -733,28 +744,38 @@ fn idref_refuses_what_the_policy_refuses() {
     both_refuse("extra", &extra, plan, "conversion_extra");
 
     let mut twice = inputs.clone();
-    twice.pool_conversions.push(desk.two_of_three("pool/team"));
+    twice
+        .pool_conversions
+        .push(desk.two_of_three("pool/developer"));
     both_refuse("twice", &twice, plan, "conversion_duplicate");
 
     both_refuse(
         "overdrawn",
         inputs,
-        &paying(Pool::Participation, raw_address("participant/9"), 7_000_000),
+        &paying(
+            Pool::Participation,
+            raw_address("participant/9"),
+            17_000_000,
+        ),
         "pool_overdrawn",
     );
-    both_refuse(
-        "not-chargeable",
-        inputs,
-        &paying(Pool::Team, raw_address("participant/8"), 1),
-        "pool_not_chargeable",
-    );
+    // A pool that takes no lines, and a pool that version 2 does not have.
+    for (name, pool) in [("not-chargeable", Pool::Campaigns), ("no-pool", Pool::Team)] {
+        both_refuse(
+            name,
+            inputs,
+            &paying(pool, raw_address("participant/8"), 1),
+            "pool_not_chargeable",
+        );
+    }
 
     let mut short = plan.clone();
     short.accounts.pop();
     both_refuse("account-missing", inputs, &short, "pool_account_missing");
 
-    // The order of the checks of the plan: an account for a pool that holds none, then a pool or an
-    // address twice, then a missing account, whatever the order of the entries.
+    // The order of the checks of the plan: an account for a pool that has none (version 2 has no team
+    // pool), then a pool or an address twice, then a missing account, whatever the order of the
+    // entries.
     let mut shared = plan.clone();
     shared.accounts[1].1 = shared.accounts[0].1;
     both_refuse("shared", inputs, &shared, "pool_account_duplicate");
@@ -771,7 +792,7 @@ fn idref_refuses_what_the_policy_refuses() {
     let mut shared_and_unexpected = shared.clone();
     shared_and_unexpected
         .accounts
-        .push((Pool::Participation, raw_address("participation/account")));
+        .push((Pool::Team, raw_address("team/account")));
     both_refuse(
         "shared-and-unexpected",
         inputs,
@@ -781,7 +802,7 @@ fn idref_refuses_what_the_policy_refuses() {
     let mut unexpected = plan.clone();
     unexpected
         .accounts
-        .push((Pool::Participation, raw_address("participation/account")));
+        .push((Pool::Team, raw_address("team/account")));
     both_refuse("unexpected", inputs, &unexpected, "pool_account_unexpected");
 
     // A line of 0, and two lines of 2^127 base units each, which sum beyond a u128.
@@ -801,7 +822,7 @@ fn idref_refuses_what_the_policy_refuses() {
 
 #[test]
 fn a_converted_key_named_again_as_a_member_builds_alike_and_is_no_validator_key() {
-    // The donation account converts naming the Team pool's account key (converted away) as a
+    // The donation account converts naming the Developer pool's account key (converted away) as a
     // member: accepted, and the reference builds the same block. The same key as the consensus key
     // of a validator is `key_equals_account_key` in the profile, on both sides, before the builder's
     // `key_in_use` is reached.
@@ -809,7 +830,7 @@ fn a_converted_key_named_again_as_a_member_builds_alike_and_is_no_validator_key(
     let desk = Desk::new(NONCE);
     let (inputs, plan) = (&world.inputs, &world.plan);
     let members = [
-        "pool/team/account".to_owned(),
+        "pool/developer/account".to_owned(),
         "donation/1/member/1".to_owned(),
         "donation/1/member/2".to_owned(),
     ];
@@ -828,7 +849,7 @@ fn a_converted_key_named_again_as_a_member_builds_alike_and_is_no_validator_key(
     used.validator_requests[3] = desk.registration(
         "validator/3/account",
         &validator_name(3),
-        "pool/team/account",
+        "pool/developer/account",
         "validator/3/node",
     );
     both_refuse("named-then-used", &used, plan, "key_equals_account_key");
@@ -883,4 +904,136 @@ fn idref_refuses_the_seat_count_and_the_donation_count_of_the_milestones() {
         &world.plan,
         "distribution_donations",
     );
+}
+
+// ---- the versions of the profile ---------------------------------------------------------------
+
+/// The rehearsal inputs with another chain id and address prefix. The version is judged before the
+/// ceremony and the signatures, so the requests are not signed again.
+fn inputs_on(chain_id: u64, hrp: Hrp) -> GenesisInputs {
+    let mut inputs = world().inputs.clone();
+    inputs.network.chain_id = chain_id;
+    inputs.network.hrp = hrp;
+    inputs
+}
+
+/// The reference rebuilds `output` from `inputs` and `plan`: the same block and the same hash.
+fn reference_rebuilds(
+    name: &str,
+    inputs: &GenesisInputs,
+    plan: &DistributionPlan,
+    output: &GenesisOutput,
+) {
+    let answer = idref(&bundle(inputs, plan), name);
+    assert_eq!(answer["refusal"], Value::Null, "{name}: {answer}");
+    assert_eq!(answer["block"], hex::encode(&output.block.bytes), "{name}");
+    assert_eq!(
+        answer["genesisHash"],
+        hex::encode(&output.genesis_hash),
+        "{name}"
+    );
+}
+
+#[test]
+fn version_1_builds_no_new_genesis() {
+    let plan = distribution_v1::plan();
+    for (chain_id, hrp) in [(27_668, Hrp::Tice), (17_668, Hrp::Tice), (7_668, Hrp::Ice)] {
+        assert_eq!(
+            build_code(&inputs_on(chain_id, hrp), &plan),
+            "distribution_profile",
+            "{chain_id}"
+        );
+    }
+    // The plan is judged before its version.
+    let mut short = plan.clone();
+    short.accounts.pop();
+    assert_eq!(build_code(&world().inputs, &short), "pool_account_missing");
+}
+
+#[test]
+fn version_1_is_no_distribution_of_mainnet() {
+    // The chain id of mainnet or its address prefix is enough. The policy, the verification and the
+    // reference refuse it alike.
+    let plan = distribution_v1::plan();
+    for (name, chain_id, hrp) in [
+        ("mainnet", 7_668, Hrp::Ice),
+        ("mainnet-chain-id", 7_668, Hrp::Tice),
+        ("mainnet-prefix", 27_668, Hrp::Ice),
+    ] {
+        let inputs = inputs_on(chain_id, hrp);
+        let judged = check_policy(&inputs, &plan, &fixture()).unwrap_err();
+        assert_eq!(judged.code(), "distribution_profile", "{name}");
+        let verified = verify_distribution(&world().output, &inputs, &plan, &fixture());
+        assert_eq!(
+            verified.unwrap_err().code(),
+            "distribution_profile",
+            "{name}"
+        );
+        let answer = idref(&bundle(&inputs, &plan), name);
+        assert_eq!(answer["refusal"], "distribution_profile", "{name}");
+    }
+}
+
+#[test]
+fn version_2_builds_and_verifies_under_the_chain_id_and_the_prefix_of_mainnet() {
+    // The keys, the names and the lines are the synthetic ones of the rehearsal.
+    let network = Network {
+        chain_id: 7_668,
+        hrp: Hrp::Ice,
+        ..network()
+    };
+    let plan = &world().plan;
+    let desk = Desk::on(&network, NONCE);
+    let inputs = GenesisInputs {
+        network,
+        ..inputs_for(&desk, plan)
+    };
+    let output = build_distribution(&inputs, plan, &fixture()).expect("it builds");
+    verify_distribution(&output, &inputs, plan, &fixture()).expect("it verifies");
+    reference_rebuilds("version-2-mainnet", &inputs, plan, &output);
+}
+
+/// The manifest's `distribution` digest of `distribution_v1::plan`: the labels, the accounts and the
+/// amounts of the pools in their order, then the bound lines.
+const V1_DISTRIBUTION: &str = "7219d828474138839789cbd2bbaa3f3e4df89c1e1eb336aa683f562657144224";
+
+/// The genesis hash of `distribution_v1::world` on the rehearsal network, and with the chain id of the
+/// public test network.
+const V1_GENESIS_HASHES: [(u64, &str); 2] = [
+    (
+        27_668,
+        "31507ba6a309333e3fdb13bf01cf1b4d09d235287969e41d231ec4a0aa3b8c4e",
+    ),
+    (
+        17_668,
+        "7c25632b67b3340cc3563bce4ca247a9ea0020002688f9112a634ca5f5bb44ba",
+    ),
+];
+
+#[test]
+fn a_genesis_of_format_1_keeps_its_hash_and_its_digest_and_verifies() {
+    // The public test network was started from a genesis of this format. Another value here means that
+    // such a genesis no longer verifies. The reference rebuilds the same block.
+    let mut found = Vec::new();
+    for (chain_id, _) in V1_GENESIS_HASHES {
+        let world = distribution_v1::world(distribution_v1::network_of(chain_id));
+        verify_distribution(&world.output, &world.inputs, &world.plan, &fixture())
+            .unwrap_or_else(|error| panic!("{chain_id}: {error}"));
+        reference_rebuilds(
+            &format!("format-1-{chain_id}"),
+            &world.inputs,
+            &world.plan,
+            &world.output,
+        );
+        let mut entries = world.output.manifest.inputs.iter();
+        let digest = entries.find(|entry| entry.name == "distribution");
+        found.push((
+            chain_id,
+            digest.expect("the entry").sha256.clone(),
+            hex::encode(&world.output.genesis_hash),
+        ));
+    }
+    let kept = V1_GENESIS_HASHES
+        .map(|(chain_id, hash)| (chain_id, V1_DISTRIBUTION.to_owned(), hash.to_owned()));
+    assert_eq!(found, kept);
 }
