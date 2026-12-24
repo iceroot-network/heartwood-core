@@ -196,8 +196,9 @@ fn more_than_two_rounds() -> Duration {
     BLOCK_TIME * (2 * SEATS) + Duration::from_secs(40)
 }
 
+/// Takes about twenty minutes, as the next one does.
 #[test]
-#[ignore = "devnet, about twenty minutes"]
+#[ignore = "devnet"]
 fn a_network_by_slot_with_every_relay_and_forger_stopped_for_over_two_rounds_restarts_and_forges() {
     let _one = ONE_DEVNET.lock().unwrap_or_else(PoisonError::into_inner);
     let scratch = Root::new("by-slot-all");
@@ -217,7 +218,7 @@ fn a_network_by_slot_with_every_relay_and_forger_stopped_for_over_two_rounds_res
 }
 
 #[test]
-#[ignore = "devnet, about twenty minutes"]
+#[ignore = "devnet"]
 fn a_network_by_slot_with_its_forgers_stopped_for_over_two_rounds_forges_again() {
     let _one = ONE_DEVNET.lock().unwrap_or_else(PoisonError::into_inner);
     let scratch = Root::new("by-slot-forgers");
