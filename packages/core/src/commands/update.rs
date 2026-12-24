@@ -396,9 +396,11 @@ impl Run {
         };
         let record = found.ok_or_else(|| refuse("update has installed nothing here"))?;
         let prev = swap::prev_path(&self.target);
+        // A rollback broken off between its record and its rename is finished.
+        let unfinished = swap::rollback_unfinished(&self.target, &record);
         let wanted = record.prev_sha256.as_deref();
         let hash = sha256_file(&prev).map(|h| hex(&h));
-        if !prev.is_file() || wanted.is_none() || hash.as_deref().ok() != wanted {
+        if !unfinished && (!prev.is_file() || wanted.is_none() || hash.as_deref().ok() != wanted) {
             return Err(refuse(&format!(
                 "{} is missing or does not match the SHA-256 in installed.json",
                 prev.display()
@@ -409,7 +411,7 @@ impl Run {
         let current = sha256_file(&self.target)
             .map(|h| hex(&h))
             .map_err(message)?;
-        if current != record.sha256 {
+        if !unfinished && current != record.sha256 {
             let tag = record.tag.as_deref().unwrap_or("an unstamped binary");
             return Err(refuse(&format!(
                 "{} is not the binary update installed (installed.json names {tag}); install the release you want with `heartwood update --to <tag>`",
@@ -422,10 +424,19 @@ impl Run {
         let facts = facts::parse(&text).unwrap_or_default();
         let schema = facts.get("store_schema").and_then(|s| s.parse().ok());
         self.schema(schema)?;
-        let previous = record.previous_tag.as_deref();
+        // A broken-off rollback's record already names the release it goes back to.
+        let previous = match unfinished {
+            true => record.tag.as_deref(),
+            false => record.previous_tag.as_deref(),
+        };
         let back = previous.unwrap_or("an unstamped binary");
-        let tag = record.tag.as_deref().unwrap_or("?");
-        say(format!("roll back {tag} -> {back}"));
+        match unfinished {
+            true => say(format!("finish the rollback to {back}")),
+            false => say(format!(
+                "roll back {} -> {back}",
+                record.tag.as_deref().unwrap_or("?")
+            )),
+        }
         // The binary the rollback replaces is kept, so that a rollback whose restart fails is undone.
         let kept = std::cell::RefCell::new(None);
         let swap_in = || {

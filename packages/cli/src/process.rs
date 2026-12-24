@@ -5,7 +5,8 @@
 //!   `HEARTWOOD_PATH_*`, and `/dev/null` as its input. As a daemon the supervisor leaves the caller's
 //!   session and `start` returns once it holds its lock and has written its state file (a
 //!   supervisor that cannot write it gives a timeout after 10 s); otherwise `start` waits for it.
-//!   A daemon supervisor starts with SIGHUP, SIGINT and SIGTERM blocked (`spawn_daemon`).
+//!   A daemon supervisor starts with SIGHUP, SIGINT and SIGTERM blocked (`spawn_daemon`); a
+//!   supervisor in the foreground gets each of them that `start` gets (`foreground`).
 //! - `stop` refuses a role that does not run ([`stop_if_running`] says so instead); it sends
 //!   SIGTERM to the supervisor and returns when the supervisor, and so the node, has exited. A node
 //!   without a supervisor gets SIGINT, then SIGKILL after 30 s.
@@ -153,9 +154,7 @@ pub fn start(
     let args = SuperviseArgs::command_line(instance, argv, daemon);
     let env: Env = env.iter().cloned().chain(path_env(instance)).collect();
     if !daemon {
-        let mut command = Command::new(program);
-        command.args(args).envs(env).stdin(Stdio::null());
-        let exit = command.status().map_err(|e| failed(e.to_string()))?;
+        let exit = foreground(program, &args, &env).map_err(|e| failed(e.to_string()))?;
         return match exit.success() {
             true => Ok(()),
             false => Err(failed(format!("the supervisor exited: {exit}"))),
@@ -205,19 +204,63 @@ pub fn start(
     }
 }
 
+/// Run the supervisor `program args` in the foreground with the caller's environment and `env`, its
+/// input `/dev/null`, and wait for it to end, passing on to it each SIGHUP, SIGINT and SIGTERM this
+/// command gets: they are blocked here before it starts (it starts with none blocked) and taken by
+/// a thread, so that a stop sent to this command alone by the manager that runs it in the
+/// foreground (also as process 1 of a container, which drops a signal it has no handler for) ends
+/// the role, and the command returns only once its supervisor, and so the node, has ended. A
+/// Ctrl-C reaches both at once; the supervisor takes the first stop and no more. The supervisor is
+/// waited for without being reaped first, so that its pid is never another process's while the
+/// thread may signal it.
+fn foreground(
+    program: &OsString,
+    args: &[OsString],
+    env: &Env,
+) -> Result<std::process::ExitStatus, Box<dyn std::error::Error>> {
+    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGTERM};
+    use nix::sys::wait::{Id, WaitPidFlag, waitid};
+    use std::sync::{Arc, Mutex, PoisonError};
+    let held: nix::sys::signal::SigSet = [SIGHUP, SIGINT, SIGTERM].into_iter().collect();
+    held.thread_block()?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(env.iter().cloned())
+        .stdin(Stdio::null());
+    let mut child = command.spawn()?;
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
+    let reaped = Arc::new(Mutex::new(false));
+    let passed = Arc::clone(&reaped);
+    thread::spawn(move || {
+        while let Ok(signal) = held.wait() {
+            let reaped = passed.lock().unwrap_or_else(PoisonError::into_inner);
+            if !*reaped {
+                let _ = nix::sys::signal::kill(pid, signal);
+            }
+        }
+    });
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
+    while let Err(nix::errno::Errno::EINTR) = waitid(Id::Pid(pid), flags) {}
+    *reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    Ok(child.wait()?)
+}
+
 /// Spawn the daemon supervisor `program args` with the caller's environment and `env`, its input
 /// and output `/dev/null` and its standard error a pipe (so that `start` can say why one that fails
 /// to start did; it then points it at `/dev/null`), with SIGHUP, SIGINT and SIGTERM blocked from
 /// its first instruction, which std's spawn would unblock: a Ctrl-C sent to the caller's process
 /// group before the supervisor leaves it then waits, and the supervisor drops it
-/// ([`SuperviseArgs::run`]).
+/// ([`SuperviseArgs::run`]). SIGCHLD, SIGHUP, SIGINT, SIGPIPE and SIGTERM start at their defaults,
+/// whatever its caller had: a supervisor that inherits an ignored SIGCHLD (from a job runner that
+/// never waits for its children) cannot wait for its node, which the kernel then removes by itself.
 fn spawn_daemon(
     program: &OsString,
     args: &[OsString],
     env: &Env,
 ) -> Result<(nix::unistd::Pid, std::io::PipeReader), Box<dyn std::error::Error>> {
     use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
-    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    use nix::sys::signal::Signal::{SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM};
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let (pipe, writer) = std::io::pipe()?;
@@ -232,7 +275,7 @@ fn spawn_daemon(
     actions.add_dup2(writer.as_raw_fd(), 2)?;
     let mut attributes = PosixSpawnAttr::init()?;
     attributes.set_sigmask(&[SIGHUP, SIGINT, SIGTERM].into_iter().collect())?;
-    let defaults = [SIGHUP, SIGINT, SIGPIPE, SIGTERM];
+    let defaults = [SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM];
     attributes.set_sigdefault(&defaults.into_iter().collect())?;
     let flags = PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;
     attributes.set_flags(flags)?;
@@ -442,17 +485,27 @@ pub const UNCONFIRMED: u8 = 3;
 /// Wait until the supervisor of `instance`, just started as a daemon, confirms the start in its own
 /// record (its state file), and give the role's row. The start is confirmed once the node the
 /// record names has stayed up for [`MIN_UPTIME`], the supervisor's own measure of a run that is not
-/// a quick exit, counted from that node's start. It failed when the supervisor has given up (or
+/// a quick exit, counted on this command's own monotonic clock from the moment it first saw that
+/// node online, never from the start time in the record: the wall clock may be set back or forward
+/// meanwhile (a time service soon after a boot). It failed when the supervisor has given up (or
 /// exited), or when after [`CONFIRM_WAIT`] it keeps restarting its node (it has restarted it, and
 /// no node stayed up that long); the error says why from the node's last words in its error
 /// capture. A first node that is not confirmed after [`CONFIRM_WAIT`] is not confirmed yet.
 pub fn confirm_start(instance: &Instance) -> Result<StatusRow, ProcessError> {
     let deadline = Instant::now() + CONFIRM_WAIT;
+    // The node seen online (its pid and the supervisor's count of restarts) and when it was first.
+    let mut seen: Option<((u32, u32), Instant)> = None;
     loop {
         let state = SupervisorState::read(&instance.state_path()).ok().flatten();
         let gone = !is_locked(&instance.supervisor_lock_path())?;
         let given_up = gone || state.as_ref().is_some_and(|s| !s.status.is_running());
-        if !given_up && state.as_ref().is_some_and(stayed_up) {
+        let node = state.as_ref().and_then(online_node);
+        seen = match (node, seen) {
+            (Some(node), Some((was, at))) if node == was => Some((node, at)),
+            (Some(node), _) => Some((node, Instant::now())),
+            (None, _) => None,
+        };
+        if !given_up && seen.is_some_and(|(_, at)| at.elapsed() >= MIN_UPTIME) {
             return status(instance);
         }
         let late = Instant::now() >= deadline;
@@ -486,19 +539,20 @@ pub fn given_up(instance: &Instance) -> Option<ProcessError> {
         .then(|| exited_at_start(instance, Some(state), true))
 }
 
-/// Whether the node that `state` names is `online` and has run for [`MIN_UPTIME`] since the start
-/// the state records, and still runs as its supervisor's child.
-fn stayed_up(state: &SupervisorState) -> bool {
-    let up = |at: i64| SystemClock.now_ms().saturating_sub(at) >= MIN_UPTIME.as_millis() as i64;
-    state.status == SupervisedStatus::Online
-        && state.started_at_ms.is_some_and(up)
-        && state
-            .pid
-            .is_some_and(|pid| child_runs(pid, state.supervisor_pid))
+/// The node that `state` names, as its pid and the supervisor's count of restarts, while it is
+/// `online` and runs as its supervisor's child.
+fn online_node(state: &SupervisorState) -> Option<(u32, u32)> {
+    let pid = state
+        .pid
+        .filter(|_| state.status == SupervisedStatus::Online)?;
+    child_runs(pid, state.supervisor_pid).then_some((pid, state.restarts))
 }
 
-/// Whether `pid` runs, not a zombie, as a child of `parent`; where `/proc` is missing, whether it
-/// exists at all. The supervisor's record names a node that has exited until it records the exit.
+/// Whether `pid` runs, not a zombie, as a child of `parent`; where its `/proc` files cannot be
+/// read, whether it exists at all (`kill(pid, 0)`, which a process that has exited answers with
+/// ESRCH). Those files are missing where `/proc` is, and hidden where `/proc` is mounted with
+/// `hidepid`: there a node that holds keys, and so is not dumpable, is shown to root only. The
+/// supervisor's record names a node that has exited until it records the exit.
 fn child_runs(pid: u32, parent: u32) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         // After the command name, in parentheses: the process's state, then its parent's pid.
@@ -506,10 +560,14 @@ fn child_runs(pid: u32, parent: u32) -> bool {
             let mut fields = rest.split(' ');
             !matches!(fields.next(), Some("Z" | "X")) && fields.next() == Some(&parent.to_string())
         }),
-        Err(_) if cfg!(target_os = "linux") => false,
-        Err(_) => i32::try_from(pid)
-            .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()),
+        Err(_) => exists(pid),
     }
+}
+
+/// Whether the process `pid` exists, as `kill(pid, 0)` says without sending a signal.
+pub(crate) fn exists(pid: u32) -> bool {
+    i32::try_from(pid)
+        .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok())
 }
 
 /// The error of a start whose node exited at its start, as the supervisor's last `state` tells

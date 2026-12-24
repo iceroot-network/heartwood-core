@@ -1323,7 +1323,9 @@ signing record in the same data directory must stay.
 
 An index that is behind the indexer's own store (a halt left blocks the index never saved, or the file is an older
 copy) is caught up at the start: the store goes back to the last block of the round before the index's tip, read
-by slot on a chain whose rounds are counted by slot, and the blocks come again from the relay. The indexer keeps no
+by slot on a chain whose rounds are counted by slot, and the blocks come again from the relay. An index and a store
+that stand on different branches (the indexer ended hard while its chain switched to another branch) are caught up
+the same way, from the last block the two hold alike, by id; the index then goes back to the store. The indexer keeps no
 finality anchor file; when that rollback goes below the finalized height of its store it says so in a warning and
 goes on.
 
@@ -1868,7 +1870,8 @@ leftover comes from moving a validator to another machine. `heartwood start all`
 would then start a second forger with the same key. `start all` therefore starts a forger only with
 the word `--forger`, and `restart all` starts again only a forger that was running a moment before,
 in the same command. The exception is `heartwood update --restart` (and `--yes --restart`): made
-for an unattended restart, it also starts compatible stopped roles, forgers included, as
+for an unattended restart (from a systemd timer, with `KillMode=process`: "From a systemd service or
+timer" below), it also starts compatible stopped roles, forgers included, as
 `start all --forger` would ("Which roles it restarts", section 19). On the old machine of a moved
 validator use `--restart-<role>`, which selects running roles only. A relay that is not in sync
 within `--sync-timeout` leaves its forgers stopped and the command exits with status 1
@@ -1967,6 +1970,21 @@ start the forger.
   verb's own usage line, and the role must come right after the verb, before any flag
   (`heartwood start relay --token t1`, not `heartwood start --token t1 relay`). `heartwood help start`
   is `heartwood start --help`.
+
+**From a systemd service or timer.** A role under the built-in supervisor stays in the control group of
+the command that started it: its supervisor leaves the command's session, not its control group. When
+`heartwood update --yes --restart`, `restart all`, `start all`, `<role> start` or `<role> restart` runs
+from a systemd service (the usual way to run it from a timer), systemd stops every process left in the
+service's control group when the service ends (`KillMode=control-group`, the default), and so the roles
+the command started a moment before: the command reports them started, then each logs `Received signal
+15` and is `stopped`, and nothing starts it again. `Type=oneshot`, `Type=exec`, `Type=simple` and
+`KillMode=mixed` all do this. What keeps the roles running:
+
+| In the service that runs the command | The roles |
+| --- | --- |
+| `KillMode=process` | Run on: systemd ends only the command when the service ends or is stopped. This is the setting for a timer |
+| `RemainAfterExit=yes` | Run on while the service stays active, and are stopped with it. A timer does not start a service that is still active, so a second run never comes: not for a timer |
+| The roles under units of their own (`heartwood service install`, section 14) | Run on: the commands stop and start them through `systemctl`, in their own units, whatever the service that runs the command |
 
 ```sh expect="heartwood-testnet-relay" expect="stopped"
 heartwood status --network testnet
@@ -2426,7 +2444,10 @@ that role still runs an earlier build, by the test of the doctor's `version.inst
 in its `status` row (the one its supervisor recorded, or `older` for a node started before the file
 was replaced) against the installed one. A role that runs the installed release by this test is
 left as it is, with `not restarted: <name>: it already runs the installed release`, so a second run,
-or one from a timer, has nothing more to do. A role whose row shows no version is left too, and said
+or one from a timer, has nothing more to do. A service that a timer starts to run `heartwood update`
+needs `KillMode=process`, or the roles need units of their own (`heartwood service install`): otherwise
+systemd stops the roles the update started when the service ends ("From a systemd service or timer",
+section 17). A role whose row shows no version is left too, and said
 so. The test does not tell which file a node was started from, and it errs both ways. The version a
 supervisor records is the crate version, not the release: a node of an earlier release with the same
 version number reads as up to date and is left running the old binary, so restart such a role

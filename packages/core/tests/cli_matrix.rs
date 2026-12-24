@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
+mod hidepid_support;
+
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 
 /// The fake `systemctl` and `journalctl`: each call is logged; `show` gives the main pid 4242, a
@@ -1482,4 +1484,211 @@ fn a_core_whose_profile_lists_no_forger_starts_without_the_forgers_files() {
     home.online("core");
     home.forger_keys();
     refused(&home.run(&["core", "restart"]), 1, "its mode is 644");
+}
+
+/// With `/proc` mounted `hidepid=2` a node that holds keys (the stub node) is hidden from its own
+/// user ([`hidepid_support`]): a start, a restart and `restart all` are confirmed there as on any
+/// other host, from the node's supervisor and the process itself, not from its `/proc` files. A
+/// host that allows no such mount without root says that it skipped the run, and why.
+#[test]
+fn a_start_is_confirmed_where_proc_is_mounted_hidepid() {
+    let home = Home::new("hidepid", "m27");
+    let relay = home.name("relay");
+    let commands = [
+        home.command(&["relay", "start"]),
+        hidepid_support::hidden(&home.run_dir().join("relay.pid")),
+        home.command(&["relay", "restart"]),
+        home.command(&["restart", "all"]),
+        home.command(&["relay", "status", "--json"]),
+        home.command(&["stop", "all"]),
+    ];
+    let steps = match hidepid_support::run(&home.dir, &commands) {
+        Ok(steps) => steps,
+        Err(why) => {
+            eprintln!("skipped, /proc mounted hidepid=2: {why}");
+            return;
+        }
+    };
+    let said = |n: usize, part: &str| {
+        let step = &steps[n];
+        assert!(
+            step.code == Some(0) && step.stdout.contains(part),
+            "step {n}: wanted exit 0 and {part:?}; exit {:?}\nstdout: {}\nstderr: {}",
+            step.code,
+            step.stdout,
+            step.stderr
+        );
+    };
+    said(0, &format!("started {relay} (pid "));
+    assert_eq!(steps[1].code, Some(0), "the stub node is not hidden");
+    said(2, &format!("restarted {relay} (pid "));
+    said(3, &format!("started {relay} (pid "));
+    let rows: serde_json::Value = serde_json::from_str(&steps[4].stdout).unwrap();
+    assert_eq!(rows[0]["status"], "online", "{}", steps[4].stderr);
+    said(5, &format!("stopped {relay}"));
+}
+
+/// A supervisor's record whose start lies in the future, as after the clock was set back within
+/// the node's first second (a time service soon after a boot): the start is confirmed all the
+/// same, counted on the command's own monotonic clock from the moment it first saw the node.
+#[test]
+fn a_start_is_confirmed_when_the_supervisors_record_starts_in_the_future() {
+    let home = Home::new("future-start", "m28");
+    let mut start = home.command(&["relay", "start"]);
+    start.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = start.spawn().unwrap();
+    // As soon as the supervisor records its node online, that start is moved a minute ahead.
+    let path = home.run_dir().join("relay.state.json");
+    let mut moved = false;
+    for _ in 0..2000 {
+        let read = fs::read_to_string(&path).ok();
+        let state = read.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        if let Some(mut state) = state
+            && state["status"] == "online"
+        {
+            let at = state["startedAt"].as_i64().unwrap();
+            state["startedAt"] = (at + 60_000).into();
+            let temp = home.run_dir().join("relay.state.json.moved");
+            fs::write(&temp, state.to_string()).unwrap();
+            fs::rename(&temp, &path).unwrap();
+            moved = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(moved, "the supervisor never recorded its node online");
+    let out = child.wait_with_output().unwrap();
+    said(
+        &out,
+        &format!(
+            "started {} (pid {}, supervisor)",
+            home.name("relay"),
+            home.pid("relay")
+        ),
+    );
+}
+
+/// A relay whose start `restart all` gives up on while its supervisor still starts it again and
+/// again is not stopped: it is named as still being started by its supervisor, with the command
+/// that ends it, and only the forger after it is named as left stopped.
+#[test]
+fn restart_all_names_a_relay_its_supervisor_still_starts_apart_from_the_roles_left_stopped() {
+    let mut home = Home::new("still-starting", "m29");
+    home.forger_keys();
+    ok(&home.run(&["relay", "start", "-q"]));
+    ok(&home.run(&["forger", "start", "-q"]));
+    let (relay, forger) = (home.name("relay"), home.name("forger"));
+    home.env = vec![
+        ("HEARTWOOD_TEST_STUB_NODE", "die".into()),
+        ("HEARTWOOD_TEST_EXIT_HOLD_MS", "1200".into()),
+    ];
+    let out = home.run(&["restart", "all"]);
+    refused(&out, 1, "it keeps restarting");
+    refused(
+        &out,
+        1,
+        &format!(
+            "still being started by its supervisor: {relay} (`heartwood relay stop --token m29 --network devnet` ends it)"
+        ),
+    );
+    let stderr = text(&out.stderr);
+    let left = stderr
+        .lines()
+        .find(|line| line.starts_with("left stopped:"));
+    assert_eq!(left, Some(&*format!("left stopped: {forger}")), "{stderr}");
+    assert_eq!(home.status("forger"), "stopped");
+    home.env = vec![];
+    ok(&home.run(&["relay", "stop", "-q"]));
+}
+
+/// `command` run through a Perl program that first sets SIGCHLD to be ignored, as a job runner
+/// that never waits for its children does (an ignored signal stays ignored across `exec`); `None`
+/// where there is no Perl.
+fn ignoring_sigchld(command: &Command) -> Option<Command> {
+    let perl = Command::new("perl").args(["-e", "1"]).output();
+    if !perl.is_ok_and(|out| out.status.success()) {
+        return None;
+    }
+    let mut ignoring = Command::new("perl");
+    ignoring
+        .args([
+            "-e",
+            "$SIG{CHLD} = 'IGNORE'; exec { $ARGV[0] } @ARGV or die $!",
+        ])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .stdin(Stdio::null());
+    if let Some(dir) = command.get_current_dir() {
+        ignoring.current_dir(dir);
+    }
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => ignoring.env(name, value),
+            None => ignoring.env_remove(name),
+        };
+    }
+    Some(ignoring)
+}
+
+/// A role started by a program that ignores SIGCHLD: its supervisor and its node start with the
+/// signal at its default all the same, so a node killed as a crash kills it is started again.
+/// Before, the supervisor inherited the ignored signal, the kernel removed the ended node by
+/// itself, and the supervisor gave up with ECHILD.
+#[test]
+fn a_role_started_by_a_program_that_ignores_sigchld_is_started_again_after_a_crash() {
+    let home = Home::new("sigchld", "m30");
+    let Some(mut start) = ignoring_sigchld(&home.command(&["relay", "start", "-q"])) else {
+        eprintln!("skipped, SIGCHLD ignored by the caller: perl is not installed");
+        return;
+    };
+    ok(&start.output().unwrap());
+    home.online("relay");
+    let pid = home.pid("relay");
+    let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    assert!(killed.unwrap().success());
+    let mut again = None;
+    for _ in 0..200 {
+        let state = home.state("relay").unwrap();
+        if state["status"] == "errored" {
+            panic!("the supervisor gave up: {state}");
+        }
+        if state["status"] == "online" && state["pid"].as_u64().is_some_and(|p| p != pid) {
+            again = Some(state);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let again = again.expect("the node was not started again");
+    assert_eq!(again["restarts"], 1, "{again}");
+}
+
+/// `start --no-daemon` under another manager (supervisord, runit, a script, a container): a
+/// SIGTERM or SIGINT sent to the command alone is passed on to its supervisor, which stops the
+/// node, and the command returns, with exit status 0, only once both have ended. Before, the
+/// signal ended the command at once and the role ran on without it, and the next start was
+/// refused as already running.
+#[test]
+fn start_no_daemon_passes_a_signal_on_to_its_supervisor_and_waits_for_it() {
+    let home = Home::new("no-daemon-signals", "m31");
+    for signal in ["TERM", "INT"] {
+        let mut foreground = home.command(&["relay", "start", "--no-daemon"]);
+        let mut child = foreground.stdout(Stdio::null()).spawn().unwrap();
+        home.online("relay");
+        let pid = child.id().to_string();
+        let sent = Command::new("kill")
+            .args([&format!("-{signal}"), &pid])
+            .status();
+        assert!(sent.unwrap().success());
+        let mut exit = None;
+        for _ in 0..800 {
+            exit = child.try_wait().unwrap();
+            if exit.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let exit = exit.unwrap_or_else(|| panic!("SIG{signal}: the command did not end"));
+        assert!(exit.success(), "SIG{signal}: {exit}");
+        assert_eq!(home.status("relay"), "stopped", "SIG{signal}");
+    }
 }

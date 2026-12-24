@@ -250,18 +250,17 @@ pub fn execute(
     say: &mut dyn FnMut(String),
 ) -> Result<(), RunError> {
     let roles = ops.roles();
-    let fail = |reason: String, left: &[String]| RunError {
-        reason,
-        left_stopped: left.to_vec(),
-        forger_recovery: steps
-            .iter()
-            .filter_map(|step| match step {
-                Step::Start(i) if i.role == Role::Forger && left.contains(&i.name()) => {
-                    Some(ops.forger_start_command(i))
-                }
-                _ => None,
-            })
-            .collect(),
+    let fail = |reason: String, left: &[String]| {
+        let mut error = RunError::new(reason, left, steps, roles);
+        let left = &error.left_stopped;
+        let recovery = steps.iter().filter_map(|step| match step {
+            Step::Start(i) if i.role == Role::Forger && left.contains(&i.name()) => {
+                Some(ops.forger_start_command(i))
+            }
+            _ => None,
+        });
+        error.forger_recovery = recovery.collect();
+        error
     };
     for step in steps {
         if let Step::Start(i) = step {
@@ -561,7 +560,8 @@ impl Mark {
 }
 
 /// Whether the process `pid` started after `mark`, from its start time in `/proc/<pid>/stat`,
-/// which its own user may always read.
+/// which its own user may read, but for a process that is not dumpable where `/proc` is mounted
+/// with `hidepid` ([`runs_new_file`]).
 pub fn started_after(pid: u32, mark: Mark) -> Result<(), String> {
     let age = process_table::from_proc(pid).map(|sample| sample.age);
     let age = age.map_err(|e| format!("its process {pid}: {e}"))?;
@@ -579,7 +579,10 @@ pub fn started_after(pid: u32, mark: Mark) -> Result<(), String> {
 /// decided without the node's own `/proc/<pid>/exe`, which a node that holds keys does not let its
 /// user read: the node (and its supervisor, when it has one) started after `mark` (the
 /// replacement), from the program its restart runs ([`check_program`]: its unit's `ExecStart` or the
-/// command line its supervisor recorded), which is the file at `target`.
+/// command line its supervisor recorded), which is the file at `target`. Where `/proc` is mounted
+/// with `hidepid`, such a node shows none of its `/proc` files to its user: a node that exists but
+/// cannot be read is judged by its supervisor, its parent, which holds no keys and so is not
+/// hidden: a supervisor that started after `mark` started its node after it too.
 pub fn runs_new_file(
     instance: &Instance,
     pid: u32,
@@ -588,7 +591,10 @@ pub fn runs_new_file(
 ) -> Result<(), String> {
     check_program(instance, target).map_err(|e| e.to_string())?;
     let supervisor = process::supervisor_pid(instance).ok().flatten();
-    for pid in std::iter::once(pid).chain(supervisor) {
+    let hidden =
+        supervisor.is_some() && process_table::from_proc(pid).is_err() && process::exists(pid);
+    let node = (!hidden).then_some(pid);
+    for pid in node.into_iter().chain(supervisor) {
         started_after(pid, mark)?;
     }
     Ok(())

@@ -598,3 +598,64 @@ fn a_reinstall_over_a_binary_put_in_place_by_hand_records_no_way_back() {
     assert!(rollback(&setup.target, &setup.update_dir, 2).is_err());
     assert_eq!(fs::read(&setup.target).unwrap(), HAND);
 }
+
+/// What a rollback leaves when it is broken off between its record and its rename (a power cut, a
+/// kill): the record names the earlier release as installed and no previous binary, the new
+/// binary is still in place, and `heartwood.prev` is the earlier release.
+fn broken_off_rollback(setup: &Setup) -> InstalledRecord {
+    setup.install(KeepOld::LinkOrCopy).unwrap();
+    let back = InstalledRecord {
+        tag: Some("v0.1.0-testnet.2".to_owned()),
+        sha256: digest(OLD),
+        previous_tag: None,
+        prev_sha256: None,
+        time: 1_797_013_000,
+    };
+    back.write(&setup.update_dir).unwrap();
+    // The rollback's copy of the binary it replaces, left by the process that was ended.
+    fs::write(setup.dir.join("bin/.heartwood.undo.4194300"), NEW).unwrap();
+    back
+}
+
+#[test]
+fn a_rollback_broken_off_between_its_record_and_its_rename_is_finished_by_the_next_one() {
+    let setup = setup();
+    let back = broken_off_rollback(&setup);
+    let kept = rollback_keeping(&setup.target, &setup.update_dir, 1_797_014_000).unwrap();
+    // The earlier release is in place, no heartwood.prev is left, and the record is kept.
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    assert!(!prev_path(&setup.target).exists());
+    assert_eq!(kept.after, back);
+    assert_eq!(
+        InstalledRecord::read(&setup.update_dir).unwrap(),
+        Some(back.clone())
+    );
+    // Undone, as when its restart fails: the new binary in place, the earlier one heartwood.prev,
+    // and a record that names both, so that the rollback can be made again.
+    kept.put_back(&setup.update_dir).unwrap();
+    drop(kept);
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    rollback(&setup.target, &setup.update_dir, 2).unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), OLD);
+    // A second rollback finds nothing to finish and is refused.
+    assert_eq!(
+        rollback(&setup.target, &setup.update_dir, 3),
+        Err(UpdateError::Rollback(
+            "heartwood.prev is missing".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_broken_off_rollback_is_not_finished_without_the_recorded_binary() {
+    let setup = setup();
+    broken_off_rollback(&setup);
+    let prev = prev_path(&setup.target);
+    fs::remove_file(&prev).unwrap();
+    assert!(rollback(&setup.target, &setup.update_dir, 1).is_err());
+    fs::write(&prev, b"something else").unwrap();
+    assert!(rollback(&setup.target, &setup.update_dir, 1).is_err());
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+}

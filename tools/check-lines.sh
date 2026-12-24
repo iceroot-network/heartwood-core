@@ -1121,7 +1121,10 @@ CHECKS=(
     # core whose profile lists no forger, and the pool page read with its count; together it measures 14,193, nothing trimmed.
     # heartwood-core goes from 14,200 to 14,250 for the start that asks the supervisor's record and the exit status of a
     # start that is not confirmed yet; on public dev with it it measures 14,207, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14250"
+    # heartwood-core goes from 14,250 to 14,300 for the indexer's store taken back to the last block it shares with the
+    # index by id, the broken-off rollback finished and the roles still being started; it measures 14,262, nothing
+    # trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14300"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1142,7 +1145,9 @@ CHECKS=(
     # run ends, so that its undo puts them back (Installed, put_back); it measures 1,449, nothing trimmed.
     # heartwood-update goes from 1,450 to 1,500 for the reinstall that keeps heartwood.prev and the way back of the
     # record, with its own undo; it measures 1,488 (1,449 before), nothing trimmed.
-    "heartwood-update:packages/update/src:1500"
+    # heartwood-update goes from 1,500 to 1,550 for the rollback broken off between its record and its rename, finished
+    # by the next one (rollback_unfinished, the kept binary shared with the rollback); it measures 1,516, nothing trimmed.
+    "heartwood-update:packages/update/src:1550"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the

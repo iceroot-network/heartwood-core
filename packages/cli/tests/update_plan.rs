@@ -73,6 +73,8 @@ struct Fake {
     swapped_back: Cell<bool>,
     /// The role whose supervisor gives up on it on the new binary, after its start.
     gives_up: Option<&'static str>,
+    /// The role whose supervisor still starts it again and again after a failed start.
+    still_starting: Option<&'static str>,
 }
 
 impl Fake {
@@ -166,6 +168,10 @@ impl Lifecycle for Fake {
     fn sync_unreadable(&self, _: &Instance) -> Option<String> {
         self.no_api
             .then(|| "it serves no API to read its sync from".to_owned())
+    }
+
+    fn still_starting(&self, instance: &Instance) -> bool {
+        self.is(self.still_starting, instance)
     }
 }
 
@@ -1229,6 +1235,36 @@ fn failed_restoration_of_one_relay_does_not_block_another_profiles_forger() {
     let acts = fake.acts();
     assert!(!acts.contains(&"start one-devnet-forger".into()));
     assert!(acts.contains(&"start two-devnet-forger".into()));
+}
+
+/// A relay that fails on the new binary and again after the rollback, while its supervisor still
+/// starts it again and again, is not stopped: it is named as still being started by its
+/// supervisor, with the command that ends it, and only its forger is left stopped.
+#[test]
+fn a_relay_its_supervisor_still_starts_after_the_rollback_is_not_named_as_left_stopped() {
+    let roles = relay_and_forger();
+    let fake = Fake {
+        start_fails: Some("relay"),
+        restore_fails: Some("relay"),
+        still_starting: Some("relay"),
+        synced: true,
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(
+        why.contains(
+            "\nstill being started by its supervisor: heartwood-devnet-relay (`heartwood relay stop --token heartwood --network devnet` ends it)"
+        ),
+        "{why}"
+    );
+    assert!(
+        why.contains("\nleft stopped: heartwood-devnet-forger\n"),
+        "{why}"
+    );
+    assert!(
+        why.contains("heartwood forger start --token heartwood"),
+        "{why}"
+    );
 }
 
 #[test]

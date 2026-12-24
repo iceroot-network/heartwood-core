@@ -216,6 +216,11 @@ impl Lifecycle for Ops {
         failed.map(|e| e.to_string())
     }
 
+    fn still_starting(&self, instance: &Instance) -> bool {
+        let supervised = matches!(systemctl::unit_of(instance), Ok(None));
+        supervised && matches!(process::supervisor_pid(instance), Ok(Some(_)))
+    }
+
     fn interrupted(&self) -> Option<&'static str> {
         heartwood_cli::supervisor::signals::interrupted().map(|signal| signal.as_str())
     }

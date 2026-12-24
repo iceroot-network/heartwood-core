@@ -466,13 +466,41 @@ pub fn rollback(
     rollback_keeping(target, update_dir, now).map(|kept| kept.after.clone())
 }
 
-/// [`rollback`], keeping the binary it replaces ([`Kept`]).
+/// Whether `record` and the files beside `target` are what a rollback broken off between its record
+/// and its rename leaves (a power cut, a kill): the record names no previous binary, the binary in
+/// place is not the one it names as installed, and `heartwood.prev` is exactly that one.
+pub fn rollback_unfinished(target: &Path, record: &InstalledRecord) -> bool {
+    let digest = |path: &Path| sha256_file(path).ok().map(|digest| hex(&digest));
+    let prev = prev_path(target);
+    record.prev_sha256.is_none()
+        && prev.is_file()
+        && digest(&prev).as_ref() == Some(&record.sha256)
+        && digest(target).as_ref() != Some(&record.sha256)
+}
+
+/// [`rollback`], keeping the binary it replaces ([`Kept`]). A rollback that was broken off between
+/// its record and its rename ([`rollback_unfinished`]) is finished: `heartwood.prev` is put in place
+/// and the record is kept; its undo puts back the binary it replaced, with a record that names
+/// both (the replaced binary's release is not known any more).
 pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Kept, UpdateError> {
     let refuse = |why: &str| UpdateError::Rollback(why.to_owned());
     sweep(target, update_dir);
     let record = InstalledRecord::read(update_dir)?
         .ok_or_else(|| refuse("there is no installed.json: update has installed nothing here"))?;
     let prev = prev_path(target);
+    if rollback_unfinished(target, &record) {
+        let before = InstalledRecord {
+            tag: None,
+            sha256: hex(&sha256_file(target)?),
+            previous_tag: record.tag.clone(),
+            prev_sha256: Some(record.sha256.clone()),
+            time: record.time,
+        };
+        let kept = keep_replaced(target, before, record)?;
+        fs::rename(&prev, target).at(target)?;
+        sync_parent(target)?;
+        return Ok(kept);
+    }
     if !prev.is_file() {
         return Err(refuse("heartwood.prev is missing"));
     }
@@ -497,19 +525,29 @@ pub fn rollback_keeping(target: &Path, update_dir: &Path, now: u64) -> Result<Ke
     if hex(&sha256_file(target)?) != record.sha256 {
         return Err(refuse("the binary in place is not the one recorded"));
     }
-    let file = sibling(target, "undo");
-    let _ = fs::remove_file(&file);
-    keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
-    let kept = Kept {
-        target: target.to_path_buf(),
-        sha256: hex(&sha256_file(&file)?),
-        file,
-        before: record,
-        after: back,
-    };
+    let kept = keep_replaced(target, record, back)?;
     replace_with_record(update_dir, &kept.after, &prev, target)?;
     sync_parent(target)?;
     Ok(kept)
+}
+
+/// Keep the binary at `target` beside it for the undo of a rollback from the record `before` to
+/// the record `after`.
+fn keep_replaced(
+    target: &Path,
+    before: InstalledRecord,
+    after: InstalledRecord,
+) -> Result<Kept, UpdateError> {
+    let file = sibling(target, "undo");
+    let _ = fs::remove_file(&file);
+    keep_old(target, &file, KeepOld::LinkOrCopy).at(&file)?;
+    Ok(Kept {
+        target: target.to_path_buf(),
+        sha256: hex(&sha256_file(&file)?),
+        file,
+        before,
+        after,
+    })
 }
 
 #[cfg(test)]
