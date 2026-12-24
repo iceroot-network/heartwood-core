@@ -26,7 +26,7 @@ pub const MEMO_MAX_BYTES: usize = 255;
 /// The most witness entries: the milestone's `multisig.maxKeys` at its default.
 pub const MAX_WITNESS_ENTRIES: u8 = 5;
 /// The fee estimate counts signatures in the body as well as the witness (fees.md, section 2).
-pub const MAX_TX_SIGNATURES: u8 = 7;
+pub const MAX_TX_SIGNATURES: u8 = 9;
 /// The longest transaction in bytes: the milestone's `block.maxTransactionBytes` at its default.
 pub const MAX_TRANSACTION_BYTES: usize = 32_768;
 /// The length of a public key in a witness entry that carries one.
