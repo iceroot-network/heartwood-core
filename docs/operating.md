@@ -2353,6 +2353,7 @@ and is served from the next slot.
 
 `heartwood update` replaces the `heartwood` binary with a signed release and restarts the roles that
 run it, in the order above. It never runs by itself: there is no timer and no check at a node's start.
+To run it on a schedule, add a timer of your own ([below](#running-the-update-from-a-systemd-timer)).
 You run it, and `--yes --restart` makes it run without questions. The release that brings it,
 `v0.1.0-testnet.3`, is installed by hand (the steps above); later releases can be installed with it.
 
@@ -2661,6 +2662,83 @@ is up to date:
 mkdir -p ~/no-release
 heartwood update --check --network testnet --release-dir ~/no-release
 ```
+
+#### Running the update from a systemd timer
+
+A node that misses an activation stops following the network until it runs a release that knows
+it. A timer can install releases as they are published. It also restarts a validator with nobody
+watching, so choose first:
+
+- **Check only.** The timer runs `heartwood update --check` and you install by hand. Use this where a
+  person must read the release announcement first, and on a host with an indexer, whose index can
+  need rebuilding by hand (above).
+- **Install.** The timer runs the update with `--yes`. This accepts every published release as soon
+  as its signature checks, and with it a release whose store schema differs, with no backup made.
+
+The roles must run under systemd units (section 14), not under the built-in supervisor: systemd stops
+what a finished service leaves running, and a node started through the supervisor would be part of
+the timer's service. A forger or a relay with sealed keys needs its passphrase file in its unit. Run
+this as the node's own user. It writes the two units to `~/units` and checks them:
+
+```sh optional=systemd-analyze
+mkdir -p ~/units
+bin=$(readlink -f "$(command -v heartwood)")
+cat > ~/units/heartwood-update.service <<EOF
+[Unit]
+Description=Install the newest signed Heartwood release
+
+[Service]
+Type=oneshot
+ExecStart=$bin update --network testnet --yes --restart-relay --sync-timeout 30m
+EOF
+cat > ~/units/heartwood-update.timer <<EOF
+[Unit]
+Description=Look for a Heartwood release every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=55min
+
+[Install]
+WantedBy=timers.target
+EOF
+out=$(systemd-analyze --user verify ~/units/heartwood-update.service ~/units/heartwood-update.timer 2>&1)
+if printf '%s\n' "$out" | grep -F heartwood-update; then exit 1; fi
+```
+
+For check only, end the `ExecStart` line at `update --network testnet --check`. If your roles' units
+name directories of your own in `HEARTWOOD_PATH_*` lines, copy those `Environment=` lines into
+`heartwood-update.service`, so that the update finds the same instances.
+
+- **Keep the random delay.** Finality needs 36 of the 53 seats. Validators that all restart in the
+  same minute after a release could stop it for a while; the delay spreads them.
+- **`--restart-relay`, not `--restart`.** `--restart-relay` restarts the relay and its forger only
+  when they already run. `--restart` also starts a stopped forger, so a timer that uses it undoes a
+  stop you made on purpose. If you moved the validator to another machine, two forgers would then
+  sign with one key. On a host that runs a forger and no relay, use `--restart-forger`.
+
+Place and enable the units (shown, not run by the check):
+
+```text
+mkdir -p ~/.config/systemd/user
+cp ~/units/heartwood-update.service ~/units/heartwood-update.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now heartwood-update.timer
+systemctl --user start heartwood-update.service
+journalctl --user -u heartwood-update.service -n 20
+systemctl --user list-timers heartwood-update.timer
+```
+
+With nothing newer, the journal shows `up to date: <installed>` and the service ends with status 0. A
+check or an update that fails ends with status 1, and `systemctl --user --failed` lists the service.
+A `--check` that finds a release also ends with status 0: to raise an alert from a script, read
+`update_available` from `heartwood update --network testnet --check --json`.
+
+After a failed update, read the journal for `left stopped:` and start each role it names once its
+relay is synced. The timer does not do this: `--restart-relay` leaves a stopped forger stopped, and
+each later run names it (`<name> is not running: update leaves it stopped`) and ends with status 0. Before
+you stop a role for maintenance or move a validator, stop the timer too, with
+`systemctl --user disable --now heartwood-update.timer`.
 
 #### The node release keys
 
