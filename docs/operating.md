@@ -85,6 +85,12 @@ If one machine runs both roles, add the figures and still run two processes.
   its slot are left and refuses to sign for a slot more than one slot from its own clock. Run NTP or
   chrony on every host. The node does not check that the clock is synchronized; `heartwood doctor`
   does (section 21).
+- **Open files.** A node holds an open file for each connection of its servers, besides its stores
+  and logs: a relay or an indexer with the default connection limits needs about 1,800 (1,024 API or
+  indexer connections, 512 inbound peers and 256 more). Each role raises its soft limit of open files
+  to the hard limit at its start and warns in its log when that is still lower; the unit that
+  `heartwood service install` writes sets `LimitNOFILE=65536`, and `heartwood doctor` checks it
+  (`host.open-files`).
 - **Rust**, only to build from source: 1.98 or later and a C compiler (for example the
   `build-essential` package), because the build compiles the bundled SQLite and the C sources of the
   TLS crypto library.
@@ -1386,12 +1392,12 @@ grep -E '^Environment="?HEARTWOOD_PATH_DATA=.' ~/units/heartwood-testnet-relay.s
 
 The unit starts `<binary> <role> run --token=<token> --network=<network>` in the foreground, with
 `Type=exec`, `Restart=always`, `KillSignal=SIGINT` and `TimeoutStopSec=30` (the node stops on SIGINT
-and gets 30 seconds to finish), `UMask=0077` and `NoNewPrivileges=yes`, and whichever sandboxing
-directives the host's systemd supports (in a user unit, only those that need no mount namespace). The
-binary's path in `ExecStart` is the real file of the binary you ran `service install` with, every
-symbolic link resolved: run it from the binary at its permanent place, and after an upgrade that puts
-the binary somewhere else, install the unit again. A link you repoint later does not change a unit that
-is already written.
+and gets 30 seconds to finish), `UMask=0077`, `NoNewPrivileges=yes` and `LimitNOFILE=65536` (section
+2), and whichever sandboxing directives the host's systemd supports (in a user unit, only those that
+need no mount namespace). The binary's path in `ExecStart` is the real file of the binary you ran
+`service install` with, every symbolic link resolved: run it from the binary at its permanent place,
+and after an upgrade that puts the binary somewhere else, install the unit again. A link you repoint
+later does not change a unit that is already written.
 
 **The unit's directories.** The unit names the instance's five directories as `HEARTWOOD_PATH_*`
 `Environment=` lines, as `service install` resolved them in your shell, with your `HEARTWOOD_PATH_*` and
