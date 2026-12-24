@@ -17,7 +17,7 @@ floor   = ( addonBytes[type] × units + ⌈ size / 2 ⌉ ) × minFee
 | Symbol | Meaning | Unit and range |
 |---|---|---|
 | `len(T)` | the length of the whole transaction, witness and memo included | bytes, at most `block.maxTransactionBytes` (32,768) |
-| `w` | the number of ML-DSA-65 signatures in `T` (section 2) | count, 1 to 7 above height 1 in this release; a later release counts the signatures of a swap's embedded offer in `w`, so a swap can have up to 9 (5 + 4, the largest that fits `block.maxTransactionBytes`) |
+| `w` | the number of ML-DSA-65 signatures in `T` (section 2) | count, 1 to 9 above height 1 for a transaction with a sender; a swap counts the signatures of its embedded offer in `w`, so a swap can have up to 9 (5 + 4, the largest that fits `block.maxTransactionBytes`) |
 | `witnessAllowance` | the milestone value `dynamicFees.witnessAllowance["ml-dsa-65"]`: free bytes per signature; 3,000 | bytes per signature |
 | `addonBytes[type]` | the operation's surcharge, in bytes (section 3) | bytes, an integer from 0 |
 | `units` | how many times the surcharge is paid: 1 for every type but `TIME_LOCK_TRANSFER`, which has one per entry (`assets.md` section 2) | count, 1 or more |
@@ -46,20 +46,22 @@ scheme, never by scanning for signature-sized bytes:
 
 - each entry of the witness `W`;
 - each proof of possession in the body;
-- each entry of the holder's authorization inside a `NAME_CLAIM`.
+- each entry of the holder's authorization inside a `NAME_CLAIM`;
+- each entry of the offer's witness inside a `SWAP` (`assets.md` section 4.9).
 
 A signature carried inside the body counts like a signature in the witness, so a bytes allowance is
 given for every signature, wherever it sits. In general `w` is the count of the signatures of the
-transaction and of every signed object its body carries; a later release's `SWAP` carries the
-maker's offer with its own witness, and those signatures are counted too.
+transaction and of every signed object its body carries; a `SWAP` carries the maker's offer with
+its own witness, and those signatures are counted too (`assets.md` section 8).
 
-| Operation | Entries in `W` | Proofs in the body | Entries of an authorization | `w` for a one-key account |
+| Operation | Entries in `W` | Proofs in the body | Entries of an embedded witness | `w` for a one-key account |
 |---|---|---|---|---|
-| `TRANSFER`, `BURN`, `VOTE`, `VALIDATOR_RESIGN`, `NAME_REGISTER`, `SHARE_DECLARE` | 1 to 5 | 0 | 0 | 1 |
+| `TRANSFER`, `BURN`, `VOTE`, `VALIDATOR_RESIGN`, `NAME_REGISTER`, `SHARE_DECLARE`, `ASSET_CREATE`, `ASSET_METADATA_UPDATE`, `AUTHORITY_PROPOSE`, `AUTHORITY_ACCEPT`, `AUTHORITY_CANCEL`, `AUTHORITY_RENOUNCE`, `TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM`, `HTLC_LOCK`, `HTLC_CLAIM`, `HTLC_REFUND`, `ASSET_EXIT` | 1 to 5 | 0 | 0 | 1 |
 | `MULTISIG_REGISTER` | 1 to 5 | 0 | 0 | 1 |
 | `SECOND_KEY_REGISTER`, `KEY_ROTATE`, `VALIDATOR_UPDATE` | 1 to 5 | 1 | 0 | 2 |
 | `VALIDATOR_REGISTER` | 1 to 5 | 2 | 0 | 3 |
-| `NAME_CLAIM` | 1 (the claimant) | 0 | 1 to 5 | 2 for a one-key holder |
+| `NAME_CLAIM` | 1 (the claimant) | 0 | 1 to 5 (the holder's authorization) | 2 for a one-key holder |
+| `SWAP` | 1 to 5 (the taker) | 0 | 1 to 5 (the maker's offer) | 2 for a one-key maker and taker |
 | `EVIDENCE` | 0 (count 0) | 0 | 0 | none: the two header witnesses of its body are not counted; it pays no fee |
 
 A second key adds one entry to `W` for every operation of the account, and a multisig account adds
@@ -96,13 +98,26 @@ A surcharge of `S` base units is `addonBytes = S / minFee`, which is exact at th
 | `NAME_REGISTER` | `nameRegister` | 4,000,000 | 125 ROOT |
 | `NAME_CLAIM` | `nameClaim` | 4,000,000 | 125 ROOT |
 | `SHARE_DECLARE` | `shareDeclare` | 800,000 | 25 ROOT |
+| `ASSET_CREATE` | `assetCreate` | 2,400,000 | 75 ROOT |
+| `ASSET_METADATA_UPDATE` | `assetMetadataUpdate` | 32,000 | 1 ROOT |
+| `AUTHORITY_PROPOSE` | `authorityPropose` | 32,000 | 1 ROOT |
+| `AUTHORITY_ACCEPT` | `authorityAccept` | 32,000 | 1 ROOT |
+| `AUTHORITY_CANCEL` | `authorityCancel` | 32,000 | 1 ROOT |
+| `AUTHORITY_RENOUNCE` | `authorityRenounce` | 32,000 | 1 ROOT |
+| `TIME_LOCK_TRANSFER` | `timeLockTransfer` | 32,000 | 1 ROOT per entry |
+| `TIME_LOCK_CLAIM` | `timeLockClaim` | 0 | 0 |
+| `HTLC_LOCK` | `htlcLock` | 32,000 | 1 ROOT |
+| `HTLC_CLAIM` | `htlcClaim` | 0 | 0 |
+| `HTLC_REFUND` | `htlcRefund` | 0 | 0 |
+| `SWAP` | `swap` | 0 | 0 |
+| `ASSET_EXIT` | `assetExit` | 0 | 0 |
 | `BURN` (ROOT), `VALIDATOR_RESIGN` | none | the floor is 0 | |
 | `BURN` (another asset, where the asset layer is in force, `assets.md` section 2) | none | the surcharge is 0 and the floor is the size term alone | |
 | `GENESIS_ISSUE`, and every genesis transaction | none | the fee is 0 | |
 | `EVIDENCE` | none | the fee is 0 | |
 
-The `addonBytes` of the six rows without a surcharge in ROOT are fixed numbers of bytes. The surcharges are fixed in ROOT (250, 125, 125 and 25 ROOT) and are
-expressed in bytes at `minFee`.
+The `addonBytes` of the six identity-layer rows without a surcharge in ROOT are fixed numbers of bytes, and the five asset-layer rows with a surcharge of 0 have `addonBytes` 0. The other surcharges are fixed in ROOT (250, 125, 125, 25, 75 and 1 ROOT, the last per entry for `TIME_LOCK_TRANSFER`) and are
+expressed in bytes at `minFee` (`assets.md` section 8).
 
 ## 4. The burn split
 
