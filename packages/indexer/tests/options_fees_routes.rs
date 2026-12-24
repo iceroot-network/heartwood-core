@@ -93,13 +93,13 @@ fn the_fees_refuse_an_estimate_the_rules_do_not_allow() {
     let claim = |signatures: u8| {
         ask(json!({ "operation": "NAME_CLAIM", "size": 28000, "signatures": signatures }))
     };
-    for signatures in [5, 6, 7] {
+    for signatures in [5, 6, 7, 8, 9] {
         let reply = claim(signatures);
         let estimate = &answered(&reply)["estimates"][0];
         assert_eq!(estimate["signatures"], signatures);
         assert!(estimate["fee"].is_string());
     }
-    refused_with(&claim(8), 400, "invalid_request", "bad_number");
+    refused_with(&claim(10), 400, "invalid_request", "bad_number");
     refused_with(
         &ask(json!({ "operation": "NOT_AN_OPERATION", "size": 100, "signatures": 1 })),
         400,

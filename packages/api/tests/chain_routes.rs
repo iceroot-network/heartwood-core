@@ -393,7 +393,7 @@ async fn the_fees_are_those_of_the_next_block_and_the_estimates_follow_the_floor
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_fee_estimates_refuse_an_unknown_operation_a_large_size_and_too_many_entries() {
     let served = Served::start("fees-refused", Setup::new(1)).await;
-    for signatures in [5, 6, 7] {
+    for signatures in [5, 6, 7, 8, 9] {
         let estimates =
             json!([{ "operation": "NAME_CLAIM", "size": 28000, "signatures": signatures }]);
         let (status, body) = served
@@ -405,7 +405,7 @@ async fn the_fee_estimates_refuse_an_unknown_operation_a_large_size_and_too_many
     }
     let cases = [
         (
-            json!([{ "operation": "NAME_CLAIM", "size": 28000, "signatures": 8 }]),
+            json!([{ "operation": "NAME_CLAIM", "size": 28000, "signatures": 10 }]),
             "bad_number",
             "estimates[0].signatures",
         ),
