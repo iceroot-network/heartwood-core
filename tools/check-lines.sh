@@ -846,7 +846,13 @@ CHECKS=(
     # heartwood-blockchain goes from 12,800 to 13,100 for the take-in's judgement of a second block of a slot before the
     # copy of the state (the rows 0 to 7 shared with the processor and the answers read from the node's block on the
     # same parent); it measures 13,056, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:13100"
+    # heartwood-blockchain goes from 12,800 to 12,900 for the finality proof's segment that runs on to an election's
+    # effect header where the entrant's key update is in force only after the effect, and the plan made once more with
+    # each effect header as a segment start where silent seats cut the count; it measures 12,841 (12,780 before), also
+    # merged with dev, nothing trimmed.
+    # heartwood-blockchain goes from 13,100 to 13,150 for the fixes joined in one tree: the take-in's judgement before
+    # the copy beside the finality proof across a key update; together it measures 13,126, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:13150"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
     "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
@@ -1130,7 +1136,12 @@ CHECKS=(
     # heartwood-core goes from 14,250 to 14,300 for the indexer's store taken back to the last block it shares with the
     # index by id, the broken-off rollback finished and the roles still being started; it measures 14,262, nothing
     # trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14300"
+    # heartwood-core goes from 14,100 to 14,150 for the refusal of a plaintext node key outside a development network
+    # and the sealed-key steps it and the relay's missing-key message name; it measures 14,111 (14,089 before), nothing
+    # trimmed.
+    # heartwood-core goes from 14,300 to 14,350 for the fixes joined in one tree: the node key refusal beside the start,
+    # update and indexer fixes; together it measures 14,338, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14350"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1153,7 +1164,12 @@ CHECKS=(
     # record, with its own undo; it measures 1,488 (1,449 before), nothing trimmed.
     # heartwood-update goes from 1,500 to 1,550 for the rollback broken off between its record and its rename, finished
     # by the next one (rollback_unfinished, the kept binary shared with the rollback); it measures 1,516, nothing trimmed.
-    "heartwood-update:packages/update/src:1550"
+    # heartwood-update goes from 1,450 to 1,550 for the record of the newest channel file accepted per network
+    # (SeenChannels, channel-seen.json) and its refusal of an older file; it measures 1,505 (1,449 before), nothing
+    # trimmed.
+    # heartwood-update goes from 1,550 to 1,600 for the fixes joined in one tree: the channel record beside the
+    # reinstall and the broken-off rollback; together it measures 1,572, nothing trimmed.
+    "heartwood-update:packages/update/src:1600"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
