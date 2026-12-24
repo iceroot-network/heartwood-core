@@ -1233,13 +1233,14 @@ A milestone entry, compiled into a release:
   conflicting finalized block; `set_id` above the current sequence, and at least the current
   sequence plus 2 while a set change elected at or below the anchor height is pending (recorded,
   not yet in effect; see "Set id bound" below); `round` no earlier than the release's or the local
-  finalized round; the anchor block present at the anchor height with the stated id; the anchor
-  height no lower than the release's finalized height, and no lower than the local finalized height
-  unless the chain's block at the anchor height is the anchor: such a record is void at its round
-  (see "A record overtaken by finality"; a node's finalized height is never lowered), so the node
-  installs it without its other checks and logs that it will change nothing. These are installation
-  checks only, asked at every start before the record's round. On a node that is not synced
-  the anchor check is deferred and the node must not forge through an unvalidated transition.
+  finalized round; the anchor block present at the anchor height with the stated id; no listed
+  account that is not a registered validator; the anchor height no lower than the release's
+  finalized height, and no lower than the local finalized height unless the chain's block at the
+  anchor height is the anchor: such a record is void at its round (see "A record overtaken by
+  finality"; a node's finalized height is never lowered), so the node installs it without its
+  other checks and logs that it will change nothing. These are installation checks only, asked
+  at every start before the record's round. On a node that is not synced the anchor check is
+  deferred and the node must not forge through an unvalidated transition.
 * **Applying.** A record becomes due at the first produced block whose round is at or past its
   `round`, so a missed first slot or an empty round does not discard it. Records have distinct
   `(round, set_id)` identities. Each due, unapplied record is applied once, in ascending
