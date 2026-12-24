@@ -1258,8 +1258,9 @@ reports in `X-Forwarded-For`, so each user has their own share. For example, for
 same machine that connects over loopback:
 
 ```json
-"heartwood-indexer": {
-  "options": { "clients": { "trustedProxies": ["127.0.0.1", "::1"] } }
+{
+    "package": "heartwood-indexer",
+    "options": {"options": {"clients": {"trustedProxies": ["127.0.0.1", "::1"]}}}
 }
 ```
 
