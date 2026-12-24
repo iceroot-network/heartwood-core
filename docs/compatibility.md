@@ -132,7 +132,7 @@ packages/keystore/    heartwood-keystore: the encrypted key file
 packages/memlock/     heartwood-memlock: secret bytes in locked pages (the audited `unsafe` module)
 packages/state/       heartwood-state: accounts, validators and keys, names, supply counters, votes,
                       rounds, undo, genesis, the conservation rule and the state digest
-packages/transactions/  heartwood-transactions: the thirteen operations and the staged judgement
+packages/transactions/  heartwood-transactions: the operations and the staged judgement
 packages/p2p-wire/    heartwood-p2p-wire: nes frames, protobuf messages, route codecs, the hello and the
                       attestation object
 packages/p2p/         heartwood-p2p: the TLS transport, nes sessions, peers and their acceptance, the
@@ -375,7 +375,7 @@ and `heartwood version --verbose` check it).
 | `heartwood-keystore` | none | the key file's known answer and its refusals |
 | `heartwood-memlock` | none | locked pages, a refused lock, the zeroed child of a fork |
 | `heartwood-state` | `migration-drill` | the ledger, key index, validators, rounds, vote weights, the digest, the builder's genesis |
-| `heartwood-transactions` | none | the thirteen operations and the order of their refusals |
+| `heartwood-transactions` | none | the operations and the order of their refusals |
 | `heartwood-p2p-wire` | none | frames, codecs, the hello, the attestation object, byte limits |
 | `heartwood-p2p` | `node`, `devnet`, `tls`, `difftest` | the TLS profile, pinning, bans and scores, caps, sessions, the sentry layouts, connect cycles (`wire_cycles`, `sessions`, `mesh`, `wire_loopback`, `wire_codec`) |
 | `heartwood-forger` | `difftest`, `malicious` | the signing record, key files and signers, the slot loop, failover, attestations |

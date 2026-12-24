@@ -120,9 +120,11 @@ code is reported, so it is fixed here.
   an earlier stage. A proof, once verified, is not a valid proof for any other role, account or nonce.
 - **Pool admission, witness first.** A pool checks the witness of stage 2 against the sender's
   confirmed record before it builds the sender's view of pending transactions, whenever the sender
-  has a record and no key-changing transaction pending: the block's order, so a transaction with a
-  witness that does not hold is refused `bad_signature` (or `witness_members`) whatever else is wrong with
-  it, and costs one verification and no view; the refusal is held against whoever sent it where the nonce is
+  has a record and no key-changing transaction pending. Only checks that need no signature and no such view come
+  before it (a transaction that does not decode or is in the pool already, the pause list, the fee floor, the
+  balance rows it touches, a claim or a reservation that conflicts with one in the pool). A transaction that passes
+  them with a witness that does not hold is refused `bad_signature` (or `witness_members`) whatever a later check
+  would say, and costs one verification and no view; the refusal is held against whoever sent it where the nonce is
   the sender's next (a transaction of an older nonce may have been valid under keys that have since changed). Where the check does not apply (a
   sender without a record, whose key the transaction carries, or one with a key change pending) the
   witness is verified last, on the view, as before. A pool also bounds the refusals no one is blamed

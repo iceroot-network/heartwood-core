@@ -97,10 +97,12 @@ hello's `nodeId` must equal it (`node_id_mismatch`). The TLS profile is unchange
 - **One session per node id.** A newer authenticated session of the same node id replaces the older
   one only after its own handshake has finished; a connection that has not finished its handshake
   evicts nothing. A forger link has one session per consensus key (see The forger link).
-- **Bans and scores** are kept per node id and per source address and subnet. A ban on either refuses
-  a connection at accept time, before any ML-DSA work, so a peer that makes a new node key for every
-  connection stays banned by its address.
-- **Admission.** Handshakes are rate-limited per source address and in total; inbound connections are
+- **Bans and scores** are kept per node id and per source address and subnet. A ban on the address or
+  the subnet refuses a connection at accept time, before any ML-DSA work, so a peer that makes a new node
+  key for every connection stays banned by its address. A banned node id is known, and refused, only once
+  the handshake has shown the peer's key.
+- **Admission.** Handshakes are rate-limited per source address, per /24 (IPv4) or /48 (IPv6), and in
+  total; inbound connections are
   capped per subnet (a development network may raise the cap for loopback). A connection that fails
   the post-handshake check, the hello or the validator check is closed and the peer is scored.
 - **Outbound peers** are spread across subnets, up to 2 per /24 (IPv4) or /48 (IPv6), except when private IP ranges are allowed. A relay may run privately behind
