@@ -173,6 +173,8 @@ pub(crate) fn launch(role: Role, relay: RelayConfig, run: &RelayRun) -> Result<(
     // markers there.
     fs::create_dir_all(&paths.config)
         .map_err(|error| config(format!("{}: {error}", paths.config.display())))?;
+    // Before a store or a socket is opened.
+    let files = heartwood_cli::open_files::raise();
     let precautions = seed_holder(paths, &relay.network).map_err(config)?;
     let runtime = Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(component)?;
@@ -200,6 +202,7 @@ pub(crate) fn launch(role: Role, relay: RelayConfig, run: &RelayRun) -> Result<(
         _ => heartwood_kernel::info!("Heartwood Core {VERSION}: a relay of {token} on {network}"),
     }
     log_warnings(&relay.warnings);
+    super::open_files::warn_if_short(files, super::open_files::needed(&relay, role));
     if !precautions.process {
         // Said again here: the line of the precautions came before the logger.
         heartwood_kernel::warning!(

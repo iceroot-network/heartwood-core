@@ -98,7 +98,9 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     // that builds a feature's rules removes its switch from the list this reads.
     crate::config::refuse_unbuilt_seedbed_at_start(&forger.crypto.milestones).map_err(config)?;
     let base = &forger.base;
-    // Before a key is read: no core file, no attach, private directories.
+    // Before a key is read: no core file, no attach, private directories; and the limit of open
+    // files raised before a socket is opened.
+    let _ = heartwood_cli::open_files::raise();
     super::hardening::seed_holder(&base.paths, &base.network).map_err(config)?;
     let instance = lock::instance(Role::Forger, &base.token, &base.network, &base.paths);
     let locked = |error: &dyn std::fmt::Display| ForgerError::Locked(error.to_string());

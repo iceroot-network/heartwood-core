@@ -361,7 +361,7 @@ fn render_with(
         "[Unit]\nDescription=Heartwood {role} of {token} on {network}\n\
          StartLimitIntervalSec=10\nStartLimitBurst=5\n{}\n[Service]\nType=exec\n\
          ExecStart={}\nRestart=always\nKillSignal=SIGINT\nTimeoutStopSec=30\nUMask=0077\n\
-         NoNewPrivileges=yes\nEnvironment=HEARTWOOD_SERVICE_MANAGER=systemd\n\
+         NoNewPrivileges=yes\nLimitNOFILE={}\nEnvironment=HEARTWOOD_SERVICE_MANAGER=systemd\n\
          Environment={UNIT_VARIABLE}=%n\nEnvironment={SCOPE_VARIABLE}={}\n",
         if user {
             ""
@@ -369,6 +369,7 @@ fn render_with(
             "After=network-online.target\nWants=network-online.target\n"
         },
         exec,
+        crate::open_files::UNIT_LIMIT,
         if user { "user" } else { "system" }
     );
     for (name, dir) in crate::instance::path_vars(&instance.paths) {
