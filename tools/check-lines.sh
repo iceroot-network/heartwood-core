@@ -1139,6 +1139,8 @@ CHECKS=(
     # heartwood-core goes from 14,100 to 14,150 for the refusal of a plaintext node key outside a development network
     # and the sealed-key steps it and the relay's missing-key message name; it measures 14,111 (14,089 before), nothing
     # trimmed.
+    # heartwood-core goes from 14,300 to 14,350 for the limit of open files a role raises at its start, its start's
+    # warning and the doctor's figure of what the connection limits need; it measures 14,314, nothing trimmed.
     # heartwood-core goes from 14,300 to 14,350 for the fixes joined in one tree: the node key refusal beside the start,
     # update and indexer fixes; together it measures 14,338, nothing trimmed.
     "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14350"
