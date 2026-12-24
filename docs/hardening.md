@@ -182,7 +182,7 @@ freeze them has not been run on the new formats.
 
 | What | Default | Set by |
 | --- | --- | --- |
-| Handshakes a source address may start in 10 seconds (an IPv6 source counts by its /64), and all sources together | 20 and 500 | fixed |
+| Handshakes a source address may start in 10 seconds (an IPv6 source counts by its /64), the sources of one block (/24, IPv6 /48) together, and all sources together | 20, 62 and 500 | fixed |
 | Peers in the table per block of addresses (/24, IPv6 /48), seeds aside | 16 | `maxPeersPerSubnet` |
 | Inbound sockets open or opening per block of addresses (/24, IPv6 /48) | 256 | `maxSubnetConnections` |
 | Inbound sockets still in their handshake per block | 32 | `maxSubnetHandshakes` |

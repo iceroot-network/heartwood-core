@@ -39,7 +39,7 @@ A file is exactly 146 bytes. Numbers are big-endian.
 
 The file records what the seed is a seed of (the key kind) and not what the key is used for: a
 relay's node key and a delegate's consensus key are both kind 1, and the file that names the key
-file (`node-key.json`, `delegates-v2.json`) says which it is. A reader checks the kind it wants, and
+file (`node-key.json`, `validators.json`) says which it is. A reader checks the kind it wants, and
 that the id in the header is the id its own file names. The node key needed no change of the format.
 
 The header is bytes 0 to 97. The key id is `tagged_hash(KeyId, scheme byte, public key)` as the

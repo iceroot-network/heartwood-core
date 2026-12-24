@@ -360,6 +360,7 @@ symbolic link where the file should be. It refuses a key with a line break, `=`,
 with a line break, a carriage return or a Unicode line separator, and anything the node would read
 differently from what you gave (a value with white space at its ends, one inside double quotes, or
 digits the node reads as a number that prints otherwise, such as `007`), so that what `env get` shows is what you set.
+A `--value` that is a number in another form is the exception: `0x10` is stored and shown as `16`, `1e3` as `1000`.
 It also refuses a key that the node's start refuses or skips (a key with a dot, or with a part named
 `__proto__`, `prototype` or `constructor`), a variable the node sets itself before it reads the file
 (`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, `HEARTWOOD_NETWORK_NAME`, `HEARTWOOD_ENV`; the message says where
@@ -2341,8 +2342,9 @@ heartwood update --network testnet --reinstall             download, check and i
    `<name>: runs <path>, not <file>: restart would start the old file` (install the unit again from the
    binary at its permanent place, section 14). Its start checks, the keys included, must pass, and
    the new binary must accept its command line (a flag a release removed or renamed is refused here).
-   A forger or a relay with sealed keys needs a passphrase file in its recorded command line, a
-   `--passphrase-file` or `--relay-passphrase-file` given to `update`, or a terminal. A node run with
+   A forger or a relay with sealed keys needs a passphrase file in its recorded command line, or a
+   `--passphrase-file` or `--relay-passphrase-file` given to `update`: a role that the update starts has no
+   terminal to ask at. A node run with
    `run` in a terminal, or under a system unit when you are not root, is refused, as its own `restart`
    would refuse it.
 8. **The version floor.** The version floor in force on the network at the relay's tip must accept the
@@ -2635,8 +2637,9 @@ These are for recovery only, and act on the relay. None of them touches the forg
   makes the command refuse too, naming the file. While a marker of an owed anchor write is there
   (`<data>/finality-anchor.owed` or `<data>/database/finality-anchor.owed`, below), or a marker's place cannot be
   looked at or a marker cannot be read, the command refuses, whatever the target, before it reads the anchor
-  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
-  `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused before anything is deleted:
+  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the
+  `heartwood-blockchain` entry in the `relay` profile of `app.json` allows (10,000 by default; that profile counts on
+  a host that runs a core too) is refused before anything is deleted:
   `The rollback is refused: it removes <n> blocks, more than databaseRollback.maxBlockRewind (<max>) ...`;
   raise the bound there for a longer rollback. The same bound holds for a rollback that `heartwood update` offers.
   A rollback is one transaction, so one that is refused or fails leaves the store untouched; by default it removes
@@ -2924,7 +2927,8 @@ the round or pending for the next, of a validator that has not resigned for good
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  writes "The relay's quorum does not allow forging" at debug level, one line an attempt and so several
+  in a slot, and one warning
   "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
   in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
   other relay ready it stays. With more than one relay it also reads the relay's network state

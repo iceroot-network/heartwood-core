@@ -1196,8 +1196,9 @@ says 41, and skips at height 101 when the view says 39 (PrevotedDecreased).
   and refund once active. A transaction whose type is not of an allowed kind is refused (`paused`,
   `operations.md` stage 3), so a block that carries one is invalid (`blocks.md` row 8). The pool
   applies the same filter. The pool judges a transaction with the round of the current slot by its
-  clock and the last-advance round at its tip; the forger judges again with the round of the block it
-  assembles, and leaves out what that block may not carry. A transaction admitted before a pause and
+  clock and the last-advance round at its tip, and applies the filter again when it chooses the
+  transactions of a block; the forger puts in the block what it is given. A transaction admitted
+  before a pause and
   not allowed during it waits in the pool. Later features add kinds to the list only by their own explicit
   decision. A block is judged with its own round and the last-advance round as stored after its parent,
   before its own votes are counted. A block that advances the
