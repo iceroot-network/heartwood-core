@@ -116,13 +116,16 @@ The last three rows are the relay's own per-client shares; the indexer has its o
 heartwood-indexer). The client is the one of the rate limit (section 8): the connection's address, or
 the address a trusted proxy reports for it, with an IPv6 address keyed by its /64 prefix. Nothing
 waits for a share: a request over one is answered `unavailable` at once, and may be sent again once
-the client's earlier request has been answered. A heavy request reads far more than a page of rows (a
+the client's earlier request has been answered and the work it began has ended. A heavy request reads far more than a page of rows (a
 walk over many accounts, the scan of the locks of an asset or an account, the walk over the stored
 evidence, the build of a proof). A
 client's second heavy request is refused while its first is in flight, after its body is read and
 before it takes a place among the requests that read the node, so a client sends these routes one
 after another, never side by side. Every request that is served, heavy or not and the cheap routes
-included, holds one of the client's places that read the node or the pool until it is answered. A submission
+included, holds one of the client's places that read the node or the pool until it is answered, and
+a heavy request its heavy place too. A request that the client breaks off, or that is answered
+`unavailable` for passing its time, keeps its places until the work it began ends: a read that has begun runs on, and the
+client's next request is answered `unavailable` until then. A submission
 (`/transaction/submit`) holds one of the node's submission places from the time it is queued until
 the node has answered it, also when the request has stopped waiting for the answer. The relay's
 buffer of request bodies has a per-client share as well (`config.md`, heartwood-api), over which a
@@ -424,8 +427,8 @@ not rules of a block, so no block is refused for them):
 |---|---|---|
 | `already_in_pool` | inside `invalid`, code 3000 | An identical transaction is already in the pool |
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
-| `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid |
-| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid |
+| `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
+| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
 | `validator_offline` | inside `invalid`, code 3000 | A vote names an active validator seated in the current or next round with neither a retained attestation nor recent block production. A revoke requires the sender's retained attestation. |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
@@ -514,7 +517,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
-`metadata.release` is the exact build stamp, for example `v0.2.1-testnet.1`. The field is absent
+`metadata.release` is the exact build stamp, for example `v0.2.2-testnet.1`. The field is absent
 when the stamp is missing or cannot be announced under the length and character rules in
 [wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
@@ -542,7 +545,7 @@ block, its forgers sign nothing, and `sync_status` says `synced: false` with sta
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.1", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.2", "round": 2, "seats": 1 }
 }
 ```
 
@@ -578,7 +581,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.2.1" },
+  "version": { "api_version": "2", "node_version": "0.2.2" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -681,7 +684,9 @@ Served by relay and indexer. Request: `network_identifier` and optional `estimat
 `"units": number`, where `operation` is an operation
 name, `size` the length of the whole transaction in bytes (witness included) and `signatures` the
 number of ML-DSA-65 signatures in it (`fees.md`; in a swap the offer's signatures count too, `assets.md`
-section 8). `units` is the number of fee units of the operation (`assets.md` section 8): the number of
+section 8). `signatures` is at most 7, and at most 9 for a `SWAP` (five signatures on one side and four on the
+other, the largest swap that fits, `assets.md` section 4.9), which is an operation name only where swaps are in
+force for the next block; a larger number is `invalid_request` with refusal `bad_number`. `units` is the number of fee units of the operation (`assets.md` section 8): the number of
 entries of a `TIME_LOCK_TRANSFER`, 1 for every other type. It defaults to 1, and a value other than 1 for a
 type that has one unit is `invalid_request` with refusal `bad_number` (as is 0, or a value above
 `timeLocks.maxEntries`). The member is accepted only where a feature of the asset release is in force for the
@@ -1062,7 +1067,7 @@ W` as bytes, or `{ "transaction": object }`, the typed form of section 6. Respon
 |---|---|
 | `accepted` | List of `TransactionIdentifier`: the transactions admitted to the pool, in request order |
 | `broadcast` | The accepted transactions that were forwarded to peers |
-| `excess` | List of `{ "transaction_identifier", "reason" }` for transactions that were valid but not admitted: `reason` is `pool_full` (the pool is full) or `sender_pool_limit` (the sender's share of the pool is full); retry later |
+| `excess` | List of `{ "transaction_identifier", "reason" }` for transactions that found no room in the pool: `reason` is `pool_full` (the pool is full) or `sender_pool_limit` (the sender's share of the pool is full); retry later. The room does not depend on the sender's pending transactions, so for a transaction at its sender's next nonce it is judged before the sender's view is built (after the witness check of `operations.md` section 3), and such a transaction was not shown to be valid; any other transaction in the list was valid |
 | `invalid` | List of `{ "index": number, "transaction_identifier": optional, "error": Error }`; `index` is the submission's position, `transaction_identifier` is present when the transaction could be decoded, `error` is code 3000 with the refusal in `details.refusal` |
 
 The HTTP status is 200 when at least one transaction is accepted and 422 when none is; the body has
@@ -1123,7 +1128,7 @@ By slot, the parent of the round opener supplies the snapshot, with genesis for 
 By height, the last block of each round takes the next round's snapshot.
 
 On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
-For example, `"software_version": "0.2.1"` can appear alongside `"release": "v0.2.1-testnet.1"`.
+For example, `"software_version": "0.2.2"` can appear alongside `"release": "v0.2.2-testnet.1"`.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
@@ -1172,7 +1177,7 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.1" },
+      "attestation": { "round": 2, "software_version": "0.2.2" },
       "vote_offline": false
     }
   ],

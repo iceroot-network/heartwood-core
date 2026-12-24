@@ -11,6 +11,9 @@
 //! and the next are signed), and every round while it has seen none, so that a relay cannot
 //! collect signatures for rounds well ahead of the chain: the round after the one seen is the
 //! relay's own at a round start, when the forger has not yet looked at the relay's round again.
+//! By slot it also signs the round of the relay's tip, when that round is not above the one it saw:
+//! the relay asks for the round of its tip, and after a standstill of more than a round that round
+//! is behind the forger's clock for as long as no block comes.
 //! Nothing here depends on the signing record: an attestation is not a block, and a second one for
 //! the same round is harmless.
 //!
@@ -60,6 +63,8 @@ pub struct Schedule {
     /// The rounds the key is active for: from, up to but not including until.
     window: Mutex<(u32, Option<u32>)>,
     seen: AtomicU64,
+    /// The round of the relay's tip at the forger's last look, by slot only.
+    tip: AtomicU64,
     /// Woken when the forger first sees a round.
     first: Notify,
 }
@@ -70,6 +75,7 @@ impl Schedule {
         Arc::new(Schedule {
             window: Mutex::new((from, None)),
             seen: AtomicU64::new(NONE),
+            tip: AtomicU64::new(NONE),
             first: Notify::new(),
         })
     }
@@ -84,6 +90,18 @@ impl Schedule {
     pub fn observe(&self, round: u32) {
         self.seen.store(u64::from(round), Ordering::Release);
         self.first.notify_waiters();
+    }
+
+    /// The relay's tip is in `round` (by slot; `None` by height). The service tells it before the
+    /// round of the same look ([`Schedule::observe`]).
+    pub fn observe_tip(&self, round: Option<u32>) {
+        self.tip
+            .store(round.map_or(NONE, u64::from), Ordering::Release);
+    }
+
+    /// The round of the relay's tip at the forger's last look, if any.
+    pub fn tip(&self) -> Option<u32> {
+        u32::try_from(self.tip.load(Ordering::Acquire)).ok()
     }
 
     /// Returns once the forger has seen a round: at once when it has, otherwise when
@@ -155,14 +173,17 @@ impl<L: AttestLink> Attester<L> {
     /// The attestation object for `round`, signed by the key: [`AttestError::NotActive`] when the
     /// key is not active for the round, [`AttestError::RoundUnknown`] while the forger has seen no
     /// round and [`AttestError::Window`] when the round is more than one after the round it last saw or
-    /// more than one before it.
+    /// more than one before it, unless it is the round of the relay's tip and not above the round
+    /// seen ([`Schedule::tip`]).
     pub fn attest(&self, round: u32) -> Result<Vec<u8>, AttestError> {
         if !self.schedule.is_active(round) {
             return Err(AttestError::NotActive { round });
         }
         let known = self.schedule.seen().ok_or(AttestError::RoundUnknown)?;
-        if round.saturating_sub(known) > AHEAD_WINDOW || known.saturating_sub(round) > ROUND_WINDOW
-        {
+        let near = round.saturating_sub(known) <= AHEAD_WINDOW
+            && known.saturating_sub(round) <= ROUND_WINDOW;
+        let tip = self.schedule.tip() == Some(round) && round <= known;
+        if !near && !tip {
             return Err(AttestError::Window { round, known });
         }
         let body = AttestationBody {

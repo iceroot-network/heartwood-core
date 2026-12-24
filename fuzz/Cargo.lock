@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-api"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "heartwood-crypto",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-crypto"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-primitives",
  "indexmap",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-database"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-kernel",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-finality"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-forger"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-finality",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-kernel"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "indexmap",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-keystore"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-memlock"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "nix",
  "zeroize",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-p2p"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "futures-util",
  "heartwood-crypto",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-p2p-wire"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-pool"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-kernel",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-primitives"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-state"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-finality",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "heartwood-transactions"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "heartwood-crypto",
  "heartwood-primitives",

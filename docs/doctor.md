@@ -211,7 +211,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "0.2.1", "features": ["devnet"]},
+  "tool": {"version": "0.2.2", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},

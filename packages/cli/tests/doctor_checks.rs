@@ -134,8 +134,8 @@ fn the_registry_walk_finds_a_case_for_every_status_of_every_built_check() {
 }
 
 #[test]
-fn the_registry_holds_47_checks_with_unique_ids_and_declared_statuses() {
-    assert_eq!(ENTRIES.len(), 47);
+fn the_registry_holds_48_checks_with_unique_ids_and_declared_statuses() {
+    assert_eq!(ENTRIES.len(), 48);
     let ids: BTreeSet<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
     assert_eq!(ids.len(), ENTRIES.len());
     for entry in &ENTRIES {

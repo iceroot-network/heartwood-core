@@ -216,7 +216,7 @@ fn doctor_reads_the_election_floor_by_entry_height_even_inside_a_round() {
     );
     assert_eq!(upgrade(), Some((at, "0.2.0".into())));
     let floor = |version, height| view.floor(&relay, version, height).unwrap();
-    assert_eq!(view.build().version, "0.2.1");
+    assert_eq!(view.build().version, "0.2.2");
     for old in ["0.1.0", "0.2.0-testnet.1"] {
         let before = floor(old, at - 1);
         assert!(!before.refused_now);

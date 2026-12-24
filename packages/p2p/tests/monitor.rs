@@ -2835,6 +2835,32 @@ async fn transactions_are_broadcast_in_batches_of_forty_through_each_peer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_broadcast_batch_is_forty_whatever_the_pools_count_per_request() {
+    // A relay whose pool takes 100 or 10 per request still posts its peers 40 at most at once,
+    // which every relay takes.
+    for count_of_pool in [100, 10] {
+        let options = P2pOptions {
+            minimum_network_reach: 1,
+            max_transactions_per_request: count_of_pool,
+            ..P2pOptions::default()
+        };
+        let net = net_with(options, Sampler::from_os().unwrap(), false, 10);
+        net.add(1, None);
+        let transactions: Vec<ChainTransaction> = (1..=85).map(|n| filler(n, 30)).collect();
+        net.monitor.broadcast_transactions(&transactions);
+        assert_eq!(
+            net.client.calls(),
+            [
+                Call::PostTransactions(ip(1), 40),
+                Call::PostTransactions(ip(1), 40),
+                Call::PostTransactions(ip(1), 5),
+            ],
+            "under {count_of_pool}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_batch_is_queued_on_one_known_peer_and_on_no_other() {
     let net = new_net();
     net.add(1, None);
@@ -3414,6 +3440,39 @@ async fn a_last_chunk_s_first_peer_is_waited_for_as_its_empty_answer_would_be_th
     assert_eq!(heights(&download(&net, 0).await).len(), 400);
     assert_eq!(started.elapsed(), s(20));
     assert_eq!(asked_since(&net, from), [(ip(1), None)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_last_chunk_s_slow_first_peer_costs_four_times_the_download_s_quickest_reply() {
+    let s = Duration::from_secs;
+    // Three chunks over three peers replying in 1 s, and peer 3, the last chunk's first, stalls:
+    // at 5 s (four times the quickest reply of the download, at least 5 s) the chunk's next peer
+    // is asked, and the download does not wait for the configured timeout.
+    let net = node_serving(3, 1_200);
+    for n in 1..=2 {
+        net.answers().delays.insert(ip(n), s(1));
+    }
+    net.answers().delays.insert(ip(3), s(60));
+    let started = Instant::now();
+    assert_eq!(
+        heights(&download(&net, 0).await),
+        (1..=1_200).collect::<Vec<_>>()
+    );
+    assert_eq!(started.elapsed(), s(6));
+    // With a fourth peer that has no block to give as the last chunk's next: its empty answer
+    // is not the chunk's while the first attempt runs, and peer 3's late blocks are.
+    let net = node_serving(4, 1_200);
+    for n in 1..=2 {
+        net.answers().delays.insert(ip(n), s(1));
+    }
+    net.answers().delays.insert(ip(3), s(20));
+    net.answers().tops.insert(ip(4), 0);
+    let started = Instant::now();
+    assert_eq!(
+        heights(&download(&net, 0).await),
+        (1..=1_200).collect::<Vec<_>>()
+    );
+    assert_eq!(started.elapsed(), s(20));
 }
 
 #[tokio::test(start_paused = true)]

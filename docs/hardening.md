@@ -55,8 +55,8 @@ the protection, and all three are in the operating guide:
 A process that holds a seed turns off core files and attaches, and keeps its seeds in locked pages. A
 sample unit for a forger shows the settings that complete it. The directives are systemd's; the paths and
 the user are yours. A unit written by `heartwood service install` already has `Type=exec`,
-`Restart=always`, `KillSignal=SIGINT`, `TimeoutStopSec=30`, `UMask=0077` and `NoNewPrivileges=yes`; add the
-rest to it:
+`Restart=always`, `KillSignal=SIGINT`, `TimeoutStopSec=30`, `UMask=0077`, `NoNewPrivileges=yes` and
+`LimitNOFILE=65536`; add the rest to it:
 
 ```ini
 [Service]

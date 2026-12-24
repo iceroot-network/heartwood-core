@@ -66,7 +66,7 @@ async fn the_list_and_the_options_name_the_network_and_what_it_allows() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body["version"],
-        json!({ "api_version": "2", "node_version": "0.2.1" })
+        json!({ "api_version": "2", "node_version": "0.2.2" })
     );
     let allow = &body["allow"];
     let types: Vec<&str> = allow["operation_types"]
@@ -120,7 +120,7 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     assert_eq!(
         body["metadata"],
         json!({
-            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.1",
+            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.2",
             "round": 4, "seats": 1,
         })
     );

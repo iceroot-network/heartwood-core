@@ -328,6 +328,20 @@ async fn behind_a_listed_proxy_each_forwarded_client_has_its_own_heavy_read() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_byte_over_ascii_in_the_users_line_does_not_make_a_proxied_user_the_proxy() {
+    let (_fixture, app, release) = held_server("proxy-odd-byte", &["127.0.0.1"], Duration::ZERO);
+    let first = let_in(&app, search_via("127.0.0.1", &["198.51.100.1"]), "user 1").await;
+    // User 1 writes a line with a byte over 0x7f, and the proxy appends user 1's address to that
+    // same line: the request is still user 1's, and over its share.
+    let mut odd = search_via("127.0.0.1", &[]);
+    let line =
+        axum::http::HeaderValue::from_bytes(b"203.0.113.\xff, 198.51.100.1").expect("a line");
+    odd.headers_mut().append("x-forwarded-for", line);
+    refused_at_once(&app, odd, "user 1 behind an odd byte").await;
+    served(release, vec![first]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unlisted_proxys_forwarded_for_is_ignored() {
     let (_fixture, app, release) = held_server("proxy-unlisted", &["10.0.0.1"], Duration::ZERO);
     // Through the listed proxy, two users each have their heavy read...

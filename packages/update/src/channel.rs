@@ -13,7 +13,8 @@
 //! The file is valid for at most 180 days from `issued`. Once it has expired, the release list may
 //! be withheld or frozen, so the newest tag it names is not believed: [`Channel::current`] refuses,
 //! and the command says so instead of saying "up to date". A tag named with `--to` is still checked
-//! against the file's lowest supported tag.
+//! against the file's lowest supported tag. A file issued before the newest one accepted on the
+//! same machine is refused ([`crate::record::SeenChannels`]).
 
 use serde::Deserialize;
 

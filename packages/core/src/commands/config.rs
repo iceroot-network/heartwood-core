@@ -117,6 +117,16 @@ pub fn run(command: ConfigCommand) -> ExitCode {
         }
         ConfigCommand::NodeKey(n) => super::on_instance(Role::Relay, &n.instance, |i| {
             let file = i.paths.config.join(heartwood_cli::node_key::FILE_NAME);
+            // A plaintext node key is written only on a devnet: the relay refuses one elsewhere.
+            if n.keystore.is_none() && !heartwood_cli::config_forger::plaintext_allowed(&i.network)
+            {
+                let steps =
+                    crate::app::relay::sealed_node_key_steps(&i.paths.config, &i.network, &i.token);
+                return Err(c::ConfigError::Keys(format!(
+                    "the network {} does not accept a plaintext node key, so nothing was written; {steps}",
+                    i.network
+                )));
+            }
             let (id, public) = match &n.keystore {
                 Some(name) => {
                     let existed = file.exists();

@@ -58,7 +58,7 @@ fn the_options_are_the_example_with_the_differences_of_the_indexer() {
         .remove("operations");
     // The table of differences: the history is kept, and the indexer's own version is stated.
     expected["allow"]["historical_balance_lookup"] = json!(true);
-    expected["version"]["middleware_version"] = json!("0.2.1");
+    expected["version"]["middleware_version"] = json!("0.2.2");
     assert_same(&actual, &expected);
 }
 

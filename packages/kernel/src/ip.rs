@@ -128,12 +128,17 @@ pub fn client_address(peer: IpAddr, forwarded: Option<&str>, trusted: &[IpAddr])
     client
 }
 
-/// Every `X-Forwarded-For` line of a request (`lines`, in the order they came), joined into one
-/// list for [`client_address`], or none when there is no line. A proxy that adds its own line
-/// instead of editing the client's leaves the client's line first, and the walk from the right
-/// must start at the proxy's.
-pub fn forwarded_list<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let lines: Vec<&str> = lines.into_iter().collect();
+/// Every `X-Forwarded-For` line of a request (`lines`, their bytes in the order they came), joined
+/// into one list for [`client_address`], or none when there is no line. A proxy that adds its own
+/// line instead of editing the client's leaves the client's line first, and the walk from the right
+/// must start at the proxy's. Each line is read byte by byte: a byte that is not visible ASCII
+/// stays in its own part of the list (which is then not an address and ends the walk there), and
+/// never costs the part a proxy appended to the same line.
+pub fn forwarded_list<'a>(lines: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
     (!lines.is_empty()).then(|| lines.join(", "))
 }
 

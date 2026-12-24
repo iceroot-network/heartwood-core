@@ -669,6 +669,29 @@ fn the_lists_and_the_configuration_carry_the_release_where_it_is_in_force() {
 }
 
 #[test]
+fn a_swap_estimate_takes_the_offer_signatures_too() {
+    let context = context(true, true, Vec::new());
+    let ask = |operation: &str, signatures: u8| {
+        let estimate = json!({ "operation": operation, "size": 30_042, "signatures": signatures });
+        call(
+            &context,
+            "/network/fees",
+            json!({ "estimates": [estimate] }),
+        )
+    };
+    // Five signatures on one side and four on the other: the largest swap that fits.
+    for signatures in [8, 9] {
+        let fees = ask("SWAP", signatures).expect("answers");
+        assert_eq!(fees["estimates"][0]["signatures"], signatures);
+        assert!(fees["estimates"][0]["fee"].is_string());
+    }
+    for (operation, signatures) in [("SWAP", 10), ("TRANSFER", 8)] {
+        let error = ask(operation, signatures).expect_err("refused");
+        assert_eq!(error.details.get("refusal"), Some(&json!("bad_number")));
+    }
+}
+
+#[test]
 fn the_lock_routes() {
     let htlc = LockKind::Htlc {
         hash_lock: [9; 32],
@@ -841,7 +864,7 @@ fn the_openapi_document_is_pinned() {
     let digest = heartwood_primitives::hash::sha256(text.as_bytes());
     assert_eq!(
         heartwood_primitives::hex::encode(&digest),
-        "e3fd4640393dbe600e1f664c1c2004ba69db447abd47cea1f2259ad94e12d960"
+        "2ade79993a6576a5a4c229f0b164a12af909261017f787c5c4c4f6835d83aadf"
     );
 }
 

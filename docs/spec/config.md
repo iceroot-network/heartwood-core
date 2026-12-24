@@ -396,7 +396,7 @@ environment name, read from the process's environment and `.env` as a default; a
 | `storage` | path | `<data>/pool/pool.sqlite` | The file the pool keeps its transactions in, so that a restart takes them back | none |
 | `maxTransactionsInPool` | whole number, 1 or more | `15,000` | The most transactions the pool holds | none |
 | `maxTransactionsPerSender` | whole number, 1 or more | `150` | The most transactions one sender may have in the pool, unless it is in `allowedSenders` | none |
-| `maxTransactionsPerRequest` | whole number, 1 or more | `40` | The most transactions one request may carry; a longer batch is refused as a whole. The peer-to-peer package broadcasts in batches of this size | none |
+| `maxTransactionsPerRequest` | whole number, 1 or more | `40` | The most transactions one request to the API may carry; a longer batch is refused as a whole. Between relays it is not the size of a post: a relay posts at most 40 transactions at once whatever its value, and takes a post of up to 40, or up to this count when it is higher, from a peer, so relays with different values take each other's posts. A relay of an earlier release with a raised value may still post more than a relay with the default takes | none |
 | `allowedSenders` | list of addresses | none | The senders without a per-sender limit; an entry that is not an address of the network matches no sender | none |
 | `maxTransactionAge` | whole number, 1 or more | `2,700` | How many blocks a transaction may stay in the pool | none |
 | `workerPool.workerCount` | whole number, 1 or more | `min(max(1, ⌊cpus / 2⌋), 3)` | Read and checked; the pool starts no threads of its own and uses no worker count | none |

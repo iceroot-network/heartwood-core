@@ -3252,7 +3252,8 @@
           "signatures": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 7
+            "maximum": 9,
+            "description": "At most 7; at most 9 for SWAP, whose offer's signatures count too (SWAP is an operation only where swaps are in force)."
           },
           "units": {
             "type": "integer",

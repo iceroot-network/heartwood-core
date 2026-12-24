@@ -85,6 +85,12 @@ If one machine runs both roles, add the figures and still run two processes.
   its slot are left and refuses to sign for a slot more than one slot from its own clock. Run NTP or
   chrony on every host. The node does not check that the clock is synchronized; `heartwood doctor`
   does (section 21).
+- **Open files.** A node holds an open file for each connection of its servers, besides its stores
+  and logs: a relay or an indexer with the default connection limits needs about 1,800 (1,024 API or
+  indexer connections, 512 inbound peers and 256 more). Each role raises its soft limit of open files
+  to the hard limit at its start and warns in its log when that is still lower; the unit that
+  `heartwood service install` writes sets `LimitNOFILE=65536`, and `heartwood doctor` checks it
+  (`host.open-files`).
 - **Rust**, only to build from source: 1.98 or later and a C compiler (for example the
   `build-essential` package), because the build compiles the bundled SQLite and the C sources of the
   TLS crypto library.
@@ -274,7 +280,9 @@ network files is published with the
   `192.168.x.x`, or a link-local or unique-local one) is accepted only when
   `HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES` is set to a non-empty value in `.env`. A loopback address and
   any address of the machine itself are never accepted as a peer (a devnet node's own addressing is
-  separate).
+  separate). Nor is an address whose handshake proves the node's own id, such as the outside address
+  of a NAT that leads back to the node: the node forgets that peer and does not take the address
+  again until it restarts.
 - An entry of `peers.json` with a `nodeId` is dialled pinned to that node id: a server that presents
   another key is refused before the client signs anything. Give a `nodeId` for every seed you
   choose yourself.
@@ -602,15 +610,20 @@ of the key's safety:
   sign a block it should refuse.
 - When you move a forger to another machine, stop the old forger first, then move the keys and their
   signing record (the marker and the directory) together, delete both from the old machine, and start
-  the new forger.
+  the new forger (section 9, step 1).
 
 The record of the earlier node (`signing-record.json`, `signing-record/`, keyed by public key) is not
 read or written. A key file of a retired key is kept for 10,000 slots and then removed.
 
 **On a chain that runs its rounds by slot** the record is one file per validator, at most 16 MiB
-per file. The forger refuses to sign if the record is missing or the validator's latest on-chain
-block is above the record's height bound. File age can trigger a warning. For an existing record
-below the chain, follow [Raise an existing signing record](#raise-an-existing-signing-record).
+per file, in `<data>/forger/signing-record-by-validator/<address hex>.json`; there is no marker and no
+`signing-record-by-key` directory. The forger refuses to sign if the record is missing or the
+validator's latest on-chain block is above the record's height bound. File age can trigger a
+warning. For an existing record below the chain, follow
+[Raise an existing signing record](#raise-an-existing-signing-record). When you move a forger to
+another machine, stop the old forger first, then move the keys and the directory
+`signing-record-by-validator` together, delete both from the old machine, and start the new forger
+(section 9, step 1); it signs from the moved files without `--first-start-without-record`.
 
 - **Never signed and no record.** From v0.1.0-testnet.5, install the forger service with
   `heartwood service install --role forger --never-signed [ADDRESS,...]`. When reinstalling a unit,
@@ -677,7 +690,8 @@ of them registered on the chain, and refuses to start with another; a relay that
 check, and neither does one whose hosted validators have not registered a node key on the chain yet (it
 warns that the key is not checked). Several hosted validators share the relay's one node key.
 
-On a network that is not a development network the node key must be sealed (next subsection), so the
+On a network that is not a development network the node key must be sealed (next subsection):
+`config node-key` without `--keystore` refuses there and writes nothing, and names these steps. So the
 steps for a real relay are: make the key file, name it in `node-key.json`, give the relay its peers and
 the network's `crypto` files (section 4 says which of them the directory supplies), and start it. These steps run on a release build:
 
@@ -816,25 +830,73 @@ must not share a host with a public-facing relay. The forger link is authenticat
 relay attests a forger on another machine as it does one on the same machine.
 
 The forger moves to the second machine, with its keys and its signing record, and the relay learns to
-admit it.
+admit it. The commands are for a chain that runs its rounds by slot, as the public testnet does, and
+name the instance `testnet`; for another network put its name in their place, and its P2P port in
+step 3. The second machine (`forger-host` in the commands) has the same release installed (section 3),
+and you reach it with `ssh` and `scp`.
 
-**1. Move the keys and their signing record together.** Stop the forger, make the second machine's
-directories private before the keys arrive, copy `validators.json`, the encrypted key files it names and
-the signing record (the marker and its directory), and delete all of them from the old machine. The
-first machine's relay then holds no consensus key, which is what a relay's machine should hold.
+**1. Move the keys and their signing record together.** On a chain that runs its rounds by slot the
+signing record is one file per validator that has signed, in the directory
+`<data>/forger/signing-record-by-validator` (section 7, "The signing record"). The forger refuses to
+sign for a validator whose file is missing, so the directory goes with the keys.
+
+On the second machine, make the directories private before the keys arrive, publish the instance's
+configuration (`app.json`, which step 3 edits, `.env`, `peers.json` and `config.json`) and close its
+directory:
 
 ```text
-heartwood forger stop --network devnet-guide
-ssh forger-host 'mkdir -p -m 700 ~/.config/heartwood ~/.local/share/heartwood/devnet-guide/forger'
-scp -p -r ~/.config/heartwood/devnet-guide/crypto forger-host:.config/heartwood/devnet-guide/
-scp -p ~/.config/heartwood/devnet-guide/validators.json forger-host:.config/heartwood/devnet-guide/
-scp -p -r ~/.local/share/heartwood/devnet-guide/forger/signing-record-by-key.json ~/.local/share/heartwood/devnet-guide/forger/signing-record-by-key forger-host:.local/share/heartwood/devnet-guide/forger/
+mkdir -p -m 700 ~/.config/heartwood ~/.local/share/heartwood/testnet/forger
+heartwood config publish --network testnet
+chmod 700 ~/.config/heartwood/testnet
 ```
 
+On the first machine, stop the forger and copy the network's `crypto` directory, `validators.json`
+with the encrypted key files it names (each `keystore` in it; the names are plain file names of the
+configuration directory), and the record directory. Each `sha256sum -c` checks on the second machine
+the files the first machine holds:
+
+```text
+heartwood forger stop --network testnet
+cd ~/.config/heartwood/testnet
+scp -p -r crypto forger-host:.config/heartwood/testnet/
+files="validators.json $(grep -o '"keystore": *"[^"]*"' validators.json | cut -d '"' -f 4)"
+scp -p $files forger-host:.config/heartwood/testnet/
+sha256sum $files | ssh forger-host 'cd ~/.config/heartwood/testnet && sha256sum -c'
+cd ~/.local/share/heartwood/testnet/forger
+scp -p -r signing-record-by-validator forger-host:.local/share/heartwood/testnet/forger/
+sha256sum signing-record-by-validator/* | ssh forger-host 'cd ~/.local/share/heartwood/testnet/forger && sha256sum -c'
+```
+
+Every line of both checks must end in `OK`. If one says `FAILED` or a file is missing, delete
+nothing: copy that file again and run the check again. Only when every line ends in `OK`, delete the
+keys and the record from the first machine:
+
+```text
+rm -r ~/.local/share/heartwood/testnet/forger/signing-record-by-validator
+cd ~/.config/heartwood/testnet
+rm $(grep -o '"keystore": *"[^"]*"' validators.json | cut -d '"' -f 4) validators.json
+```
+
+The first machine's relay then holds no consensus key and no `validators.json`, which is what a relay's
+machine should hold. A validator that has never signed has no file in the directory: start it on the
+second machine as section 7 says ("Never signed and no record"). If a record did not arrive, find it
+and copy it; never start the moved forger with `--first-start-without-record` in its place.
+
+On a chain that does not run its rounds by slot, such as the practice network of section 5, the record
+is the marker `signing-record-by-key.json` and the directory `signing-record-by-key` beside it: copy
+and check both in place of `signing-record-by-validator`
+(`scp -p -r signing-record-by-key.json signing-record-by-key forger-host:...`, and
+`sha256sum signing-record-by-key.json signing-record-by-key/*`), and delete them, with `rm -r`, only
+when every line of the check ends in `OK`.
+
 **2. Let the relay admit the forger's address.** A relay answers the forger's internal routes only to a
-connection whose key is a registered consensus key of a validator in its own configuration, and only
-for addresses in the `remoteAccess` option of its `heartwood-p2p` entry in `app.json`. The default is
-loopback only. Put the forger's plain IP address in the list and restart the relay. An entry
+connection whose key is the registered consensus key of a validator it hosts, or, on a relay without
+`validators.json` (as the first machine's relay is now), of any registered validator that has not
+resigned for good (section 15, "Which forger addresses a relay accepts"), and only for addresses in the
+`remoteAccess` option of its `heartwood-p2p` entry in `app.json`. So on this relay `remoteAccess` and the
+firewall are what keep other forgers out. The default is loopback only. Put the forger's plain IP
+address in the list and restart the relay (`heartwood relay restart --network testnet`); the restart
+also drops the validators it read from `validators.json` at its last start. An entry
 with a prefix length (`10.90.0.0/24`) is accepted by the option and matches no address: the relay
 warns that it "admits no forger", so list plain IP addresses. An empty list admits nobody
 and the relay logs a warning. The firewall of a private relay must let the forger's address, and no
@@ -847,7 +909,8 @@ other, reach the peer-to-peer port (section 15).
 }
 ```
 
-**3. Point the forger at the relay.** In the forger's `app.json`, the `heartwood-forger` entry names the
+**3. Point the forger at the relay.** In the forger's `app.json` on the second machine (the one
+`config publish` wrote in step 1), the `heartwood-forger` entry of the `forger` profile names the
 relays it uses in its `relays` option: one to three, each with the relay's address (an IP address, not a
 host name), its P2P port and its **node id**. The node id is mandatory: the forger signs nothing for a
 relay it cannot name, and it stops the handshake before its own signature if the relay's key does not
@@ -859,7 +922,7 @@ aid. The option `hosts` of the earlier node is refused by name.
     "package": "heartwood-forger",
     "options": {
         "relays": [
-            {"address": "10.90.0.1", "port": 27668, "nodeId": "<the relay's node id, 64 hex digits>"}
+            {"address": "10.90.0.1", "port": 17668, "nodeId": "<the relay's node id, 64 hex digits>"}
         ],
         "localAddress": "10.90.0.2"
     }
@@ -871,8 +934,15 @@ The file still holds the `core` and `relay` profiles, which this machine never r
 and the forger. Then start it:
 
 ```text
-heartwood forger start --network devnet-guide --passphrase-file ~/pass
+heartwood forger start --network testnet --passphrase-file ~/pass
 ```
+
+`~/pass` is a private file of the second machine that holds the passphrase of the key files (section
+8 makes one); leave out `--passphrase-file` and the forger asks for the passphrase at the terminal.
+The forger signs from the record it brought, with neither `--never-signed` nor
+`--first-start-without-record`: `heartwood forger log --network testnet --no-follow` shows its
+blocks. If it says "the validator has no signing record", the record did not arrive: stop the forger
+and copy the record (section 21, "The forger will not forge or sign a slot").
 
 The forger holds one link to a relay for each consensus key and signs a block only when the scheduled
 validator's key is one it holds. Notes for a real split:
@@ -1100,7 +1170,8 @@ heartwood key new consensus-2.key
 heartwood config forger --network testnet --address ADDRESS --next-consensus-keystore consensus-2.key
 ```
 
-**`config node-key`** makes the relay's node key (section 8).
+**`config node-key`** makes the relay's node key (section 8); outside a development network it only
+names an encrypted key file (`--keystore`).
 
 ### The encrypted key file
 
@@ -1255,13 +1326,18 @@ the peer address of the connection (an IPv6 address by its /64 prefix). Behind a
 the proxy's exact address in `options.clients.trustedProxies` of the `heartwood-indexer` entry, as
 `plugins.trustedProxies` for the API: a request through it then counts against the client the proxy
 reports in `X-Forwarded-For`, so each user has their own share. For example, for a proxy on the
-same machine that connects over loopback:
+same machine that connects over loopback, the entry in the `indexer` profile of `app.json`:
 
 ```json
-"heartwood-indexer": {
-  "options": { "clients": { "trustedProxies": ["127.0.0.1", "::1"] } }
+{
+    "package": "heartwood-indexer",
+    "options": {"options": {"clients": {"trustedProxies": ["127.0.0.1", "::1"]}}}
 }
 ```
+
+The option's name begins with `options`, and it stands inside the entry's own `options`, so the word
+comes twice. With one `options` the indexer warns at its start that "the heartwood-indexer option
+clients is not known and is not read", and it trusts no proxy.
 
 The indexer reads the header only from a listed proxy, so a client that reaches the indexer directly
 cannot choose its own address. Make the proxy set or append the header; a request through a listed
@@ -1382,12 +1458,12 @@ grep -E '^Environment="?HEARTWOOD_PATH_DATA=.' ~/units/heartwood-testnet-relay.s
 
 The unit starts `<binary> <role> run --token=<token> --network=<network>` in the foreground, with
 `Type=exec`, `Restart=always`, `KillSignal=SIGINT` and `TimeoutStopSec=30` (the node stops on SIGINT
-and gets 30 seconds to finish), `UMask=0077` and `NoNewPrivileges=yes`, and whichever sandboxing
-directives the host's systemd supports (in a user unit, only those that need no mount namespace). The
-binary's path in `ExecStart` is the real file of the binary you ran `service install` with, every
-symbolic link resolved: run it from the binary at its permanent place, and after an upgrade that puts
-the binary somewhere else, install the unit again. A link you repoint later does not change a unit that
-is already written.
+and gets 30 seconds to finish), `UMask=0077`, `NoNewPrivileges=yes` and `LimitNOFILE=65536` (section
+2), and whichever sandboxing directives the host's systemd supports (in a user unit, only those that
+need no mount namespace). The binary's path in `ExecStart` is the real file of the binary you ran
+`service install` with, every symbolic link resolved: run it from the binary at its permanent place,
+and after an upgrade that puts the binary somewhere else, install the unit again. A link you repoint
+later does not change a unit that is already written.
 
 **The unit's directories.** The unit names the instance's five directories as `HEARTWOOD_PATH_*`
 `Environment=` lines, as `service install` resolved them in your shell, with your `HEARTWOOD_PATH_*` and
@@ -1657,8 +1733,8 @@ These options are also in the `heartwood-p2p` entry of `app.json`; none has an e
 
 | What | Default | Option |
 | --- | --- | --- |
-| The addresses a peer must match to be accepted, as the kernel's address globs | every address (`["*"]`) | `whitelist` |
-| The addresses refused, as the same globs; an entry that is not a glob the node can match stops the start | none | `blacklist` |
+| The addresses a candidate peer must match to be taken as a peer, as the kernel's address globs (`203.0.113.*`) or addresses in any spelling (`2001:DB8::7`, `::ffff:203.0.113.7`); any other entry (a CIDR block such as `203.0.113.0/24`, a range, a name) matches no one and stops the start | every address (`["*"]`) | `whitelist` |
+| The addresses never taken as a peer, read as `whitelist`. Both lists judge the candidate peers the node would take into its peer list; they do not refuse an incoming connection, which the connection limits and bans govern | none | `blacklist` |
 | How long a new peer's ping may take, and the ping of a full check of the peer list, in milliseconds | 60,000 (60 s) | `verifyTimeout` |
 | How long a `getBlocks` request that names no timeout of its own may take, in milliseconds | 30,000 (30 s) | `getBlocksTimeout` |
 | Accept no candidate peer and run no discovery (also `--disable-discovery` of `relay run`) | off | `disableDiscovery` |
@@ -1965,6 +2041,19 @@ start the forger.
   every validator host; the hosts need not wait for each other, and a relay with no peer yet is
   taken so after its minute too. A forger still produces only when its relay's network state allows
   it (enough validators reached), so the chain moves on once enough forgers are back.
+  On a chain that counts its rounds by slot, as the testnet does, a relay counts the validators of
+  other hosts only from the online attestations its peers pass on, and relays keep those in memory
+  alone. While the network stands still, therefore, never stop every relay at once: restart the
+  relays one after the other, and restart the next only when the one before is back and has peers,
+  that is, when its `/api/network/status` holds a `target_index` (a connected peer reports a
+  height). A forger of this release signs the attestation for the round of its relay's tip also
+  when that round lies rounds behind its clock after a standstill (never a round ahead of the
+  clock), so the chain moves on after every relay has been down once enough validator hosts run
+  this release or a later one. Until enough of them do, set `minimumValidatorReach` (section 15,
+  "The other peer-to-peer options") on enough relays to the number of validators their own
+  forgers host, restart those relays, and take the option out again, with another restart, once
+  the chain moves: set so, a relay lets its forgers produce without the attestations of other
+  hosts. Set it only while the network stands still.
 - A bare `start`, `stop` or `restart` is a usage error (exit status 2), because a command that
   changes what runs must name what it changes; a bare `status` is `status all`. The error shows the
   verb's own usage line, and the role must come right after the verb, before any flag
@@ -2308,7 +2397,11 @@ heartwood update --network testnet --reinstall             download, check and i
    signature file is missing says `its signature <name> cannot be read, so it is not trusted`). When it has expired it
    says `channel file is stale (issued <date>): the release list may be withheld` and exits with 1:
    a list that someone holds back is an error, not "up to date". `--to TAG` still works then. A tag
-   below the lowest supported release is refused.
+   below the lowest supported release is refused. The updater records, per network, when the newest
+   channel file it accepted was issued (`<binary>.d/update/channel-seen.json`; `--check` writes it only
+   once an update has made that directory), and refuses an older file, still valid or not, naming the
+   record, both dates and what to do. A missing, damaged or unreadable record never stops an update: it
+   is a warning, and the record is written anew.
 3. **The installed release** is the binary's release stamp (`version --verbose`, section 3). A binary
    without one (`v0.1.0-testnet.2` and earlier, or one built by hand) cannot be ordered against a
    tag: `update` says `installed binary has no release stamp: cannot tell if <tag> is older` and

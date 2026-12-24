@@ -27,6 +27,10 @@ pub const MEMO_MAX_BYTES: usize = 255;
 pub const MAX_WITNESS_ENTRIES: u8 = 5;
 /// The fee estimate counts signatures in the body as well as the witness (fees.md, section 2).
 pub const MAX_TX_SIGNATURES: u8 = 7;
+/// The fee estimate of a `SWAP` also counts the offer's witness: at most 9, five signatures on one
+/// side and four on the other, the largest that fits `MAX_TRANSACTION_BYTES` (fees.md, section 1;
+/// assets.md, section 4.9). It bounds the estimate only, not a transaction.
+pub const MAX_SWAP_SIGNATURES: u8 = 9;
 /// The longest transaction in bytes: the milestone's `block.maxTransactionBytes` at its default.
 pub const MAX_TRANSACTION_BYTES: usize = 32_768;
 /// The length of a public key in a witness entry that carries one.
