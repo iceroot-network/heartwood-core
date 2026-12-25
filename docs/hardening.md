@@ -160,8 +160,8 @@ what makes a block valid. Keys not named here keep the defaults of the operating
    address entries are enforced at accept time, before any key exchange. If a sentry entry is a node id,
    the address cannot decide: the connection goes on to its handshake and a key that is not listed is
    refused and scored (a TLS 1.3 server signs before it learns who the client is, so the signature is spent
-   on a stranger first; the handshake limits and scores below bound it). Prefer address entries for the
-   private relay's firewall and add node ids where an address can change.
+   on a stranger first; the handshake limits and scores below bound it). Use address entries only (step
+   3). If a sentry's address can change, give it a fixed one or name its address block.
 6. **Check it.** From a host that is not a sentry, a peer list taken from a sentry (`p2p.peer.getPeers`) does
    not hold the private relay, and the sentry's `/network/status` answer has no `peers` field. `heartwood doctor` on the
    private relay reports `remoteAccess` (check `net.remote-access`); the forger's link and the relay's

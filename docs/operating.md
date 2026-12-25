@@ -383,26 +383,33 @@ The peer-to-peer listener reads its port from `HEARTWOOD_P2P_PORT` (or the `serv
 ## 6. A relay and a forger on one machine
 
 This is the shape of a small validator. The commands below are `text` blocks: they need a network's
-files, which only a development build can make for practice. A relay needs a node key first. On a
-development network a plaintext one is allowed:
+files, which only a development build can make for practice. A relay needs a node key first. Mind the
+check of section 8: a relay that finds `validators.json` in its configuration directory hosts the
+validators it lists, and refuses a node key none of them registered on the chain. The `validators.json`
+that `network generate --chain-only` writes lists all 53 validators of the development chain, so this
+relay needs the node key of one of them. Their seeds are in `wallets.json`; seal the first validator's:
 
 ```text
-heartwood config node-key --network devnet-guide
+cd ~/.config/heartwood/devnet-guide
+printf 'a passphrase of this guide\n' > ~/pass
+chmod 600 ~/pass
+(umask 077; grep -m1 -o '"nodeSeed": *"[0-9a-f]*"' wallets.json | cut -d '"' -f 4 > node.seed)
+heartwood key encrypt node.seed --out node.key --passphrase-file ~/pass
+rm node.seed
+heartwood config node-key --network devnet-guide --keystore node.key
+heartwood config node-key --network devnet-guide --show-node-id --passphrase-file ~/pass
 ```
 
-It writes `node-key.json` at mode 0600 and prints the key id, the public key and the **node id**, the
-id other nodes and your own forger pin this relay by. Mind the check of section 8: a relay that finds
-`validators.json` in its configuration directory hosts the validators it lists, and refuses a node key
-none of them registered on the chain. The `validators.json` that `network generate --chain-only` writes
-lists all 53 validators of the development chain, whose node keys are the public fixture seeds, so a
-node key made here is refused beside it. For a practice network use `heartwood devnet init` (section 10),
-which writes each node's node key from the fixture, or run a relay with no `validators.json`.
+`config node-key` writes `node-key.json` at mode 0600. The last command prints the **node id**, the id
+other nodes and your own forger pin this relay by. A relay with no `validators.json`, such as the
+follower of section 8, may use a new key: without `--keystore` the command makes one, in plaintext, on a
+development network only. `heartwood devnet init` (section 10) writes all these files by itself.
 
 Start the relay. A new network's first node starts with `--network-start`, which lets it begin the chain
 without peers; use it only to start a new network, never to join one that exists.
 
 ```text
-heartwood relay start --network devnet-guide --network-start
+heartwood relay start --network devnet-guide --network-start --passphrase-file ~/pass
 ```
 
 `start` runs the relay under the built-in supervisor, as a daemon, prints
@@ -419,8 +426,19 @@ until curl -fsS -X POST -H 'Content-Type: application/json' \
 
 The answer holds `current_block_identifier` (the tip's height as `index`), `sync_status` and the
 chain's `metadata`. Now the forger. It reads `validators.json`, connects to the relay named by the
-`relays` option of its `app.json` entry (section 9) and forges the blocks that are due. The core role
-(section 11) is the one-process form that needs no `relays` option.
+`relays` option of its `app.json` entry (section 9) and forges the blocks that are due. The template has
+no `relays`, and the forger does not start without it, so name the relay in the `heartwood-forger` entry
+of the `forger` profile first. The core role (section 11) is the one-process form that needs no `relays`
+option.
+
+```json
+{
+    "package": "heartwood-forger",
+    "options": {
+        "relays": [{"address": "127.0.0.1", "port": 27668, "nodeId": "<the relay's node id, 64 hex digits>"}]
+    }
+}
+```
 
 ```text
 heartwood forger start --network devnet-guide
@@ -476,8 +494,9 @@ development network only, **plain**: `{"seed": "<64 hex digits>", "keyId": ...}`
 There is no second key kind: attestations are signed with the consensus keys, and there is no
 secp256k1 key anywhere in the node. The account key (the one that holds funds) is not in this file and
 the forger never needs it: the validator's block-signing key is its own consensus key, and the node key
-is a third, separate key (section 8). Registering the keys on the chain is a transaction the wallet or
-the SDK sends (`VALIDATOR_REGISTER`, `VALIDATOR_UPDATE`); the node has no command that does it.
+is a third, separate key (section 8). The keys get on the chain by a transaction, and the node has no
+command that sends one: the wallet or a program on an SDK sends `VALIDATOR_REGISTER`; the wallet does not
+offer a change of the keys at present, so a program on an SDK sends `VALIDATOR_UPDATE`.
 
 **Stagger consensus-key updates.** A `VALIDATOR_UPDATE` of role 2 (a consensus-key update) by a validator that was
 seated by an election makes that validator silent for finality proofs from the round the update takes effect until its
@@ -502,6 +521,44 @@ update is included in the validator's own block (a producer orders the transacti
 the validator's slot, so that the pool holds the key for as short a time as possible; and if the update was refused
 with `key_in_use`, generate another key and send the update again. A seated validator that must replace a key at once
 should do this from its own slot rather than wait for another producer's.
+
+**Changing a consensus key, step by step.** The forger reads its keys only when it starts, and the new key
+takes effect at a round start, which can come a few blocks after the update. So the forger must hold the
+new key before the update is sent. A forger that does not hold it logs "the consensus key in force in
+round N is not a key this forger holds as active" and signs nothing for the validator.
+
+1. Make the new seed in a private file and seal it under the passphrase of the node's other key files. The
+   update carries a proof made with the new key, so the program that sends it needs the seed.
+   `heartwood key new` never shows its seed, so a key it made cannot be used here.
+
+```text
+cd "${HEARTWOOD_PATH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/heartwood/testnet}" || exit 1
+(umask 077; head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > consensus-2.seed)
+heartwood key encrypt consensus-2.seed --out consensus-2.key
+```
+
+2. Add it as the validator's pending key and restart the forger, or its systemd unit (section 14). It goes
+   on with the enacted key.
+
+```text
+heartwood config forger --network testnet --address ADDRESS --next-consensus-keystore consensus-2.key
+heartwood forger restart --network testnet
+```
+
+3. Send the `VALIDATOR_UPDATE` of role 2, made with the seed in `consensus-2.seed`, as the two paragraphs
+   above say. When it is in a block, the relay's `/validator` answer shows the key as `pending_consensus`:
+   its `key_id` must be the one that step 1 printed. Then delete `consensus-2.seed`.
+4. When the round of `active_from_round` has begun, make the new key the enacted one in the file and
+   restart the forger again.
+
+```text
+heartwood config forger --network testnet --address ADDRESS --promote-consensus-seed
+heartwood forger restart --network testnet
+```
+
+Between the steps the forger logs that the relay refused a link with `validator_key_mismatch`: for the new
+key until the update is in a block, and for the old key once the new one is in force. After step 4 this
+ends.
 
 Rules the forger enforces:
 
@@ -553,7 +610,7 @@ Also remember:
   relay synced, run from the survivor's instance
 
 ```text
-heartwood forger confirm-record --validator <address> --height <H> --prevoted <P>
+heartwood forger confirm-record --network <net> --validator <address> --height <H> --prevoted <P>
 ```
 
   with `H` the highest of the other record's `height` and `maxHeightPreviouslyForged`, and `P` its
@@ -652,7 +709,8 @@ another machine, stop the old forger first, then move the keys and the directory
 
 The signature on the latest on-chain block must verify under a consensus key the forger holds
 for that validator. If a retired key signed that block, list the retired key file with the
-validator's keys in `validators.json` for the recovery run.
+validator's keys in `validators.json` for the recovery run: `heartwood config forger --network <net>
+--address <address> --next-consensus-keystore <retired key file>` adds it.
 
 `heartwood forger start` refuses both flags. If `core` is forging, stop it first and use `forger run`
 from the same data directory. The host lock spans data directories for the same chain, validator,
@@ -753,18 +811,17 @@ collide with the first machine's.
 on for peers:
 
 ```text
-heartwood config node-key --network devnet-guide --show-node-id
+heartwood config node-key --network devnet-guide --show-node-id --passphrase-file ~/pass
 heartwood env get --network devnet-guide --key HEARTWOOD_P2P_HOST
 ```
 
-On a development network the first command prints the node id of the plaintext key that section 6
-made, with no passphrase. The relay must listen on an address the follower can reach:
-`HEARTWOOD_P2P_HOST` is `0.0.0.0` (every address) in the template. Its P2P port is
+The first command prints the node id of the node key that section 6 sealed. The relay must listen on an
+address the follower can reach: `HEARTWOOD_P2P_HOST` is `0.0.0.0` (every address) in the template. Its P2P port is
 `HEARTWOOD_P2P_PORT`, 27668 on a development network, and the first machine's firewall must let the
 follower reach it (section 15).
 
 **2. On the follower**, publish its configuration, copy the network's `crypto` directory from the first
-machine, make its node key (as in section 6) and let it accept a peer at a private address:
+machine, make its node key (a new plaintext one, section 6) and let it accept a peer at a private address:
 
 ```text
 heartwood config publish --token follower --network devnet-guide
@@ -1104,7 +1161,8 @@ with `--forger`, after the same checks (section 17).
 **It holds the keys in the process that serves the network.** The peer-to-peer port and the API are in
 the process that signs. Use it for tests and small setups, never by default on a validator. It needs
 the relay's node key and the forger's `validators.json` in the same configuration directory, and it
-takes `--passphrase-file` once for everything it opens.
+takes `--passphrase-file` once for everything it opens. For a practice network made as in section 5, the
+node key must be one of the network's own, as in section 6.
 
 One process holds the core's, the relay's and the forger's locks of its instance, so the split commands
 refuse while it runs, naming it ("<name> runs inside <core name>: use core <verb>", for a `stop`,
@@ -1115,7 +1173,7 @@ is already running"). An indexer never runs inside a core and is never told so; 
 while a relay or a core of its token runs:
 
 ```text
-heartwood core start --network devnet-solo --network-start
+heartwood core start --network devnet-solo --network-start --passphrase-file ~/pass
 heartwood core status --network devnet-solo
 heartwood relay start --network devnet-solo
 heartwood core stop --network devnet-solo
@@ -1166,9 +1224,10 @@ relative to the profile. Substitute the validator's testnet account address for 
 cd "${HEARTWOOD_PATH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/heartwood/testnet}" || exit 1
 heartwood key new consensus-1.key
 heartwood config forger --network testnet --address ADDRESS --consensus-keystore consensus-1.key
-heartwood key new consensus-2.key
-heartwood config forger --network testnet --address ADDRESS --next-consensus-keystore consensus-2.key
 ```
+
+To change the consensus key of a registered validator, follow the steps of section 7: the order matters,
+and a key made by `key new` cannot be used for it.
 
 **`config node-key`** makes the relay's node key (section 8); outside a development network it only
 names an encrypted key file (`--keystore`).
@@ -1795,8 +1854,8 @@ relays by IP address, each with its node id (up to three in all):
 ```json
 "options": {
     "relays": [
-        {"address": "127.0.0.1", "port": 27668, "nodeId": "<node id of the primary relay>"},
-        {"address": "10.0.0.12", "port": 27668, "nodeId": "<node id of the failover relay>"}
+        {"address": "127.0.0.1", "port": 17668, "nodeId": "<node id of the primary relay>"},
+        {"address": "10.0.0.12", "port": 17668, "nodeId": "<node id of the failover relay>"}
     ]
 }
 ```
@@ -2281,8 +2340,8 @@ Upgrade one validator at a time and check sync and finality between upgrades.
    Stop the forger, upgrade the relay and let it sync before restarting the upgraded forger.
    Do not try to lower the floor or continue signing on an isolated fork.
 4. If the old node already stored a block at or beyond H, a changed milestone can stop
-   startup. Preserve the store, finality anchor and signing records. Follow the recovery
-   guidance in section 20 before resuming. Never restore an older signing record.
+   startup. Preserve the store, finality anchor and signing records. Follow
+   "Recovery commands (danger)" below before resuming. Never restore an older signing record.
 
 From `v0.1.0-testnet.3` on, `heartwood update` can verify the release signatures, replace the
 binary and restart selected roles ("Upgrading with `heartwood update`", below). Check the
@@ -2931,7 +2990,10 @@ By symptom:
   version 3).
 - "the database has schema version 3 but no table recovery_decisions" (or `finality_changes`): an earlier build of this release made the
   store; delete `<data>/database` and nothing else, and start again to sync from the network (section 19).
-- "cannot read .../.env": create the file in the configuration directory; it may be empty.
+- "cannot read .../.env": restore the file from your backup. Without one, create an empty `.env` in the
+  configuration directory and set the two lines the template has, `HEARTWOOD_P2P_HOST` (`0.0.0.0`) and
+  `HEARTWOOD_P2P_PORT` (17668 on `testnet`, section 5), with `heartwood env set`. With an empty file the
+  relay starts on port 4002, where neither your forger nor its peers look for it.
 - The run directory is refused: it must belong to you and must not be a symbolic link.
 - "the self-test refused the start: the variable ... is set": unset `OPENSSL_ia32cap` or
   `SSLKEYLOGFILE`.
