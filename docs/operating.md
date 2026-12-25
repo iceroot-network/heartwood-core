@@ -1678,10 +1678,12 @@ attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".
-A relay that refuses the forger's hello itself (a key of no registered validator,
-`validator_key_mismatch`; another network, `chain_id_mismatch` or `genesis_mismatch`) logs it at
-debug level only, as "Refused the hello of ...: <code>". The forger names it: "The relay at ... refused
-the link of validator ...: <code>", a warning at most once in five minutes for each relay and key.
+A relay that refuses the forger's hello itself (a key of no registered validator, or a forger whose
+address is not in `remoteAccess`, `validator_key_mismatch`; another network, `chain_id_mismatch` or
+`genesis_mismatch`) logs it at debug level only, as "Refused the hello of ...: <code>". The forger names
+it: "The relay at ... refused the link of validator ...: <code>", a warning at most once in five minutes
+for each relay and key. For `validator_key_mismatch`, look at `remoteAccess` before the keys: the relay
+takes a forger from any other address for an ordinary peer.
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -3009,8 +3011,9 @@ the round or pending for the next, of a validator that has not resigned for good
   has signed slot ...": the signing record holds a block by this key, or by another key of the
   validator, for that slot or a later one. Right after the forger restarts or fails over inside a
   slot it had already signed, it sends the recorded block again ("sends block ... again"), which is
-  expected. At any other time another forger may be using the same key: stop and find the other
-  copy before you do anything else.
+  expected. After "Forging failed: the signing record ... cannot be written or read" it names that slot,
+  and no block was sent for it: look at the disk. At any other time another forger may be using the
+  same key: stop and find the other copy before you do anything else.
 - A message that the signing record refuses a slot the key has passed: never delete the record to make
   the message go away.
 - A message about more than one slot away from this forger's slot: check the clock first, then the
