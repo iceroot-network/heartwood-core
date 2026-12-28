@@ -880,7 +880,8 @@ rm -f ~/.local/share/heartwood/testnet/run/forger.*
 
 The last line deletes the run files the forger left. While they are there, `heartwood doctor` and
 `heartwood start all --forger` on this machine still count the forger as one of its roles: the doctor
-says to start it, and the command is refused.
+says to start it, and the command is refused. So is `heartwood update --restart`. If the forger ran as
+a systemd unit there, remove the unit too, as section 14 says for the relay's.
 
 The first machine's relay then holds no consensus key and no `validators.json`, which is what a relay's
 machine should hold. A validator that has never signed has no file in the directory: start it on the
@@ -1820,6 +1821,17 @@ to the forger's `relays` after the first; restart the forger. Another validator'
 failover relay: a relay with a list of hosted validators admits only the keys on it ([wire.md](spec/wire.md),
 the forger link). Failover changes which relay the forger talks to. It does not add a second forger:
 keep one forger per key. Link the forger to its relays over a private link.
+
+**A relay that leaves the forger's machine.** When the relay moves to another machine and the forger
+stays, stop the relay, change the forger's `relays`, and delete the run files the relay left:
+
+```text
+rm -f ~/.local/share/heartwood/testnet/run/relay.*
+```
+
+While they are there, `heartwood start all` and `heartwood update --restart` on the forger's machine
+start that relay again, or are refused when its node key is gone, and `heartwood doctor` says to start
+it.
 
 **A relay whose API is off.** A relay can run without serving the API: set the `server.http.enabled`
 option of the `heartwood-api` entry in the relay's profile to `false`, or leave the API component out of
