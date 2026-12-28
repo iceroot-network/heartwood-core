@@ -91,7 +91,8 @@ answers `total_count` and, when entries remain, `next_offset`:
 
 A list is read at one height. A request whose answer must stay stable across pages pins it with
 the route's `max_block` field where it has one; a request without it reads the current tip, and
-entries that arrive between two pages can shift the later pages.
+entries that arrive between two pages can shift the later pages. `/lock/list` filtered by `state` is
+the exception (`indexer.md` 2.21).
 PROVISIONAL (api-shape): the offset bound and the page size.
 
 **Stamp.** An answer that reads the chain state carries `block_identifier` and `timestamp` of the

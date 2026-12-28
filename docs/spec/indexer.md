@@ -897,6 +897,10 @@ Served where a time-lock or hash-lock feature is in force. Request: optional `as
 and `next_offset`. This is where closed locks are listed by filter. Errors: `asset_not_found` for an `asset_id`
 that is not registered, `indexer_behind`.
 
+`state` is that of the indexed tip, so `max_block` does not hold a list filtered by `state` still: a lock that closes
+between two pages leaves the list of open locks, and the next page starts one row too late. To read all open locks over
+several pages, send `max_block` and no `state`, and keep the rows whose `state` is `open`.
+
 ### 2.22 `/swap/list`
 
 Served where `seedbed.swaps` is in force. Request: optional `offer_id` (64 hexadecimal digits), `maker`, `taker`
@@ -1066,7 +1070,9 @@ the first, then `block.reverted`. In a reorganisation the reverted blocks, newes
 followed by the replacing blocks, oldest first. The block-level transaction of `api.md` has no
 event. `block.finalized`, with the data `{ "network_identifier", "block_identifier" }`, is sent on a network that enforces
 finality, once for each block that becomes final, in height order, after the applied events of the block whose
-application made it final; it is never reverted (no block at or below the finalized height is reverted). The genesis
+application made it final. While an indexer runs, no block at or below the finalized height is reverted. An indexer that
+starts with an index ahead of its node's store (the process was killed while it took in blocks, or the store was deleted or
+put back from an older copy) reverts the blocks above the store, finalized ones too, and applies them again. The genesis
 block's follows its own applied events; a height is announced once per index file, even when a switch makes the tally
 reach it again. A network that only lifts the finality fields sends none.
 
