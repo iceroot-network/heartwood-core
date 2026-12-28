@@ -875,7 +875,12 @@ keys and the record from the first machine:
 rm -r ~/.local/share/heartwood/testnet/forger/signing-record-by-validator
 cd ~/.config/heartwood/testnet
 rm $(grep -o '"keystore": *"[^"]*"' validators.json | cut -d '"' -f 4) validators.json
+rm -f ~/.local/share/heartwood/testnet/run/forger.*
 ```
+
+The last line deletes the run files the forger left. While they are there, `heartwood doctor` and
+`heartwood start all --forger` on this machine still count the forger as one of its roles: the doctor
+says to start it, and the command is refused.
 
 The first machine's relay then holds no consensus key and no `validators.json`, which is what a relay's
 machine should hold. A validator that has never signed has no file in the directory: start it on the
@@ -1824,8 +1829,10 @@ the relay's profile:
 {"package": "heartwood-api", "options": {"server": {"http": {"enabled": false}}}}
 ```
 
-The relay then opens one port, the P2P port. Nothing else of the node changes: the forger does not use
-the API. Use this on the primary relay of a validator.
+The relay then opens one port, the P2P port. The forger does not use the API. `heartwood restart all`
+and `heartwood start all --forger` do: they ask the API whether the relay is in sync, and refuse
+without it. Restart the relay and the forger one by one, or leave the API on loopback. Use this on the
+primary relay of a validator.
 
 `heartwood doctor` still runs on such a relay, but it reads the relay's sync state, tip and peers from
 that API only ([doctor.md](doctor.md)). With the API off, `sync.state`, `peers.count`, `peers.height`,
@@ -2912,8 +2919,14 @@ By symptom:
   signing record (`<data>/forger/`, see [the signing record](#the-signing-record)) aside too, which is
   safe because it is bound to the old genesis, and never put it back on a chain it does not belong to.
   The next start syncs the configured chain from its genesis.
-- "... node-key.json is missing: the relay's wire is authenticated by its node key": make one
-  (section 8).
+- "... node-key.json is missing: the relay's wire is authenticated by its node key": put its backup
+  back, or make a new one (section 8). A new one is enough only for a relay that hosts no validator.
+- "No validator this relay hosts registered the node key ...": a relay with a `validators.json` starts
+  only with a node key that one of its validators registered. After a lost key, make a new one, register
+  it (`VALIDATOR_UPDATE`, node key) through another relay, and wait until it is confirmed. The stopped
+  relay does not know of it yet, so move `validators.json` out of the configuration directory, start the
+  relay, let it sync, stop it, put the file back and start it again. Then put the new node id into the
+  forger's `relays` entry and wherever another relay pins it.
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development
   network. Seal the key (section 12).
 - A message that a file "can be read or written by others": run `chmod 600` on the file.
