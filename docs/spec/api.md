@@ -1081,7 +1081,12 @@ rules of `operations.md`; the pool's admission rules that a client can see, the 
 section 3, are part of this specification, and the rest of its admission policy is not.
 PROVISIONAL (api-shape): the pool refusals of the table in section 3 and the two `excess` reasons.
 
-Errors: `node_syncing`, `transaction_refused` (inside `invalid`).
+An answer of `unavailable` (code 6001), or no answer at all, does not say that nothing was taken: the
+node can still admit the submission after the request has stopped waiting for it. Send the same bytes
+again: `already_in_pool` or `already_confirmed` then says that the transaction arrived. Do not sign a
+new transaction in its place before that, or both can be carried out.
+
+Errors: `node_syncing`, `transaction_refused` (inside `invalid`), `unavailable`.
 
 A submission of the transfer of section 4.9 as bytes, followed by one that is a duplicate:
 
