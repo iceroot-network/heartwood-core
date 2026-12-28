@@ -91,8 +91,11 @@ answers `total_count` and, when entries remain, `next_offset`:
 
 A list is read at one height. A request whose answer must stay stable across pages pins it with
 the route's `max_block` field where it has one; a request without it reads the current tip, and
-entries that arrive between two pages can shift the later pages. `/lock/list` filtered by `state` is
-the exception (`indexer.md` 2.21).
+entries that arrive, leave or change places between two pages (a lock that is claimed, a voter whose
+balance changes) shift the later pages. An entry can then be on two pages or on none, and
+`total_count` need not show it. A client that needs the whole list compares `block_identifier` across
+the pages and starts again when it changed. `/lock/list` filtered by `state` cannot be held still
+with `max_block` (`indexer.md` 2.21).
 PROVISIONAL (api-shape): the offset bound and the page size.
 
 **Stamp.** An answer that reads the chain state carries `block_identifier` and `timestamp` of the
@@ -1219,8 +1222,9 @@ the validator:
 Order: `weight` descending, then address. A validator with no voters has an empty list. The list
 is read at the tip, and its weights can differ from `ranking.vote_weight`, which is read at the
 snapshot. The relay keeps, with the ranking of the latest round snapshot, the accounts that exceeded the supply
-threshold at that snapshot (at most 19, `votes.md`), which is what `counts` reports. PROVISIONAL
-(api-shape).
+threshold at that snapshot (at most 19, `votes.md`), which is what `counts` reports. A transfer changes
+weights and so the order: compare block identifiers across pages and restart the lookup if the tip
+changes. PROVISIONAL (api-shape).
 
 Errors: `validator_not_found`.
 
@@ -1665,7 +1669,9 @@ ones from the store's escrow index.
 means both), optional `kind` (`time-lock` or `htlc`), optional `state` (only `open` is served; any other text is
 `invalid_request` with refusal `bad_flag`, closed locks being the indexer's, `indexer.md`), `offset` and `limit`. It
 answers the stamp, `locks` (a page of `{ "lock_id", "kind", "role", "currency", "amount", "sender", "recipient", "claimable_now" }`
-in the order the locks were opened (height of the block, then `lock_id`); a lock the account holds in both roles appears once for each) and the paging fields.
+in the order the locks were opened (height of the block, then `lock_id`); a lock the account holds in both roles appears once for each) and the paging fields. A lock that is claimed or
+refunded leaves the list and moves the later ones up: compare block identifiers across pages and restart the lookup if
+the tip changes.
 `claimable_now` is as in 4.12.
 
 ```json
