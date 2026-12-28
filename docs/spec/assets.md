@@ -983,7 +983,7 @@ caller, so the rules stay free of clocks and I/O.
 | `finalized_height` | the finalized height computed over the chain up to and including the parent block | the tip's finalized height | the tip's finalized height | `HTLC_CLAIM`, `HTLC_REFUND` |
 | `paused` | whether the block is paused: its own round less the round of the last advance of the finalized height as stored after its parent, against the pause threshold | the same test with the round of the current slot by the node's clock and the last-advance round at its tip | the same test with the round of the block being built | the pause filter |
 | `chain` | the chain binding: chain id and genesis hash | the same | the same | `ASSET_CREATE`, `SWAP` (and the signing messages of every transaction) |
-| in force | whether each feature of section 7, with the parameters of its entry, has taken effect at the block: its entry is in force from the first block at or after the entry's height that opens a round (section 7) | judged for the next block: the block at height tip + 1 in the slot of the tip plus 1 | judged for the block being built, at its own slot; the collation re-checks every pool transaction | the decoder (`reserved_type`, `asset_not_accepted`), the fee floor and the rules that read a parameter |
+| in force | whether each feature of section 7, with the parameters of its entry, has taken effect at the block: its entry is in force from the first block at or after the entry's height that opens a round (section 7) | judged for the next block: the block at height tip + 1 in the slot of the node's clock | judged for the block being built, at its own slot; the collation re-checks every pool transaction | the decoder (`reserved_type`, `asset_not_accepted`), the fee floor and the rules that read a parameter |
 
 `slot` for admission is a safe estimate for a claim (a later slot never unlocks less) but not for a transfer,
 whose unlock slot must lie after the block's slot: an entry whose `unlock_slot` lies just after the clock's slot
@@ -991,10 +991,11 @@ would pass a check at that slot, and a block forged at a later slot of the round
 clean-up and the collation therefore judge a transfer alike, at the last slot of the round of the clock's slot, so
 an entry that no collation of the round could take is refused at the door and holds no room in the pool. The same holds for the
 pause level at a round boundary, and for what is in force: whether the next block opens a round follows from its slot,
-which the pool does not know. The pool's answer for the slot of the tip plus 1 is safe in one direction: a block in a later
-slot is in the same round or a later one, so an entry in force for the estimate is in force for the block that is built,
-while a transaction refused `reserved_type` for the estimate may be valid in a block that opens a round after missed slots
-(on a network with rounds by height the round of the next block follows from its height and the answer is exact). A
+which the pool does not know. The pool's answer for the slot of its clock is safe in one direction: the block that is built
+has that slot or a later one and is in the same round or a later one, so an entry in force for the estimate is in force for
+that block, while a transaction refused `reserved_type` just before the first slot of a round may be valid in the block that
+opens the round (on a network with rounds by height the round of the next block follows from its height and the answer is
+exact). A
 collation therefore re-checks every pool transaction with the context of the block being built, so an honest forger never
 builds a block that its peers refuse.
 
@@ -1345,7 +1346,7 @@ field names of the API.
 | `/account/balance` | balances filtered by currency; no currency means ROOT |
 | `/lock` | one lock: `kind` (`time-lock` or `htlc`), asset, amount, sender, recipient, `state` (`open`, `claimed` or `refunded`), where it was created and closed, and the revealed `secret`; for a time lock `unlock_slot` and `unlock_time` (seconds after the network epoch, the slot times `blockTime`, which is 8); for a hash lock `hash_lock`, `expiry_height`, `expiry_final` and `safe_claim_until_height` (equal to `expiry_height`: the deadline of section 11, which holds for a claim whose block is kept) |
 | `/account/locks` | the open entries of an account, by role (`sender` or `recipient`), kind and state |
-| `/network/configuration` | the node's view plus `seedbed` (the four features, each as it is in force for the next block: the block at height tip + 1 in the slot of the tip plus 1, as the pool judges it, section 10), `timeLocks.maxEntries`, `timeLocks.minEntryWholeUnits`, `htlc.minLockBlocks` and the thirteen `addonBytes` keys |
+| `/network/configuration` | the node's view plus `seedbed` (the four features, each as it is in force for the next block: the block at height tip + 1 in the slot of the node's clock, as the pool judges it, section 10), `timeLocks.maxEntries`, `timeLocks.minEntryWholeUnits`, `htlc.minLockBlocks` and the thirteen `addonBytes` keys |
 | `/network/fees` | every type of this layer answered with its `units` and its surcharge, so a wallet shows the exact floor before signing |
 | per-asset block totals | computed from the block's transactions: `ASSET_CREATE` counts the new supply as an issue of the new asset; a time-locked transfer and a lock count as an outflow of the sender's asset into escrow; a claim or a refund as an inflow from escrow to the credited account; a swap as both assets moving; an exit as the sender's outflow from the chain (counted in `migrated_out`, not in `burned`); the list credits of a creation are inflows to their recipients; metadata and authority operations count nothing |
 
