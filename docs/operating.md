@@ -1783,6 +1783,45 @@ To fix it, do one of these:
 - A private relay behind sentries (above) is held as a peer by its sentries, which pass its
   attestations on; it does not warn while they ask for its status.
 
+### A relay in WSL 2 on a Windows host
+
+A relay can run in a Linux distribution under WSL 2. It is still Linux, and every command in this guide
+applies, but two things differ from a Linux machine on the network.
+
+**The P2P port is behind a second NAT.** In WSL 2's default networking mode the distribution has its own
+virtual adapter and its own address, different from the Windows host's
+([Microsoft: Accessing network applications with WSL](https://learn.microsoft.com/en-us/windows/wsl/networking)).
+A router forward to the Windows host does not reach the relay, so the relay follows the chain but no
+peer holds it, and it gives the warning of the subsection above. On Windows 11 22H2 and later, mirrored
+networking gives the distribution the host's addresses. Set it in `.wslconfig` in the Windows user's
+profile folder, then run `wsl --shutdown` in Windows and start the distribution again:
+
+```ini
+[wsl2]
+networkingMode=mirrored
+```
+
+`wslinfo --networking-mode` in the distribution then prints `mirrored`. With WSL 2.0.9 and later the
+Hyper-V firewall is on and filters inbound connections to the distribution. Allow the relay's P2P port
+in an administrator PowerShell (here the public testnet's 17668; the GUID is WSL's, from the same
+Microsoft page):
+
+```text
+New-NetFirewallHyperVRule -Name "Heartwood-P2P" -DisplayName "Heartwood relay P2P" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 17668
+```
+
+Then forward the same outside port on the router to the Windows host's LAN address and test the port
+from another machine, as above. Without mirrored networking, the Microsoft page describes a
+`netsh interface portproxy` forward from the host to the distribution's address instead.
+
+**The service manager.** The units of section 14 need systemd in the distribution: `[boot]` with
+`systemd=true` in `/etc/wsl.conf` (WSL 0.67.6 and later), then `wsl --shutdown` and a new start
+([Microsoft: Use systemd to manage Linux services with WSL](https://learn.microsoft.com/en-us/windows/wsl/systemd)).
+The same page says that systemd services do not keep a WSL instance running: when the instance stops,
+for example when Windows restarts, the relay and the forger stop with it, and they start again only
+when the instance starts. Keep the instance running, and check the relay and the forger after every
+Windows restart.
+
 ## 16. Validator shapes
 
 These are the shapes a validator uses on a public network. Each uses the files and options above.
