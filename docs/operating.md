@@ -2935,10 +2935,27 @@ By symptom:
   back, or make a new one (section 8). A new one is enough only for a relay that hosts no validator.
 - "No validator this relay hosts registered the node key ...": a relay with a `validators.json` starts
   only with a node key that one of its validators registered. After a lost key, make a new one, register
-  it (`VALIDATOR_UPDATE`, node key) through another relay, and wait until it is confirmed. The stopped
-  relay does not know of it yet, so move `validators.json` out of the configuration directory, start the
-  relay, let it sync, stop it, put the file back and start it again. Then put the new node id into the
-  forger's `relays` entry and wherever another relay pins it.
+  it and let the relay catch up:
+
+  1. Make the new seed in a private file and seal it under the passphrase of the old one. The registration
+     carries a proof made with the new key, so the program that sends it needs the seed.
+     `heartwood key new` never shows its seed, so a key it made cannot be registered this way. If the old
+     `node-key.json` is still there, add `--force` to the last command.
+
+```text
+cd "${HEARTWOOD_PATH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/heartwood/testnet}" || exit 1
+(umask 077; head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > node-2.seed)
+heartwood key encrypt node-2.seed --out node-2.key
+heartwood config node-key --network testnet --keystore node-2.key
+```
+
+  2. Send a `VALIDATOR_UPDATE` of role 3 (the node key), made with the seed in `node-2.seed`, through
+     another relay. The node has no command for it and the wallet does not offer it at present, so a program
+     on an SDK sends it. When it is confirmed, delete `node-2.seed`.
+  3. The stopped relay does not know of the update yet. Move `validators.json` out of the configuration
+     directory, start the relay, let it sync, stop it, put the file back and start it again.
+  4. Put the new node id (`heartwood config node-key --network testnet --show-node-id`) into the forger's
+     `relays` entry and wherever another relay pins it, and restart the forger.
 - A message that names `heartwood key encrypt`: a plaintext key on a network that is not a development
   network. Seal the key (section 12).
 - A message that a file "can be read or written by others": run `chmod 600` on the file.
