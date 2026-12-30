@@ -1,6 +1,5 @@
-
-// The release archive: a gzip-compressed tar holding exactly
-// `heartwood`, `LICENSE`, `NOTICE` and `BUILD-INFO.txt`.
+//! The release archive: a gzip-compressed tar holding exactly
+//! `heartwood`, `LICENSE`, `NOTICE` and `BUILD-INFO.txt`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -12,9 +11,16 @@ use flate2::read::MultiGzDecoder;
 use crate::UpdateError;
 use crate::error::At;
 
+/// Maximum compressed archive size.
 pub const ARCHIVE_MAX: u64 = 64 * 1024 * 1024;
+
+/// Maximum total size of extracted release members.
 pub const UNPACKED_MAX: u64 = 128 * 1024 * 1024;
 
+/// Maximum decompressed archive size, including TAR metadata.
+const DECOMPRESSED_MAX: u64 = UNPACKED_MAX + 1024 * 1024;
+
+/// Required release archive members.
 pub const MEMBERS: [&str; 4] = ["heartwood", "LICENSE", "NOTICE", "BUILD-INFO.txt"];
 
 const BLOCK: usize = 512;
@@ -119,7 +125,10 @@ fn unpack_into(
         });
     }
 
-    let mut reader = MultiGzDecoder::new(file.take(ARCHIVE_MAX));
+    // Bound decompressed output to prevent oversized gzip archives.
+    let decoder = MultiGzDecoder::new(file.take(ARCHIVE_MAX));
+    let mut reader = decoder.take(DECOMPRESSED_MAX + 1);
+
     let mut total: u64 = 0;
     let mut seen: Vec<&str> = Vec::new();
 
@@ -227,6 +236,14 @@ fn unpack_into(
                 "it has non-zero data after the tar end marker".to_owned(),
             ));
         }
+    }
+
+    // Reject archives that exceed the decompressed size limit.
+    if reader.limit() == 0 {
+        return Err(UpdateError::TooLarge {
+            name: "the decompressed release archive".to_owned(),
+            limit: DECOMPRESSED_MAX,
+        });
     }
 
     if let Some(missing) = MEMBERS
