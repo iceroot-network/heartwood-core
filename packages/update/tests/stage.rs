@@ -408,3 +408,65 @@ fn the_staged_binary_must_name_the_release_and_have_no_features() {
     refused(&good.replace("store_schema: 4\n", ""), "store_schema");
     refused(&format!("{good}release: v0.1.0-testnet.3\n"), "twice");
 }
+#[test]
+fn the_archive_reader_requires_two_tar_end_blocks() {
+    let entries = four();
+    let mut raw = tar(&entries, true);
+    raw.truncate(raw.len() - 512);
+
+    let dir = TempDir::new("one-end-block");
+    fs::write(dir.join("bad.tar.gz"), gzip(&raw)).unwrap();
+    fs::create_dir(dir.join("out")).unwrap();
+
+    let result = archive::unpack(&dir.join("bad.tar.gz"), &dir.join("out"));
+    assert!(matches!(result, Err(UpdateError::Archive(_))));
+}
+
+#[test]
+fn the_archive_reader_rejects_nonzero_data_after_tar_end() {
+    let entries = four();
+    let mut raw = tar(&entries, true);
+    raw.extend_from_slice(b"unexpected trailing data");
+
+    let dir = TempDir::new("trailing-data");
+    fs::write(dir.join("bad.tar.gz"), gzip(&raw)).unwrap();
+    fs::create_dir(dir.join("out")).unwrap();
+
+    let result = archive::unpack(&dir.join("bad.tar.gz"), &dir.join("out"));
+    assert!(matches!(result, Err(UpdateError::Archive(_))));
+}
+
+#[test]
+fn the_archive_reader_rejects_incomplete_member_padding() {
+    let entries = four();
+    let mut raw = tar(&entries, true);
+    raw.truncate(512 + entries[0].data.len());
+
+    let dir = TempDir::new("incomplete-padding");
+    fs::write(dir.join("bad.tar.gz"), gzip(&raw)).unwrap();
+    fs::create_dir(dir.join("out")).unwrap();
+
+    let result = archive::unpack(&dir.join("bad.tar.gz"), &dir.join("out"));
+    match result {
+        Err(UpdateError::Archive(message)) => {
+            assert!(message.contains("incomplete padding"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_archive_reader_rejects_a_corrupted_gzip_trailer() {
+    let entries = four();
+    let mut compressed = gzip(&tar(&entries, true));
+    let crc_position = compressed.len() - 8;
+    compressed[crc_position] ^= 0xff;
+
+    let dir = TempDir::new("bad-gzip-trailer");
+    fs::write(dir.join("bad.tar.gz"), compressed).unwrap();
+    fs::create_dir(dir.join("out")).unwrap();
+
+    let result = archive::unpack(&dir.join("bad.tar.gz"), &dir.join("out"));
+    assert!(matches!(result, Err(UpdateError::Archive(_))));
+}
+
