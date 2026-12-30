@@ -20,7 +20,7 @@ Options:
       --launch-mode <LAUNCH_MODE>
           The launch mode (`seed`)
       --passphrase-file <PASSPHRASE_FILE>
-          A file that holds the passphrase of the node's encrypted key files (a sealed node key), for a node that has no terminal. Otherwise the passphrase is typed at the terminal. There is no flag or variable that carries the passphrase itself
+          A file that holds the passphrase of the node's encrypted key files (a sealed node key). A started node has no terminal, so `start` needs this file for a sealed key; `run` without it asks for the passphrase at the terminal. There is no flag or variable that carries the passphrase itself
       --daemon [<DAEMON>]
           Run the supervisor as a daemon (the default); `--daemon false`, `--daemon=false` or `--no-daemon` keeps it in the foreground until the node stops [default: true] [possible values: true, false]
   -q, --quiet

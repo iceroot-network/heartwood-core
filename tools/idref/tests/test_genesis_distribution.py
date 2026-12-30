@@ -10,6 +10,7 @@ block from Rust-signed inputs is the Rust test `idref_rebuilds_the_distribution_
 
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -473,6 +474,27 @@ class InputsTest(unittest.TestCase):
         with self.assertRaises(Refusal) as raised:
             G._address_input(A.address_text(raw, "ice"), "tice")
         self.assertEqual(raised.exception.code, "bad_input")
+
+    def test_a_name_given_twice_in_one_object_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "distribution.json")
+
+            def read(text):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                return G._read_json(path)
+
+            for text in ('{"a": 1, "a": 2}',
+                         '{"pools": {"developer": "x", "security": "y", "developer": "z"}}',
+                         '{"lines": [{"pool": "p", "amount": "1"}], "lines": []}',
+                         '{"lines": [{"amount": "1", "pool": "p", "amount": "2"}]}',
+                         '{"a": 1, "\\u0061" : 2}'):
+                with self.assertRaises(Refusal, msg=text) as raised:
+                    read(text)
+                self.assertEqual(raised.exception.code, "bad_input")
+            # the same name in other objects, a name as a value or inside a text is not given twice
+            text = '{"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": "\\"a\\": 1, \\"a\\": 2"}'
+            self.assertEqual(read(text), {"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}], "c": '"a": 1, "a": 2'})
 
     def test_an_amount_is_plain_digits(self):
         self.assertEqual(parse_amount_text("1000"), 1000)

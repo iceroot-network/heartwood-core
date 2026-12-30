@@ -34,14 +34,16 @@ use heartwood_crypto::blocks::{BlockHeader, BlockId, BlockWitness, decode_block}
 use heartwood_crypto::transactions::builders::Builder;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, public_key_of};
-use heartwood_forger::attestation::Schedule;
-use heartwood_forger::errors::RelayError;
+use heartwood_forger::attestation::{Attester, Schedule};
+use heartwood_forger::errors::{AttestError, RelayError};
 use heartwood_forger::forger_service::{
     AttemptEnd, ForgeValidator, ForgerParts, ForgerService, SignFailure, ValidatorKey,
 };
 use heartwood_forger::restart::RestartRefusal;
 use heartwood_forger::round_entry::entry_of_round;
-use heartwood_forger::seams::{Deadline, ForgerEvent, ForgingTransactions, RelayLink, Signed};
+use heartwood_forger::seams::{
+    AttestLink, Deadline, ForgerEvent, ForgingTransactions, RelayLink, ShutdownSignal, Signed,
+};
 use heartwood_forger::signing_record_by_validator::{
     SigningRecordByValidator, ValidatorRecords, record_path,
 };
@@ -50,7 +52,8 @@ use heartwood_kernel::{Clock, scheduled_index};
 use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::peer::StatusReply;
 use heartwood_p2p_wire::internal::{
-    CurrentRound, LastBlockData, NetworkState, NetworkStateStatus, QuorumDetails, ValidatorWallet,
+    AttestationRequest, CurrentRound, LastBlockData, NetworkState, NetworkStateStatus,
+    QuorumDetails, ValidatorWallet,
 };
 use heartwood_primitives::mldsa::{
     AnyPublicKey, AnySignature, InputKind, MlDsaSeed, VerifyOutcome,
@@ -144,6 +147,33 @@ impl KeySigner for NetKey {
 
     fn sign(&self, payload: &SigningMessage) -> Result<AnySignature, KeySignError> {
         Ok(sign(&self.net.validators[self.index].consensus, payload)?)
+    }
+}
+
+/// An attester's link that the tests never use (they call `attest` themselves): it presents the
+/// consensus key of the network's validator `index`.
+struct UnusedLink {
+    net: Arc<Net>,
+    index: usize,
+}
+
+impl AttestLink for UnusedLink {
+    fn presents(&self) -> AnyPublicKey {
+        public_key_of(&self.net.validators[self.index].consensus)
+    }
+
+    fn failed(&self) {}
+
+    async fn select(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn attestation_request(&self) -> Result<AttestationRequest, RelayError> {
+        Ok(AttestationRequest::Idle)
+    }
+
+    async fn post_attestation(&self, _: Vec<u8>) -> Result<(), RelayError> {
+        Ok(())
     }
 }
 
@@ -1282,4 +1312,74 @@ async fn a_round_the_relay_states_beyond_the_clock_is_not_what_the_attester_is_t
     assert_eq!(schedule.seen(), Some(2));
     let _ = world.slot(&[&forger], 8).await;
     assert_eq!(schedule.seen(), Some(3));
+}
+
+/// After a standstill of more than a round, the relay asks for the round of its tip, which is rounds
+/// behind the forger's clock: the attester signs it, so that the validators can be counted online
+/// again and the chain can go on. The window around the clock stays, and no round above the clock
+/// is signed.
+#[tokio::test]
+async fn after_a_standstill_the_round_of_the_relays_tip_is_signed_and_none_above_the_clock() {
+    let world = World::new("");
+    let data = Scratch::new("fsl-standstill");
+    seed_records(&world.net, &data, &[0, 1, 2, 3]);
+    let schedule = Schedule::new(0);
+    let address = world.net.validators[0].account.address;
+    let key = || {
+        Arc::new(NetKey {
+            net: world.net.clone(),
+            index: 0,
+        })
+    };
+    let validators = vec![ForgeValidator {
+        address,
+        keys: vec![ValidatorKey::new(key(), schedule.clone())],
+    }];
+    let forger = service(
+        &world.net,
+        &world.relay,
+        &world.clock,
+        &data,
+        validators,
+        false,
+    );
+    let (_trigger, shutdown) = ShutdownSignal::new();
+    let link = UnusedLink {
+        net: world.net.clone(),
+        index: 0,
+    };
+    let attester = Attester::new(
+        link,
+        address,
+        key(),
+        chain_of(&world.net),
+        "0.4.2".to_owned(),
+        schedule.clone(),
+        shutdown,
+    )
+    .unwrap();
+    // The chain stands at its first block: nothing posted is taken.
+    world.relay.leave_posted.store(true, Ordering::SeqCst);
+    let tip_slot = world.relay.with_state(|state| state.tip().timestamp) / BLOCK_TIME;
+    let round_of = |slot: u32| u32::try_from(world.relay.round_at(slot).current).unwrap();
+    let tip = round_of(tip_slot);
+    let _ = world.slot(&[&forger], 5 * SEATS).await;
+    let clock = round_of(5 * SEATS);
+    assert_eq!(schedule.seen(), Some(clock));
+    assert!(clock >= tip + 3, "tip {tip}, clock {clock}");
+    assert_eq!(world.relay.tip_height(), 1);
+    assert!(attester.attest(tip).is_ok(), "the round of the tip");
+    for round in [clock - 1, clock, clock + 1] {
+        assert!(attester.attest(round).is_ok(), "round {round}");
+    }
+    for round in [tip + 1, clock - 2, clock + 2, clock + 3] {
+        assert_eq!(
+            attester.attest(round),
+            Err(AttestError::Window {
+                round,
+                known: clock
+            }),
+            "round {round}"
+        );
+    }
 }

@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use super::errors::ApiError;
 use super::facts::Facts;
 use super::render::{self, block_identifier, transaction_identifier};
-use super::request::{Fields, currency, heights};
+use super::request::{Fields, Paging, currency, heights};
 use super::search::{
-    Where, blob, counted, finish_list, height_of, id32, int, page_rows, start, u128_of,
+    Where, blob, counted, finish, finish_list, height_of, id32, int, page_rows, start, u128_of,
 };
 use super::{Answer, Context, text};
 use crate::received::{ALL_KINDS, TRANSACTION_KINDS, TRANSACTION_KINDS_SQL};
@@ -250,61 +250,64 @@ impl Authentication {
     }
 }
 
+/// The most events of an answer of `/account/keys` to a request that asks for no page.
+const EVENTS_MAX: u64 = 1_000;
+
 /// `/account/keys` (section 2.8). The authentication record is the account's at the stamp; the
-/// events are those of `min_block` to `max_block`, in chronological order.
+/// events are those of `min_block` to `max_block`, in chronological order: a page of them, or the
+/// first 1,000 of them.
 pub fn keys(context: &Context, fields: &Fields) -> Answer {
     let account = super::request::account_identifier(context, fields, "account_identifier")?;
     let include_keys = fields.flag("include_keys", false)?;
+    let paged = fields.get("offset").is_some() || fields.get("limit").is_some();
+    let page = match paged {
+        true => fields.paging()?,
+        false => Paging {
+            offset: 0,
+            limit: EVENTS_MAX,
+        },
+    };
+    let shown = page.offset..page.offset.saturating_add(page.limit);
     context.read(|snapshot| {
         let tip = snapshot.tip.ok_or_else(ApiError::unavailable)?;
         let (min, max) = heights(fields, tip.height)?;
         let connection = snapshot.connection;
         let mut statement = connection.prepare(
-            "SELECT e.height, e.position, e.event, e.key_id,
+            "SELECT e.height, e.event, e.key_id,
                     CASE WHEN ?2 = 1 THEN e.public_key END, e.threshold, e.members,
                     b.id, b.timestamp, t.id
              FROM key_events e JOIN blocks b ON b.height = e.height
              JOIN transactions t ON t.height = e.height AND t.position = e.position
              WHERE e.account = ?1 ORDER BY e.height, e.position, e.ordinal",
         )?;
-        let stored = statement
-            .query_map(
-                rusqlite::params![account.as_bytes().as_slice(), i64::from(include_keys)],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<Vec<u8>>>(3)?,
-                        row.get::<_, Option<Vec<u8>>>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                        row.get::<_, Option<Vec<u8>>>(6)?,
-                        row.get::<_, Vec<u8>>(7)?,
-                        row.get::<_, i64>(8)?,
-                        row.get::<_, Vec<u8>>(9)?,
-                    ))
-                },
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = statement.query(rusqlite::params![
+            account.as_bytes().as_slice(),
+            i64::from(include_keys)
+        ])?;
         let mut authentication = Authentication::default();
         let mut events = Vec::new();
-        for (height, _position, event, key_id, public_key, threshold, members, block, time, tx) in
-            stored
-        {
+        let mut matching: u64 = 0;
+        // One row at a time: an event outside the range is replayed and not held.
+        while let Some(row) = rows.next()? {
             let event = StoredKeyEvent {
-                height,
-                event,
-                key_id: key_id.map(id32).transpose()?,
-                public_key,
-                threshold,
-                members,
-                block: id32(block)?,
-                time,
-                transaction: id32(tx)?,
+                height: row.get(0)?,
+                event: row.get(1)?,
+                key_id: row.get::<_, Option<Vec<u8>>>(2)?.map(id32).transpose()?,
+                public_key: row.get(3)?,
+                threshold: row.get(4)?,
+                members: row.get(5)?,
+                block: id32(row.get(6)?)?,
+                time: row.get(7)?,
+                transaction: id32(row.get(8)?)?,
             };
             let replaced = authentication.apply(&event)?;
             let at = height_of(event.height)?;
             if at < min || at > max {
+                continue;
+            }
+            let entry = matching;
+            matching = matching.saturating_add(1);
+            if !shown.contains(&entry) {
                 continue;
             }
             let mut entry = json!({
@@ -340,7 +343,12 @@ pub fn keys(context: &Context, fields: &Fields) -> Answer {
         }
         let mut answer = start(context, tip)?;
         answer.insert("authentication".into(), authentication.record(include_keys));
+        let returned = events.len();
         answer.insert("events".into(), Value::Array(events));
+        // An answer that holds every event to a request without a page has neither count.
+        if paged || matching > EVENTS_MAX {
+            finish(&mut answer, &page, returned, matching);
+        }
         Ok(answer)
     })
 }

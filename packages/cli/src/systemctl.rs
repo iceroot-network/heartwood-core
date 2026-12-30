@@ -26,6 +26,7 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use crate::errors::ProcessError;
@@ -46,6 +47,15 @@ const SETTLE: Duration = Duration::from_millis(1000);
 
 /// The looks at the unit's state during [`SETTLE`].
 const SETTLE_CHECKS: u32 = 4;
+
+/// How many times the manager may start a unit's node again, after this command started it (or
+/// first looked at it), before a wait for that node gives up ([`UnitNode::failing`]).
+const RESTARTS_GIVEN_UP: u32 = 3;
+
+/// The count of restarts (`NRestarts`) each unit had when this command started it or first looked
+/// at it since ([`UnitNode::failing`]), by the unit's name.
+static RESTARTS_SEEN: std::sync::Mutex<std::collections::BTreeMap<String, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The groups whose members read the system journal.
 const JOURNAL_GROUPS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
@@ -318,6 +328,43 @@ impl UnitNode {
         pid.filter(|pid| out.status.success() && *pid != 0)
     }
 
+    /// The properties `names` of this unit, as `systemctl show --property=<names>` gives them (one
+    /// `name=value` line each); `None` when the manager cannot be asked or does not answer.
+    fn show(&self, names: &[&str]) -> Option<std::collections::BTreeMap<String, String>> {
+        let mut words = self.systemctl_words("show");
+        let unit = words.pop()?;
+        words.extend([format!("--property={}", names.join(",")), unit]);
+        let out = Command::new("systemctl")
+            .args(words.iter().skip(1))
+            .output();
+        let out = out.ok().filter(|out| out.status.success())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let pairs = text.lines().filter_map(|line| line.split_once('='));
+        Some(
+            pairs
+                .map(|(k, v)| (k.to_owned(), v.trim().to_owned()))
+                .collect(),
+        )
+    }
+
+    /// Whether the manager says this unit's files changed since it read them
+    /// (`NeedDaemonReload=yes`): it then runs what they no longer say. `false` when it does not
+    /// answer.
+    pub fn needs_reload(&self) -> bool {
+        let values = self.show(&["NeedDaemonReload"]).unwrap_or_default();
+        values.get("NeedDaemonReload").is_some_and(|v| v == "yes")
+    }
+
+    /// The unit's main process and when it started, in microseconds on the monotonic clock
+    /// (`MainPID`, `ExecMainStartTimestampMonotonic`), as the manager reports them; `None` when it
+    /// names no main process or no start.
+    pub fn main_start(&self) -> Option<(u32, u64)> {
+        let values = self.show(&["MainPID", "ExecMainStartTimestampMonotonic"])?;
+        let read = |name: &str| values.get(name)?.parse::<u64>().ok().filter(|v| *v != 0);
+        let pid = u32::try_from(read("MainPID")?).ok()?;
+        Some((pid, read("ExecMainStartTimestampMonotonic")?))
+    }
+
     /// Start `instance` through this unit; refused for a node that runs.
     pub fn start(
         &self,
@@ -335,6 +382,7 @@ impl UnitNode {
             ));
         }
         self.systemctl(instance, "start", say)?;
+        self.started_now();
         self.settled(instance)?;
         Ok(self.main_pid())
     }
@@ -369,6 +417,57 @@ impl UnitNode {
             .unwrap_or_else(|| "unknown".to_owned())
     }
 
+    /// The command that shows the last lines of this unit's journal.
+    fn journal_command(&self) -> String {
+        let user = if self.scope == Scope::User {
+            " --user"
+        } else {
+            ""
+        };
+        format!("journalctl{user} -u {} -n 50", self.unit)
+    }
+
+    /// Forget the count of restarts seen for this unit: it is started now.
+    fn started_now(&self) {
+        let mut seen = RESTARTS_SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.remove(&self.unit);
+    }
+
+    /// Why a wait for this unit's node (its sync) should give up, as the manager tells it
+    /// (`ActiveState`, `NRestarts`, `Result`): the unit is `failed` or `inactive`, or the manager
+    /// has started its node again three times since this command started the unit or first
+    /// looked at it (a node that ends after its first second, which the check just after
+    /// the start does not see). `None` while it does not, and when the manager does not answer.
+    pub fn failing(&self) -> Option<String> {
+        let values = self.show(&["ActiveState", "NRestarts", "Result"])?;
+        let (state, journal) = (values.get("ActiveState")?, self.journal_command());
+        if matches!(state.as_str(), "failed" | "inactive") {
+            let result = values
+                .get("Result")
+                .filter(|r| !r.is_empty() && *r != "success");
+            let result = result.map_or_else(String::new, |result| format!(" ({result})"));
+            return Some(format!(
+                "its unit {} is {state}{result}: see `{journal}`",
+                self.unit
+            ));
+        }
+        let restarts: u32 = values.get("NRestarts")?.parse().ok()?;
+        let mut seen = RESTARTS_SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let again = restarts.saturating_sub(*seen.entry(self.unit.clone()).or_insert(restarts));
+        (again >= RESTARTS_GIVEN_UP).then(|| {
+            format!(
+                "its unit {} has started its node again {again} times since this command started it: see `{journal}`",
+                self.unit
+            )
+        })
+    }
+
+    /// Whether the manager runs this unit's node or is starting it (again): the unit is `active`,
+    /// `activating` (also between the restarts of a node that ends at its start) or `reloading`.
+    pub fn starting(&self) -> bool {
+        matches!(self.state().as_str(), "active" | "activating" | "reloading")
+    }
+
     /// See the unit still active after [`SETTLE`] (a node that dies at once, which the manager
     /// then restarts, is not a started node), or refuse with the command that shows why.
     fn settled(&self, instance: &Instance) -> Result<(), ProcessError> {
@@ -376,14 +475,10 @@ impl UnitNode {
             std::thread::sleep(SETTLE / SETTLE_CHECKS);
             let state = self.state();
             if state != "active" {
-                let user = if self.scope == Scope::User {
-                    " --user"
-                } else {
-                    ""
-                };
                 let reason = format!(
-                    "its unit {} is {state} after the start, not active: see `journalctl{user} -u {} -n 50`",
-                    self.unit, self.unit
+                    "its unit {} is {state} after the start, not active: see `{}`",
+                    self.unit,
+                    self.journal_command()
                 );
                 return Err(ProcessError::Refused {
                     name: instance.name(),
@@ -426,6 +521,7 @@ impl UnitNode {
             return Err(ProcessError::Refused { name, reason });
         }
         self.systemctl(instance, "restart", say)?;
+        self.started_now();
         self.settled(instance)?;
         Ok(self.main_pid())
     }
@@ -504,6 +600,95 @@ pub fn start_through_unit(
     let pid = unit.start(instance, say)?;
     say(crate::lifecycle::started(&instance.name(), pid, "systemd"));
     Ok(true)
+}
+
+/// The systemd service this command runs in, read from its control group (`cgroup`, the text of
+/// `/proc/self/cgroup`): the first unit of the path below its slices (and below a user manager's
+/// own `user@<uid>.service`, whose units are the user manager's), when that unit is a service.
+/// `None` in a scope (a login session, a terminal multiplexer), outside systemd, and for a text
+/// that does not read.
+pub fn caller_service(cgroup: &str) -> Option<UnitNode> {
+    let path = cgroup.lines().find_map(|line| {
+        let (_, rest) = line.split_once(':')?;
+        let (controllers, path) = rest.split_once(':')?;
+        matches!(controllers, "" | "name=systemd").then_some(path)
+    })?;
+    let mut scope = Scope::System;
+    let mut parts = path
+        .split('/')
+        .filter(|p| !p.is_empty() && !p.ends_with(".slice"));
+    let mut unit = parts.next()?;
+    if unit.starts_with("user@") && unit.ends_with(".service") {
+        (scope, unit) = (Scope::User, parts.next()?);
+    }
+    let unit = unit.to_owned();
+    unit.ends_with(".service").then_some(UnitNode {
+        unit,
+        scope,
+        file: None,
+        enabled: None,
+    })
+}
+
+impl UnitNode {
+    /// What becomes of a supervisor this command (`pid`) starts inside this service, the service
+    /// it runs in ([`caller_service`]): systemd stops every process left in a service when the
+    /// service stops, unless its `KillMode` is `process` (or `none`), which says nothing (`Ok(None)`).
+    /// A service that ends with this command is refused (`Err`): `Type=oneshot`, this command its
+    /// main process, or a timer that starts it, without `RemainAfterExit=yes`. Any other service,
+    /// and one whose manager does not answer, is a warning (`Ok(Some)`). Each names the cure.
+    pub fn stops_supervisor(&self, pid: u32) -> Result<Option<String>, String> {
+        let names = [
+            "KillMode",
+            "Type",
+            "RemainAfterExit",
+            "MainPID",
+            "TriggeredBy",
+        ];
+        let unit = &self.unit;
+        let cure = format!(
+            "set KillMode=process in {unit}, or run the roles under units of their own (`heartwood service install`)"
+        );
+        let said = format!("this command runs in the systemd service {unit}");
+        let Some(values) = self.show(&names).filter(|v| v.contains_key("KillMode")) else {
+            let why = "its manager does not say how it ends, and systemd stops every process left in a service when it stops";
+            return Ok(Some(format!("{said}: {why}: {cure}")));
+        };
+        let value = |name: &str| values.get(name).map_or("", String::as_str);
+        let mode = value("KillMode");
+        if matches!(mode, "process" | "none") {
+            return Ok(None);
+        }
+        let timer = value("TriggeredBy")
+            .split_whitespace()
+            .any(|u| u.ends_with(".timer"));
+        let main = value("MainPID") == pid.to_string();
+        let ends =
+            (value("Type") == "oneshot" || main || timer) && value("RemainAfterExit") != "yes";
+        let said = format!(
+            "{said} (KillMode={mode}): systemd stops every process left in it when it stops, the supervisor of each role started here too"
+        );
+        match ends {
+            true => Err(format!("{said}, and it stops as this command ends: {cure}")),
+            false => Ok(Some(format!("{said}: {cure}"))),
+        }
+    }
+}
+
+/// Refuse a role this command starts under the built-in supervisor from a service that would stop
+/// it ([`UnitNode::stops_supervisor`] of the service named by `cgroup`, the text of
+/// `/proc/self/cgroup`); its warning is said once a command, on standard error.
+pub fn check_caller(cgroup: &str) -> Result<(), String> {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(unit) = caller_service(cgroup) else {
+        return Ok(());
+    };
+    if let Some(line) = unit.stops_supervisor(std::process::id())?
+        && !WARNED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        warn(line);
+    }
+    Ok(())
 }
 
 /// `warning: <line>` on standard error; a terminal that closed is no error.
@@ -591,5 +776,28 @@ mod tests {
         );
         assert!(NO_SESSION.contains("loginctl enable-linger"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_service_a_command_runs_in_is_the_first_unit_below_the_slices_and_the_user_manager() {
+        let unit = |text: &str| caller_service(text).map(|u| (u.unit, u.scope));
+        let user = "/user.slice/user-1000.slice/user@1000.service";
+        let timer = format!("0::{user}/app.slice/hw.service\n");
+        assert_eq!(unit(&timer), Some(("hw.service".into(), Scope::User)));
+        let system = "12:pids:/system.slice/x.service\n0::/system.slice/hw.service/payload\n";
+        assert_eq!(unit(system), Some(("hw.service".into(), Scope::System)));
+        let hybrid = "1:name=systemd:/system.slice/hw.service\n";
+        assert_eq!(unit(hybrid), Some(("hw.service".into(), Scope::System)));
+        for outside in [
+            format!("0::{user}/app.slice/tmux-spawn-1.scope\n"),
+            format!("0::{user}/init.scope\n"),
+            format!("0::{user}\n"),
+            "0::/user.slice/user-1000.slice/session-3.scope\n".into(),
+            "0::/\n".into(),
+            "12:pids:/system.slice/hw.service\n".into(),
+            String::new(),
+        ] {
+            assert_eq!(unit(&outside), None, "{outside:?}");
+        }
     }
 }

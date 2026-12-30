@@ -42,10 +42,18 @@ fn seats(milestones: &Milestones, _height: u32) -> Result<u8, LookupError> {
     u8::try_from(milestones.seats()).map_err(|_| failed("activeValidators is not 1 to 53"))
 }
 
-/// The seated rank of the validator named `name` in the round the state is in.
-pub fn rank_of_name(chain: &Committed, name: &str) -> Option<u32> {
-    let record = by_name(chain, name)?;
-    chain.round.rank_of(&record.account)
+/// The seated rank of the validator named `name` in the round the state is in, or, without a seat
+/// there, in the roster of `slot` ([`roster_round`]): a validator seated from the round that a
+/// block in the slot opens is ranked in that round.
+pub fn rank_of_name(
+    chain: &Committed,
+    milestones: &Milestones,
+    slot: i64,
+    name: &str,
+) -> Option<u32> {
+    let account = by_name(chain, name)?.account;
+    let roster = || roster_round(chain, milestones, slot).ok();
+    (chain.round.rank_of(&account)).or_else(|| roster()?.rank_of(&account))
 }
 
 fn by_name<'a>(chain: &'a Committed, name: &str) -> Option<&'a ValidatorRecord> {
@@ -115,9 +123,24 @@ pub fn active_validators_next_round(
 }
 
 /// Whether the chain counts its rounds by slot.
-fn by_slot(chain: &Committed, milestones: &Milestones) -> bool {
+pub fn by_slot(chain: &Committed, milestones: &Milestones) -> bool {
     round_rules(milestones, chain.tip.height.saturating_add(1))
         .is_ok_and(|rules| rules.is_by_slot())
+}
+
+/// The number of the round that a block at `height` in `slot` is in: of the slot by slot, of the
+/// height by height.
+pub fn round_of_block(
+    chain: &Committed,
+    milestones: &Milestones,
+    height: u32,
+    slot: u32,
+) -> Option<u32> {
+    if !by_slot(chain, milestones) {
+        return round_of(height, seats(milestones, height).ok()?).ok();
+    }
+    let rules = round_rules(milestones, height).ok()?;
+    (rules.scheme()).round_of_slot(slot, u32::from(rules.seats()))
 }
 
 /// The round that a block in `slot` would be in, with its forging order: by height the round of
@@ -465,8 +488,8 @@ mod tests {
         assert_eq!(already_forged(state, m, 54, &name), Ok(false));
         assert!(already_forged(state, m, 107, &name).is_err());
         assert!(already_forged(state, m, 2, "nobody").is_err());
-        assert_eq!(rank_of_name(state, "nobody"), None);
-        assert!(rank_of_name(state, &name).is_some());
+        assert_eq!(rank_of_name(state, m, 0, "nobody"), None);
+        assert!(rank_of_name(state, m, 0, &name).is_some());
     }
 
     #[test]

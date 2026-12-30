@@ -75,16 +75,17 @@ pub fn run(scratch: &Path, commands: &[Command]) -> Result<Vec<Step>, String> {
             let _ = write!(line, "cd {} && ", quoted(cwd.as_os_str()));
         }
         line.push_str("exec env");
+        // `env` takes its options (the removed variables) before the first assignment.
+        for (name, _) in command.get_envs().filter(|(_, value)| value.is_none()) {
+            let _ = write!(line, " -u {}", quoted(name));
+        }
         for (name, value) in command.get_envs() {
-            let _ = match value {
-                None => write!(line, " -u {}", quoted(name)),
-                Some(value) => {
-                    let mut pair = name.to_os_string();
-                    pair.push("=");
-                    pair.push(value);
-                    write!(line, " {}", quoted(&pair))
-                }
-            };
+            if let Some(value) = value {
+                let mut pair = name.to_os_string();
+                pair.push("=");
+                pair.push(value);
+                let _ = write!(line, " {}", quoted(&pair));
+            }
         }
         let _ = write!(line, " {}", quoted(command.get_program()));
         for arg in command.get_args() {

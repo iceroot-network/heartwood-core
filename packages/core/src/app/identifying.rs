@@ -2,8 +2,9 @@
 //! to it in the repository (`PeerRepository::identify`), so that a key behind many addresses is
 //! one peer and not as many.
 
+use std::collections::HashSet;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use heartwood_p2p::seams::{PeerAcceptor, VerifiedKeys};
 use heartwood_p2p::tls::NodeId;
@@ -15,11 +16,16 @@ use super::services::proven_node_id;
 /// An acceptor that, after each acceptance, binds the node id the address's handshake verified to
 /// the peer held at the address. An address with no verified key (a peer reached over plain
 /// transport) or no stored peer (an acceptance that stored none) is left as it is; a peer held at
-/// another address under the same id is replaced by the repository, and nothing is evicted.
+/// another address under the same id is replaced by the repository, and nothing is evicted. An
+/// address whose handshake proved the node's own id is the node itself (behind an address on none
+/// of its interfaces, such as a NAT's outside address): its peer is forgotten, and the address is
+/// never taken as a peer again while the node runs.
 pub struct IdentifyingAcceptor<A> {
     inner: Arc<A>,
     repository: Arc<PeerRepository>,
     keys: Arc<dyn VerifiedKeys>,
+    own: Option<NodeId>,
+    itself: Mutex<HashSet<IpAddr>>,
 }
 
 impl<A> IdentifyingAcceptor<A> {
@@ -33,22 +39,48 @@ impl<A> IdentifyingAcceptor<A> {
             inner,
             repository,
             keys,
+            own: None,
+            itself: Mutex::new(HashSet::new()),
         }
     }
 
+    /// The acceptor, knowing the node's own id `own`.
+    pub fn with_own_id(mut self, own: NodeId) -> IdentifyingAcceptor<A> {
+        self.own = Some(own);
+        self
+    }
+
     fn identify(&self, ip: IpAddr) {
-        if let Some(id) = proven_node_id(self.keys.as_ref(), ip) {
-            self.repository.identify(ip, NodeId(id));
+        let Some(id) = proven_node_id(self.keys.as_ref(), ip).map(NodeId) else {
+            return;
+        };
+        if self.own == Some(id) {
+            let mut itself = self.itself.lock().unwrap_or_else(PoisonError::into_inner);
+            itself.insert(ip.to_canonical());
+            drop(itself);
+            self.repository.forget(ip);
+        } else {
+            self.repository.identify(ip, id);
         }
+    }
+
+    /// Whether `ip` is an address whose handshake proved the node's own id.
+    fn is_itself(&self, ip: &str) -> bool {
+        let itself = self.itself.lock().unwrap_or_else(PoisonError::into_inner);
+        ip.parse::<IpAddr>()
+            .is_ok_and(|ip| itself.contains(&ip.to_canonical()))
     }
 }
 
 impl<A: PeerAcceptor> PeerAcceptor for IdentifyingAcceptor<A> {
     fn validate_peer_ip(&self, peer: &mut PeerAddress, options: AcceptOptions) -> bool {
-        self.inner.validate_peer_ip(peer, options)
+        !self.is_itself(&peer.ip) && self.inner.validate_peer_ip(peer, options)
     }
 
     async fn validate_and_accept(&self, peer: PeerAddress, options: AcceptOptions) {
+        if self.is_itself(&peer.ip) {
+            return;
+        }
         let ip = peer.ip.parse::<IpAddr>();
         self.inner.validate_and_accept(peer, options).await;
         if let Ok(ip) = ip {
@@ -129,5 +161,47 @@ mod tests {
             .await;
         assert!(repository.has(ip(&plain)));
         assert_eq!(repository.node_id_of(ip(&plain)), None);
+    }
+
+    #[tokio::test]
+    async fn an_address_whose_handshake_proved_the_node_s_own_id_is_never_a_peer() {
+        let repository = Arc::new(PeerRepository::new());
+        let keys = Arc::new(PeerKeys::new());
+        let acceptor = IdentifyingAcceptor::new(
+            Arc::new(Storing(Arc::clone(&repository))),
+            Arc::clone(&repository),
+            Arc::clone(&keys) as Arc<dyn VerifiedKeys>,
+        )
+        .with_own_id(NodeId([5; 32]));
+        // The node's outside address, on none of its interfaces, reaches the node itself.
+        let (outside, other) = (address(1), address(2));
+        keys.record(outside.ip.parse().unwrap(), key(5));
+        keys.record(other.ip.parse().unwrap(), key(6));
+        let ip = |peer: &PeerAddress| peer.ip.parse::<IpAddr>().unwrap();
+        acceptor
+            .validate_and_accept(outside.clone(), AcceptOptions::default())
+            .await;
+        assert!(
+            !repository.has(ip(&outside)),
+            "the node is not its own peer"
+        );
+        assert!(repository.get_by_node_id(NodeId([5; 32])).is_none());
+        // The address is not taken again, in either form.
+        let mut again = outside.clone();
+        assert!(!acceptor.validate_peer_ip(&mut again, AcceptOptions::default()));
+        let mut mapped = PeerAddress {
+            ip: format!("::ffff:{}", outside.ip),
+            ..outside.clone()
+        };
+        assert!(!acceptor.validate_peer_ip(&mut mapped, AcceptOptions::default()));
+        acceptor
+            .validate_and_accept(outside.clone(), AcceptOptions::default())
+            .await;
+        assert!(!repository.has(ip(&outside)));
+        // Another node is a peer as before.
+        acceptor
+            .validate_and_accept(other.clone(), AcceptOptions::default())
+            .await;
+        assert_eq!(repository.node_id_of(ip(&other)), Some(NodeId([6; 32])));
     }
 }

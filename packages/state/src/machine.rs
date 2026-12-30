@@ -27,7 +27,7 @@ use heartwood_crypto::transactions::Transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_finality::recovery::{NotApplicable, RecordId};
 use heartwood_primitives::mldsa::CrossCheckPolicy;
-use heartwood_primitives::{Address, Amount, AnyPublicKey, KeyId, SigningScope};
+use heartwood_primitives::{Address, Amount, AnyPublicKey, AssetId, KeyId, SigningScope};
 
 use crate::accounts::AuthRecord;
 use crate::block_state::{apply_payout, apply_transactions};
@@ -60,7 +60,7 @@ use crate::supply::{
     check_conservation, check_hosted_matches_balances, check_supply, check_supply_touched,
 };
 use crate::tally_glue::{self, Tally};
-use crate::undo::BlockUndo;
+use crate::undo::{BlockUndo, UndoLog};
 
 /// The undo records a state keeps in memory unless told otherwise: the deepest rollback a node
 /// makes on its own, with a round and a margin.
@@ -111,6 +111,9 @@ pub struct Applied {
     /// On a chain that enforces finality, the recovery records the round start of the block
     /// decided (applied or void), in ascending `(round, set_id)`; empty for every other block.
     pub recovery: Vec<DecidedRecord>,
+    /// The assets the block's transactions registered, each with the index of its transaction, in
+    /// block order.
+    pub created_assets: Vec<(usize, AssetId)>,
 }
 
 /// What reverting the last block did.
@@ -944,6 +947,7 @@ impl State {
                     ..decided
                 })
                 .collect(),
+            created_assets: done.created_assets,
         })
     }
 
@@ -1255,6 +1259,7 @@ struct Done {
     set_change: Option<SetChangeOutcome>,
     /// Step 0 of the round start the block opened: the recovery records it decided.
     recovery: StepZero,
+    created_assets: Vec<(usize, AssetId)>,
     undo: BlockUndo,
 }
 
@@ -1374,7 +1379,7 @@ fn run_block<H: TransactionHandlers>(
     // transaction but the genesis block's, so the start changes no record. By slot, the block that
     // opens a round starts it here, on the state after its parent.
     let mut round = before.round.clone();
-    let mut opened: Option<(crate::undo::UndoLog, RoundKeyTable)> = None;
+    let mut opened: Option<(UndoLog, RoundKeyTable)> = None;
     let mut gated: Option<(SetChangeState, SetChangeOutcome)> = None;
     let mut delta = PenaltyDelta::default();
     let mut between: Option<Vec<Address>> = None;
@@ -1503,6 +1508,16 @@ fn run_block<H: TransactionHandlers>(
     if before.gate.is_some() {
         note_registrations(&mut delta, &transactions, round.number());
     }
+    // The commit's index of the assets needs to know which transaction created which; the undo
+    // needs of each record the oldest image alone, so the block keeps one log of its transactions.
+    let created_assets = (0_usize..)
+        .zip(&transactions)
+        .flat_map(|(index, log)| log.created_assets().map(move |id| (index, id)))
+        .collect();
+    let transactions = match transactions.is_empty() {
+        true => transactions,
+        false => vec![UndoLog::joined(transactions)],
+    };
     #[cfg(feature = "migration-drill")]
     let transactions = crate::drill::migration_first(migration, transactions);
     // The round start of a block that opens a round was made before everything else, so its log
@@ -1611,6 +1626,7 @@ fn run_block<H: TransactionHandlers>(
         penalties: delta,
         set_change,
         recovery,
+        created_assets,
         undo: BlockUndo {
             transactions,
             payout,

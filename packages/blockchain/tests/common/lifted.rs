@@ -21,7 +21,7 @@ use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, public_key_of};
 use heartwood_kernel::Clock;
 use heartwood_primitives::signing::sign;
-use heartwood_primitives::{Address, Amount, Hrp, KeyId, SigningTag};
+use heartwood_primitives::{Address, Amount, AnySecretKey, Hrp, KeyId, SigningTag};
 use heartwood_state::economics::{EconomicsRules, block_economics};
 use heartwood_state::round_state::{RewardRules, RoundState, plan_round};
 use heartwood_state::slot_rounds::RoundRules;
@@ -122,6 +122,27 @@ pub fn forge_with(
     last_own: &std::collections::BTreeMap<Address, u32>,
     txs: &[Transaction<Operation>],
 ) -> Vec<u8> {
+    forge_keyed(
+        net,
+        state,
+        (slot, producer),
+        last_own,
+        txs,
+        &BTreeMap::new(),
+    )
+}
+
+/// As [`forge_with`], with the consensus key of each validator in `keys` (one that replaced its
+/// key) in place of its first one: for the set hash, and to sign when it is the producer.
+pub fn forge_keyed(
+    net: &Net,
+    state: &State,
+    (slot, producer): (u32, Option<Address>),
+    last_own: &std::collections::BTreeMap<Address, u32>,
+    txs: &[Transaction<Operation>],
+    keys: &BTreeMap<Address, AnySecretKey>,
+) -> Vec<u8> {
+    let key_of = |v: &Address| keys.get(v).unwrap_or(&net.validator_of(v).consensus);
     let tip = *state.tip();
     let round = round_for(net, state, slot);
     let scheduled = round.order()[usize::try_from(slot % SEATS).expect("an index")];
@@ -149,7 +170,7 @@ pub fn forge_with(
     let entries: Vec<BodyEntry<'_>> = txs.iter().map(super::entry).collect();
     let summary = summarise_body(&entries).expect("a summary");
     let seats: Vec<(Address, KeyId)> = (round.seated().iter())
-        .map(|v| (*v, public_key_of(&net.validator_of(v).consensus).key_id()))
+        .map(|v| (*v, public_key_of(key_of(v)).key_id()))
         .collect();
     let chain = &net.chain_scope.chain;
     let header = BlockHeader {
@@ -174,7 +195,7 @@ pub fn forge_with(
     };
     let id = header_id(&header).expect("an id");
     let signature = sign(
-        &net.validator_of(&producer).consensus,
+        key_of(&producer),
         &net.chain_scope.message(SigningTag::Block, id.as_bytes()),
     )
     .expect("a signature");

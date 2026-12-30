@@ -35,8 +35,9 @@ pub struct IndexerRun {
     /// The environment's name.
     #[arg(long)]
     pub env: Option<String>,
-    /// A file that holds the passphrase of the node's encrypted key file, for a node that has no
-    /// terminal. Otherwise the passphrase is typed at the terminal.
+    /// A file that holds the passphrase of the node's encrypted key file. A started indexer has no
+    /// terminal, so `start` needs this file for a sealed key; `run` without it asks for the
+    /// passphrase at the terminal.
     #[arg(long = "passphrase-file")]
     pub passphrase_file: Option<std::path::PathBuf>,
 }

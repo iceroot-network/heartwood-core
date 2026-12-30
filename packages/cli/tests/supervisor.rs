@@ -360,6 +360,71 @@ fn a_daemon_that_cannot_start_says_why() {
     assert!(text.contains("error.log"), "{text}");
 }
 
+/// A start whose state file cannot be written (a full disk; here a directory holds the file's
+/// temporary name) fails at once and says why, through the supervisor's start error.
+#[test]
+fn a_start_whose_state_cannot_be_written_says_why() {
+    let node = Node::new("state-start");
+    let blocked = node.0.state_path().with_extension("json.tmp");
+    fs::create_dir_all(&blocked).unwrap();
+    let env = Vec::new();
+    let failed = process::start(&node.0, &argv(&["run"]), &env, true).unwrap_err();
+    let text = failed.to_string();
+    assert!(text.contains("state.json.tmp"), "{text}");
+    assert!(!is_locked(&node.0.supervisor_lock_path()).unwrap());
+}
+
+/// Its node ended and replaced while the state file cannot be written, the record still names the
+/// first node `online`: `status` looks whether that process exists and shows the role `launching`,
+/// with no pid and no uptime.
+#[test]
+fn status_does_not_show_a_node_online_whose_process_has_ended() {
+    let node = Node::new("state-stale");
+    node.start(&["run"], &[]);
+    let first = node.online();
+    let blocked = node.0.state_path().with_extension("json.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(send(first, Signal::SIGKILL).unwrap());
+    // Reaped by its supervisor (a zombie still exists), which has started the node again.
+    wait_for("the node's end", Duration::from_secs(10), || {
+        let reaped = !Path::new(&format!("/proc/{first}")).exists();
+        count(&node.out(), "supervisor: starting") >= 2 && reaped
+    });
+    let state = node.state();
+    assert_eq!(
+        (state.status, state.pid),
+        (SupervisedStatus::Online, Some(first))
+    );
+    let row = process::status(&node.0).unwrap();
+    let row = (row.status, row.pid, row.uptime);
+    fs::remove_dir(&blocked).unwrap();
+    assert_eq!(row, (SupervisedStatus::Launching, None, None));
+    process::stop(&node.0).unwrap();
+}
+
+/// A state the supervisor could not write is written once it can be: the node started again while
+/// the file could not be written is shown `online` with its pid soon after.
+#[test]
+fn a_state_that_could_not_be_written_is_written_once_it_can_be() {
+    let node = Node::new("state-again");
+    node.start(&["run"], &[]);
+    let first = node.online();
+    let blocked = node.0.state_path().with_extension("json.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(send(first, Signal::SIGKILL).unwrap());
+    wait_for("the node started again", Duration::from_secs(10), || {
+        count(&node.out(), "supervisor: starting") >= 2 && !runs_child(first)
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(node.state().pid, Some(first));
+    fs::remove_dir(&blocked).unwrap();
+    online_again(&node, first);
+    let row = process::status(&node.0).unwrap();
+    assert_eq!(row.status, SupervisedStatus::Online);
+    assert!(row.pid.is_some_and(|pid| pid != first && runs_child(pid)));
+    process::stop(&node.0).unwrap();
+}
+
 #[test]
 fn a_stop_signals_the_pid_the_held_lock_names_not_the_one_a_state_file_left() {
     let node = Node::new("stale-pid");

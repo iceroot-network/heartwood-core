@@ -4,6 +4,9 @@
 //! [`crate::reliability`]). The helpers at the top are the ones the other measurement routes
 //! share.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
@@ -12,10 +15,10 @@ use super::render::stamp;
 use super::request::{Fields, PartialBlock, ValidatorKey, address_field};
 use super::search::{finish, id32, start};
 use super::{Answer, Context, text};
-use crate::measure::{self, Facts, Measured, Summary, ratio_ppm};
+use crate::measure::{self, Measured, Settled, Step, Summary, WeightLog, ratio_ppm};
 use crate::ratio::{Overflow, mul_div_rem};
 use crate::reliability::{self, Figure};
-use crate::source::{self, Registered, Round};
+use crate::source::{self, Registered};
 use crate::terms;
 use crate::writer::Tip;
 
@@ -112,39 +115,93 @@ pub(super) fn validator_at(
 
 /// The figures of every interval of a validator at the as-of block `at`, oldest first. All of them
 /// are measured whatever window a reader wants: a payment is credited to the oldest interval of its
-/// payout address that holds it, so an interval's credit depends on the older ones.
+/// payout address that holds it, so an interval's credit depends on the older ones. The
+/// measurement at an earlier block of the same chain is kept ([`crate::reader::Reader`]), and only
+/// what came after it is read and measured.
 pub(super) fn measure_at(
+    context: &Context,
     connection: &Connection,
     validator: &Registered,
     at: Tip,
-    rounds: &[Round],
-) -> Result<Vec<Measured>, ApiError> {
+) -> Result<Arc<Settled>, ApiError> {
+    let mut stale = false;
+    let mut before = (0, Arc::new(Settled::default()));
+    if let Some((tip, settled)) = context.reader.settled(&validator.address) {
+        let id: Option<Vec<u8>> = connection
+            .query_row(
+                "SELECT id FROM blocks WHERE height = ?1",
+                [i64::from(tip.height)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if id.as_deref() != Some(tip.id.as_slice()) {
+            stale = true;
+        } else if tip == at {
+            return Ok(settled);
+        } else if tip.height < at.height {
+            before = (tip.height, settled);
+        }
+    }
+    let settled = Arc::new(measure_after(context, connection, validator, at, before)?);
+    let kept = Arc::clone(&settled);
+    context
+        .reader
+        .keep_settled(validator.address, at, kept, stale);
+    Ok(settled)
+}
+
+/// The measurement at `at` from the one at the earlier block of the height `after` (the default
+/// one at 0): the intervals since its cursor, and the rows of the blocks after it.
+fn measure_after(
+    context: &Context,
+    connection: &Connection,
+    validator: &Registered,
+    at: Tip,
+    (after, before): (u32, Arc<Settled>),
+) -> Result<Settled, ApiError> {
     let as_of = i64::from(at.timestamp);
     let declared = source::terms_of(connection, &validator.address, at.height)?;
     let list: Vec<_> = declared.iter().map(|item| item.declaration).collect();
-    let intervals = terms::intervals(&list, as_of);
-    if intervals.is_empty() {
-        return Ok(Vec::new());
+    let intervals = terms::intervals_from(&list, before.cursor(), as_of);
+    let first = before.measured().first().map(|item| item.interval);
+    let Some(first_start) = first.or(intervals.first().copied()).map(|item| item.start) else {
+        return Ok(Settled::default());
+    };
+    let (mut blocks, mut snapshots, mut weights) = (Vec::new(), Vec::new(), WeightLog::default());
+    if let Some(start) = intervals.first().map(|interval| interval.start) {
+        let from = source::first_at(connection, start, at.height)?.unwrap_or(at.height);
+        blocks = source::blocks_of(connection, &validator.address, from, at.height)?;
+        let rounds = source::rounds(connection, from, at.height, &context.milestones)?;
+        snapshots = rounds.iter().map(|round| round.at).collect();
+        let applied = before.weights_applied();
+        weights = source::weight_log(connection, &validator.address, applied, at.height)?;
     }
-    let mut payers: Vec<[u8; 32]> = intervals
-        .iter()
-        .map(|interval| interval.terms.payout)
-        .collect();
+    let mut payers: Vec<[u8; 32]> = intervals.iter().map(|item| item.terms.payout).collect();
+    payers.extend(before.payers());
     payers.sort_unstable();
     payers.dedup();
-    let first_start = intervals.first().map_or(0, |interval| interval.start);
-    let payments = source::payments(connection, &payers, first_start, at.height)?;
-    let blocks = source::blocks_of(connection, &validator.address, at.height)?;
-    let snapshots: Vec<_> = rounds.iter().map(|round| round.at).collect();
-    let weights = source::weight_log(connection, &validator.address, at.height)?;
-    let facts = Facts {
+    let fresh = source::payments(connection, &payers, (after, first_start), at.height)?;
+    let mut earlier = BTreeMap::new();
+    for interval in intervals
+        .iter()
+        .filter(|item| after > 0 && !before.pays_from(&item.terms.payout))
+    {
+        let payer = interval.terms.payout;
+        if !earlier.contains_key(&payer) {
+            let found = source::payments(connection, &[payer], (0, interval.start), after)?;
+            earlier.extend(found);
+        }
+    }
+    let step = Step {
         as_of,
+        intervals: &intervals,
         blocks: &blocks,
         snapshots: &snapshots,
         weights: &weights,
-        payments: &payments,
+        fresh: &fresh,
+        earlier: &earlier,
     };
-    Ok(measure::measure(&facts, &intervals)?)
+    Ok(measure::advance(&before, &step)?)
 }
 
 /// `⌊ 10,000 × own / weight ⌋`, 0 when the weight is 0 (section 7).
@@ -287,9 +344,8 @@ pub fn sharing(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let rounds = source::rounds(connection, at.height, &context.milestones)?;
-        let measured = measure_at(connection, &validator, at, &rounds)?;
-        let selected = measure::in_window(&measured, i64::from(at.timestamp), days);
+        let settled = measure_at(context, connection, &validator, at)?;
+        let selected = measure::in_window(settled.measured(), i64::from(at.timestamp), days);
         let closed = measure::closed_of(&selected);
         let overall = Summary::of(&closed, None);
         let of_voter = voter
@@ -325,10 +381,9 @@ pub fn funding(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let rounds = source::rounds(connection, at.height, &context.milestones)?;
-        let latest = rounds.last().ok_or_else(ApiError::internal)?;
-        let places = source::places(connection, &validator.address, at.height)?;
-        let place = places.get(&latest.round).copied();
+        let latest = source::latest_round(connection, at.height)?;
+        let latest = latest.ok_or_else(ApiError::internal)?;
+        let place = source::place(connection, &validator.address, latest, at.height)?;
         let (weight, own, funded) = place.map_or((0, 0, 0), |place| {
             (place.weight, place.self_funded, place.funded_voters)
         });
@@ -337,7 +392,7 @@ pub fn funding(context: &Context, fields: &Fields) -> Answer {
         answer.insert(
             "funding".into(),
             json!({
-                "snapshot_round": latest.round,
+                "snapshot_round": latest,
                 "vote_weight": text::amount_text(weight),
                 "self_funded_weight": text::amount_text(own),
                 "self_funded_bp": basis_points,

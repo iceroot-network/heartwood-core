@@ -21,7 +21,7 @@ use heartwood_p2p_wire::RouteId;
 use heartwood_p2p_wire::codecs::blocks::ListedBlock;
 use heartwood_p2p_wire::internal::finality_view::FinalityView;
 use heartwood_p2p_wire::internal::{CurrentRound, EmitEvent};
-use heartwood_primitives::Address;
+use heartwood_primitives::{Address, AnyPublicKey};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::watch;
@@ -176,8 +176,22 @@ pub trait NodeServices: Send + Sync {
     /// with another witness or body is another block to ping.
     fn ping_block_id(&self, id: &BlockId, height: u32, copy: [u8; 32]) -> bool;
 
-    /// The rank of the validator named `username`, when it is a validator with a rank.
+    /// The rank of the validator named `username`, when it is a validator with a rank: its seat in
+    /// the round of the tip, or else in the roster of the slot the clock is in (the forger's), which
+    /// seats the producer of a block that opens the next round.
     fn validator_rank(&self, name: &str) -> Option<u32>;
+
+    /// The key that signs a block with `header` when its producer has a seat in the round the block
+    /// is in (the round of its slot, or of its height where rounds are by height), as this node's
+    /// chain gives that round: one before the tip's round, the tip's or a later one. `None` when
+    /// the producer has no seat there or the node cannot tell. The default asks
+    /// [`NodeServices::validator_rank`] for the seat.
+    fn producer_key(&self, header: &BlockHeader) -> Option<AnyPublicKey> {
+        let (chain, producer) = (self.chain(), Address::from_bytes(header.producer));
+        let validator = chain.validator_by_address(&producer)?;
+        self.validator_rank(&validator.name)?;
+        chain.block_key(&producer, header.height)
+    }
 
     /// Whether the validator named `username` already forged in the round of `height` (the
     /// reference's `getRewardForBlockInRound(height, wallet).alreadyForged`, for the reduced

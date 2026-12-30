@@ -13,6 +13,7 @@ KillSignal=SIGINT
 TimeoutStopSec=30
 UMask=0077
 NoNewPrivileges=yes
+LimitNOFILE=65536
 Environment=HEARTWOOD_SERVICE_MANAGER=systemd
 Environment=HEARTWOOD_SERVICE_UNIT=%n
 Environment=HEARTWOOD_SERVICE_SCOPE=user

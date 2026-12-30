@@ -4,7 +4,7 @@
 use heartwood_cli::Role;
 use heartwood_cli::doctor::report::{Fact, HostFacts, Status};
 use heartwood_cli::doctor::seams::{FileFacts, FileKind, Meta, Subject};
-use heartwood_cli::doctor::sources::procfs::{MemInfo, ProcStatus};
+use heartwood_cli::doctor::sources::procfs::{MemInfo, OpenFilesLimit, ProcStatus};
 use heartwood_cli::doctor::view::{NodeDir, NodeFile, Reason, RolePresence, Source, Unknown};
 
 use super::Case;
@@ -103,8 +103,102 @@ fn user(name: &'static str, view: FakeView, status: Status, advice: &'static str
     case(name, "host.user", view, HOST, status, advice)
 }
 
+/// A host whose relay and indexer, each when given, run with the soft limit of open files and the
+/// need of their connection limits given; a forger runs beside them.
+fn files(relay: Option<(u64, u64)>, indexer: Option<(u64, u64)>) -> FakeView {
+    let mut view = FakeView::new();
+    view.roles_present = Ok(RolePresence {
+        relay: relay.is_some(),
+        forger: true,
+        indexer: indexer.is_some(),
+    });
+    for (role, figures) in [(Role::Relay, relay), (Role::Indexer, indexer)] {
+        if let Some((soft, need)) = figures {
+            let hard = soft.max(1_048_576);
+            let limit = OpenFilesLimit { soft, hard };
+            view.role_open_files.insert(role, Ok(limit));
+            view.open_files_needed.insert(role, Ok(need));
+        }
+    }
+    view
+}
+
+/// `host.open-files` over `view`.
+fn open_files(name: &'static str, view: FakeView, status: Status, advice: &'static str) -> Case {
+    case(name, "host.open-files", view, HOST, status, advice)
+}
+
+/// The open files a relay or an indexer with the default connection limits needs: 1,024 API or
+/// indexer connections, 512 inbound peers and 256 files at rest.
+const NEED: u64 = 1_792;
+
 /// Every case of the area.
 pub fn cases() -> Vec<Case> {
+    let mut stopped = files(Some((256, NEED)), None);
+    stopped.role_open_files.insert(
+        Role::Relay,
+        Err(Unknown::new(Source::Proc, Reason::NotRunning)),
+    );
+    let mut hidden = files(Some((1_048_576, NEED)), None);
+    hidden
+        .role_open_files
+        .insert(Role::Relay, Err(Unknown::new(Source::Proc, Reason::Denied)));
+    let mut refused = files(None, Some((1_048_576, NEED)));
+    refused.open_files_needed.insert(
+        Role::Indexer,
+        Err(Unknown::new(Source::Config, Reason::LoaderRefused)),
+    );
+    let open = vec![
+        open_files(
+            "open files: a relay raised to its hard limit",
+            files(Some((1_048_576, NEED)), None),
+            Status::Pass,
+            "enough",
+        ),
+        open_files(
+            "open files: a relay held to 1,024",
+            files(Some((1_024, NEED)), None),
+            Status::Warn,
+            "below-need",
+        ),
+        open_files(
+            "open files: an indexer held to 256 beside a relay with enough",
+            files(Some((1_048_576, NEED)), Some((256, NEED))),
+            Status::Warn,
+            "below-need",
+        ),
+        open_files(
+            "open files: the relay's limit is hidden",
+            hidden,
+            Status::Unknown,
+            "unknown",
+        ),
+        open_files(
+            "open files: the indexer's configuration is refused",
+            refused,
+            Status::Unknown,
+            "unknown",
+        ),
+        open_files(
+            "open files: only a forger here",
+            files(None, None),
+            Status::Skipped,
+            "skipped-absent",
+        ),
+        open_files(
+            "open files: the relay does not run",
+            stopped,
+            Status::Skipped,
+            "skipped-absent",
+        ),
+    ];
+    let mut all = area_cases();
+    all.extend(open);
+    all
+}
+
+/// The cases of the area's other checks.
+fn area_cases() -> Vec<Case> {
     let mut indexer = free(500);
     indexer.role_statuses.insert(
         Role::Indexer,
@@ -356,4 +450,22 @@ fn memory_figures_at_the_limits_of_their_type_give_a_finding_and_no_panic() {
         let findings = run("host.memory", &view);
         assert_eq!(findings.len(), 1);
     }
+}
+
+#[test]
+fn the_open_files_finding_names_the_role_its_limit_and_its_need() {
+    let findings = run(
+        "host.open-files",
+        &files(Some((2_048, NEED)), Some((256, NEED))),
+    );
+    let [finding] = findings.as_slice() else {
+        panic!("one finding")
+    };
+    assert_eq!(finding.status, Status::Warn);
+    assert!(finding.facts.contains(&("role", Fact::Word("indexer"))));
+    assert!(finding.facts.contains(&("limit", Fact::Int(256))));
+    assert!(finding.facts.contains(&("need", Fact::Int(1_792))));
+    // A limit equal to the need is enough.
+    let findings = run("host.open-files", &files(Some((NEED, NEED)), None));
+    assert_eq!(findings[0].status, Status::Pass);
 }

@@ -8,6 +8,7 @@ use common::*;
 use heartwood_crypto::transactions::types::RotateTarget;
 use heartwood_pool::{PoolCode, REFUSAL_BUDGET};
 use heartwood_primitives::{Address, Amount, KeyRole};
+use heartwood_transactions::handlers::transaction::fee_floor;
 
 /// A transfer of `a` at `nonce` whose amount the account cannot cover, `n` apart from the others.
 fn unaffordable(
@@ -296,4 +297,69 @@ fn a_wrong_witness_at_the_next_nonce_stays_attributable_and_costs_the_sender_not
     }
     let genuine = world.transfer(&a, 2, b.address, ONE_ROOT);
     post(&mut pool, &mut world, &genuine).expect("the sender's next transaction");
+}
+
+#[test]
+fn a_next_nonce_beyond_the_senders_share_is_answered_without_a_view() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    let dir = TempDir::new("adm-order-share");
+    let mut pool = pool_in(&dir, |options| options.max_transactions_per_sender = 2);
+    for nonce in [2, 3] {
+        let queued = world.transfer(&a, nonce, b.address, ONE_ROOT);
+        post(&mut pool, &mut world, &queued).expect("room");
+    }
+    let built = pool.views_built();
+    // The room does not depend on the view: the sender's next nonce, valid or not and sent again
+    // and again, is answered on the share alone, builds no view and spends none of the budget.
+    for n in 0..REFUSAL_BUDGET as u128 + 2 {
+        let valid = world.transfer(&a, 4, b.address, ONE_ROOT + n);
+        for transaction in [&valid, &valid, &unaffordable(&world, &a, 4, n)] {
+            let refused = post(&mut pool, &mut world, transaction).expect_err("no room");
+            assert_eq!(
+                refused.refusal.code,
+                PoolCode::ExceedsMaxCount,
+                "refusal {n}"
+            );
+            assert_eq!(refused.refusal.reason, "sender_pool_limit");
+            assert!(!refused.refusal.attributable);
+        }
+    }
+    assert_eq!(pool.views_built(), built, "no view was built");
+    // A nonce that is not the next is judged on its view as before.
+    let pooled = world.transfer(&a, 3, b.address, 2 * ONE_ROOT);
+    let refused = post(&mut pool, &mut world, &pooled).expect_err("a pooled nonce");
+    assert_eq!(refused.refusal.reason, "bad_nonce");
+}
+
+#[test]
+fn a_next_nonce_that_finds_the_pool_full_is_answered_without_a_view() {
+    let mut world = World::new();
+    let (a, b) = (Actor::new(), Actor::new());
+    world.activate(&a, 100 * ONE_ROOT);
+    world.activate(&b, 100 * ONE_ROOT);
+    let sink = Actor::new().address;
+    let floor = fee_floor(&world.apply_ctx(), &world.transfer(&a, 2, sink, 1)).expect("floor");
+    let dir = TempDir::new("adm-order-full");
+    let mut pool = pool_in(&dir, |options| options.max_transactions_in_pool = 2);
+    let from_b = world.transfer_with_fee(&b, 2, sink, floor + 10);
+    for queued in [&world.transfer_with_fee(&a, 2, sink, floor + 10), &from_b] {
+        post(&mut pool, &mut world, queued).expect("room");
+    }
+    let built = pool.views_built();
+    let low = world.transfer_with_fee(&a, 3, sink, floor);
+    for n in 0..REFUSAL_BUDGET + 2 {
+        let refused = post(&mut pool, &mut world, &low).expect_err("the pool is full");
+        assert_eq!(refused.refusal.code, PoolCode::PoolFull, "refusal {n}");
+    }
+    assert_eq!(pool.views_built(), built, "no view was built");
+    // A higher fee still enters, in place of the other sender's transaction, judged on its view.
+    let high = world.transfer_with_fee(&a, 3, sink, floor + 20);
+    let result = pool
+        .add_batch(&[entry(&high)], &mut world.pool_ctx())
+        .expect("a batch");
+    assert_eq!(result.accepted, vec![high.id()]);
+    assert_eq!(result.evicted, vec![from_b.id()]);
+    assert_eq!(pool.views_built(), built + 1);
 }

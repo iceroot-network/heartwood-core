@@ -756,7 +756,7 @@ forge-replay: build ## the forge replay of CORPUS/NAME (TO=H); DIRECTION=oracle 
 # the loopback addresses of DEVNET_PREFIX.
 DEVNET_PREFIX ?= 127.10.0
 
-.PHONY: binary-tests devnet-smoke frozen-audit
+.PHONY: binary-tests devnet-smoke devnet-halted-by-slot devnet-next-step frozen-audit
 
 # The node binary's known gaps (tools/test-integration.sh): five ignored tests whose setup does not
 # exist yet, which binary-tests leaves out.
@@ -768,11 +768,26 @@ BINARY_TEST_GAPS := a_relay_imports_the_corpus_from_a_mock_peer_and_serves_its_t
 
 binary-tests: build ## the heartwood binary's tests, the slow ones too, but for its known gaps
 	$(TOOLCHAIN) && $(gate) cargo test --locked -p heartwood-core --all-features --tests -- --include-ignored \
-	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test))
+	    $(foreach test,$(BINARY_TEST_GAPS),--skip $(test)) --skip $(HALTED_BY_SLOT) --skip $(NEXT_STEP_PEERS)
 
 devnet-smoke: build ## a forging devnet of this tree's binary: 1 node for 20 blocks, then 5 nodes for a round, then a halted network's restart
 	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
-	    --test devnet_smoke --test halted_restart -- --ignored
+	    --test devnet_smoke --test halted_restart -- --ignored --skip $(HALTED_BY_SLOT)
+
+# The restarts of a network by slot that stood still for over two rounds (tests/halted_restart.rs): about
+# twenty minutes each, so binary-tests and devnet-smoke leave them out.
+HALTED_BY_SLOT := over_two_rounds
+devnet-halted-by-slot: build ## a devnet by slot halted for over two rounds: all stopped and started, and only its forgers
+	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
+	    --test halted_restart -- --ignored $(HALTED_BY_SLOT)
+
+# A node whose release knows only the first of two scheduled protocol steps, started while its peers
+# are past that step, syncs from them (tests/next_step_peers.rs): about twelve minutes, so binary-tests
+# leaves it out.
+NEXT_STEP_PEERS := a_node_that_knows_only_the_first_of_two_steps_syncs_from_peers_past_it
+devnet-next-step: build ## a node that knows only the first of two protocol steps syncs from four peers past it
+	$(TOOLCHAIN) && HEARTWOOD_DEVNET_PREFIX=$(DEVNET_PREFIX) cargo test --locked -p heartwood-core --all-features \
+	    --test next_step_peers -- --ignored
 
 # The byte audit of a frozen devnet relay that serves (a two-node devnet of this tree's binary built with
 # `devnet`, and the transaction generator): the chain store is byte-identical and every other file it
@@ -962,7 +977,9 @@ gate-baseline: build ## the baseline record's table from the gate records, the l
 # (OPS_DOC_TARGET, so that it never replaces target/release/heartwood, the relay the live runs
 # execute), in a scratch data root under OPS_DOC_ROOT (outside target/, which CI caches without the
 # run's marker file), its devnets on the loopback block
-# OPS_DOC_PREFIX (the first three octets); it refuses to start within 40 minutes of 00:00 UTC,
+# OPS_DOC_PREFIX (the first three octets; when it is not given, HEARTWOOD_DEVNET_PREFIX from the
+# environment, and the two given apart are refused before the build); it refuses to start within
+# 40 minutes of 00:00 UTC,
 # when the nodes' logs rotate. The check prints the binary's SHA-256 and features.
 COUNT         ?=
 PQ_LADDER     ?=
@@ -973,7 +990,7 @@ MIX           ?=
 BATCH         ?=
 BATCH_JOBS    ?=
 OPS_GUIDE     ?= docs/operating.md
-OPS_DOC_PREFIX ?= 127.49.0
+OPS_DOC_PREFIX ?= $(or $(HEARTWOOD_DEVNET_PREFIX),127.49.0)
 OPS_DOC_ROOT  ?= .ops-doc-check
 OPS_DOC_TARGET ?= target/plain
 
@@ -1000,10 +1017,11 @@ l2-batch: build ## judge and replay every chain of the lockstep batches in CORPU
 	    $(foreach batch,$(subst $(comma), ,$(BATCH)),--batch '$(batch)') $(STRICT) $(ORACLE_ARGS)
 
 .PHONY: ops-doc-check-paths
-ops-doc-check-paths: ops-doc-check ## exercise the same guide under a scratch path with spaces
+ops-doc-check-paths: ops-doc-check ## exercise the same guide under a scratch path with spaces (the same OPS_DOC_PREFIX or HEARTWOOD_DEVNET_PREFIX)
 	$(MAKE) ops-doc-check OPS_DOC_ROOT='$(OPS_DOC_ROOT) with spaces'
 
-ops-doc-check: ## the operator guide's Linux command blocks run as written (OPS_GUIDE, OPS_DOC_PREFIX, OPS_DOC_ROOT)
+ops-doc-check: ## the operator guide's Linux command blocks run as written (OPS_GUIDE, OPS_DOC_ROOT, OPS_DOC_PREFIX or else HEARTWOOD_DEVNET_PREFIX)
+	$(if $(and $(HEARTWOOD_DEVNET_PREFIX),$(filter-out $(HEARTWOOD_DEVNET_PREFIX),$(OPS_DOC_PREFIX))),$(error ops-doc-check: HEARTWOOD_DEVNET_PREFIX=$(HEARTWOOD_DEVNET_PREFIX) is not OPS_DOC_PREFIX=$(OPS_DOC_PREFIX): the guide's devnets take OPS_DOC_PREFIX; give one of them, or both alike))
 	@now=$$(( 10#$$(date -u +%H) * 60 + 10#$$(date -u +%M) )); \
 	if [ $$now -ge 1400 ] || [ $$now -lt 40 ]; then \
 	    echo "ops-doc-check: $$(date -u +%H:%M) UTC is within 40 minutes of 00:00 UTC, when the nodes' logs rotate" >&2; exit 2; \
@@ -1182,12 +1200,15 @@ sdk-check: ## the JavaScript library against the native ML-DSA-65: the vectors, 
 
 # check-vendor downloads the twelve published .crate files itself (CHECK_VENDOR_OFFLINE=1 reads
 # them from the local registry cache instead) and fails when one cannot be had; check-vendor-test
-# plants each defect it is meant to catch in a scratch copy of the repository and expects red.
+# plants each defect it is meant to catch in a scratch copy of the repository and expects red. It
+# also runs the Makefile's own tests: the prerequisites of a check, and the loopback block of the
+# operator guide's check (dry runs).
 check-vendor: ## the vendored copies of the verifier's crates against the published ones, the four [patch] blocks, cargo configuration, the pins and the aarch64 setting
 	tools/check-vendor.sh
 
 check-vendor-test: ## tests of check-vendor: each planted defect must make it fail for the intended reason
 	bash tools/check-prereqs-test.sh
+	bash tools/ops-doc-prefix-test.sh
 	tools/check-vendor-test.sh
 
 # ---- the ID checks: the specification, its reference, the vectors and the later commands ----

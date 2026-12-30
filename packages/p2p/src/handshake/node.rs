@@ -109,15 +109,17 @@ pub fn announced(chain: &dyn ChainView, tip: u32) -> (u16, Option<(u32, u16)>) {
 
 /// Recheck an open session even when a peer already spoke the new protocol
 /// before this node crossed the boundary. An ordinary peer whose hello states what this node's
-/// milestones state at some tip is compatible here as at the hello ([`super::compatible_on`]); a
-/// forger link keeps the hello-only rule (it has its own next-block rule).
+/// milestones state at some tip, or the version of this node's own next step, is compatible here
+/// as at the hello ([`super::compatible_on`]); a forger link keeps the hello-only rule (it has its
+/// own next-block rule).
 pub(crate) fn current(chain: &dyn ChainView, remote: &Hello, kind: LinkKind) -> bool {
     let (tip, floor) = chain.network_tip();
     let (protocol, next) = announced(chain, tip);
     let milestones = chain.milestones();
     (super::compatible_with(protocol, next, remote)
         || kind == LinkKind::Peer
-            && super::states_at_some_tip(milestones, remote.protocol_version, remote.next))
+            && (super::states_at_some_tip(milestones, remote.protocol_version, remote.next)
+                || super::at_own_next_step(next, remote)))
         && (milestones.protocol_upgrade(tip).is_none()
             || is_valid_version(Some(&remote.version), floor, &[], &chain.network().name))
 }

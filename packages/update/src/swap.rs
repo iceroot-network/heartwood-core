@@ -15,6 +15,11 @@
 //! so that undoing it after a failed restart leaves the earlier rollback in place. An install of
 //! the binary already in place (`--reinstall`) leaves `.prev` and the record's way back as they are.
 //!
+//! The copy of step 1 can be made before the roles stop ([`write_beside`], then
+//! [`install_written`]), so that a disk without room for it refuses the update with nothing
+//! stopped. The earlier record is kept under a second name until the run ends and put back by a
+//! rename, so that the undo needs no room on the disk.
+//!
 //! The temporary files are named after the process. An install or rollback, which runs under the
 //! update lock, first removes those that an earlier update stopped before its end left behind
 //! ([`sweep`]).
@@ -160,12 +165,33 @@ fn keep_old(target: &Path, prev: &Path, keep: KeepOld) -> io::Result<()> {
 /// The temporary files beside `target` (`.<name>.<what>.<pid>`, [`sibling`]), and those of `.prev`.
 const TEMPORARY: [&str; 6] = ["new", "prev", "saved", "undo", "probe", "prev.prev"];
 
+/// The second name of the earlier record in the update directory, kept by an install for its undo.
+fn saved_record(update_dir: &Path) -> PathBuf {
+    let name = crate::record::RECORD_NAME;
+    update_dir.join(format!(".{name}.saved.{}", std::process::id()))
+}
+
+/// Whether `pid`, the end of a temporary file's name, is another process's.
+fn stale(pid: &str) -> bool {
+    let own = std::process::id().to_string();
+    pid != own && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Remove the temporary files beside `target` that another process left: an update stopped before
 /// its end (a kill, a power loss). The caller holds the update lock, so no other update is using
 /// them. A `.saved` file is the `.prev` an install had set aside: when `.prev` is not the binary
 /// `installed.json` names as the previous one and the saved file is, it is put back as `.prev`; a
-/// saved file that cannot be judged is left.
+/// saved file that cannot be judged is left. A second name of the record that another process kept
+/// in `update_dir` (`.installed.json.saved.<pid>`) is removed.
 pub fn sweep(target: &Path, update_dir: &Path) {
+    let prefix = format!(".{}.saved.", crate::record::RECORD_NAME);
+    for entry in fs::read_dir(update_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|name| name.strip_prefix(&prefix));
+        if pid.is_some_and(stale) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
     let (Ok(dir), Some(name)) = (parent(target), target.file_name()) else {
         return;
     };
@@ -173,7 +199,6 @@ pub fn sweep(target: &Path, update_dir: &Path) {
         return;
     };
     let prefix = format!(".{}.", name.to_string_lossy());
-    let own = std::process::id().to_string();
     let wanted = InstalledRecord::read(update_dir).ok().flatten();
     let wanted = wanted.and_then(|record| record.prev_sha256);
     let matches = |path: &Path| {
@@ -190,9 +215,8 @@ pub fn sweep(target: &Path, update_dir: &Path) {
         let Some((what, pid)) = rest.rsplit_once('.') else {
             continue;
         };
-        let stale = pid != own && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
         let regular = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if !stale || !regular || !TEMPORARY.contains(&what) {
+        if !stale(pid) || !regular || !TEMPORARY.contains(&what) {
             continue;
         }
         if what == "saved" {
@@ -242,22 +266,61 @@ pub fn install_keeping(
     request: &InstallRequest<'_>,
     keep: KeepOld,
 ) -> Result<Installed, UpdateError> {
+    let new = write_beside(request)?;
+    install_written(request, keep, &new)
+}
+
+/// The staged binary written beside the target ([`write_beside`]); the file is removed when this
+/// is dropped, unless [`install_written`] put it in place.
+#[derive(Debug)]
+pub struct NewFile {
+    path: PathBuf,
+    sha256: [u8; 32],
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Step 1 of an install, made before anything stops: the files an earlier update left are removed
+/// ([`sweep`]), then the staged binary is written beside the target and synced.
+pub fn write_beside(request: &InstallRequest<'_>) -> Result<NewFile, UpdateError> {
     let target = request.target;
     sweep(target, request.update_dir);
-    let temp = sibling(target, "new");
-    write_new(request.staged, &temp, parent(target)?)?;
-    swap(request, keep, &temp).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    let path = sibling(target, "new");
+    write_new(request.staged, &path, parent(target)?)?;
+    let sha256 = sha256_file(&path).inspect_err(|_| {
+        let _ = fs::remove_file(&path);
+    })?;
+    Ok(NewFile { path, sha256 })
+}
+
+/// The rest of [`install_keeping`], with the binary `new` written beside the target: refused when
+/// that file changed since it was written.
+pub fn install_written(
+    request: &InstallRequest<'_>,
+    keep: KeepOld,
+    new: &NewFile,
+) -> Result<Installed, UpdateError> {
+    if sha256_file(&new.path)? != new.sha256 {
+        let why = "changed since it was written";
+        return Err(UpdateError::unsafe_path(&new.path, why));
+    }
+    swap(request, keep, &new.path)
 }
 
 /// An install whose undo keeps what came before it: the `.prev` it replaced, set aside as
-/// `.saved` (removed when this is dropped), and the record it replaced.
+/// `.saved`, and the record it replaced, under a second name where a link can be made (both
+/// removed when this is dropped).
 #[derive(Debug)]
 pub struct Installed {
     target: PathBuf,
     saved: Option<PathBuf>,
     before: Option<InstalledRecord>,
+    /// The second name of the record `before` ([`saved_record`]).
+    record: Option<PathBuf>,
     /// The record the install wrote.
     pub after: InstalledRecord,
     /// The binary installed is the one that was in place: there is nothing to rename back.
@@ -274,23 +337,22 @@ impl Installed {
             return Err(refuse("the binary in place is not the one installed"));
         }
         if self.again {
-            let record = crate::record::record_path(update_dir);
-            return match &self.before {
-                Some(before) => before.write(update_dir),
-                None => fs::remove_file(&record).at(&record),
-            };
+            return self.put_back_record(update_dir);
         }
         if Some(hex(&sha256_file(&prev)?)) != self.after.prev_sha256 {
             return Err(refuse(
                 "heartwood.prev is not the binary the install replaced",
             ));
         }
-        match &self.before {
-            Some(before) => replace_with_record(update_dir, before, &prev, target)?,
-            None => {
-                fs::rename(&prev, target).at(target)?;
-                let _ = fs::remove_file(crate::record::record_path(update_dir));
+        if self.before.is_some() {
+            self.put_back_record(update_dir)?;
+            if let Err(error) = fs::rename(&prev, target).at(target) {
+                let _ = self.after.write(update_dir);
+                return Err(error);
             }
+        } else {
+            fs::rename(&prev, target).at(target)?;
+            let _ = fs::remove_file(crate::record::record_path(update_dir));
         }
         if let Some(saved) = &self.saved {
             fs::rename(saved, &prev).at(&prev)?;
@@ -299,12 +361,35 @@ impl Installed {
     }
 }
 
-impl Drop for Installed {
-    fn drop(&mut self) {
-        if let Some(saved) = &self.saved {
-            let _ = fs::remove_file(saved);
+impl Installed {
+    /// The record as it was before the install: its second name renamed back, which needs no room
+    /// on the disk, or written where no second name could be made; none removed.
+    fn put_back_record(&self, update_dir: &Path) -> Result<(), UpdateError> {
+        let path = crate::record::record_path(update_dir);
+        match (&self.before, &self.record) {
+            (Some(_), Some(saved)) => (fs::rename(saved, &path))
+                .and_then(|()| sync_dir(update_dir))
+                .at(&path),
+            (Some(before), None) => before.write(update_dir),
+            (None, _) => fs::remove_file(&path).at(&path),
         }
     }
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        for file in [&self.saved, &self.record].into_iter().flatten() {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
+/// A second name of the record in `update_dir`, if there is one and a link can be made.
+fn keep_record(update_dir: &Path) -> Option<PathBuf> {
+    let saved = saved_record(update_dir);
+    let _ = fs::remove_file(&saved);
+    let record = crate::record::record_path(update_dir);
+    fs::hard_link(record, &saved).ok().map(|()| saved)
 }
 
 fn swap(
@@ -320,8 +405,14 @@ fn swap(
     let old_sha = sha256_file(target)?;
     let sha256 = hex(&sha256_file(temp)?);
     let before = InstalledRecord::read(request.update_dir)?;
+    let link_record = || {
+        before
+            .as_ref()
+            .and_then(|_| keep_record(request.update_dir))
+    };
     if sha256 == hex(&old_sha) {
-        return again(request, temp, before, sha256);
+        let record = link_record();
+        return again(request, temp, before, sha256, record);
     }
     let record = InstalledRecord {
         tag: Some(request.tag.to_string()),
@@ -336,6 +427,7 @@ fn swap(
     if had_prev {
         keep_old(&prev, &saved, KeepOld::LinkOrCopy).at(&saved)?;
     }
+    let record_kept = link_record();
     let result = (|| {
         keep_old(target, &prev, keep).at(&prev)?;
         if sha256_file(&prev)? != old_sha {
@@ -347,12 +439,19 @@ fn swap(
         replace_with_record(request.update_dir, &record, temp, target)
     })();
     if had_prev && result.is_err() {
-        fs::rename(&saved, &prev).at(&prev)?;
+        let back = fs::rename(&saved, &prev).at(&prev);
+        if back.is_err() {
+            record_kept
+                .iter()
+                .for_each(|file| drop(fs::remove_file(file)));
+        }
+        back?;
     }
     let installed = Installed {
         target: target.to_path_buf(),
         saved: had_prev.then_some(saved),
         before,
+        record: record_kept,
         after: record,
         again: false,
     };
@@ -369,6 +468,7 @@ fn again(
     temp: &Path,
     before: Option<InstalledRecord>,
     sha256: String,
+    record: Option<PathBuf>,
 ) -> Result<Installed, UpdateError> {
     let kept = before.as_ref().filter(|before| before.sha256 == sha256);
     let after = InstalledRecord {
@@ -378,17 +478,17 @@ fn again(
         sha256,
         time: request.now,
     };
-    replace_with_record(request.update_dir, &after, temp, request.target)?;
-    sync_parent(request.target)?;
-    let target = request.target.to_path_buf();
-    let again = true;
-    Ok(Installed {
-        target,
+    let installed = Installed {
+        target: request.target.to_path_buf(),
         saved: None,
         before,
+        record,
         after,
-        again,
-    })
+        again: true,
+    };
+    replace_with_record(request.update_dir, &installed.after, temp, request.target)?;
+    sync_parent(request.target)?;
+    Ok(installed)
 }
 
 fn sync_parent(target: &Path) -> Result<(), UpdateError> {

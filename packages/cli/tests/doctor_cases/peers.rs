@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use heartwood_cli::doctor::report::{Fact, Status};
 use heartwood_cli::doctor::seams::Subject;
-use heartwood_cli::doctor::sources::api::{ApiPeer, ApiPeers, ApiStatus};
+use heartwood_cli::doctor::sources::api::{ApiConfiguration, ApiPeer, ApiPeers, ApiStatus};
 use heartwood_cli::doctor::sources::logs::LineKind;
 use heartwood_cli::doctor::view::{Reason, Source, Unknown};
 use heartwood_cli::{Role, SupervisedStatus};
@@ -48,6 +48,23 @@ pub fn with_peers(peers: Vec<ApiPeer>, total: u32, now: u32) -> FakeView {
 /// A view whose one peer stands at `median` while the relay stands at `now`.
 fn at(median: u32, now: u32) -> FakeView {
     with_peers(vec![peer("203.0.113.5", Some(median))], 1, now)
+}
+
+/// [`at`] with no block time known: neither the API's nor the configuration's.
+fn at_untimed(median: u32, now: u32) -> FakeView {
+    let mut view = at(median, now);
+    view.relay_config = Err(Unknown::new(Source::Config, Reason::NotBuilt));
+    view
+}
+
+/// [`at`] with the API's block time in force at the tip, `seconds`.
+fn at_timed(median: u32, now: u32, seconds: u32) -> FakeView {
+    let mut view = at(median, now);
+    view.api_configuration = Ok(ApiConfiguration {
+        core_version: None,
+        block_time_s: Some(seconds),
+    });
+    view
 }
 
 /// `peers.count` over `view`.
@@ -174,7 +191,44 @@ pub fn cases() -> Vec<Case> {
         height("height: 2 behind", at(102, 100), Status::Pass, "close"),
         height("height: 2 ahead", at(98, 100), Status::Pass, "close"),
         height("height: 3 behind", at(103, 100), Status::Warn, "behind"),
-        height("height: 3 ahead", at(97, 100), Status::Warn, "ahead"),
+        // The peers' heights are up to a minute old: a relay ahead of their median by 2 blocks
+        // and a minute of blocks (8 blocks of 8 s, the configuration's block time) is level.
+        height("height: 3 ahead", at(97, 100), Status::Pass, "close"),
+        height("height: 7 ahead", at(93, 100), Status::Pass, "close"),
+        height("height: 10 ahead", at(90, 100), Status::Pass, "close"),
+        height("height: 11 ahead", at(89, 100), Status::Warn, "ahead"),
+        height(
+            "height: 3 behind, a minute old",
+            at(103, 100),
+            Status::Warn,
+            "behind",
+        ),
+        // The API's block time in force at the tip wins: a minute of 20 s blocks is 3 blocks.
+        height(
+            "height: 5 ahead, 20 s",
+            at_timed(95, 100, 20),
+            Status::Pass,
+            "close",
+        ),
+        height(
+            "height: 6 ahead, 20 s",
+            at_timed(94, 100, 20),
+            Status::Warn,
+            "ahead",
+        ),
+        // With no block time known, only the 2 blocks.
+        height(
+            "height: 3 ahead, untimed",
+            at_untimed(97, 100),
+            Status::Warn,
+            "ahead",
+        ),
+        height(
+            "height: 2 ahead, untimed",
+            at_untimed(98, 100),
+            Status::Pass,
+            "close",
+        ),
         height("height: 52 behind", at(152, 100), Status::Warn, "behind"),
         height(
             "height: 53 behind, synced once",

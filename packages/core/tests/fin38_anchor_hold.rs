@@ -329,7 +329,7 @@ fn snapshot_rollback_removes_no_more_blocks_than_the_configured_bound() {
     assert_eq!(bounded(removed), Ok(true));
     assert_eq!(chain_in(&scratch).0, plan.target);
     let refusal = format!(
-        "The rollback is refused: it removes {removed} blocks, more than databaseRollback.maxBlockRewind ({}) of the heartwood-blockchain entry in app.json allows; raise it there for a longer rollback",
+        "The rollback is refused: it removes {removed} blocks, more than databaseRollback.maxBlockRewind ({}) of the heartwood-blockchain entry in the relay profile of app.json allows; raise it there for a longer rollback",
         removed - 1
     );
     assert_eq!(lines[2], (Level::Error, refusal), "{lines:?}");

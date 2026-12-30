@@ -69,6 +69,8 @@ const POLL: Duration = Duration::from_millis(50);
 const DRAIN: Duration = Duration::from_secs(1);
 /// The longest piece of a line copied at once from the node's output.
 const CHUNK: u64 = 64 * 1024;
+/// How often a state that could not be written (a full disk) is tried again while the node runs.
+const STATE_AGAIN: Duration = Duration::from_secs(1);
 
 /// The arguments of the hidden `heartwood supervise` command, which `start` writes.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -375,6 +377,8 @@ struct Supervisor {
     dir: RunDir,
     /// The token's data root, where the instance index is ([`instance_index`]).
     index: PathBuf,
+    /// When the state file last could not be written; `None` while it is up to date.
+    unwritten: Option<Instant>,
     _lock: File,
 }
 
@@ -436,8 +440,13 @@ impl Supervisor {
             own_group: !signals::leads_session(pid),
             dir,
             index,
+            unwritten: None,
             _lock: lock,
         };
+        // The first state is written here: a start whose state cannot be written (a full disk)
+        // fails with the reason, which reaches `start` through the supervisor's standard error.
+        let state_path = supervisor.instance.state_path();
+        supervisor.state.write_in(&supervisor.dir, &state_path)?;
         // A node that cannot be listed by `top` still runs: the failure is said in the capture.
         if let Err(e) = instance_index::write(&supervisor.index, &supervisor.instance) {
             supervisor.line(&e.to_string());
@@ -561,6 +570,7 @@ impl Supervisor {
                 }
                 _ => {}
             }
+            self.state_again();
             if !killed && interrupted.is_some_and(|at| at.elapsed() >= KILL_AFTER) {
                 self.line(&format!("the node {pid} did not stop within 30 s: SIGKILL"));
                 signals::send(pid, SIGKILL)?;
@@ -613,10 +623,20 @@ impl Supervisor {
         self.state.restarts = self.restarts.total;
         self.state.unstable = self.restarts.unstable;
         let written = self.state.write_in(&self.dir, &self.instance.state_path());
-        if let Err(e) = written {
+        if let Err(e) = &written {
             self.line(&e.to_string());
         }
+        self.unwritten = written.is_err().then(Instant::now);
         self.line(&format!("status {}", status.name()));
+    }
+
+    /// Write the state again when it could not be written ([`Supervisor::set`]) a while ago: until
+    /// it is, the file names what was before, perhaps a node that has ended.
+    fn state_again(&mut self) {
+        if self.unwritten.is_some_and(|at| at.elapsed() >= STATE_AGAIN) {
+            let written = self.state.write_in(&self.dir, &self.instance.state_path());
+            self.unwritten = written.is_err().then(Instant::now);
+        }
     }
 
     /// A line of the supervisor's own in the output capture.

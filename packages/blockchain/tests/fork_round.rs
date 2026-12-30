@@ -1486,3 +1486,101 @@ fn a_validator_the_later_round_does_not_seat_is_not_in_its_list_and_its_block_is
     );
     assert_ne!(newcomer, dropped);
 }
+
+#[test]
+fn a_second_block_by_a_producer_that_replaced_its_key_after_the_parent_is_still_judged() {
+    let net = Arc::new(net());
+    let mut state = net.genesis_state();
+    // The producer of slot 2 carries the update of its own consensus key in its block of slot 2
+    // (height 3), signed with the key in force; round 2 (slot 4 on) enacts the fresh key.
+    let producer = round_for(&net, &state, 2).order()[2];
+    let mut fresh = None;
+    let mut blocks = Vec::new();
+    let mut parent = None;
+    for slot in [1, 2, 3, 4, 5, 6] {
+        let scheduled =
+            round_for(&net, &state, slot).order()[usize::try_from(slot % SEATS).unwrap()];
+        let mut txs = Vec::new();
+        if slot == 2 {
+            parent = Some(state.clone());
+            let (update, secret) = key_update(&net, &state, &producer);
+            txs.push(update);
+            fresh = Some(secret);
+        }
+        let signer = match (&fresh, slot >= 4 && scheduled == producer) {
+            (Some(fresh), true) => fresh,
+            _ => &net.validator_of(&scheduled).consensus,
+        };
+        let bytes = forge(&net, &state, slot, &txs, signer);
+        net.process(&mut state, bytes.clone(), u32::MAX)
+            .unwrap_or_else(|error| panic!("the block in slot {slot}: {error}"));
+        blocks.push(bytes);
+    }
+    // At the tip the producer's key is the fresh one; at the parent it was the old one.
+    let record = state
+        .ledger()
+        .validators()
+        .get(&producer)
+        .expect("a validator");
+    let fresh = fresh.expect("the update was made");
+    assert_eq!(record.keys.consensus.key, public_key_of(&fresh));
+    assert!(record.keys.pending_consensus.is_none());
+    // The producer's genuine second block for slot 2, empty, on height 2, signed with the old key.
+    let parent = parent.expect("the parent");
+    let second = forge(
+        &net,
+        &parent,
+        2,
+        &[],
+        &net.validator_of(&producer).consensus,
+    );
+    net.process(&mut parent.clone(), second.clone(), u32::MAX)
+        .expect("valid on its parent");
+    let scratch = Scratch::new("fork-round-replaced-key");
+    let clock = Arc::new(ManualClock::new(10_000_000));
+    let node = Node::spawn(
+        NodeConfig {
+            rules: Rules(Arc::clone(&net)),
+            pinned: net.pinned.clone(),
+            genesis_bytes: net.genesis.bytes.clone(),
+            settings: scratch.settings(),
+            epoch_seconds: 0,
+            limits: QueueLimits::default(),
+            journal_budget: 256 * 1024 * 1024,
+        },
+        NodeParts::new(clock),
+        BlockProcessor,
+    )
+    .expect("the node starts");
+    let handle = node.handle();
+    let settle = || {
+        let status = handle.queue_status();
+        for _ in 0..6_000 {
+            let queue = *status.borrow();
+            if queue.queued == 0 && !queue.running {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the node did not settle");
+    };
+    for bytes in blocks.iter().chain([&second]) {
+        let block = IncomingBlock {
+            bytes: bytes.clone(),
+        };
+        handle.handle_incoming_block(block, false).expect("queued");
+        settle();
+    }
+    assert_eq!(handle.status().expect("a status").height, 7);
+    // The second block was judged on a copy at its parent and kept as a pair member.
+    let id = heartwood_crypto::blocks::decode_block(&second, |_, _| true, true)
+        .expect("a block")
+        .id;
+    let news = handle.committed().pair_news.clone();
+    assert!(
+        news.iter()
+            .any(|(_, block)| block.block.id == *id.as_bytes()),
+        "the second block is not a pair member: {news:?}"
+    );
+    node.stop().expect("a clean stop");
+}

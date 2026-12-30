@@ -38,7 +38,6 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -155,9 +154,20 @@ pub fn start(
     let env: Env = env.iter().cloned().chain(path_env(instance)).collect();
     if !daemon {
         let exit = foreground(program, &args, &env).map_err(|e| failed(e.to_string()))?;
-        return match exit.success() {
-            true => Ok(()),
-            false => Err(failed(format!("the supervisor exited: {exit}"))),
+        return match exit {
+            Some(exit) if exit.success() => Ok(()),
+            Some(exit) => Err(failed(format!("the supervisor exited: {exit}"))),
+            // This command ignores SIGCHLD, so its supervisor's end cannot be asked for: the
+            // supervisor's record says whether it stopped or gave up.
+            None => match SupervisorState::read(&instance.state_path()).ok().flatten() {
+                Some(state) if state.status == SupervisedStatus::Stopped => Ok(()),
+                state => {
+                    let status = state.map_or("nothing", |s| s.status.name());
+                    Err(failed(format!(
+                        "the supervisor ended; its record says {status}"
+                    )))
+                }
+            },
         };
     }
     // A state file left by an earlier supervisor may name a pid the system has since reused.
@@ -212,24 +222,33 @@ pub fn start(
 /// the role, and the command returns only once its supervisor, and so the node, has ended. A
 /// Ctrl-C reaches both at once; the supervisor takes the first stop and no more. The supervisor is
 /// waited for without being reaped first, so that its pid is never another process's while the
-/// thread may signal it.
+/// thread may signal it. SIGCHLD and SIGPIPE start at their defaults in the supervisor, whatever
+/// this command had, as for a daemon ([`spawn_daemon`]): a supervisor that inherits an ignored
+/// SIGCHLD cannot wait for its node. Its exit status, or `None` when this command ignores SIGCHLD
+/// itself, as the kernel then removes the ended supervisor and its end cannot be asked for (ECHILD).
 fn foreground(
     program: &OsString,
     args: &[OsString],
     env: &Env,
-) -> Result<std::process::ExitStatus, Box<dyn std::error::Error>> {
-    use nix::sys::signal::Signal::{SIGHUP, SIGINT, SIGTERM};
-    use nix::sys::wait::{Id, WaitPidFlag, waitid};
+) -> Result<Option<std::process::ExitStatus>, Box<dyn std::error::Error>> {
+    use nix::errno::Errno;
+    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags};
+    use nix::sys::signal::Signal::{SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM};
+    use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid, waitpid};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::ExitStatusExt;
     use std::sync::{Arc, Mutex, PoisonError};
     let held: nix::sys::signal::SigSet = [SIGHUP, SIGINT, SIGTERM].into_iter().collect();
     held.thread_block()?;
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .envs(env.iter().cloned())
-        .stdin(Stdio::null());
-    let mut child = command.spawn()?;
-    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
+    let null = File::open("/dev/null")?;
+    let mut actions = PosixSpawnFileActions::init()?;
+    actions.add_dup2(null.as_raw_fd(), 0)?;
+    let mut attributes = PosixSpawnAttr::init()?;
+    attributes.set_sigmask(&nix::sys::signal::SigSet::empty())?;
+    attributes.set_sigdefault(&[SIGCHLD, SIGPIPE].into_iter().collect())?;
+    let flags = PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;
+    attributes.set_flags(flags)?;
+    let pid = spawn(program, args, env, &actions, &attributes)?;
     let reaped = Arc::new(Mutex::new(false));
     let passed = Arc::clone(&reaped);
     thread::spawn(move || {
@@ -241,9 +260,24 @@ fn foreground(
         }
     });
     let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
-    while let Err(nix::errno::Errno::EINTR) = waitid(Id::Pid(pid), flags) {}
+    let ended = loop {
+        match waitid(Id::Pid(pid), flags) {
+            Err(Errno::EINTR) => continue,
+            ended => break ended,
+        }
+    };
     *reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
-    Ok(child.wait()?)
+    match ended {
+        Err(Errno::ECHILD) => return Ok(None),
+        ended => ended?,
+    };
+    Ok(match waitpid(pid, None)? {
+        WaitStatus::Exited(_, code) => Some(std::process::ExitStatus::from_raw(code << 8)),
+        WaitStatus::Signaled(_, signal, _) => {
+            Some(std::process::ExitStatus::from_raw(signal as i32))
+        }
+        _ => None,
+    })
 }
 
 /// Spawn the daemon supervisor `program args` with the caller's environment and `env`, its input
@@ -259,10 +293,9 @@ fn spawn_daemon(
     args: &[OsString],
     env: &Env,
 ) -> Result<(nix::unistd::Pid, std::io::PipeReader), Box<dyn std::error::Error>> {
-    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_spawnp};
+    use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags};
     use nix::sys::signal::Signal::{SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGTERM};
     use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
     let (pipe, writer) = std::io::pipe()?;
     let null = fs::OpenOptions::new()
         .read(true)
@@ -279,6 +312,22 @@ fn spawn_daemon(
     attributes.set_sigdefault(&defaults.into_iter().collect())?;
     let flags = PosixSpawnFlags::POSIX_SPAWN_SETSIGMASK | PosixSpawnFlags::POSIX_SPAWN_SETSIGDEF;
     attributes.set_flags(flags)?;
+    let pid = spawn(program, args, env, &actions, &attributes)?;
+    // Only the supervisor holds the writing end, so that the pipe ends when it closes it.
+    drop(writer);
+    Ok((pid, pipe))
+}
+
+/// Spawn `program args` with the caller's environment and `env`, its files and signals as
+/// `actions` and `attributes` set them.
+fn spawn(
+    program: &OsString,
+    args: &[OsString],
+    env: &Env,
+    actions: &nix::spawn::PosixSpawnFileActions,
+    attributes: &nix::spawn::PosixSpawnAttr,
+) -> Result<nix::unistd::Pid, Box<dyn std::error::Error>> {
+    use std::os::unix::ffi::OsStrExt;
     let c = |word: &OsString| std::ffi::CString::new(word.as_bytes());
     let argv = std::iter::once(program).chain(args).map(c);
     let argv = argv.collect::<Result<Vec<_>, _>>()?;
@@ -289,10 +338,9 @@ fn spawn_daemon(
     };
     let envp = vars.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
     let first = argv.first().ok_or("no command line")?;
-    let pid = posix_spawnp(first, &actions, &attributes, &argv, &envp)?;
-    // Only the supervisor holds the writing end, so that the pipe ends when it closes it.
-    drop(writer);
-    Ok((pid, pipe))
+    Ok(nix::spawn::posix_spawnp(
+        first, actions, attributes, &argv, &envp,
+    )?)
 }
 
 /// Stop `instance` and wait until its node has exited.
@@ -570,6 +618,13 @@ pub(crate) fn exists(pid: u32) -> bool {
         .is_ok_and(|pid| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok())
 }
 
+/// Whether the process `pid` has ended: `kill(pid, 0)` answers ESRCH. A process of another user
+/// (EPERM) exists.
+fn ended(pid: u32) -> bool {
+    let pid = i32::try_from(pid).map(nix::unistd::Pid::from_raw);
+    pid.is_ok_and(|pid| nix::sys::signal::kill(pid, None) == Err(nix::errno::Errno::ESRCH))
+}
+
 /// The error of a start whose node exited at its start, as the supervisor's last `state` tells
 /// it: it gave up (`given_up`), or it keeps restarting the node.
 fn exited_at_start(
@@ -611,9 +666,14 @@ pub fn status(instance: &Instance) -> Result<StatusRow, ProcessError> {
             };
             (status, read_pid(&instance.pid_path()), None)
         }
-        Some(s) if supervised && owner.is_none_or(|pid| pid == s.supervisor_pid) => {
-            (s.status, s.pid, Some(s))
-        }
+        // A node the record names that has ended (a record that could not be written since, on a
+        // full disk) is not running: launching, as its supervisor starts it again.
+        Some(s) if supervised && owner.is_none_or(|pid| pid == s.supervisor_pid) => match s.pid {
+            Some(pid) if s.status.is_running() && ended(pid) => {
+                (SupervisedStatus::Launching, None, Some(s))
+            }
+            _ => (s.status, s.pid, Some(s)),
+        },
         _ if supervised => (SupervisedStatus::Launching, None, None),
         Some(s) if s.status == SupervisedStatus::Errored => (s.status, None, Some(s)),
         _ => (SupervisedStatus::Stopped, None, None),

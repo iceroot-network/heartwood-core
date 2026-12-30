@@ -20,7 +20,7 @@ Options:
       --launch-mode <LAUNCH_MODE>
           The launch mode (`seed`)
       --passphrase-file <PASSPHRASE_FILE>
-          A file that holds the passphrase of the node's encrypted key files (a sealed node key), for a node that has no terminal. Otherwise the passphrase is typed at the terminal. There is no flag or variable that carries the passphrase itself
+          A file that holds the passphrase of the node's encrypted key files (a sealed node key). A started node has no terminal, so `start` needs this file for a sealed key; `run` without it asks for the passphrase at the terminal. There is no flag or variable that carries the passphrase itself
       --first-start-without-record
           Rebuild the signing record of a validator that has none from its latest block on the chain, as `forger run --first-start-without-record` does. Only for `core run`
       --never-signed [<ADDRESS>...]

@@ -1,11 +1,11 @@
-//! The host: its size against the planning estimates, its free memory and the user running the
-//! doctor.
+//! The host: its size against the planning estimates, its free memory, the user running the
+//! doctor and the roles' limit of open files.
 
 use crate::doctor::checks::process::{either, fin, guard, int, single};
 use crate::doctor::registry::CheckInput;
 use crate::doctor::report::Basis::System;
 use crate::doctor::report::Status::{Fail, Pass, Warn};
-use crate::doctor::report::{Fact, Finding};
+use crate::doctor::report::{Fact, Finding, keys};
 use crate::doctor::seams::{Subject::Host, subject_of};
 use crate::doctor::view::{NodeDir, NodeFile, Reason, RolePresence, Source, Unknown};
 use crate::seams::Role;
@@ -128,5 +128,46 @@ pub fn user(input: &CheckInput<'_>) -> Vec<Finding> {
             verdict,
             vec![("uid", int(uid)), ("holder", int(holder))],
         ))
+    })
+}
+
+/// `host.open-files`: the limit of open files of the relay and the indexer that run here against
+/// what their connection limits need (`heartwood_cli::open_files`). A forger holds few connections
+/// and is not judged. The first role below its need warns.
+pub fn open_files(input: &CheckInput<'_>) -> Vec<Finding> {
+    guard(input, Host, || {
+        let view = input.view;
+        let presence = view.roles_present()?;
+        let mut judged = None;
+        for role in [Role::Relay, Role::Indexer] {
+            if !presence.has(role) || !input.options.roles.wants(subject_of(role)) {
+                continue;
+            }
+            let limit = match view.role_open_files(role) {
+                Ok(limit) => limit.soft,
+                Err(unknown) if unknown.reason == Reason::NotRunning => continue,
+                Err(unknown) => return Err(unknown),
+            };
+            let need = view.open_files_needed(role)?;
+            let facts = vec![
+                ("role", Fact::Word(role.name())),
+                ("limit", int(limit)),
+                ("need", int(need)),
+            ];
+            if limit < need {
+                return Ok(vec![fin(
+                    input,
+                    Host,
+                    (System, (Warn, "below-need"), facts),
+                )]);
+            }
+            if judged.is_none() {
+                judged = Some(facts);
+            }
+        }
+        Ok(vec![match judged {
+            Some(facts) => fin(input, Host, (System, (Pass, "enough"), facts)),
+            None => Finding::skipped(input.id(), Host, keys::SKIPPED_ABSENT),
+        }])
     })
 }

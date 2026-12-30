@@ -178,7 +178,7 @@ pub enum RollbackRefusal {
     },
     /// The rollback would remove more blocks than the relay's bound allows.
     #[error(
-        "The rollback is refused: it removes {blocks} blocks, more than databaseRollback.maxBlockRewind ({max}) of the heartwood-blockchain entry in app.json allows; raise it there for a longer rollback"
+        "The rollback is refused: it removes {blocks} blocks, more than databaseRollback.maxBlockRewind ({max}) of the heartwood-blockchain entry in the relay profile of app.json allows; raise it there for a longer rollback"
     )]
     TooFar {
         /// The stored tip.

@@ -358,6 +358,50 @@ async fn the_plugins_run_in_the_reference_order() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_post_over_the_limit_its_block_parameters_give_is_refused_before_the_wait() {
+    use heartwood_p2p::node_services::NodeServices;
+    use heartwood_p2p_wire::limits::{
+        BlockParams, POST_REQUEST, post_block_limit, transactions_limit,
+    };
+    let largest = BlockParams::largest(Fakes::new().node.chain().milestones());
+    let route_limit = usize::try_from(POST_REQUEST).unwrap();
+    for (route, limit) in [
+        (
+            RouteId::PostTransactions,
+            transactions_limit(40, largest.max_transaction_bytes),
+        ),
+        (
+            RouteId::PostBlock,
+            post_block_limit(largest.max_block_bytes()),
+        ),
+    ] {
+        // Under the route's limit and one byte over the derived one: refused whatever the wait
+        // would show, so it is refused at once while the block is processed.
+        assert!(limit < route_limit, "{route:?}");
+        let fakes = Fakes::new();
+        fakes.node.set_queue(QueueState {
+            new_block: true,
+            running: true,
+        });
+        let (plugins, _bans) = plugins(&fakes);
+        let start = Instant::now();
+        let answer = plugins
+            .handle(
+                Some(route),
+                vec![0; limit + 1],
+                peer(2),
+                SessionId(1),
+                SocketClosed::never(),
+            )
+            .await;
+        let message = format!("Payload content length greater than maximum allowed: {limit}");
+        assert_eq!(answer.result, Err(ServerRefusal::new(413, message)));
+        assert_eq!(Instant::now() - start, ms(0), "{route:?}");
+        assert!(fakes.handlers.requests().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn refusals_ban_with_their_message_when_their_score_crosses_the_line() {
     // A refusal is 25 points and the line is 100: the fourth refusal bans, with its message; a
     // path that names no route is banned as "Not a websocket connection".
@@ -451,5 +495,65 @@ async fn a_post_holds_at_most_the_pools_count_per_request_through_the_server() {
                 Err(ServerRefusal::new(400, "Validation failed"))
             );
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_of_forty_is_taken_whatever_the_pools_count_and_a_higher_count_is_taken_too() {
+    use heartwood_p2p_wire::codecs::transactions::{
+        PostTransactionsInput, post_transactions_encode_request,
+    };
+    let post = |count: u32| {
+        post_transactions_encode_request(&PostTransactionsInput {
+            transactions: (0..count)
+                .map(|n| {
+                    let mut bytes = vec![0x11; 40];
+                    bytes[..4].copy_from_slice(&n.to_be_bytes());
+                    bytes
+                })
+                .collect(),
+            headers: Some(heartwood_p2p_wire::messages::shared::Headers {
+                version: Some(VERSION.to_owned()),
+                port: Some(4002),
+                ..Default::default()
+            }),
+        })
+    };
+    // A relay whose pool takes 10 per request still takes a peer's post of 40, the batch every
+    // relay posts in; one whose pool takes 100 takes 100 from a peer.
+    for (count_of_pool, count, refused) in [
+        (10, 40_u32, false),
+        (10, 41, true),
+        (100, 100, false),
+        (100, 101, true),
+    ] {
+        let fakes = Fakes::new();
+        let bans = Arc::new(BanHammer::new(10, vec![FORGER]));
+        let options = ServerOptions {
+            max_transactions_per_request: count_of_pool,
+            ..options()
+        };
+        let plugins = fakes.plugins(options, bans);
+        let answer = plugins
+            .handle(
+                Some(RouteId::PostTransactions),
+                post(count),
+                peer(2),
+                SessionId(1),
+                SocketClosed::never(),
+            )
+            .await;
+        let what = format!("{count} under {count_of_pool}");
+        assert_eq!(
+            answer.result.is_err(),
+            refused,
+            "{what}: {:?}",
+            answer.result
+        );
+        assert_eq!(
+            fakes.handlers.requests().len(),
+            usize::from(!refused),
+            "{what}"
+        );
     }
 }

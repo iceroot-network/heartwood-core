@@ -53,9 +53,10 @@ pub struct RelayRun {
     /// The launch mode (`seed`).
     #[arg(long = "launch-mode", alias = "launchMode")]
     pub launch_mode: Option<String>,
-    /// A file that holds the passphrase of the node's encrypted key files (a sealed node key), for
-    /// a node that has no terminal. Otherwise the passphrase is typed at the terminal. There is no
-    /// flag or variable that carries the passphrase itself.
+    /// A file that holds the passphrase of the node's encrypted key files (a sealed node key). A
+    /// started node has no terminal, so `start` needs this file for a sealed key; `run` without it
+    /// asks for the passphrase at the terminal. There is no flag or variable that carries the
+    /// passphrase itself.
     #[arg(long = "passphrase-file")]
     pub passphrase_file: Option<std::path::PathBuf>,
     /// Write one state digest line per applied, reverted and restarted state to this file.

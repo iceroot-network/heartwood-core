@@ -347,6 +347,7 @@ fn a_protocol_state_the_schedule_does_not_hold_is_still_refused() {
         (2, Some((250, 3))),
         (1, Some((100, 3))),
     ];
+    let mut at_next_step = 0;
     for tip in [1, 99, 100, 150, 199, 200, 300] {
         let chain = KeyedChain::at_versions(tip, &TWO_STEPS);
         let own = hello_of(&chain, &peer);
@@ -354,12 +355,18 @@ fn a_protocol_state_the_schedule_does_not_hold_is_still_refused() {
             let remote = with(&chain, protocol, next);
             let judged = judge(&chain, &remote, &peer, LinkKind::Peer);
             // The schedule adds nothing for them: what the hellos alone admit (equal versions, or
-            // one side about to pass the other's version) is admitted as before, the rest refused.
+            // one side about to pass the other's version) is admitted as before, and so is a peer
+            // at the version of this node's own next step, whatever it announces after it; the
+            // rest is refused.
             let alone = heartwood_p2p::handshake::compatible(&own, &remote);
-            let expected = if alone { Ok(()) } else { refused };
+            let next_step = own.next.is_some_and(|(_, version)| version == protocol);
+            at_next_step += usize::from(next_step && !alone);
+            let expected = if alone || next_step { Ok(()) } else { refused };
             assert_eq!(judged, expected, "{tip}: ({protocol}, {next:?})");
         }
     }
+    // (2, next 250 -> 3) before the step to 2 and (3, next 300 -> 4) between the steps.
+    assert_eq!(at_next_step, 5);
     // A release that never learned the step to 3 states (2, none): refused once this node is past
     // the step, as before; an old release does not pass for a node that is only behind.
     let past = KeyedChain::at_versions(250, &TWO_STEPS);
@@ -413,5 +420,90 @@ fn an_in_sync_pair_keeps_each_other_across_the_first_of_two_scheduled_steps() {
             admitted_both_ways(&TWO_STEPS, behind, ahead),
             "a node at {behind} and one at {ahead}"
         );
+    }
+}
+
+/// The report's two steps: protocol 2 from height 68 and 3 from 86, as an up-to-date release
+/// schedules them, and the release that knows only the first.
+const BOTH_STEPS: [(u32, u16); 3] = [(1, 1), (68, 2), (86, 3)];
+const FIRST_STEP: [(u32, u16); 2] = [(1, 1), (68, 2)];
+
+/// The ten nodes of the table: the up-to-date release at a tip before, on and after each step, and
+/// the release that knows only the first step before it, on it and past both.
+const NODES: [(&[(u32, u16)], u32); 10] = [
+    (&BOTH_STEPS, 1),
+    (&BOTH_STEPS, 67),
+    (&BOTH_STEPS, 68),
+    (&BOTH_STEPS, 85),
+    (&BOTH_STEPS, 86),
+    (&BOTH_STEPS, 100),
+    (&FIRST_STEP, 1),
+    (&FIRST_STEP, 67),
+    (&FIRST_STEP, 68),
+    (&FIRST_STEP, 100),
+];
+
+#[test]
+fn a_node_that_knows_only_the_first_of_two_steps_meets_every_node_but_one_past_the_second() {
+    let peer = key(2);
+    let refused = Err(JudgeError::Refused(HelloRefusal::IncompatibleProtocol));
+    let first_only = |table: &[(u32, u16)]| table.len() == FIRST_STEP.len();
+    let mut pairs = 0;
+    for (i, &(table_a, tip_a)) in NODES.iter().enumerate() {
+        for &(table_b, tip_b) in &NODES[i..] {
+            pairs += 1;
+            let (a, b) = (
+                KeyedChain::at_versions(tip_a, table_a),
+                KeyedChain::at_versions(tip_b, table_b),
+            );
+            for ((judge_table, judge_tip, chain), (peer_table, peer_tip, other)) in [
+                ((table_a, tip_a, &a), (table_b, tip_b, &b)),
+                ((table_b, tip_b, &b), (table_a, tip_a, &a)),
+            ] {
+                let what = format!(
+                    "a node of {} steps at {judge_tip} judging one of {} at {peer_tip}",
+                    judge_table.len() - 1,
+                    peer_table.len() - 1
+                );
+                let hello = hello_of(other, &peer);
+                // Refused: a peer past the second step, by the release that does not know it; and
+                // that release past the first step, by a node past the second.
+                let past_second = |table: &[(u32, u16)], tip: u32| !first_only(table) && tip >= 86;
+                let refuse = (first_only(judge_table) && past_second(peer_table, peer_tip))
+                    || (past_second(judge_table, judge_tip)
+                        && first_only(peer_table)
+                        && peer_tip >= 68);
+                match judged(chain, &hello, &peer) {
+                    Ok(accepted) => {
+                        assert!(!refuse, "{what}: admitted");
+                        // The step to 3 at 86 is an activation the first release does not know: it
+                        // warns of it, and of nothing else.
+                        let warns = first_only(judge_table)
+                            && !first_only(peer_table)
+                            && (68..86).contains(&peer_tip);
+                        assert_eq!(accepted.unknown_activation, warns, "{what}");
+                    }
+                    Err(error) => {
+                        assert!(refuse, "{what}: {error:?}");
+                        assert_eq!(Err::<(), _>(error), refused, "{what}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(pairs, 55);
+    // The first release behind its step admits the peers between the steps as ordinary peers
+    // only: on a forger link the hellos alone decide, and they differ in version.
+    for tip in [1, 67] {
+        let behind = KeyedChain::at_versions(tip, &FIRST_STEP);
+        for peer_tip in [68, 85] {
+            let between = hello_of(&KeyedChain::at_versions(peer_tip, &BOTH_STEPS), &peer);
+            assert_eq!(judge(&behind, &between, &peer, LinkKind::Peer), Ok(()));
+            assert_eq!(
+                judge(&behind, &between, &peer, LinkKind::ForgerLink),
+                refused,
+                "{tip} and {peer_tip}"
+            );
+        }
     }
 }

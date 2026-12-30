@@ -1,6 +1,7 @@
-//! The staged judgement run end to end on one ledger: twelve of the thirteen operations (the
-//! genesis issuance has its own tests) go through `apply_transaction` with their own witness, fee
-//! and embedded proofs, and the state after each is compared with `operations.md` sections 4 to 7.
+//! The staged judgement run end to end on one ledger: twelve of the fourteen base operations
+//! (the genesis issuance and the finality evidence have their own tests) go through
+//! `apply_transaction` with their own witness, fee and embedded proofs, and the state after each
+//! is compared with `operations.md` sections 4 to 7.
 //!
 //! Every transaction is made with the builders and signed honestly by the key that the account's
 //! record asks for. The negative cases are ordinary ones: a witness with fewer signers than the

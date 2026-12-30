@@ -15,7 +15,7 @@ use heartwood_primitives::{Address, Amount};
 use heartwood_state::genesis::GenesisTracker;
 use serde_json::Value;
 
-/// The thirteen operations of `operations.md` section 2, written out from the text.
+/// The fourteen base operations of `operations.md` section 2, written out from the text.
 const REGISTRY: [(u32, u16, &str, bool); 14] = [
     (0, 0, "GENESIS_ISSUE", true),
     (0, 1, "EVIDENCE", false),

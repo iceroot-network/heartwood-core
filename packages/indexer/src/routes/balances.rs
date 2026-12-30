@@ -10,6 +10,7 @@
 //! exists when it holds a balance above zero or its nonce is above zero (`state.md`).
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use heartwood_primitives::{Address, AssetId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -82,18 +83,30 @@ fn judge(connection: &Connection, currencies: &[AskedCurrency]) -> Result<Vec<As
         .collect()
 }
 
+/// Stop a walk whose read has spent its time (`deadline`): its statements are each too short for
+/// SQLite's guard to look at the clock, so the walk looks before each asset. The read answers
+/// `unavailable`, as a long statement stopped by the guard does.
+fn look(deadline: Option<Instant>) -> Result<(), ApiError> {
+    match deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        true => Err(crate::writer::IndexError::Interrupted.into()),
+        false => Ok(()),
+    }
+}
+
 /// The assets other than ROOT that `address` holds after the block at `height`, with the balance
 /// of each (above zero), by asset id: as in `credited`, one seek on the primary key to the next
 /// asset and one to its newest row at or below the height, so the cost is the number of assets the
-/// account ever held, not the length of its history.
+/// account ever held, not the length of its history; the walk ends at `deadline` (`look`).
 fn other_assets(
     connection: &Connection,
     address: &Address,
     height: u32,
+    deadline: Option<Instant>,
 ) -> Result<Vec<(AssetId, u128)>, ApiError> {
     let mut held = Vec::new();
     let mut after: Vec<u8> = Vec::new();
     loop {
+        look(deadline)?;
         let next: Option<Vec<u8>> = connection
             .query_row(
                 "SELECT asset FROM balances WHERE address = ?1 AND asset > ?2
@@ -147,10 +160,16 @@ fn held(
 
 /// Whether `address` holds a balance above zero in some asset after the block at `height`: the
 /// newest row of each asset at or below it is one seek on the primary key, so the cost is the number
-/// of assets the account ever held, not the length of its history.
-fn credited(connection: &Connection, address: &Address, height: u32) -> Result<bool, ApiError> {
+/// of assets the account ever held, not the length of its history; the walk ends at `deadline`.
+fn credited(
+    connection: &Connection,
+    address: &Address,
+    height: u32,
+    deadline: Option<Instant>,
+) -> Result<bool, ApiError> {
     let mut after: Vec<u8> = Vec::new();
     loop {
+        look(deadline)?;
         let next: Option<Vec<u8>> = connection
             .query_row(
                 "SELECT asset FROM balances WHERE address = ?1 AND asset > ?2
@@ -186,6 +205,7 @@ fn nonce_metadata(
     connection: &Connection,
     address: &Address,
     height: u32,
+    deadline: Option<Instant>,
 ) -> Result<Value, ApiError> {
     // The newest of the transactions the account sent and the transactions that raised its
     // nonce without being sent by it (a swap of its offer, a claim of its name), by block order.
@@ -216,7 +236,7 @@ fn nonce_metadata(
     // An account exists when it holds a balance above zero (the newest row of an asset), or has
     // sent a transaction (`state.md`): a row of zero, as a donation of nothing leaves, does not
     // make one.
-    let credited = credited(connection, address, height)?;
+    let credited = credited(connection, address, height, deadline)?;
     Ok(json!({
         "nonce": nonce.to_string(),
         "exists": credited || nonce > 0,
@@ -235,7 +255,9 @@ struct Read {
 /// The answer of both routes; the entries of the locks only when `locks`.
 fn answer(context: &Context, fields: &Fields, locks: bool) -> Result<Read, ApiError> {
     let query = Query::read(context, fields)?;
-    context.read_tip(|connection, tip| {
+    context.read(|snapshot| {
+        let (connection, deadline) = (snapshot.connection, snapshot.deadline);
+        let tip = snapshot.tip.ok_or_else(ApiError::unavailable)?;
         let at = resolve(connection, tip, query.block)?.tip();
         let locked = match locks {
             true => locked_entries(context, connection, &query.address, at)?,
@@ -251,7 +273,7 @@ fn answer(context: &Context, fields: &Fields, locks: bool) -> Result<Read, ApiEr
             .seedbed_features()
             .any();
         let others = match (&requested, layer) {
-            (None, true) => other_assets(connection, &query.address, at.height)?,
+            (None, true) => other_assets(connection, &query.address, at.height, deadline)?,
             _ => Vec::new(),
         };
         let facts = Facts::for_assets(
@@ -292,7 +314,7 @@ fn answer(context: &Context, fields: &Fields, locks: bool) -> Result<Read, ApiEr
                 list
             }
         };
-        let metadata = nonce_metadata(connection, &query.address, at.height)?;
+        let metadata = nonce_metadata(connection, &query.address, at.height, deadline)?;
         Ok(Read {
             stamp: render::stamp(context, at),
             balances: list,
@@ -457,7 +479,8 @@ mod tests {
                 }),
             )
             .expect("a handler");
-        let answer = credited(connection, &Address::from_bytes([7; 32]), height).expect("a read");
+        let answer =
+            credited(connection, &Address::from_bytes([7; 32]), height, None).expect("a read");
         connection
             .progress_handler(1, None::<fn() -> bool>)
             .expect("a handler");
@@ -554,8 +577,8 @@ mod tests {
                 }),
             )
             .expect("a handler");
-        let answer =
-            nonce_metadata(connection, &Address::from_bytes([7; 32]), height).expect("a read");
+        let answer = nonce_metadata(connection, &Address::from_bytes([7; 32]), height, None)
+            .expect("a read");
         connection
             .progress_handler(1, None::<fn() -> bool>)
             .expect("a handler");
@@ -627,9 +650,13 @@ mod tests {
                 let expected = expected.map_or(0, |bytes| {
                     u64::from_be_bytes(bytes.try_into().expect("8 bytes"))
                 });
-                let answer =
-                    nonce_metadata(&connection, &Address::from_bytes([account; 32]), height)
-                        .expect("a read");
+                let answer = nonce_metadata(
+                    &connection,
+                    &Address::from_bytes([account; 32]),
+                    height,
+                    None,
+                )
+                .expect("a read");
                 assert_eq!(
                     answer["nonce"],
                     expected.to_string(),
@@ -646,10 +673,10 @@ mod tests {
         let connection = history(40, 0);
         let address = Address::from_bytes([7; 32]);
         // The balance fell to zero in the last row only.
-        assert!(credited(&connection, &address, 39).expect("a read"));
-        assert!(!credited(&connection, &address, 40).expect("a read"));
-        assert!(!credited(&connection, &address, 0).expect("a read"));
-        assert!(!credited(&connection, &Address::from_bytes([8; 32]), 40).expect("a read"));
+        assert!(credited(&connection, &address, 39, None).expect("a read"));
+        assert!(!credited(&connection, &address, 40, None).expect("a read"));
+        assert!(!credited(&connection, &address, 0, None).expect("a read"));
+        assert!(!credited(&connection, &Address::from_bytes([8; 32]), 40, None).expect("a read"));
     }
 
     /// The query of the other assets before it stepped from asset to asset: every row of the
@@ -715,7 +742,7 @@ mod tests {
             )
             .expect("a handler");
         let answer =
-            other_assets(connection, &Address::from_bytes([7; 32]), height).expect("a read");
+            other_assets(connection, &Address::from_bytes([7; 32]), height, None).expect("a read");
         connection
             .progress_handler(1, None::<fn() -> bool>)
             .expect("a handler");
@@ -792,8 +819,13 @@ mod tests {
                     })
                     .filter(|(_, balance)| *balance > 0)
                     .collect();
-                let answer = other_assets(&connection, &Address::from_bytes([address; 32]), height)
-                    .expect("a read");
+                let answer = other_assets(
+                    &connection,
+                    &Address::from_bytes([address; 32]),
+                    height,
+                    None,
+                )
+                .expect("a read");
                 assert_eq!(answer, expected, "account {address} at {height}");
                 compared = compared.checked_add(1).expect("a count");
                 if !answer.is_empty() {
@@ -803,5 +835,42 @@ mod tests {
         }
         assert_eq!(compared, 7 * 152);
         assert!(held_some > 500, "{held_some} answers with an asset");
+    }
+
+    /// A database where account 7 ever held `assets` distinct assets, each with one row of zero.
+    fn dusted(assets: u32) -> Connection {
+        let connection = empty();
+        connection.execute_batch("BEGIN").expect("begin");
+        for n in 0..assets {
+            let mut asset = [0x55_u8; 32];
+            asset[..4].copy_from_slice(&n.to_be_bytes());
+            row(&connection, 7, &AssetId::from_bytes(asset), 1, 0);
+        }
+        connection.execute_batch("COMMIT").expect("commit");
+        connection
+    }
+
+    #[test]
+    fn a_spent_read_budget_stops_the_walk_over_the_assets_an_account_ever_held() {
+        let connection = dusted(20_000);
+        let address = Address::from_bytes([7; 32]);
+        // Each statement of the walk is far below the steps between two looks of SQLite's guard,
+        // so the walk looks at the clock itself: with the time spent it stops at once.
+        let spent = Some(Instant::now());
+        for stopped in [
+            other_assets(&connection, &address, 1, spent).map(|_| ()),
+            credited(&connection, &address, 1, spent).map(|_| ()),
+        ] {
+            let error = stopped.expect_err("a stopped walk");
+            assert_eq!(error, ApiError::unavailable());
+        }
+        // With time left it walks every asset; none holds anything.
+        let left = Instant::now().checked_add(std::time::Duration::from_secs(600));
+        assert!(
+            other_assets(&connection, &address, 1, left)
+                .expect("a read")
+                .is_empty()
+        );
+        assert!(!credited(&connection, &address, 1, left).expect("a read"));
     }
 }

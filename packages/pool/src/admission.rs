@@ -95,8 +95,9 @@ pub(crate) fn judge(judgement: &Judgement<'_>, ledger: &Ledger) -> Result<(), Re
         // A proof of possession is bound to the sender, the nonce and the role by its own bytes,
         // and a claim's authorization is judged against the holder's confirmed record with the
         // holder's nonce matched (a stale one was refused before) and nothing of the holder
-        // pending: neither depends on a pending key change, so both are the sender's failure. A
-        // witness follows the sender's keys, which a pending change of them may have moved.
+        // pending; the witness of a swap's offer likewise against the maker's: none depends on a
+        // pending key change, so all are the sender's failure. A witness follows the sender's
+        // keys, which a pending change of them may have moved.
         let attributable = failure.stage == SignatureStage::Embedded || !key_change_pending;
         of_error(&failure.error, Some((failure.stage, attributable)))
     })
@@ -300,7 +301,7 @@ pub(crate) fn of_error(error: &TxError, signature: Option<(SignatureStage, bool)
             let code = match reason {
                 "fee_too_low" => PoolCode::LowFee,
                 "witness_members" | "bad_signature" => PoolCode::BadWitness,
-                "bad_proof" | "bad_authorization" => PoolCode::BadProof,
+                "bad_proof" | "bad_authorization" | "offer_invalid_signature" => PoolCode::BadProof,
                 _ => PoolCode::Apply,
             };
             let attributable = matches!(code, PoolCode::BadWitness | PoolCode::BadProof)
@@ -337,5 +338,28 @@ fn of_entry(refusal: EntryRefusal) -> Refusal {
             "claim_pending",
             "claim_pending: another claim for the holder is in the pool",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heartwood_state::Refusal as Verdict;
+
+    /// A signature the verifier could not judge says nothing of who sent the transaction, at
+    /// either stage; one it judged and refused does, as far as the caller is certain of the keys.
+    #[test]
+    fn a_signature_that_was_not_judged_is_held_against_nobody() {
+        for stage in [SignatureStage::Witness, SignatureStage::Embedded] {
+            let refusal = of_error(&TxError::Unjudged, Some((stage, true)));
+            assert_eq!(refusal.code, PoolCode::Retry);
+            assert!(!refusal.attributable);
+        }
+        let bad_offer = TxError::from(Verdict::OfferInvalidSignature);
+        for certain in [false, true] {
+            let refusal = of_error(&bad_offer, Some((SignatureStage::Embedded, certain)));
+            assert_eq!(refusal.code, PoolCode::BadProof);
+            assert_eq!(refusal.attributable, certain);
+        }
     }
 }

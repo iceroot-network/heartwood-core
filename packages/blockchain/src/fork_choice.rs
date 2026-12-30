@@ -44,6 +44,16 @@ pub const RECEIPT_FLAGS_KEPT: usize = 4_096;
 /// How long a candidate that failed is not chosen again (unless its peer names another tip).
 pub const ABANDON_FOR: Duration = Duration::from_secs(600);
 
+/// A peer whose branch did not hold the tip it named is left alone for this many times the time
+/// the branch took.
+pub const ASIDE_TIMES: u32 = 10;
+
+/// The longest a peer is left alone so.
+pub const ASIDE_MOST: Duration = Duration::from_secs(3_600);
+
+/// The peers left alone that are remembered, at most; the one whose time ends first is forgotten.
+pub const ASIDE_KEPT: usize = 1_024;
+
 /// The failed candidates remembered, at most; the oldest is forgotten first.
 pub const ABANDONED_KEPT: usize = 64;
 

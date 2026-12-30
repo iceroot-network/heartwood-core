@@ -393,6 +393,41 @@ fn p_id12_restoring_a_log_restores_the_exact_digest() {
     }
 }
 
+/// The one log a block keeps of its transactions gives back what their logs one by one, from the
+/// last, give back; and a record holds each image once.
+#[test]
+fn the_joined_log_of_several_scopes_restores_like_the_logs_one_by_one() {
+    assert!(UndoLog::joined(Vec::new()).is_empty());
+    let mut shared = 0_usize;
+    for seed in 0..2_000u64 {
+        let mut rng = Rng::new(0x0B10C ^ seed);
+        let size = rng.index(8);
+        let start = random_parts(&mut rng, size);
+        let mut now = start.clone();
+        let mut scopes = Scopes::default();
+        let mut logs = Vec::new();
+        for _ in 0..(1 + rng.index(8)) {
+            scopes.begin();
+            for _ in 0..(1 + rng.index(3)) {
+                random_change(&mut now.ledger, &mut scopes, &mut rng);
+            }
+            logs.push(scopes.end());
+        }
+        let mut one_by_one = now.clone();
+        for log in logs.iter().rev() {
+            log.restore(&mut one_by_one.ledger).expect("a log");
+        }
+        equal_parts(&one_by_one, &start);
+        let images: usize = logs.iter().map(UndoLog::record_count).sum();
+        let joined = UndoLog::joined(logs);
+        assert!(joined.record_count() <= images);
+        shared += images - joined.record_count();
+        joined.restore(&mut now.ledger).expect("the joined log");
+        equal_parts(&now, &start);
+    }
+    assert!(shared > 1_000, "the scopes touched records in common");
+}
+
 #[test]
 fn restoring_twice_is_harmless_and_an_empty_log_changes_nothing() {
     let mut rng = Rng::new(7);

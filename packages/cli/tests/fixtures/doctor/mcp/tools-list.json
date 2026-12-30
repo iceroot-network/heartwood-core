@@ -96,6 +96,7 @@
                 "sync.state",
                 "sync.forks",
                 "slots.active",
+                "slots.status",
                 "slots.missed",
                 "forger.hosts",
                 "forger.link",
@@ -133,6 +134,7 @@
                 "host.resources",
                 "host.memory",
                 "host.user",
+                "host.open-files",
                 "onboarding.sync-proof"
               ]
             },
@@ -396,6 +398,7 @@
               "sync.state",
               "sync.forks",
               "slots.active",
+              "slots.status",
               "slots.missed",
               "forger.hosts",
               "forger.link",
@@ -433,6 +436,7 @@
               "host.resources",
               "host.memory",
               "host.user",
+              "host.open-files",
               "onboarding.sync-proof"
             ],
             "description": "The check's id, as list_checks gives it."

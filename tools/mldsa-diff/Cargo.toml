@@ -14,7 +14,7 @@ publish = false
 # input.
 heartwood-primitives = { path = "../../packages/primitives", features = ["difftest"] }
 # The cross-check library, called directly.
-aws-lc-rs = "=1.18.2"
+aws-lc-rs = "=1.20.0"
 # A third implementation.
 fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-65"] }
 # A fourth, in two code paths (portable, and 256-bit SIMD chosen at run time), for ML-DSA-65 only.
