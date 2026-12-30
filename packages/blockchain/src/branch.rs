@@ -159,7 +159,7 @@ fn branch_producer_at(
 /// or `None` for a refusal.
 fn not_yet(error: &ProcessError) -> Option<SwitchOutcome> {
     let slot_start = match error {
-        ProcessError::Later { slot_start } => Some(*slot_start),
+        ProcessError::Later { slot_start, .. } => Some(*slot_start),
         _ => None,
     };
     let verdict = error.verdict();
@@ -513,6 +513,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                     anchor,
                     checkpoint,
                     hold: activations.as_deref(),
+                    held_ahead: None,
                 };
                 for queued in &blocks {
                     let now = now_secs(clock.as_ref(), *epoch_seconds);

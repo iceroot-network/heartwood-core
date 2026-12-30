@@ -235,6 +235,9 @@ pub(crate) struct Apply<'a, R, P> {
     pub(crate) checkpoint: Option<Checkpoint>,
     /// The hold for an activation the node's software does not know.
     pub(crate) hold: Option<&'a dyn ActivationHold>,
+    /// How far ahead of the clock a block's slot may start for the queue to hold the block, when
+    /// a block whose slot has not started is held (a job's blocks; not a branch's).
+    pub(crate) held_ahead: Option<u32>,
 }
 
 impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
@@ -261,6 +264,10 @@ impl<R: ChainRules, P: BlockProcess> Apply<'_, R, P> {
         // The chain the block extends, as the open chunk holds it, for header rule 3.
         let below = |at: u32| chain_block(chunk.producer_at(at));
         let ctx = ProcessContext::new(rules, height, now).with_chain(&below);
+        let ctx = match self.held_ahead {
+            Some(ahead) => ctx.with_held_ahead(ahead),
+            None => ctx,
+        };
         // Under rounds by slot, the height that opened the state's round before this block: the
         // entries that take effect at this block lie above it.
         let opened_before = round_rules(rules.milestones(), height)
@@ -845,6 +852,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
     /// Judge, apply and commit the blocks of one job, then publish.
     pub(crate) fn run_job(&mut self, job: Vec<QueuedBlock>) -> Result<(), NodeFatal> {
         let anchor = self.floor.pending();
+        let held_ahead = self.shared.lock().queue.limits().held_ahead;
         let Runtime {
             rules,
             processor,
@@ -880,6 +888,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 anchor,
                 checkpoint: *checkpoint,
                 hold: activations.as_deref(),
+                held_ahead: Some(held_ahead),
             };
             let mut blocks = job.into_iter().peekable();
             // A refusal ends nothing: the blocks behind it are judged too, so a duplicate or a
@@ -919,12 +928,12 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                         });
                     }
                     Verdict::Later => {
-                        let ProcessError::Later { slot_start } = error else {
+                        let ProcessError::Later { slot_start, judged } = error else {
                             continue;
                         };
                         let dropped = {
                             let mut inbox = shared.lock();
-                            let dropped = inbox.queue.hold(queued, slot_start, now);
+                            let dropped = inbox.queue.hold(queued, slot_start, now, judged);
                             shared.publish(&inbox);
                             dropped
                         };

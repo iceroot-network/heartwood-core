@@ -19,7 +19,7 @@ use heartwood_crypto::transactions::builders::evidence_transaction;
 use heartwood_crypto::transactions::types::Operation;
 use heartwood_crypto::transactions::{Transaction, public_key_of};
 use heartwood_pool::{EVIDENCE_CHECK_BUDGET, Options, Pool, PoolCode, Source};
-use heartwood_primitives::mldsa::MlDsaSeed;
+use heartwood_primitives::mldsa::{self, Fault, MlDsaSeed};
 use heartwood_primitives::{Address, AnySecretKey, Hrp, Name, SigningTag, sign};
 use heartwood_state::finality::penalties::{
     Evidence, PenaltyBook, PenaltyDelta, SignedHeader, penalty, penalty_params,
@@ -244,6 +244,39 @@ fn evidence_leaves_when_a_block_jails_its_accused() {
     let changes = pool.clean_up(&mut world.pool_ctx()).expect("cleaned");
     assert_eq!(changes.removed, [id]);
     assert!(!pool.contains(&id));
+}
+
+#[test]
+fn evidence_the_verifier_cannot_judge_stays_through_a_clean_up() {
+    let (mut world, validators) = enforcing(1);
+    let dir = TempDir::new("evidence-unjudged-stays");
+    let mut pool = pool(&dir);
+    let tx = double_sign(&world, &validators[0], 8, 2, 2);
+    let id = post(&mut pool, &mut world, &tx).expect("admitted");
+    // The verifier panics on this thread at the next block: the clean-up cannot judge the
+    // witnesses, which says nothing against the evidence, so it stays.
+    world.advance(1);
+    mldsa::inject(Some(Fault::VerifierPanic));
+    let cleaned = pool.clean_up(&mut world.pool_ctx());
+    mldsa::inject(None);
+    let changes = cleaned.expect("cleaned");
+    assert!(changes.removed.is_empty(), "{:?}", changes.removed);
+    assert!(pool.contains(&id));
+    // A verifier that judges again: the evidence is still taken first, and a block that jails its
+    // accused takes it out.
+    let collated = pool.collate(&mut world.pool_ctx(), &[]).expect("collated");
+    assert_eq!(collated.candidates, [tx.bytes().to_vec()]);
+    let params = penalty_params(milestones().at(11));
+    let mut delta = PenaltyDelta::default();
+    delta.record(
+        validators[0].0,
+        ([7; 32], [8; 32]),
+        penalty(ROUND, 11, &params).expect("bounds"),
+    );
+    world.enforced.as_mut().expect("enforced").book.apply(delta);
+    world.advance(1);
+    let changes = pool.clean_up(&mut world.pool_ctx()).expect("cleaned");
+    assert_eq!(changes.removed, [id]);
 }
 
 #[test]

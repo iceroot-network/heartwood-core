@@ -11,6 +11,11 @@
 //! [`MAX_BYTES`], of this chain and genesis. Any other file is ignored with a warning, and the
 //! record starts empty: the hold then waits for the peers to speak again. A file of the first
 //! format, statements only, is read as it was written.
+//!
+//! The newest attestation of a seat that names no activation (a withdrawal) is kept apart, under
+//! `untagged`, with its round only: a release that reads only `attested` still reads the file, and
+//! a file without the list reads as one with none. Both lists share the record's bound, and a
+//! validator named twice, in one list or across both, makes the file malformed.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -76,12 +81,19 @@ pub fn text(chain_id: u64, genesis_hash: &[u8; 32], kept: &Kept) -> String {
             }))
         })
         .collect();
+    let untagged: Vec<Value> = (kept.attested.iter())
+        .filter(|(_, attested)| attested.activation.is_none())
+        .map(|(validator, attested)| {
+            json!({"validator": to_hex(validator.as_bytes()), "round": attested.round})
+        })
+        .collect();
     let file = json!({
         "format": FORMAT,
         "chainId": chain_id,
         "genesisHash": to_hex(genesis_hash),
         "stated": stated,
         "attested": attested,
+        "untagged": untagged,
     });
     format!("{file}\n")
 }
@@ -148,13 +160,31 @@ pub fn parse(bytes: &[u8], chain_id: u64, genesis_hash: &[u8; 32]) -> Result<Kep
     let stated = (list.iter())
         .map(|entry| statement(entry).ok_or_else(malformed))
         .collect::<Result<_, _>>()?;
-    let attested = match (format, file.get("attested")) {
+    let mut attested: Vec<(Address, Attested)> = match (format, file.get("attested")) {
         (Some(1), None) => Vec::new(),
         (Some(FORMAT), Some(Value::Array(list))) => (list.iter())
             .map(|entry| attestation(entry).ok_or_else(malformed))
             .collect::<Result<_, _>>()?,
         _ => return Err(malformed()),
     };
+    match (format, file.get("untagged")) {
+        (_, None) => {}
+        (Some(FORMAT), Some(Value::Array(list))) => {
+            for entry in list {
+                attested.push(withdrawal(entry).ok_or_else(malformed)?);
+            }
+        }
+        _ => return Err(malformed()),
+    }
+    // A validator has one newest attestation: one named twice, in a list or across both, is a bad
+    // entry.
+    let mut named = std::collections::BTreeSet::new();
+    if !attested
+        .iter()
+        .all(|(validator, _)| named.insert(*validator))
+    {
+        return Err(malformed());
+    }
     Ok(Kept { stated, attested })
 }
 
@@ -209,6 +239,14 @@ fn attestation(entry: &Value) -> Option<(Address, Attested)> {
     Some((validator, Attested { round, activation }))
 }
 
+/// One attestation of the file that names no activation, when it reads as one.
+fn withdrawal(entry: &Value) -> Option<(Address, Attested)> {
+    let validator = Address::from_bytes(of_hex(entry.get("validator")?.as_str()?)?);
+    let round = u32::try_from(entry.get("round")?.as_u64()?).ok()?;
+    let activation = None;
+    Some((validator, Attested { round, activation }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,14 +279,74 @@ mod tests {
                 },
             ),
         ];
-        let attested = vec![(
-            Address::from_bytes([3; 32]),
-            Attested {
-                round: 700,
-                activation: Some((36_000, 3)),
-            },
-        )];
+        let attested = vec![
+            (
+                Address::from_bytes([3; 32]),
+                Attested {
+                    round: 700,
+                    activation: Some((36_000, 3)),
+                },
+            ),
+            (
+                Address::from_bytes([4; 32]),
+                Attested {
+                    round: 701,
+                    activation: None,
+                },
+            ),
+        ];
         Kept { stated, attested }
+    }
+
+    #[test]
+    fn a_validator_named_twice_is_a_bad_entry_in_one_list_or_across_both() {
+        let file: Value = serde_json::from_str(&text(7, &GENESIS, &entries())).unwrap();
+        assert!(parse(file.to_string().as_bytes(), 7, &GENESIS).is_ok());
+        let tagged = file["attested"][0].clone();
+        let untagged = file["untagged"][0].clone();
+        let mut later = tagged.clone();
+        later["round"] = json!(702);
+        let mut also = untagged.clone();
+        also["round"] = json!(703);
+        let mut both = untagged.clone();
+        both["validator"] = tagged["validator"].clone();
+        for (attested, withdrawn) in [
+            (json!([tagged.clone(), later]), json!([untagged.clone()])),
+            (json!([tagged.clone()]), json!([untagged.clone(), also])),
+            (json!([tagged.clone()]), json!([untagged.clone(), both])),
+        ] {
+            let mut twice = file.clone();
+            twice["attested"] = attested;
+            twice["untagged"] = withdrawn;
+            assert_eq!(
+                parse(twice.to_string().as_bytes(), 7, &GENESIS),
+                Err(malformed()),
+                "{twice}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_withdrawal_is_kept_apart_so_a_reader_of_the_attested_list_alone_reads_the_file() {
+        let text = text(7, &GENESIS, &entries());
+        let file: Value = serde_json::from_str(&text).unwrap();
+        // Every entry of `attested` is whole, as a release that knows no `untagged` reads it.
+        let attested = file["attested"].as_array().unwrap();
+        assert_eq!(attested.len(), 1);
+        assert!(attested[0]["height"].is_u64() && attested[0]["version"].is_u64());
+        assert_eq!(
+            file["untagged"],
+            json!([{"validator": to_hex(&[4; 32]), "round": 701}])
+        );
+        // A file written without the list (by such a release) reads as one with none.
+        let mut without = file.clone();
+        without.as_object_mut().unwrap().remove("untagged");
+        let read = parse(without.to_string().as_bytes(), 7, &GENESIS).unwrap();
+        assert_eq!(read.attested, entries().attested[..1]);
+        // A malformed entry is refused as any other.
+        let mut cut = file;
+        cut["untagged"] = json!([{"round": 3}]);
+        assert!(parse(cut.to_string().as_bytes(), 7, &GENESIS).is_err());
     }
 
     #[test]

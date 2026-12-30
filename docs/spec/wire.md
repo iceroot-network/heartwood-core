@@ -294,7 +294,9 @@ and says so; it takes nothing back by itself (`heartwood snapshot rollback --net
 --height H` after the upgrade, if the new release refuses that store). The relay keeps what the peers stated and what
 the seats' attestations announce in its data directory (`activation-record.json`, readable by its
 own user only; a file of the earlier format, statements only, is still read), so a restart of the
-same software holds again before any peer speaks. The hold lifts when the relay runs software whose
+same software holds again before any peer speaks. A seat whose newest attestation names nothing is
+kept with that round, so an older attestation that names an activation does not count after a
+restart either. The hold lifts when the relay runs software whose
 milestones schedule the activation, or when fewer seats announce it. The hold is the node's own
 policy, not a rule of the chain: to the network a held relay is a relay that is behind.
 A hello below the milestone floor is answered with `incompatible_protocol`, the same

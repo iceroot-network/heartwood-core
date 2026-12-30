@@ -140,14 +140,14 @@ fn env_set_accepts_negative_words_and_reports_missing_arguments() {
         assert_eq!(text(&out.stderr), format!("\"{missing}\" is required\n"));
         assert_eq!(fs::read_to_string(home.join(".env")).unwrap(), "A=1\n");
     }
-    for key in ["B", "-5"] {
-        let out = run(&["env", "set", "--key", key, "--value", "-5"]);
-        assert!(out.status.success(), "{}", text(&out.stderr));
-    }
-    assert_eq!(
-        fs::read_to_string(home.join(".env")).unwrap(),
-        "A=1\nB=-5\n-5=-5"
-    );
+    let out = run(&["env", "set", "--key", "B", "--value", "-5"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(fs::read_to_string(home.join(".env")).unwrap(), "A=1\nB=-5");
+    // A key that reads as a number is refused, as `env get` refuses it, and nothing is written.
+    let out = run(&["env", "set", "--key", "-5", "--value", "-5"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "\"key\" must be a string\n");
+    assert_eq!(fs::read_to_string(home.join(".env")).unwrap(), "A=1\nB=-5");
 }
 
 #[test]

@@ -41,11 +41,11 @@ pub struct ForgerRun {
         action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true", hide = true
     )]
     pub skip_prompts: bool,
-    /// A file that holds the passphrase of the forger's encrypted key files, for a forger that
-    /// has no terminal: a service manager's credential (systemd puts one at
-    /// `$CREDENTIALS_DIRECTORY/<name>`). The file must be private to its user. Without it the
-    /// passphrase is typed at the terminal. There is no flag or variable that carries the
-    /// passphrase itself.
+    /// A file that holds the passphrase of the forger's encrypted key files: a service manager's
+    /// credential (systemd puts one at `$CREDENTIALS_DIRECTORY/<name>`). The file must be private
+    /// to its user. A started forger has no terminal, so `start` needs this file for sealed keys;
+    /// `run` without it asks for the passphrase at the terminal. There is no flag or variable that
+    /// carries the passphrase itself.
     #[arg(long = "passphrase-file")]
     pub passphrase_file: Option<std::path::PathBuf>,
     /// Let a validator that has blocks on the chain and has lost its signing record forge: the
@@ -166,8 +166,7 @@ pub fn confirmation_text(
 }
 
 /// The instance `run` names.
-#[cfg(feature = "test-program")]
-fn run_instance(run: &ForgerRun) -> InstanceFlags {
+pub(crate) fn run_instance(run: &ForgerRun) -> InstanceFlags {
     let (token, network) = (run.token.clone(), run.network.clone());
     InstanceFlags { token, network }
 }

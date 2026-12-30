@@ -51,8 +51,8 @@ use crate::errors::{AddError, PoolCode, Refusal, StorageError};
 use crate::evidence_checks::EvidenceChecks;
 use crate::index::{Index, Pooled, Walk, escrow_claim_ids};
 use crate::nonce_reservation::SwapVerdict;
-use crate::options::Options;
-use crate::rows;
+use crate::options::{OVER_LIMIT_PER_SENDER, Options};
+use crate::rows::{self, BlockWork, Work};
 use crate::storage::{Storage, StoredTransaction};
 use crate::validator_versions::ValidatorVersions;
 use crate::view::{ViewError, Views};
@@ -63,6 +63,7 @@ pub const UNCONFIRMED_REPLY_MAX: usize = 1_000;
 /// How many refusals no one is blamed for (stage 3 and 4 verdicts of a transaction whose witness
 /// was verified before its view and holds) a sender may have at one tip before the pool answers it
 /// `view_unavailable` (`Retry`) without building its view (`docs/spec/operations.md` section 3). A
+/// swap refused for its offer's signature counts among them, although its sender is blamed. A
 /// refusal of a transaction whose witness was not verified first is not counted.
 pub const REFUSAL_BUDGET: usize = 8;
 
@@ -542,13 +543,10 @@ impl Pool {
         if let Err(refusal) = admission::check_fee(&ctx.apply, &transaction) {
             return refused(Some(id), refusal);
         }
-        if let Some(ledger) = views.confirmed()
-            && rows::touched_rows(ledger, &transaction) > self.options.max_touched_balance_rows
-        {
-            return refused(
-                Some(id),
-                rows::refusal(self.options.max_touched_balance_rows),
-            );
+        let max_rows = self.options.max_touched_balance_rows;
+        let work = (views.confirmed()).map(|ledger| Work::of(ledger, &transaction));
+        if let Some(work) = work.filter(|work| work.refused(max_rows)) {
+            return refused(Some(id), work.refusal(max_rows));
         }
         let sender = transaction.unsigned().sender;
         let is_claim = claim_holder(&transaction.unsigned().operation).is_some();
@@ -646,7 +644,15 @@ impl Pool {
         let next = views
             .confirmed()
             .is_some_and(|ledger| transaction.unsigned().nonce == self.next_nonce(ledger, &sender));
-        let room = match self.room_for(&transaction, &going) {
+        let room = self
+            .room_for(&transaction, &going)
+            .and_then(|victim| match views.confirmed() {
+                Some(ledger) if work.is_some_and(|work| work.over(max_rows)) => {
+                    self.work_room(ledger, &transaction).map(|()| victim)
+                }
+                _ => Ok(victim),
+            });
+        let room = match room {
             Err(refusal) if next => return refused(Some(id), refusal),
             room => room,
         };
@@ -660,7 +666,10 @@ impl Pool {
             return refused(Some(id), admission::unchecked_views_spent());
         }
         if let Err(refusal) = self.judge(&transaction, alone, witness_checked, online, ctx, views) {
-            if witness_checked && !stale && !refusal.attributable {
+            // A swap's failed offer counts too, although its sender is blamed: the node's own API
+            // blames nobody.
+            let counted = !refusal.attributable || refusal.reason == "offer_invalid_signature";
+            if witness_checked && !stale && counted {
                 *self.refusals.entry(sender).or_insert(0) += 1;
             }
             return refused(Some(id), refusal);
@@ -948,6 +957,39 @@ impl Pool {
         }
     }
 
+    /// Room for `transaction`, whose work on balances is over the limit, behind what its sender has
+    /// waiting: the bound of [`rows::fitting`], read on the confirmed state.
+    fn work_room(
+        &self,
+        ledger: &Ledger,
+        transaction: &Transaction<Operation>,
+    ) -> Result<(), Refusal> {
+        let sender = transaction.unsigned().sender;
+        let queue = self.index.queue(&sender);
+        let waiting = (queue.iter().map(|held| &held.tx)).chain([transaction]);
+        if self.options.allowed_senders.contains(&sender)
+            || self.fitting(ledger, OVER_LIMIT_PER_SENDER, waiting) > queue.len()
+        {
+            Ok(())
+        } else {
+            Err(rows::no_room())
+        }
+    }
+
+    /// [`rows::fitting`] with the pool's settings and at most `count` transactions over the limit.
+    fn fitting<'a>(
+        &self,
+        ledger: &Ledger,
+        count: usize,
+        queue: impl Iterator<Item = &'a Transaction<Operation>>,
+    ) -> usize {
+        let (max, share) = (
+            self.options.max_touched_balance_rows,
+            self.options.max_transactions_per_sender,
+        );
+        rows::fitting(ledger, max, share, count, queue)
+    }
+
     /// The nonce `sender`'s next transaction carries: after its pooled ones and its confirmed one.
     fn next_nonce(&self, confirmed: &Ledger, sender: &[u8; 32]) -> u64 {
         self.index
@@ -1101,13 +1143,21 @@ impl Pool {
                 .map(|transaction| Pooled::new(transaction, self.index.take_seq(), ctx.tip()))
                 .collect();
             combined.extend(queue);
-            let Some((applying, _)) = longest_applying(views, &ctx.apply, ctx.slots, &combined)
-            else {
+            // The held transactions after the re-added run count against the same limits. The bound
+            // on the rows of what waits over the limit holds too; its count does not, or the revert
+            // of one block would take what a sender near it already holds.
+            let limit = match views.confirmed() {
+                Some(ledger) if share != usize::MAX => {
+                    let run = combined.iter().map(|entry| &entry.tx);
+                    limit.min(self.fitting(ledger, usize::MAX, run))
+                }
+                _ => limit,
+            };
+            let run = combined.get(..limit).unwrap_or(&combined);
+            let Some((applying, _)) = longest_applying(views, &ctx.apply, ctx.slots, run) else {
                 // The view could not be built: leave the sender as it was.
                 continue;
             };
-            // The held transactions after the re-added run count against the same limits.
-            let applying = applying.min(limit);
             for gone in held.iter().map(Pooled::id) {
                 self.index.remove(&gone);
             }
@@ -1202,7 +1252,9 @@ impl Pool {
             changes.removed.extend(self.remove_with_dependants(&id)?);
         }
         // Pooled evidence stands while stage 3 still takes it on the confirmed state: a block that
-        // jailed its accused or recorded its pair takes it out.
+        // jailed its accused or recorded its pair takes it out. A judgement that could not be made
+        // (`Retry`: the signature verifier unavailable) says nothing against it: it stays, as
+        // the collation keeps a transaction it could not judge.
         let stale: Vec<TransactionId> = match views.confirmed() {
             Some(ledger) => (self.index.evidence().into_iter())
                 .filter(|held| {
@@ -1212,7 +1264,7 @@ impl Pool {
                         ledger,
                         &held.tx,
                     )
-                    .is_err()
+                    .is_err_and(|refusal| refusal.code != PoolCode::Retry)
                 })
                 .map(Pooled::id)
                 .collect(),
@@ -1278,7 +1330,8 @@ impl Pool {
     /// first among the next transaction of each sender, each applied with the rules of a block,
     /// signatures included, on a copy of the confirmed state, so that the candidates are valid in
     /// this order. One that fails is removed with the later ones of its sender; one that the
-    /// verifier could not judge, one in `exclude`, one that does not fit, or one of a kind that the
+    /// verifier could not judge, one in `exclude`, one that does not fit (the block's limits, or the
+    /// bound on work over the limit of balance rows), or one of a kind that the
     /// pause of the block leaves out leaves its sender's queue out of this candidate and stays.
     pub fn collate(
         &mut self,
@@ -1302,6 +1355,7 @@ impl Pool {
                     .map(|f| f.scope(&mut delta, env.apply.height, env.apply.params)),
             };
             let mut evidence = self.index.evidence().into_iter();
+            let mut room = BlockWork::new(max_rows, max_transactions);
             let _ = views.scoped(|ledger| {
                 let mut payload = 0usize;
                 while collated.candidates.len() < max_transactions {
@@ -1320,11 +1374,18 @@ impl Pool {
                     {
                         continue;
                     }
-                    if from_walk && rows::touched_rows(ledger, &held.tx) > max_rows {
-                        // Too much work on balances for this node's blocks: out, with the later
-                        // transactions of its sender.
-                        failed.push(held.id());
-                        continue;
+                    let work = from_walk.then(|| Work::of(ledger, &held.tx));
+                    if let Some(work) = work {
+                        if work.refused(max_rows) {
+                            // Too much work on balances for this node's blocks: out, with the later
+                            // transactions of its sender.
+                            failed.push(held.id());
+                            continue;
+                        }
+                        if work.over(max_rows) && !room.fits(work) {
+                            // This block has as much of it as it may: a later block takes it.
+                            continue;
+                        }
                     }
                     ledger.begin_scope();
                     // The context of the block being built: the slot of the transaction's rule.
@@ -1335,6 +1396,9 @@ impl Pool {
                         Ok(()) => {
                             collated.candidates.push(held.tx.bytes().to_vec());
                             payload = payload.saturating_add(length);
+                            if let Some(work) = work.filter(|work| work.over(max_rows)) {
+                                room.take(work);
+                            }
                             if from_walk {
                                 walk.advance(&held.sender);
                             }

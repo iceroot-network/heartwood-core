@@ -428,12 +428,12 @@ not rules of a block, so no block is refused for them):
 | `already_in_pool` | inside `invalid`, code 3000 | An identical transaction is already in the pool |
 | `already_confirmed` | inside `invalid`, code 3000 | The transaction is already in the chain |
 | `pool_full` | `excess` of a submission answer | The pool is full and the transaction's fee per byte is not above the lowest fee per byte of the transactions of other senders in the pool (see below); the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
-| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up; the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
+| `sender_pool_limit` | `excess` of a submission answer | The sender's share of the pool is used up: 150 transactions under the default options, of which at most 16 may pass the limit of balance rows (`assets.md` section 13); the transaction was valid, or it was at its sender's next nonce and the room was judged before the sender's view (section 4.13) |
 | `validator_offline` | inside `invalid`, code 3000 | A vote names an active validator seated in the current or next round with neither a retained attestation nor recent block production. A revoke requires the sender's retained attestation. |
 | `holder_pending` | inside `invalid`, code 3000 | A claim of a name while the holder of the name has a transaction in the pool, or a claim that a transaction of the holder, admitted after it in the same submission, took out again |
 | `claim_pending` | inside `invalid`, code 3000 | A claim of a name while another claim for the same holder is in the pool |
 | `escrow_claim_pending` | inside `invalid`, code 3000 | A time-lock or hash-lock claim overlaps at least one pending claim by a different sender whose total fee equals or exceeds the arriving claim's total fee |
-| `too_many_balance_rows` | inside `invalid`, code 3000 | The accounts the transaction writes hold more than 4,096 balance rows in all under the default pool limit. Admission checks the confirmed ledger. Collation rechecks ordinary transactions against the evolving candidate ledger and removes an over-limit transaction with its dependants. Evidence skips this row check |
+| `too_many_balance_rows` | inside `invalid`, code 3000 | A rule of the pool, not of a block (`assets.md` section 13). The other accounts the transaction writes hold too many balance rows: their rows, counted once for each credit (a recipient named in 256 lines counts 256 times), pass 4,096 together with the sender's own rows, which count for at most 2,048. The transaction has to be split into several with fewer credits each (several credits of one account can also be one). Where an account it pays is over the limit with a single credit, splitting does not help for that account: it has to hold fewer assets first. The error's `description` says in words which of the two holds; no other refusal of a submission has one. Not given for the sender's own rows alone, nor for a claim or a refund of a time lock, a hash lock or a name. Admission checks the confirmed ledger. Collation rechecks ordinary transactions against the evolving candidate ledger and removes a refused transaction with its dependants. Evidence skips this row check |
 | `pool_disabled` | inside `invalid`, code 3000 | The pool is switched off in this process; no transaction is admitted |
 | `verifier_unavailable` | inside `invalid`, code 3000 | The signature verifier is unavailable in this process; send the transaction again later |
 | `view_unavailable` | inside `invalid`, code 3000 | The sender's pending transactions cannot be applied now; send the transaction again later |
@@ -517,7 +517,7 @@ Served by relay and indexer. Request: `network_identifier`, optional `metadata`.
 | `metadata` | `{ "chain_id": number, "protocol_version": number, "software_version": text, "round": number, "seats": number }`, optional `release` (text), `finalized_height` (number, on a network that enforces finality) and `unknown_activation` (object, on a relay) |
 
 `metadata.software_version` is the answering process's software version. Its optional
-`metadata.release` is the exact build stamp, for example `v0.2.2-testnet.1`. The field is absent
+`metadata.release` is the exact build stamp, for example `v0.2.3-testnet.1`. The field is absent
 when the stamp is missing or cannot be announced under the length and character rules in
 [wire.md](wire.md#online-attestation-version-2). The stamp has no role in peer admission.
 
@@ -545,7 +545,7 @@ block, its forgers sign nothing, and `sync_status` says `synced: false` with sta
   "current_block_timestamp": 1767225608000,
   "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
   "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
-  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.2", "round": 2, "seats": 1 }
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.2.3", "round": 2, "seats": 1 }
 }
 ```
 
@@ -581,7 +581,7 @@ under the same rule as in `operation_types`.
 
 ```json
 {
-  "version": { "api_version": "2", "node_version": "0.2.2" },
+  "version": { "api_version": "2", "node_version": "0.2.3" },
   "allow": {
     "operation_statuses": [ { "status": "SUCCESS", "successful": true } ],
     "operation_types": [ "GENESIS_ISSUE", "SECOND_KEY_REGISTER", "VALIDATOR_REGISTER", "TRANSFER", "VALIDATOR_RESIGN", "BURN", "VOTE", "KEY_ROTATE", "VALIDATOR_UPDATE", "MULTISIG_REGISTER", "NAME_REGISTER", "NAME_CLAIM", "SHARE_DECLARE", "FEE", "REWARD", "DONATION" ],
@@ -975,10 +975,10 @@ Errors: `currency_unknown`, `currency_mismatch`, `sub_account_unknown`,
 
 Served by relay and indexer. Request as `/account/balance`. Response: `block_identifier`,
 `timestamp` and `account_balances`, a list of `{ "balances": [Amount], "balance_type": text,
-"metadata": object }`. At present the list has one entry with `balance_type` `spendable` and the
-same `balances` as `/account/balance` without `currencies`; a later stage that adds balances an
-account holds but cannot spend adds entries with other `balance_type` values, and until then a
-request that names a `sub_account` is refused. Errors as `/account/balance`.
+"metadata": object }`. The list has an entry with `balance_type` `spendable` and the
+same `balances` as `/account/balance` without `currencies`, and, where a time-lock or hash-lock
+feature is in force, the two entries described below for the units the account holds but cannot
+spend. A request that names a `sub_account` is refused. Errors as `/account/balance`.
 
 Where a time-lock or hash-lock feature is in force, two entries follow `spendable`: `locked_as_sender` (the
 units that the account has in open locks, one `Amount` per asset ordered by asset id, `metadata` `{}`) and
@@ -1128,7 +1128,7 @@ By slot, the parent of the round opener supplies the snapshot, with genesis for 
 By height, the last block of each round takes the next round's snapshot.
 
 On both `/validator/list` and `/validator`, the version belongs to the validator's forger.
-For example, `"software_version": "0.2.2"` can appear alongside `"release": "v0.2.2-testnet.1"`.
+For example, `"software_version": "0.2.3"` can appear alongside `"release": "v0.2.3-testnet.1"`.
 The validator signs both values in the [attestation](wire.md#online-attestation-version-2).
 This is a self-report. The signature does not establish which executable the validator ran.
 For display use `attestation.release` when present and `attestation.software_version` otherwise.
@@ -1177,7 +1177,7 @@ Errors: none beyond the common ones.
         "node": { "key_id": "8e75a64d756e57041a1b1814dc4b812da7a229b7f5708e3074d2aed9b6b78249", "since_height": 1 }
       },
       "ranking": { "round": 2, "rank": 1, "within_cutoff": true, "seated": true, "vote_weight": "250000000000000000000", "voters": 2 },
-      "attestation": { "round": 2, "software_version": "0.2.2" },
+      "attestation": { "round": 2, "software_version": "0.2.3" },
       "vote_offline": false
     }
   ],

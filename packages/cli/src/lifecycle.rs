@@ -135,16 +135,17 @@ pub struct RunError {
     pub reason: String,
     /// The roles this run stopped and did not start again.
     pub left_stopped: Vec<String>,
-    /// The roles whose start failed while their supervisor still starts them again, each with the
-    /// command that ends it ([`Lifecycle::still_starting`]): not stopped, so not left stopped.
-    pub still_starting: Vec<String>,
+    /// The roles whose start failed while their supervisor (or their unit's manager) still starts
+    /// them again, each with the command that ends it, after how it is started
+    /// ([`Lifecycle::still_starting`], [`Lifecycle::how`]): not stopped, so not left stopped.
+    pub still_starting: Vec<(&'static str, String)>,
     /// Commands to recover forgers left stopped after their relays are synced.
     pub forger_recovery: Vec<String>,
 }
 
 impl RunError {
     /// The run that stopped for `reason`, having left the roles named `left` stopped, but for
-    /// those of `steps` whose supervisor still starts them ([`Lifecycle::still_starting`]).
+    /// those of `steps` whose supervisor or unit still starts them ([`Lifecycle::still_starting`]).
     pub fn new(reason: String, left: &[String], steps: &[Step], ops: &dyn Lifecycle) -> RunError {
         let of = |name: &String| {
             steps.iter().find_map(|step| match step {
@@ -152,20 +153,22 @@ impl RunError {
                 _ => None,
             })
         };
-        let starting = |name: &String| of(name).filter(|i| ops.still_starting(i));
-        let still_starting = left.iter().filter_map(starting).map(|i| {
-            let (role, token, network) = (i.role, &i.token, &i.network);
-            let stop = format!("heartwood {role} stop --token {token} --network {network}");
-            format!("{} (`{stop}` ends it)", i.name())
-        });
+        // Each role is asked once, so that it is named in one of the two lists only.
+        let (mut still_starting, mut left_stopped) = (Vec::new(), Vec::new());
+        for name in left {
+            match of(name).filter(|i| ops.still_starting(i)) {
+                Some(i) => {
+                    let (role, token, network) = (i.role, &i.token, &i.network);
+                    let stop = format!("heartwood {role} stop --token {token} --network {network}");
+                    still_starting.push((ops.how(i), format!("{name} (`{stop}` ends it)")));
+                }
+                None => left_stopped.push(name.clone()),
+            }
+        }
         RunError {
             reason,
-            still_starting: still_starting.collect(),
-            left_stopped: left
-                .iter()
-                .filter(|n| starting(n).is_none())
-                .cloned()
-                .collect(),
+            still_starting,
+            left_stopped,
             forger_recovery: Vec::new(),
         }
     }
@@ -174,9 +177,12 @@ impl RunError {
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.reason)?;
-        if !self.still_starting.is_empty() {
-            let starting = self.still_starting.join(", ");
-            write!(f, "\nstill being started by its supervisor: {starting}")?;
+        for (how, by) in [("supervisor", "its supervisor"), ("systemd", "systemd")] {
+            let starting = self.still_starting.iter().filter(|(h, _)| *h == how);
+            let starting: Vec<&str> = starting.map(|(_, line)| line.as_str()).collect();
+            if !starting.is_empty() {
+                write!(f, "\nstill being started by {by}: {}", starting.join(", "))?;
+            }
         }
         if !self.left_stopped.is_empty() {
             write!(f, "\nleft stopped: {}", self.left_stopped.join(", "))?;
@@ -224,15 +230,18 @@ pub trait Lifecycle {
     }
 
     /// The failed start of the relay or core `instance` when its supervisor has given up on it
-    /// (the role is `errored`), as [`crate::process::given_up`] says it: a wait for its sync then
-    /// ends at once, with that reason. `None` otherwise and by default.
+    /// (the role is `errored`), as [`crate::process::given_up`] says it, or, for a node its unit
+    /// runs, when the unit has failed or keeps starting its node again
+    /// ([`crate::systemctl::UnitNode::failing`]): a wait for its sync then ends at once, with that
+    /// reason, and an update is undone. `None` otherwise and by default.
     fn given_up(&self, _instance: &Instance) -> Option<String> {
         None
     }
 
     /// Whether the supervisor of `instance` still runs, starting its node again and again, after a
-    /// start that was not confirmed: such a role is not stopped, and a failed run does not name it
-    /// as left stopped ([`RunError::new`]). `false` by default.
+    /// start that was not confirmed (for a node its unit runs: whether the manager runs it or is
+    /// starting it again): such a role is not stopped, and a failed run does not name it as left
+    /// stopped ([`RunError::new`]). `false` by default.
     fn still_starting(&self, _instance: &Instance) -> bool {
         false
     }
@@ -851,8 +860,8 @@ fn steps_after(steps: &[Step], step: &Step) -> Vec<String> {
 
 /// Wait until `instance` is synced, at most `timeout`; `forger` says that a forger starts after
 /// the wait, which a failed wait then reports as not started. A relay that serves no API fails the
-/// wait at once, and one whose supervisor has given up on it ([`Lifecycle::given_up`]) at the next
-/// look, with the reason of a failed start.
+/// wait at once, and one whose supervisor (or unit) has given up on it ([`Lifecycle::given_up`]) at
+/// the next look, with the reason of a failed start.
 ///
 /// A network that has halted leaves every relay with a tip too old to be synced, and no relay
 /// becomes synced until a forger moves the chain on. The wait therefore also ends when the relay

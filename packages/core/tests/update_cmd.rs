@@ -428,7 +428,7 @@ fn version_verbose_names_the_release_stamp_the_store_schema_and_the_index_schema
     let out = Command::new(BIN).args(["version", "--verbose"]).output();
     let stdout = ok(&out.unwrap());
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "0.2.2");
+    assert_eq!(lines[0], "0.2.3");
     assert_eq!(lines[1], "release: none (built without a release stamp)");
     assert!(lines[3].starts_with("features: ") && lines[3].contains("test-program"));
     assert!(lines[4].starts_with("store_schema: "), "{stdout}");
@@ -454,6 +454,112 @@ fn internal_parse_argv_accepts_a_node_command_line_and_refuses_an_unknown_flag()
     ok(&parse(&good));
     let out = parse(&["/x/heartwood", "relay", "run", "--colour", "red"]);
     refused(&out, 2, "--colour");
+}
+
+#[test]
+fn internal_parse_argv_refuses_a_start_whose_app_json_lists_a_package_twice() {
+    // A role that runs today with such a file: the update that brings this release asks this
+    // binary about the role's command line before anything stops, and stops there, with the
+    // package, the profile and the way out.
+    let home = Home::new("parse-argv-twice");
+    let config = home.dir.join("cfg");
+    fs::create_dir_all(&config).unwrap();
+    let relay = r#"[{"package": "heartwood-p2p"}, {"package": "heartwood-p2p"}]"#;
+    let app = format!(
+        r#"{{"core": {{"plugins": []}}, "relay": {{"plugins": {relay}}}, "forger": {{"plugins": []}}}}"#
+    );
+    fs::write(config.join("app.json"), &app).unwrap();
+    let argv = [
+        "/x/heartwood",
+        "relay",
+        "run",
+        "--token",
+        "a",
+        "--network",
+        "testnet",
+    ];
+    let parse = || {
+        let mut command = Command::new(BIN);
+        command.args(["internal", "parse-argv", "--"]).args(argv);
+        command.env("HOME", home.dir.join("home"));
+        command.env("HEARTWOOD_PATH_CONFIG", &config);
+        command.output().unwrap()
+    };
+    let out = parse();
+    refused(
+        &out,
+        2,
+        "app.json lists heartwood-p2p twice in its relay profile",
+    );
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("keep one of the two entries"), "{stderr}");
+    assert!(stderr.contains("run the update again"), "{stderr}");
+    assert!(stderr.contains("nothing was stopped"), "{stderr}");
+    // With one entry the same command line passes.
+    fs::write(
+        config.join("app.json"),
+        app.replace(r#", {"package": "heartwood-p2p"}"#, ""),
+    )
+    .unwrap();
+    ok(&parse());
+}
+
+#[test]
+fn internal_parse_argv_refuses_a_start_whose_lists_the_relay_would_refuse() {
+    // A relay that an earlier release runs with such a list: the update that brings this release
+    // stops before anything is stopped, with the entry and the way out. An entry that is only
+    // warned about, a file that is not read here, and a role that reads no list pass.
+    let home = Home::new("parse-argv-lists");
+    let config = home.dir.join("cfg");
+    fs::create_dir_all(&config).unwrap();
+    let parse = |role: &str, options: &str| {
+        let p2p = format!(r#"[{{"package": "heartwood-p2p", "options": {options}}}]"#);
+        let app = format!(
+            r#"{{"core": {{"plugins": {p2p}}}, "relay": {{"plugins": {p2p}}}, "forger": {{"plugins": []}}}}"#
+        );
+        fs::write(config.join("app.json"), app).unwrap();
+        let mut command = Command::new(BIN);
+        command.args(["internal", "parse-argv", "--", "/x/heartwood", role, "run"]);
+        command.args(["--token", "a", "--network", "testnet"]);
+        command.env("HOME", home.dir.join("home"));
+        command.env("HEARTWOOD_PATH_CONFIG", &config);
+        command.output().unwrap()
+    };
+    for role in ["relay", "core"] {
+        for key in ["whitelist", "blacklist"] {
+            for (list, named) in [
+                (r#"["*", "203.0.113.0/24"]"#, "\"203.0.113.0/24\""),
+                (r#"["203.0.113.1-203.0.113.9"]"#, "203.0.113.1-203.0.113.9"),
+                (r#"["peer.example"]"#, "peer.example"),
+                (r#"[" "]"#, "entry \" \""),
+                (r#"[""]"#, "must hold non-empty strings"),
+                ("[7]", "must hold non-empty strings"),
+                (r#""*""#, "must be an array"),
+            ] {
+                let out = parse(role, &format!(r#"{{"{key}": {list}}}"#));
+                refused(&out, 2, named);
+                let stderr = text(&out.stderr);
+                for part in [
+                    "app.json: the heartwood-p2p option",
+                    key,
+                    "run the update again",
+                    &format!("does not start the {role} with that file"),
+                    "nothing was stopped",
+                ] {
+                    assert!(stderr.contains(part), "{part}: {stderr}");
+                }
+            }
+            for list in [
+                r#"["2001:db8:0:0:*"]"#,
+                r#"["2001:0db8:*", "::ffff:203.0.113.*"]"#,
+                r#"["203.0.113.*", "2001:db8::*"]"#,
+                "[]",
+            ] {
+                ok(&parse(role, &format!(r#"{{"{key}": {list}}}"#)));
+            }
+        }
+    }
+    ok(&parse("forger", r#"{"whitelist": ["203.0.113.0/24"]}"#));
 }
 
 #[test]
@@ -1735,6 +1841,61 @@ fn a_relay_that_does_not_come_up_on_the_new_binary_is_rolled_back_and_started_ag
     assert_eq!(home.status("relay"), "online");
 }
 
+/// The copy of the new binary beside the old one is made before anything stops: one that cannot
+/// be made (here its name is taken, as a full disk refuses it) is refused with the relay running on.
+#[test]
+fn a_copy_of_the_new_binary_that_cannot_be_made_is_refused_before_anything_stops() {
+    let home = Home::new("copy-before-stop");
+    home.good_release();
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (old, pid) = (home.inode(&home.bin()), home.pid("relay"));
+    let mut update = home.updater(&["--yes", "--restart-relay"]);
+    // Run by the update at its question: `$PPID` is the update's process.
+    update.env(
+        "HEARTWOOD_TEST_AT_QUESTION",
+        "mkdir bin/.heartwood.new.$PPID",
+    );
+    let out = update.output().unwrap();
+    refused(&out, 1, "nothing was stopped");
+    let stdout = text(&out.stdout);
+    assert!(
+        !stdout.contains("stopped heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(home.inode(&home.bin()), old);
+    assert!(!home.dir.join("bin/heartwood.prev").exists());
+    assert_eq!(
+        (home.status("relay"), home.pid("relay")),
+        ("online".into(), pid)
+    );
+}
+
+/// The staged files are removed before the new binary is put in place, so that their room is free
+/// for the swap and the start: when the new binary first runs, they are gone.
+#[test]
+fn the_staged_files_are_gone_when_the_new_binary_first_runs() {
+    let home = Home::new("staged-gone");
+    home.channel(TAG, -86_400, 180);
+    let (staged, seen) = (home.update_dir().join(TAG), home.dir.join("seen"));
+    let (staged, seen) = (staged.display(), seen.display());
+    let look = format!("if [ -e '{staged}' ]; then echo there; else echo gone; fi >> '{seen}'");
+    let binary = script(TAG, "none").replace("echo \"new heartwood $*\"", &look);
+    assert_ne!(binary, script(TAG, "none"));
+    home.publish(&binary, &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    // The new binary cannot supervise a relay: the update is undone, after it ran.
+    let out = home.update(&["--yes", "--restart-relay"]);
+    refused(&out, 1, "rolled back to the previous binary");
+    let seen = fs::read_to_string(home.dir.join("seen")).unwrap();
+    assert!(
+        !seen.is_empty() && seen.lines().all(|l| l == "gone"),
+        "{seen}"
+    );
+    assert!(!home.update_dir().join(TAG).exists());
+}
+
 /// The position of `line` in `stdout`, which must hold it.
 fn at(stdout: &str, line: &str) -> usize {
     let found = stdout.find(line);
@@ -1886,6 +2047,266 @@ fn an_update_restarts_a_node_hidden_where_proc_is_mounted_hidepid() {
     );
     assert!(!update.stdout.contains("rolling back"), "{}", update.stdout);
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
+}
+
+/// A stand-in for `systemctl --user` over the units of a home: `start` runs the unit's `ExecStart`
+/// in the background with its `Environment=` lines, as the manager does (its process is the unit's
+/// main process), and writes the service manager's record a node under its unit writes (the stub
+/// node writes none); `restart` stops, then starts; `stop` sends the main process SIGTERM (a job in the
+/// background of a script ignores the unit's SIGINT, and the stub node has no handler for it) and
+/// waits for it to end; `is-active` says `active` while the main process runs; `show` gives the main
+/// process, when it started on the monotonic clock (read just before it is started), and the
+/// unit's state and count of restarts. Every call is logged. An `early` file makes the start
+/// reported a second after boot (before any replacement), a `crashing` file makes every look at
+/// the unit's state count one more restart, as for a node the manager starts again and again, and a
+/// `reload` file makes the manager say that the unit's files changed since it read them
+/// (`NeedDaemonReload=yes`).
+const UNIT_STAND_IN: &str = r#"#!/bin/sh
+dir="$FAKE_SYSTEMD"
+echo "systemctl $*" >> "$dir/calls.log"
+[ "$1" = --user ] && shift
+verb="$1"
+for unit; do :; done
+pid=$(cat "$dir/$unit.pid" 2>/dev/null)
+alive() {
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ! grep -qs ') Z ' "/proc/$pid/stat"
+}
+stop() {
+  if alive; then
+    kill -TERM "$pid"
+    n=0
+    while alive && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+  fi
+  rm -f "$dir/$unit.pid"
+  pid=
+}
+run() {
+  file="$XDG_CONFIG_HOME/systemd/user/$unit"
+  python3 -c 'import time; print(time.monotonic_ns() // 1000)' > "$dir/$unit.at"
+  sed -n 's/^Environment=//p' "$file" | sed 's/^"\(.*\)"$/\1/' | sed "s/%n/$unit/" > "$dir/$unit.env"
+  (
+    set -f
+    while IFS= read -r pair; do export "$pair"; done < "$dir/$unit.env"
+    role=${unit%.service}
+    record='{"manager":"systemd","unit":"%s","scope":"user"}'
+    printf "$record" "$unit" > "$HEARTWOOD_PATH_DATA/run/${role##*-}.manager.json"
+    exec $(sed -n 's/^ExecStart=//p' "$file")
+  ) </dev/null >>"$dir/$unit.log" 2>&1 &
+  echo "$!" > "$dir/$unit.pid"
+  pid=$!
+}
+case "$verb" in
+  start) alive || run ;;
+  restart) stop; run ;;
+  stop) stop ;;
+  is-active) if alive; then echo active; else echo inactive; exit 3; fi ;;
+  show)
+    case "$*" in
+      *--property=MainPID,ExecMainStartTimestampMonotonic*)
+        at=$(cat "$dir/$unit.at" 2>/dev/null || echo 0)
+        [ -f "$dir/early" ] && at=1000000
+        printf 'MainPID=%s\nExecMainStartTimestampMonotonic=%s\n' "${pid:-0}" "$at" ;;
+      *--property=MainPID*) echo "${pid:-0}" ;;
+      *--property=NeedDaemonReload*)
+        if [ -f "$dir/reload" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi ;;
+      *--property=ActiveState,NRestarts,Result*)
+        n=$(cat "$dir/$unit.restarts" 2>/dev/null || echo 0)
+        [ -f "$dir/crashing" ] && n=$((n + 1)) && echo "$n" > "$dir/$unit.restarts"
+        state=inactive
+        alive && state=active
+        printf 'ActiveState=%s\nNRestarts=%s\nResult=success\n' "$state" "$n" ;;
+    esac ;;
+esac
+exit 0
+"#;
+
+/// The directory of the unit stand-in ([`UNIT_STAND_IN`]) of `home`, made: its `bin` (with the
+/// stand-in as `systemctl`) and a login session's runtime directory.
+fn unit_stand_in(home: &Home) -> PathBuf {
+    let dir = home.dir.join("units");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(dir.join("runtime")).unwrap();
+    let path = bin.join("systemctl");
+    fs::write(&path, UNIT_STAND_IN).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+/// `command` with the unit stand-in at `dir` first on `PATH` and a login session's variables.
+fn under_units(mut command: Command, dir: &Path) -> Command {
+    let mut path = dir.join("bin").into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    command
+        .env("PATH", path)
+        .env("FAKE_SYSTEMD", dir)
+        .env("XDG_RUNTIME_DIR", dir.join("runtime"))
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
+    command
+}
+
+/// `service install` of the relay on the test network with the passphrase file `pass`: a user unit
+/// in the home's `XDG_CONFIG_HOME`; and the run directory a node its unit runs takes its locks in.
+fn install_relay_unit(home: &Home, pass: &str) {
+    let install = [
+        "service",
+        "install",
+        "--role",
+        "relay",
+        "--network",
+        "testnet",
+    ];
+    ok(&home.run(&[&install[..], &["--passphrase-file", pass]].concat()));
+    let run = home.dir.join("data/heartwood/testnet/run");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(run)
+        .unwrap();
+}
+
+/// With `/proc` mounted `hidepid=2` and the relay under its user unit (the unit stand-in,
+/// [`UNIT_STAND_IN`]), the node, which holds keys, is hidden from its own user and has no
+/// supervisor to be judged by: an update and then a rollback, each with `--restart`, judge its
+/// restart from the unit's manager (the unit's main process is the started node, and it started
+/// after the replacement) and keep the binary they put in place. A manager that says the main
+/// process started before the replacement is refused, and that update is undone. A host that
+/// allows no such mount without root says that it skipped the run, and why.
+#[test]
+fn an_update_and_a_rollback_restart_a_unit_node_hidden_where_proc_is_mounted_hidepid() {
+    let home = Home::new("hidepid-unit");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    install_relay_unit(&home, &pass);
+    let units = unit_stand_in(&home);
+    let built = fs::read(home.bin()).unwrap();
+    let pid_file = home.dir.join("data/heartwood/testnet/run/relay.pid");
+    let early = units.join("early");
+    let commands = [
+        under_units(
+            home.command(&["relay", "start", "--network", "testnet"]),
+            &units,
+        ),
+        hidepid_support::hidden(&pid_file),
+        under_units(home.updater(&["--yes", "--restart"]), &units),
+        under_units(rollback_command(&home, &["--restart"]), &units),
+        under_units(
+            home.command_of(Path::new("touch"), &[early.to_str().unwrap()]),
+            &units,
+        ),
+        under_units(built_updater(&home, &["--yes", "--restart"]), &units),
+    ];
+    let steps = match hidepid_support::run(&home.dir, &commands) {
+        Ok(steps) => steps,
+        Err(why) => {
+            eprintln!("skipped, /proc mounted hidepid=2: {why}");
+            return;
+        }
+    };
+    let step = |n: usize| {
+        let step = &steps[n];
+        format!(
+            "step {n}: exit {:?}\nstdout: {}\nstderr: {}",
+            step.code, step.stdout, step.stderr
+        )
+    };
+    assert_eq!(steps[0].code, Some(0), "{}", step(0));
+    assert_eq!(steps[1].code, Some(0), "the stub node is not hidden");
+    for n in [2, 3] {
+        assert_eq!(steps[n].code, Some(0), "{}", step(n));
+        assert!(
+            steps[n]
+                .stdout
+                .contains("started heartwood-testnet-relay (pid ")
+                && !steps[n].stdout.contains("rolling back"),
+            "{}",
+            step(n)
+        );
+    }
+    // The last update is refused by the manager's answer and undone: the binary rolled back to is
+    // in place again.
+    assert_eq!(steps[5].code, Some(1), "{}", step(5));
+    assert!(
+        steps[5]
+            .stderr
+            .contains("started before the binary was replaced")
+            && steps[5].stdout.contains("put the previous binary back"),
+        "{}",
+        step(5)
+    );
+    assert_eq!(fs::read(home.bin()).unwrap(), built);
+}
+
+/// Stops the roles of a home under the unit stand-in, also when the test fails.
+struct UnitRoles<'a>(&'a Home, &'a Path);
+
+impl Drop for UnitRoles<'_> {
+    fn drop(&mut self) {
+        let stop = self.0.built(&["stop", "all", "--network", "testnet"]);
+        let _ = under_units(stop, self.1).output();
+    }
+}
+
+/// A relay under its user unit (the unit stand-in, [`UNIT_STAND_IN`]) whose node keeps ending after
+/// the update, which the manager starts again and again: the wait for its sync ends once the
+/// manager has started it again three times, not at `--sync-timeout`, naming the unit and its
+/// journal, and the update is undone as after a failed start: the earlier binary is put back.
+#[test]
+fn a_relay_its_unit_keeps_starting_again_during_the_sync_wait_of_an_update_is_undone() {
+    let home = Home::new("unit-keeps-failing");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    home.sealed_forger_key(&pass);
+    install_relay_unit(&home, &pass);
+    let units = unit_stand_in(&home);
+    let _roles = UnitRoles(&home, &units);
+    ok(&under_units(
+        home.command(&["relay", "start", "--network", "testnet"]),
+        &units,
+    )
+    .output()
+    .unwrap());
+    let forger = [
+        "forger",
+        "start",
+        "-q",
+        "--network",
+        "testnet",
+        "--passphrase-file",
+        &pass,
+    ];
+    ok(&under_units(home.command(&forger), &units).output().unwrap());
+    let old = home.inode(&home.bin());
+    fs::write(units.join("crashing"), "").unwrap();
+    let restart = [
+        "--yes",
+        "--restart",
+        "--sync-timeout",
+        "600s",
+        "--passphrase-file",
+        &pass,
+    ];
+    let began = SystemClock.now_ms();
+    let out = under_units(home.updater(&restart), &units)
+        .output()
+        .unwrap();
+    let unit = "heartwood-testnet-relay.service";
+    refused(
+        &out,
+        1,
+        &format!(
+            "its unit {unit} has started its node again 3 times since this command started it"
+        ),
+    );
+    refused(&out, 1, &format!("journalctl --user -u {unit} -n 50"));
+    refused(&out, 1, "rolled back to the previous binary");
+    let took = SystemClock.now_ms() - began;
+    // Far from the timeout, also where hashing the test build's binaries takes most of a minute.
+    assert!(took < 300_000, "{took} ms");
+    assert_eq!(home.inode(&home.bin()), old);
 }
 
 #[test]
@@ -2519,6 +2940,119 @@ fn a_rollback_with_the_relay_stopped_reads_the_tip_from_its_store_for_the_floor(
         text(&out.stderr)
     );
     assert_eq!(fs::read_to_string(home.bin()).unwrap(), old);
+}
+
+/// A server on a loopback port that stands in for another local process on the stopped relay's
+/// API port: it answers `/network/list` and `/network/status` with a tip of `tip`. Its port, how
+/// many status requests it answered, and the closure that stops it.
+fn api_answering_tip(
+    tip: u32,
+) -> (
+    u16,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    impl FnOnce(),
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = listener.local_addr().expect("its address");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (counted, stopping) = (Arc::clone(&asked), Arc::clone(&stop));
+    let server = std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            if stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            let Ok(mut socket) = socket else { continue };
+            let Ok(read_half) = socket.try_clone() else {
+                continue;
+            };
+            let mut reader = BufReader::new(read_half);
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let path = first.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let mut length = 0_usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0_u8; length];
+            let _ = reader.read_exact(&mut body);
+            let json = match path.as_str() {
+                "/api/network/list" => {
+                    r#"{"network_identifiers":[{"blockchain":"iceroot","network":"testnet"}]}"#
+                        .to_owned()
+                }
+                "/api/network/status" => {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    format!(
+                        r#"{{"current_block_identifier":{{"index":{tip},"hash":"{}"}},"sync_status":{{"current_index":{tip},"synced":true}}}}"#,
+                        "ab".repeat(32)
+                    )
+                }
+                _ => "{}".to_owned(),
+            };
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                json.len()
+            );
+        }
+    });
+    let finish = move || {
+        stop.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(address);
+        let _ = server.join();
+    };
+    (address.port(), asked, finish)
+}
+
+#[test]
+fn a_low_tip_on_the_api_port_does_not_override_a_higher_store_tip_for_the_floor() {
+    let home = Home::new("rollback-floor-api-below-store");
+    home.good_release();
+    home.sealed_node_key();
+    let old = script_of("0.0.9", "v0.1.0-testnet.1", "none", "exit 0");
+    fs::remove_file(home.bin()).unwrap();
+    fs::write(home.bin(), &old).unwrap();
+    fs::set_permissions(home.bin(), fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&built(&home, &["--yes"]));
+    // The relay is stopped; its store's tip is 12, and a floor that refuses 0.0.9 from height 5 is
+    // in force there. An API on the relay's port that reports the store's tip, then another local
+    // process there that reports a tip of 1: the rollback is refused both times, even with --yes.
+    store_with_tip(&home, 12);
+    for tip in [12, 1] {
+        let (port, asked, finish) = api_answering_tip(tip);
+        relay_api(
+            &home,
+            serde_json::json!({"host": "127.0.0.1", "port": port}),
+        );
+        let out = rollback_command(&home, &[])
+            .env("HEARTWOOD_TEST_FLOOR_FROM", "0.0.9@5")
+            .output()
+            .unwrap();
+        finish();
+        let asked = asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            asked > 0,
+            "the updater read the tip from the API on port {port}"
+        );
+        refused(
+            &out,
+            1,
+            "the version floor in force on testnet refuses version 0.0.9",
+        );
+        assert_eq!(fs::read_to_string(home.bin()).unwrap(), script(TAG, "none"));
+    }
 }
 
 #[test]
@@ -3384,4 +3918,158 @@ fn a_closed_reader_never_ends_a_restart_and_the_next_update_names_every_stopped_
     // prints: a config.json that names no network would leave `heartwood start all` without one.
     let advice = "start what is stopped with `heartwood start all --token heartwood --network testnet`, and a forger or a core with `heartwood start all --token heartwood --network testnet --forger` only if";
     assert!(stdout.contains(advice), "{stdout}");
+}
+
+/// `command` run in the systemd service `hw.service` of the user manager (its control group,
+/// `HEARTWOOD_TEST_CGROUP`), with a `systemctl` first on `PATH` that says how that service ends:
+/// `show` (`MainPID=self` names the command that asks).
+fn in_service(home: &Home, mut command: Command, show: &str) -> Command {
+    let dir = home.dir.join("caller");
+    fs::create_dir_all(&dir).unwrap();
+    let cgroup = dir.join("cgroup");
+    let path = "/user.slice/user-1000.slice/user@1000.service/app.slice/hw.service";
+    fs::write(&cgroup, format!("0::{path}\n")).unwrap();
+    let said = show.replace("MainPID=self", "MainPID=$PPID");
+    let fake = format!("#!/bin/sh\ncat <<END\n{said}END\n");
+    let systemctl = dir.join("systemctl");
+    fs::write(&systemctl, fake).unwrap();
+    fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = dir.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    command
+        .env("PATH", path)
+        .env("HEARTWOOD_TEST_CGROUP", cgroup)
+        .env("XDG_RUNTIME_DIR", &home.dir)
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
+    command
+}
+
+/// `update --yes --restart` run by a timer's oneshot service, or as a service's main process,
+/// would restart the relay under the supervisor inside that service, which systemd stops a moment
+/// after the update said it restarted: refused before anything stops or is replaced, naming the
+/// cure. With `KillMode=process` in that service, the update goes on and the relay runs on the new
+/// binary.
+#[test]
+fn an_update_from_a_service_that_ends_with_it_is_refused_before_anything_stops() {
+    let home = Home::new("timer-service");
+    home.channel(TAG, -86_400, 180);
+    home.publish(&wrapper(TAG), &home.key);
+    let pass = home.sealed_node_key();
+    home.start("relay", &pass);
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let ends = [
+        "KillMode=control-group\nType=oneshot\nRemainAfterExit=no\nMainPID=0\nTriggeredBy=hw.timer\n",
+        "KillMode=mixed\nType=exec\nRemainAfterExit=no\nMainPID=self\nTriggeredBy=\n",
+    ];
+    for show in ends {
+        let mut update = in_service(&home, home.updater(&["--yes", "--restart"]), show);
+        let out = update.output().unwrap();
+        refused(&out, 1, "set KillMode=process in hw.service");
+        refused(&out, 1, "nothing was stopped or replaced");
+        assert!(
+            !text(&out.stdout).contains("stopped"),
+            "{}",
+            text(&out.stdout)
+        );
+        assert_eq!(home.inode(&home.bin()), old);
+        assert_eq!(
+            (home.status("relay"), home.pid("relay")),
+            ("online".into(), pid)
+        );
+    }
+    let kept =
+        "KillMode=process\nType=oneshot\nRemainAfterExit=no\nMainPID=0\nTriggeredBy=hw.timer\n";
+    let mut update = in_service(&home, home.updater(&["--yes", "--restart"]), kept);
+    let stdout = ok(&update.output().unwrap());
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), wrapper(TAG));
+    assert_eq!(home.status("relay"), "online");
+    assert_ne!(home.pid("relay"), pid);
+}
+
+/// A drop-in of the relay's unit that resets `ExecStart=` and runs the same program with an
+/// argument the new release no longer accepts: the update hands the new binary the unit's command
+/// line as systemd runs it, the drop-in included, and is refused before anything stops. A unit whose
+/// files changed since systemd read them (`NeedDaemonReload=yes`) runs what the files no longer say:
+/// refused before anything stops, with the command that reloads them. The other side: the drop-in
+/// without that argument, the unit read again, is let through and the relay runs on the new binary.
+#[test]
+fn a_drop_in_argument_the_new_binary_refuses_and_a_unit_to_reload_are_refused_before_any_stop() {
+    let home = Home::new("drop-in-argument");
+    home.channel(TAG, -86_400, 180);
+    let parse = r#"case " $* " in *" --old-flag "*) echo "error: unexpected argument '--old-flag' found" >&2; exit 2 ;; esac"#;
+    let release = script_of(env!("CARGO_PKG_VERSION"), TAG, "none", parse);
+    let release = release.replace(
+        "*) echo \"new heartwood $*\" ;;",
+        &format!("*) exec '{BIN}' \"$@\" ;;"),
+    );
+    assert!(release.contains("exec"), "{release}");
+    home.publish(&release, &home.key);
+    let pass = home.sealed_node_key();
+    install_relay_unit(&home, &pass);
+    let units = unit_stand_in(&home);
+    let _roles = UnitRoles(&home, &units);
+    let start = home.command(&["relay", "start", "--network", "testnet"]);
+    ok(&under_units(start, &units).output().unwrap());
+    let unit = home
+        .dir
+        .join("config/systemd/user/heartwood-testnet-relay.service");
+    let text_of_unit = fs::read_to_string(&unit).unwrap();
+    let line = text_of_unit.lines().find(|l| l.starts_with("ExecStart="));
+    let line = line.unwrap().to_owned();
+    let drop_ins = home
+        .dir
+        .join("config/systemd/user/heartwood-testnet-relay.service.d");
+    fs::create_dir_all(&drop_ins).unwrap();
+    let drop_in = drop_ins.join("override.conf");
+    fs::write(
+        &drop_in,
+        format!("[Service]\nExecStart=\n{line} --old-flag\n"),
+    )
+    .unwrap();
+    let (pid, old) = (home.pid("relay"), home.inode(&home.bin()));
+    let update = || {
+        let out = under_units(home.updater(&["--yes", "--restart"]), &units).output();
+        out.unwrap()
+    };
+    let out = update();
+    refused(
+        &out,
+        1,
+        "heartwood-testnet-relay: the new binary refuses its command line",
+    );
+    refused(&out, 1, "unexpected argument '--old-flag'");
+    let unchanged = |out: &Output| {
+        assert!(
+            !text(&out.stdout).contains("stopped"),
+            "{}",
+            text(&out.stdout)
+        );
+        assert_eq!(home.inode(&home.bin()), old);
+        let row = (home.status("relay"), home.pid("relay"));
+        assert_eq!(row, ("online (systemd)".into(), pid));
+    };
+    unchanged(&out);
+    fs::write(&drop_in, format!("[Service]\nExecStart=\n{line}\n")).unwrap();
+    fs::write(units.join("reload"), "").unwrap();
+    let out = update();
+    refused(&out, 1, "NeedDaemonReload=yes");
+    refused(
+        &out,
+        1,
+        "run `systemctl --user daemon-reload` and try again",
+    );
+    unchanged(&out);
+    fs::remove_file(units.join("reload")).unwrap();
+    let stdout = ok(&update());
+    assert!(
+        stdout.contains("started heartwood-testnet-relay"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read_to_string(home.bin()).unwrap(), release);
+    assert_ne!(home.pid("relay"), pid);
 }

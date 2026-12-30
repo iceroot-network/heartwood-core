@@ -1,7 +1,8 @@
 //! The forger's attester: the object it signs equals the independent reference's body, digest and
 //! signing message on every recorded attestation (`vectors/id/I11.jsonl`) and verifies under the
 //! signer's key; it signs only for the rounds its key is active in and near the round the forger
-//! last saw; and over a link it answers the relay's request with a post of that object.
+//! last saw; over a link it answers the relay's request with a post of that object, and a round
+//! refused only for its window is signed after a later poll once the same judgement passes.
 //!
 //! No test makes or presents an altered signature: every signature here is the attester's own,
 //! checked under its own key.
@@ -582,4 +583,291 @@ async fn a_relay_asking_once_at_the_start_gets_an_attestation_for_round_1_from_e
             .expect("the attester ends")
             .unwrap();
     }
+}
+
+/// How long the scripted relay holds a poll that has nothing to ask.
+const HOLD: Duration = Duration::from_secs(4);
+
+/// A link on which the relay asks for each round in `unasked` once, in order, and otherwise holds
+/// its poll for [`HOLD`] and answers that it asks for nothing, as a relay does once it has asked
+/// the link for its round. It keeps the objects posted on it. It presents the key of the seed 7.
+#[derive(Clone)]
+struct Asks {
+    unasked: Arc<std::sync::Mutex<std::collections::VecDeque<u32>>>,
+    posted: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Asks {
+    fn new() -> Asks {
+        Asks {
+            unasked: Arc::default(),
+            posted: Arc::default(),
+        }
+    }
+
+    fn ask(&self, round: u32) {
+        self.unasked.lock().unwrap().push_back(round);
+    }
+
+    fn posted(&self) -> Vec<Vec<u8>> {
+        self.posted.lock().unwrap().clone()
+    }
+}
+
+impl AttestLink for Asks {
+    fn presents(&self) -> AnyPublicKey {
+        signer(7).1
+    }
+
+    fn failed(&self) {}
+
+    async fn select(&self) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    async fn attestation_request(&self) -> Result<AttestationRequest, RelayError> {
+        let next = self.unasked.lock().unwrap().pop_front();
+        if let Some(round) = next {
+            return Ok(AttestationRequest::Round(round));
+        }
+        tokio::time::sleep(HOLD).await;
+        Ok(AttestationRequest::Idle)
+    }
+
+    async fn post_attestation(&self, attestation: Vec<u8>) -> Result<(), RelayError> {
+        self.posted.lock().unwrap().push(attestation);
+        Ok(())
+    }
+}
+
+/// A running attester of the key of the seed 7 over `link`, the schedule it signs by, and a second
+/// attester of the same key on the same schedule that the test asks itself: the judgement of
+/// `attest` at that moment.
+fn running(
+    link: Asks,
+    shutdown: ShutdownSignal,
+) -> (tokio::task::JoinHandle<()>, Arc<Schedule>, Attester<NoLink>) {
+    let validator = Address::from_bytes([0x61; 32]);
+    let chain = chain(27_668, [1; 32]);
+    let schedule = Schedule::new(0);
+    let mut attester = Attester::new(
+        link,
+        validator,
+        signer(7).0,
+        chain,
+        "0.4.2".to_owned(),
+        schedule.clone(),
+        shutdown.clone(),
+    )
+    .unwrap();
+    let judge = Attester::new(
+        NoLink,
+        validator,
+        signer(7).0,
+        chain,
+        "0.4.2".to_owned(),
+        schedule.clone(),
+        shutdown,
+    )
+    .unwrap();
+    (
+        tokio::spawn(async move { attester.run().await }),
+        schedule,
+        judge,
+    )
+}
+
+/// The rounds of the objects posted on `link`, each verified under the key of the seed 7.
+fn posted_rounds(link: &Asks) -> Vec<u32> {
+    let chain = chain(27_668, [1; 32]);
+    (link.posted().iter())
+        .map(|object| verified(&signer(7).1, &chain, object).body.round)
+        .collect()
+}
+
+/// A relay that is still catching up asks for the round of its tip once, after the forger last
+/// looked at it: the forger knows an older tip, and the round is refused for its window. The relay
+/// does not ask again for that round. The attester keeps it and judges it again after each poll
+/// that asks for nothing: once the forger has seen that tip, it is signed and posted, once.
+#[tokio::test(start_paused = true)]
+async fn a_round_refused_for_its_window_while_the_relay_catches_up_is_signed_once_its_tip_is_seen()
+{
+    mldsa::selftest::run().unwrap();
+    let link = Asks::new();
+    let (trigger, shutdown) = ShutdownSignal::new();
+    let (task, schedule, judge) = running(link.clone(), shutdown);
+    // A chain that has stood still: the forger's clock is in round 102, the relay's tip was in
+    // round 1 at the forger's last look, and the relay has since caught up to a block in round 2.
+    schedule.observe_tip(Some(1));
+    schedule.observe(102);
+    link.ask(2);
+    tokio::time::sleep(HOLD * 5).await;
+    assert!(link.unasked.lock().unwrap().is_empty(), "round 2 was asked");
+    assert_eq!(
+        judge.attest(2),
+        Err(AttestError::Window {
+            round: 2,
+            known: 102
+        })
+    );
+    assert!(
+        link.posted().is_empty(),
+        "round 2 is refused for its window"
+    );
+    // The forger's next look at the relay: its tip is in round 2.
+    schedule.observe_tip(Some(2));
+    schedule.observe(102);
+    assert!(judge.attest(2).is_ok());
+    tokio::time::sleep(HOLD * 3).await;
+    assert_eq!(posted_rounds(&link), vec![2], "round 2, once it is signed");
+    tokio::time::sleep(HOLD * 5).await;
+    assert_eq!(posted_rounds(&link), vec![2], "and only once");
+    trigger.trigger();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the attester ends")
+        .unwrap();
+}
+
+/// A new request replaces the kept round, and only a refusal for the window keeps a round: a round
+/// refused because the key is not active for it is not kept, and a kept round that the key is no
+/// longer active for when it is judged again is dropped.
+#[tokio::test(start_paused = true)]
+async fn a_new_request_replaces_the_kept_round_and_only_a_refusal_for_its_window_keeps_one() {
+    mldsa::selftest::run().unwrap();
+    let link = Asks::new();
+    let (trigger, shutdown) = ShutdownSignal::new();
+    let (task, schedule, judge) = running(link.clone(), shutdown);
+    schedule.observe_tip(Some(1));
+    schedule.observe(102);
+    link.ask(2);
+    tokio::time::sleep(HOLD * 2).await;
+    link.ask(3);
+    tokio::time::sleep(HOLD * 2).await;
+    // Round 2 would be signed now, but round 3 has replaced it.
+    schedule.observe_tip(Some(2));
+    assert!(judge.attest(2).is_ok());
+    tokio::time::sleep(HOLD * 3).await;
+    assert!(link.posted().is_empty(), "round 2 was replaced by round 3");
+    schedule.observe_tip(Some(3));
+    tokio::time::sleep(HOLD * 3).await;
+    assert_eq!(posted_rounds(&link), vec![3]);
+    // A round the key is not active for is not kept.
+    schedule.set(10, None);
+    schedule.observe_tip(Some(5));
+    link.ask(5);
+    tokio::time::sleep(HOLD * 2).await;
+    assert_eq!(judge.attest(5), Err(AttestError::NotActive { round: 5 }));
+    schedule.set(0, None);
+    assert!(judge.attest(5).is_ok());
+    tokio::time::sleep(HOLD * 3).await;
+    assert_eq!(posted_rounds(&link), vec![3], "round 5 was not kept");
+    // A kept round that is no longer active when it is judged again is dropped.
+    schedule.observe_tip(Some(1));
+    link.ask(6);
+    tokio::time::sleep(HOLD * 2).await;
+    schedule.set(0, Some(6));
+    tokio::time::sleep(HOLD * 3).await;
+    schedule.set(0, None);
+    schedule.observe_tip(Some(6));
+    assert!(judge.attest(6).is_ok());
+    tokio::time::sleep(HOLD * 3).await;
+    assert_eq!(posted_rounds(&link), vec![3], "round 6 was dropped");
+    trigger.trigger();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the attester ends")
+        .unwrap();
+}
+
+/// A kept round is signed only when `attest` signs it at that moment: for rounds near the clock,
+/// behind it, ahead of it and far ahead of it, asked for once while the forger knows an older tip,
+/// and then through looks that move the tip and the clock (no tip, by height; the next round's
+/// tip; a tip above the clock; a clock far behind), every post falls in a step in which the same
+/// judgement passes, names the round asked for and verifies; the round is posted once, at the
+/// latest when the forger sees it as the relay's tip, and a round far ahead of the clock never.
+#[tokio::test(start_paused = true)]
+async fn a_kept_round_is_signed_only_when_the_same_judgement_passes() {
+    mldsa::selftest::run().unwrap();
+    for round in [
+        1,
+        2,
+        50,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        200,
+        900_000,
+        u32::MAX,
+    ] {
+        let link = Asks::new();
+        let (trigger, shutdown) = ShutdownSignal::new();
+        let (task, schedule, judge) = running(link.clone(), shutdown);
+        schedule.observe_tip(Some(1));
+        schedule.observe(102);
+        link.ask(round);
+        let steps: [(Option<u32>, u32); 7] = [
+            (Some(1), 102),
+            (Some(1), 102),
+            (None, 102),
+            (Some(round.saturating_add(1)), 102),
+            (Some(round), round.saturating_sub(2)),
+            (Some(1), 3),
+            (Some(round), round.max(102)),
+        ];
+        let mut before = 0;
+        for (n, (tip, clock)) in steps.into_iter().enumerate() {
+            if n > 0 {
+                schedule.observe_tip(tip);
+                schedule.observe(clock);
+            }
+            tokio::time::sleep(HOLD * 3).await;
+            let rounds = posted_rounds(&link);
+            assert!(rounds.len() <= 1, "round {round}: posted {rounds:?}");
+            assert!(rounds.iter().all(|r| *r == round), "round {round}");
+            if rounds.len() > before {
+                assert!(
+                    judge.attest(round).is_ok(),
+                    "round {round}: posted in step {n}, where attest refuses it"
+                );
+            }
+            if judge.attest(round).is_err() {
+                assert_eq!(rounds.len(), before, "round {round}, step {n}");
+            }
+            before = rounds.len();
+        }
+        assert_eq!(before, 1, "round {round}: posted once in the end");
+        trigger.trigger();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the attester ends")
+            .unwrap();
+    }
+    // A round far ahead of the clock, kept, through every look in which the clock stays below it.
+    let link = Asks::new();
+    let (trigger, shutdown) = ShutdownSignal::new();
+    let (task, schedule, judge) = running(link.clone(), shutdown);
+    schedule.observe_tip(Some(1));
+    schedule.observe(102);
+    link.ask(104);
+    for (tip, clock) in [
+        (Some(104), 102),
+        (None, 102),
+        (Some(105), 102),
+        (Some(104), 1),
+    ] {
+        schedule.observe_tip(tip);
+        schedule.observe(clock);
+        tokio::time::sleep(HOLD * 3).await;
+        assert!(judge.attest(104).is_err());
+        assert!(link.posted().is_empty(), "tip {tip:?}, clock {clock}");
+    }
+    trigger.trigger();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the attester ends")
+        .unwrap();
 }

@@ -214,6 +214,11 @@ def build(name: str) -> Tuple[dict, List[dict]]:
     if holders:
         b.add("keys/early", "/account/keys", {"account_identifier": ident_address(holders[0]), "max_block": 2})
         b.add("keys/late", "/account/keys", {"account_identifier": ident_address(holders[0]), "min_block": mid})
+        b.add("keys/page", "/account/keys", {"account_identifier": ident_address(holders[0]), "limit": 1})
+        b.add("keys/page-past-the-end", "/account/keys",
+              {"account_identifier": ident_address(holders[0]), "offset": 1000})
+    b.add("keys/limit-over", "/account/keys", {"account_identifier": ident_address(M.sha256(b"nobody")),
+                                               "limit": 101})
     b.add("keys/none", "/account/keys", {"account_identifier": ident_address(M.sha256(b"nobody"))})
     b.add("keys/behind", "/account/keys", {"account_identifier": ident_address(M.sha256(b"nobody")),
                                            "max_block": tip.height + 1})

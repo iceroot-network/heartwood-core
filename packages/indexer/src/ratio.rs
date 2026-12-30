@@ -2,12 +2,11 @@
 //! rational arithmetic until a stated floor").
 //!
 //! A voter's expected share is `⌊ owed × (1 / R) × Σ_r w_r / W_r ⌋`, a sum of up to thousands of
-//! fractions whose denominators `W_r` are all different. [`Share`] adds the terms one by one in a
-//! fixed-point form that is exact for the whole part, and says when the floor is not decided by it
-//! (the true sum is closer to the next whole number than the rounding of the terms can tell);
-//! [`exact_floor`] then decides it with integers of any size. The first path costs a 256-bit
-//! multiplication per term; the second is reached only for sums within `2^-100` of a whole
-//! number, which are in practice the sums that are exactly whole.
+//! fractions whose denominators `W_r` are all different. [`Fixed`] holds such sums with 256 bits
+//! of fraction, each term rounded down, and says when the floor is not decided by it (the true sum
+//! is closer to the next whole number than the rounding of the terms can tell); [`exact_floor`]
+//! then decides it with integers of any size. The second path is reached in practice only for sums
+//! that are exactly whole.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -18,9 +17,6 @@ use heartwood_primitives::Amount;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Overflow;
 
-/// `2^127`, the unit of the fixed-point fraction.
-const UNIT: u128 = 1 << 127;
-
 /// `⌊ a × b / c ⌋` and `a × b mod c`; the quotient must fit 128 bits and `c` must not be 0.
 pub fn mul_div_rem(a: u128, b: u128, c: u128) -> Result<(u128, u128), Overflow> {
     let quotient = Amount::new(a).mul_div(b, c).map_err(|_| Overflow)?.units();
@@ -29,42 +25,145 @@ pub fn mul_div_rem(a: u128, b: u128, c: u128) -> Result<(u128, u128), Overflow> 
     Ok((quotient, remainder))
 }
 
-/// A sum of fractions `owed × w / W`, kept as a whole part and a fixed-point fraction.
+/// The limbs of 64 bits of a [`Fixed`] number, and those of its fraction.
+const LIMBS: usize = 8;
+const FRACTION: usize = 4;
+
+/// A number of 256 whole and 256 fraction bits (little-endian limbs of 64 bits): the sums of
+/// `owed × count / W` over the runs of snapshots of an interval ([`crate::measure`]), where the
+/// error of the rounded terms stays far below what a floor of the sum can see.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Share {
-    whole: u128,
-    /// In units of `2^-127`, below `2^127`.
-    fixed: u128,
-    /// The terms with a fraction: each rounded down by less than one unit of `fixed`.
-    inexact: u64,
+pub struct Fixed([u64; LIMBS]);
+
+/// `⌊ (rest × 2^64 + limb) / divisor ⌋` and the remainder, for `rest < divisor`: the quotient is
+/// below `2^64`.
+fn divide_step(rest: u128, limb: u64, divisor: u128) -> Result<(u64, u128), Overflow> {
+    let (quotient, remainder) = if let Ok(small) = u64::try_from(divisor) {
+        let value = (rest << 64) | u128::from(limb);
+        let small = u128::from(small);
+        (
+            value.checked_div(small).ok_or(Overflow)?,
+            value.checked_rem(small).ok_or(Overflow)?,
+        )
+    } else {
+        let (quotient, remainder) = mul_div_rem(rest, 1 << 64, divisor)?;
+        let (sum, over) = remainder.overflowing_add(u128::from(limb));
+        if over || sum >= divisor {
+            (quotient.wrapping_add(1), sum.wrapping_sub(divisor))
+        } else {
+            (quotient, sum)
+        }
+    };
+    Ok((u64::try_from(quotient).map_err(|_| Overflow)?, remainder))
 }
 
-impl Share {
-    /// Add `⌊ a × b / c ⌋` and the fraction left over; `b ≤ c` keeps the quotient within 128 bits.
-    pub fn add(&mut self, a: u128, b: u128, c: u128) -> Result<(), Overflow> {
-        let (quotient, remainder) = mul_div_rem(a, b, c)?;
-        self.whole = self.whole.checked_add(quotient).ok_or(Overflow)?;
-        if remainder > 0 {
-            // remainder < c, so remainder × 2^127 / c < 2^127
-            let part = Amount::new(remainder)
-                .mul_div(UNIT, c)
-                .map_err(|_| Overflow)?
-                .units();
-            self.fixed = self.fixed.checked_add(part).ok_or(Overflow)?;
-            if self.fixed >= UNIT {
-                self.fixed = self.fixed.wrapping_sub(UNIT);
-                self.whole = self.whole.checked_add(1).ok_or(Overflow)?;
+/// Add `value` to `limbs` at the limb `at`; an overflow out of the top is an error.
+fn add_at(limbs: &mut [u64], at: usize, value: u128) -> Result<(), Overflow> {
+    let mut carry = value;
+    let mut index = at;
+    while carry > 0 {
+        let limb = limbs.get_mut(index).ok_or(Overflow)?;
+        let sum = u128::from(*limb).wrapping_add(u128::from(low(carry)));
+        *limb = low(sum);
+        carry = high_part(carry).wrapping_add(high_part(sum));
+        index = index.wrapping_add(1);
+    }
+    Ok(())
+}
+
+impl Fixed {
+    /// `⌊ a × b × 2^256 / c ⌋`; `c` must not be 0.
+    pub fn quotient(a: u128, b: u128, c: u128) -> Result<Fixed, Overflow> {
+        let mut limbs = [0_u64; LIMBS];
+        for (i, x) in [low(a), high(a)].into_iter().enumerate() {
+            for (j, y) in [low(b), high(b)].into_iter().enumerate() {
+                let product = u128::from(x).wrapping_mul(u128::from(y));
+                add_at(
+                    &mut limbs,
+                    FRACTION.wrapping_add(i).wrapping_add(j),
+                    product,
+                )?;
             }
-            self.inexact = self.inexact.saturating_add(1);
         }
-        Ok(())
+        let mut rest: u128 = 0;
+        for limb in limbs.iter_mut().rev() {
+            let (digit, remainder) = divide_step(rest, *limb, c)?;
+            *limb = digit;
+            rest = remainder;
+        }
+        Ok(Fixed(limbs))
     }
 
-    /// The floor of the sum when the fixed-point form decides it, none when it does not.
-    pub fn floor(&self) -> Option<u128> {
-        // The true fraction is at least `fixed` and below `fixed + inexact` (units of 2^-127).
-        let bound = self.fixed.checked_add(u128::from(self.inexact))?;
-        (bound <= UNIT).then_some(self.whole)
+    /// `self + other`.
+    pub fn add(&self, other: &Fixed) -> Result<Fixed, Overflow> {
+        let mut limbs = self.0;
+        for (at, limb) in other.0.iter().enumerate() {
+            add_at(&mut limbs, at, u128::from(*limb))?;
+        }
+        Ok(Fixed(limbs))
+    }
+
+    /// `self − other`, for `other ≤ self`.
+    pub fn sub(&self, other: &Fixed) -> Result<Fixed, Overflow> {
+        let mut limbs = [0_u64; LIMBS];
+        let mut borrow = false;
+        for (at, out) in limbs.iter_mut().enumerate() {
+            let (a, b) = (self.0.get(at), other.0.get(at));
+            let (first, b1) = a
+                .copied()
+                .unwrap_or(0)
+                .overflowing_sub(b.copied().unwrap_or(0));
+            let (second, b2) = first.overflowing_sub(u64::from(borrow));
+            *out = second;
+            borrow = b1 || b2;
+        }
+        if borrow {
+            return Err(Overflow);
+        }
+        Ok(Fixed(limbs))
+    }
+
+    /// `self × factor`.
+    pub fn mul(&self, factor: u128) -> Result<Fixed, Overflow> {
+        let mut limbs = [0_u64; LIMBS.wrapping_add(2)];
+        for (i, x) in self.0.iter().enumerate() {
+            for (j, y) in [low(factor), high(factor)].into_iter().enumerate() {
+                let product = u128::from(*x).wrapping_mul(u128::from(y));
+                add_at(&mut limbs, i.wrapping_add(j), product)?;
+            }
+        }
+        let (kept, above) = limbs.split_at(LIMBS);
+        if above.iter().any(|limb| *limb != 0) {
+            return Err(Overflow);
+        }
+        let mut out = [0_u64; LIMBS];
+        out.copy_from_slice(kept);
+        Ok(Fixed(out))
+    }
+
+    /// The floor of a true value that is at least `self` and below `self + bound × 2^-256`, when
+    /// that range holds no whole number above the floor of `self`; none when it may.
+    pub fn floor_within(&self, bound: u128) -> Result<Option<u128>, Overflow> {
+        let (fraction, whole) = self.0.split_at(FRACTION);
+        let mut sum = [0_u64; FRACTION.wrapping_add(1)];
+        for (at, limb) in fraction.iter().enumerate() {
+            add_at(&mut sum, at, u128::from(*limb))?;
+        }
+        add_at(&mut sum, 0, bound)?;
+        // decided when the fraction plus the bound is at most one
+        let (below, top) = sum.split_at(FRACTION);
+        let one_or_less = match top.first() {
+            Some(0) => true,
+            Some(1) => below.iter().all(|limb| *limb == 0),
+            _ => false,
+        };
+        if !one_or_less {
+            return Ok(None);
+        }
+        match whole {
+            [a, b, 0, 0] => Ok(Some((u128::from(*b) << 64) | u128::from(*a))),
+            _ => Err(Overflow),
+        }
     }
 }
 
@@ -273,12 +372,14 @@ mod tests {
         numerator / product
     }
 
+    /// The floor of `Σ a b / c` in fixed point, when the rounding of the terms decides it.
     fn decided(terms: &[(u128, u128, u128)]) -> Option<u128> {
-        let mut share = Share::default();
+        let mut sum = Fixed::default();
         for &(a, b, c) in terms {
-            share.add(a, b, c).unwrap();
+            sum = sum.add(&Fixed::quotient(a, b, c).unwrap()).unwrap();
         }
-        share.floor()
+        let bound = u128::try_from(terms.len()).unwrap();
+        sum.floor_within(bound).unwrap()
     }
 
     fn exact(terms: &[(u128, u128, u128)]) -> u128 {
@@ -346,11 +447,51 @@ mod tests {
     #[test]
     fn a_whole_share_has_no_fraction() {
         // a voter that holds all the weight at every snapshot
-        let mut share = Share::default();
-        for weight in [5_u128, 7, 1_000_003] {
-            share.add(1_000, weight, weight).unwrap();
+        let terms: Vec<_> = [5_u128, 7, 1_000_003].map(|w| (1_000, w, w)).to_vec();
+        assert_eq!(decided(&terms), Some(3_000));
+    }
+
+    fn big(value: &Fixed) -> BigUint {
+        let bytes: Vec<u8> = value.0.iter().flat_map(|limb| limb.to_le_bytes()).collect();
+        BigUint::from_bytes_le(&bytes)
+    }
+
+    #[test]
+    fn fixed_point_arithmetic_equals_num_bigint() {
+        let mut rng = Rng(5);
+        let one = BigUint::from(1_u8) << 256_u32;
+        for round in 0..500 {
+            let (a, b) = (rng.wide(100), rng.wide(40));
+            let c = rng.wide(if round % 2 == 0 { 60 } else { 128 }).max(1);
+            let q = Fixed::quotient(a, b, c).unwrap();
+            let want = BigUint::from(a) * BigUint::from(b) * &one / BigUint::from(c);
+            assert_eq!(big(&q), want, "quotient, round {round}");
+            let w = rng.wide(100);
+            let product = q.mul(w).unwrap();
+            assert_eq!(
+                big(&product),
+                &want * BigUint::from(w),
+                "product, round {round}"
+            );
+            let sum = q.add(&product).unwrap();
+            assert_eq!(big(&sum.sub(&q).unwrap()), big(&product));
+            assert_eq!(q.sub(&sum), Err(Overflow));
         }
-        assert_eq!(share.floor(), Some(3_000));
+        // a sum within its bound of the next whole number is not decided; one that is far is
+        let third = Fixed::quotient(1, 1, 3).unwrap();
+        let whole = third.add(&third).unwrap().add(&third).unwrap();
+        assert_eq!(whole.floor_within(3).unwrap(), None);
+        assert_eq!(third.floor_within(3).unwrap(), Some(0));
+        let seven = Fixed::quotient(7, 1, 1).unwrap();
+        assert_eq!(seven.floor_within(1 << 100).unwrap(), Some(7));
+        assert_eq!(
+            Fixed::quotient(u128::MAX, u128::MAX, 1),
+            Ok(Fixed([0, 0, 0, 0, 1, 0, u64::MAX - 1, u64::MAX]))
+        );
+        assert_eq!(
+            Fixed::quotient(u128::MAX, 2, 1).unwrap().floor_within(0),
+            Err(Overflow)
+        );
     }
 
     #[test]

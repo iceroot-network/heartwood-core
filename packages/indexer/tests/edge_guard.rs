@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::serve::Listener;
-use heartwood_indexer::edge::{Edge, Limited};
+use heartwood_indexer::edge::{ANSWER_GRACE, ANSWER_PACE, Edge, Limited};
 use heartwood_indexer::server::{Peer, ServerConfig, router, start};
 use serde_json::{Value, json};
 use support::*;
@@ -275,6 +275,11 @@ async fn an_open_event_stream_is_neither_idle_nor_past_its_life() {
 /// An edge with the given idle time over a loopback listener whose connections have a small send
 /// buffer, and a client with a small receive buffer, so that a write waits soon for the client.
 async fn small_buffers(idle: Duration) -> (Limited, TcpStream) {
+    paced(idle, ANSWER_GRACE, ANSWER_PACE).await
+}
+
+/// The same with the grace and the pace of the answers.
+async fn paced(idle: Duration, grace: Duration, pace: u32) -> (Limited, TcpStream) {
     let socket = TcpSocket::new_v4().expect("a socket");
     socket.set_send_buffer_size(4096).expect("a send buffer");
     socket
@@ -285,7 +290,7 @@ async fn small_buffers(idle: Duration) -> (Limited, TcpStream) {
     let client = TcpSocket::new_v4().expect("a socket");
     client.set_recv_buffer_size(4096).expect("a receive buffer");
     let client = client.connect(address).await.expect("a connection");
-    let mut edge = Edge::new(listener, 4, idle);
+    let mut edge = Edge::new(listener, 4, idle).with_pace(grace, pace);
     let (io, _) = Listener::accept(&mut edge).await;
     (io, client)
 }
@@ -338,4 +343,62 @@ async fn an_open_event_stream_that_the_client_reads_slowly_stays_open() {
     let (failed, read) = tokio::join!(stream_to(&mut io, run), reader);
     assert_eq!(failed, None, "a client that reads was cut");
     assert!(read > 40 * 1024, "{read}");
+}
+
+/// Write an answer of `length` bytes to a client that reads `step` bytes every 20 ms, on an edge
+/// with a grace of half a second and a pace of 40,000 bytes a second: what the write ends with, and
+/// how long it took. No pause of the client is near the idle time.
+async fn answer_to(length: usize, step: usize) -> (std::io::Result<()>, Duration) {
+    let (mut io, mut client) =
+        paced(Duration::from_secs(30), Duration::from_millis(500), 40_000).await;
+    let started = Instant::now();
+    let reader = async {
+        let mut buffer = vec![0_u8; step];
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if matches!(client.read(&mut buffer).await, Ok(0) | Err(_)) {
+                return;
+            }
+        }
+    };
+    let answer = vec![b'x'; length];
+    let written = tokio::select! {
+        written = io.write_all(&answer) => written,
+        () = reader => panic!("the client saw an end"),
+    };
+    (written, started.elapsed())
+}
+
+#[tokio::test]
+async fn a_client_that_takes_a_large_answer_too_slowly_is_cut_although_it_reads() {
+    // 12,800 bytes a second at most, a third of the pace: the answer would take over 80 seconds.
+    let (written, took) = answer_to(1024 * 1024, 256).await;
+    let kind = written.expect_err("a slow reader held the answer").kind();
+    assert_eq!(kind, std::io::ErrorKind::TimedOut);
+    assert!(took >= Duration::from_millis(450), "{took:?}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_slow_line_that_keeps_the_pace_gets_the_whole_of_a_large_answer() {
+    // About 200,000 bytes a second, or less where the machine is busy, for several times the grace.
+    let (written, took) = answer_to(400 * 1024, 4096).await;
+    assert!(written.is_ok(), "{written:?} after {took:?}");
+    assert!(took >= Duration::from_millis(1_000), "{took:?}");
+}
+
+#[tokio::test]
+async fn answers_on_one_connection_are_judged_each_from_its_own_start() {
+    // A pause between two requests, longer than the grace, is not the time of an answer.
+    let (mut io, mut client) =
+        paced(Duration::from_secs(30), Duration::from_millis(200), 40_000).await;
+    for _ in 0..3 {
+        drop(io.busy().enter());
+        io.write_all(&[b'x'; 1024]).await.expect("a small answer");
+        let mut buffer = [0_u8; 1024];
+        client.read_exact(&mut buffer).await.expect("the answer");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    // The defaults: a phone on a line of 64 kbit/s has twice the pace.
+    assert_eq!((ANSWER_GRACE.as_secs(), ANSWER_PACE), (60, 4_096));
 }

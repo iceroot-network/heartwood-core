@@ -12,7 +12,8 @@ takes). It never reads a key file: it refuses a key file's name before opening a
 only its metadata, and a file that proves to be a key file by its device and inode (a link under
 another name) is closed unread. It never connects to a peer-to-peer port, and makes no network
 request except HTTP POSTs of read routes (`/network/list`, `/network/status`, `/network/options`,
-`/network/configuration` and `/block`) to its own relay's API on a loopback address: at most 12
+`/network/configuration`, `/block`, `/name` and `/validator`) to its own relay's API on a loopback
+address: at most 12
 in a run, with no retry. Before it reads the API it confirms that the listening API socket belongs
 to the relay. Run as root, it matches the socket against the relay's open descriptors
 (`/proc/<pid>/fd`). The relay makes itself not dumpable to protect its keys, and Linux then hides
@@ -45,6 +46,16 @@ What the doctor reads of this node, and what it says it cannot:
   not write answers `unknown` and says so; a check never passes on the absence of a line the node
   does not write, or writes at a level the log does not keep. The relay's refusal to let the
   forger forge is a debug line: `quorum.forging-allowed` answers `unknown` on a log kept at info.
+- Our validators are the ones named with `--validator`, else the ones the forger's "Loaded" line
+  and its "forged a new block" lines in the window name. `slots.status` asks the relay's
+  `/validator` for each: a validator resigned temporarily (for inactivity too) or for good is a
+  `fail`, since it gets no new seat while its forger runs on. A seat it still holds it keeps, and
+  forges in, until the chain gives that seat to another validator; `/validator` does not say
+  whether it holds one (`ranking.seated` there tells the rank, and is false for every resigned
+  validator; `/round/validators` lists the seats), so the texts say both. The advice names the
+  revoke and, for a resignation for inactivity, the earliest height it is accepted at. The forger
+  itself warns once, at its start and whenever one of its validators loses its seat, when the
+  relay's round seats a validator of it nowhere.
 - `forger.one-key-one-forger` always answers `unknown`: the node writes no line when a key signs
   on another node.
 - `net.reachable` cannot see this host from outside and answers `unknown`, except when the
@@ -211,7 +222,7 @@ example below is shortened.
 {
   "format": "heartwood-doctor-report/2",
   "createdAt": "2026-10-02T14:03:11.000Z",
-  "tool": {"version": "0.2.2", "features": ["devnet"]},
+  "tool": {"version": "0.2.3", "features": ["devnet"]},
   "scope": {"instance": "heartwood-testnet", "network": "testnet", "roles": ["relay", "forger"],
             "profile": "default", "windowMinutes": 60},
   "redaction": {"addresses": true, "identity": false, "untrustedOmitted": 0},

@@ -127,12 +127,14 @@ protocol value under the plain name with the suffix `_seconds`.
 ### Heavy reads
 
 Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding`,
-`/validator/reliability` or `/asset/holders` is a heavy read. The last is heavy whatever page it asks
-for, because a block below the indexed tip is read by scanning the whole history of the asset. A
-request to `/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`,
-`/validator/penalties`, `/validator/rounds` or `/account/received` is heavy if its `offset` is at
-least 1,000, because the rows before the page are read and dropped. Each search below is heavy if it
-names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
+`/validator/reliability`, `/validator/declarations`, `/account/keys` or `/asset/holders` is a heavy
+read. The last is heavy whatever page it asks for, because a block below the indexed tip is read by
+scanning the whole history of the asset; `/account/keys` replays every key event of the account, and
+`/validator/declarations` looks through the transactions the validator sent. A request to
+`/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`, `/validator/penalties`,
+`/validator/rounds`, `/validator/terms` or `/account/received` is heavy if its `offset` is at least
+1,000, because the rows before the page are read and dropped. Each search below
+is heavy if it names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
 
 | Search | Key fields |
 |---|---|
@@ -150,11 +152,13 @@ read permits of the server. A client that already holds its heavy read permit is
 permit. It remembers up to 256 totals of searches and lists
 (and of holders) at the newest indexed tip: the same request at the same tip is counted once.
 
-Three routes read every row of one subject and page the answer in memory: `/validator/terms` and
-`/validator/declarations` (the terms and the memos one validator sent) and `/account/keys` (the key
-events of one account, which a replay needs whole). Their cost is bounded by the number of
-transactions that validator or account paid fees for, so it grows with that subject's own use and not
-with the history of the chain; they are not heavy reads.
+The indexer holds a finished answer in memory until the client has taken it. Answers of more than
+256 KiB are counted while they are held: 256 MiB over all clients and 32 MiB for one counted client. An
+answer that finds no room is answered `unavailable` (503); it may be asked again when the client has
+taken its earlier answers. A bound of which nothing is held lets one answer of any size through, so a
+client that holds no other large answer gets the longest one too. A client must take an answer at 4 KiB a
+second on average, counted from the start of the answer and judged from 60 seconds after it on; the
+connection of a slower one is closed. The event stream (section 4) is not judged by this.
 
 ## 2. Routes
 
@@ -420,8 +424,9 @@ Order: the reverse of the table order of section 3 (newest block first). Errors:
 ### 2.8 `/account/keys`
 
 The account's key history. Request: `account_identifier`, `include_keys` (optional, default
-`false`), `min_block`, `max_block`. Response: the stamp, `authentication` (the account's record at
-the stamp, as in `/account/details` of `api.md`) and `events`, in chronological order:
+`false`), `min_block`, `max_block`, `offset`, `limit`. Response: the stamp, `authentication` (the
+account's record at the stamp, as in `/account/details` of `api.md`), `events`, in chronological
+order, and, as below, `total_count` and `next_offset`:
 
 | Field | Value |
 |---|---|
@@ -431,6 +436,12 @@ the stamp, as in `/account/details` of `api.md`) and `events`, in chronological 
 | `replaced_key_id` | Optional: the key a rotation replaced |
 | `threshold`, `members` | For `multisig_registered`: the threshold and the member key ids |
 | `public_key` | Optional hexadecimal key (`include_keys`), for the events that have `key_id` |
+
+With `offset` or `limit` the answer is a page of the events, as in the other lists, with
+`total_count` and, when more events follow, `next_offset`. With neither, it holds the first 1,000
+events of the range; `total_count` and `next_offset` are present only when it leaves events out, and
+the rest is read with `offset` from `next_offset` on. `authentication` is the current record in
+either case.
 
 Errors: `indexer_behind`. The validators portal checks a signed account link against this list after a key rotation: the
 link's key must be one of the account's keys at the time of the link.
@@ -839,7 +850,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.2"
+  "software_version": "0.2.3"
 }
 ```
 

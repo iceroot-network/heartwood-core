@@ -604,7 +604,9 @@ CHECKS=(
     # or the flag that replaces them; it measures 2,806.
     # heartwood-kernel goes from 2,850 to 2,900 for the clock's monotonic reading (#225), which a step of the wall clock
     # does not move, and the test clock's step; it measures 2,866, nothing trimmed.
-    "heartwood-kernel:packages/kernel/src:2900"
+    # heartwood-kernel goes from 2,900 to 2,950 for the refusal of a package listed twice in a profile of app.json (#305);
+    # it measures 2,915, nothing trimmed.
+    "heartwood-kernel:packages/kernel/src:2950"
     "heartwood-kernel utils:packages/kernel/src/utils:400"
     # heartwood-logger goes from 500 to 600 for the size limit of the live file with its bounded retries of a failed rotation and
     # the discard of a file that cannot be rotated; it measures 578 against 499 before.
@@ -641,7 +643,10 @@ CHECKS=(
     # the merged head, measures 8,243 and its ceiling is set to 8,250, the measured count rounded up to the next 50 (under the asset stage's cap of 8,745 on this counter; over the FIN-4 cap of 7,945; caps are judged once on the final tree).
     # heartwood-state goes from 9,650 to 9,700 for the jail leave rule and the recovery set id bound from the security test; it measures 9,661.
     # Election milestone, activity records, opener transitions and restoration. Measured 9,991 lines, rounded up to 10,000.
-    "heartwood-state:packages/state/src:10000"
+    # heartwood-state goes from 10,000 to 10,050 for the one undo log of a block's transactions (the joined log and the
+    # assets the block created, handed to the commit) and the one pass over the vote weights of a changed balance; it
+    # measures 10,043, nothing trimmed.
+    "heartwood-state:packages/state/src:10050"
     "heartwood-state account keys:packages/state/src/wallets/keys.rs:"
     "heartwood-state delegate keys:packages/state/src/wallets/validator_keys.rs:"
     "heartwood-state wallets, ranking and rounds:packages/state/src/wallets packages/state/src/dpos packages/state/src/round_state.rs:"
@@ -668,7 +673,10 @@ CHECKS=(
     # heartwood-pool goes from 2,600 to 2,800 for the bounds on the work a refusal costs (the refusal budget charged only
     # after a checked witness, the per-peer budgets of evidence and witness checks and of unchecked views, a batch's
     # source, an IPv6 /64 as one source); it measures 2,750, nothing trimmed.
-    "heartwood-pool:packages/pool/src:2800"
+    # heartwood-pool goes from 2,800 to 2,950 for the limit of balance rows counted once for each credit and the bounds on
+    # what is taken over it (the work of a transaction, the room of a block and of a sender's queue); it measures 2,926,
+    # nothing trimmed.
+    "heartwood-pool:packages/pool/src:2950"
     # heartwood-finality is new (the tally, its undo, the expected prevoted height, the contradiction predicate and the comparison of two branches, the threshold and
     # the seated-set lookup trait at the root); the plan's whole crate is 3,200 (later groups add the evidence, the set change, the stall rule and the proof);
     # the share built here is estimated at 1,210 and gets 1,250.
@@ -852,9 +860,20 @@ CHECKS=(
     # merged with dev, nothing trimmed.
     # heartwood-blockchain goes from 13,100 to 13,150 for the fixes joined in one tree: the take-in's judgement before
     # the copy beside the finality proof across a key update; together it measures 13,126, nothing trimmed.
-    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:13150"
+    # heartwood-blockchain goes from 12,800 to 12,850 for the place of a judged early block among the held blocks (#306);
+    # it measures 12,834, nothing trimmed.
+    # heartwood-blockchain goes from 13,150 to 13,200 for the fixes of 0.2.3 joined with 0.2.2 in one tree: the place
+    # of a judged early block among the held blocks beside the take-in's judgement before the copy; together it
+    # measures 13,189, nothing trimmed.
+    # heartwood-blockchain goes from 13,200 to 13,400 for the take-in's judgement of the producer's signature before the
+    # copy at any height (the keys the parent's state can hold, row 0 and the header's limits first); it measures
+    # 13,345, nothing trimmed.
+    # heartwood-blockchain goes from 13,400 to 13,450 for the follower's wait for a page (announcements meanwhile), the
+    # peers left alone and the parked branch; it measures 13,425, nothing trimmed.
+    "heartwood-blockchain:packages/blockchain/src !packages/blockchain/src/difftest.rs:13450"
     "heartwood-blockchain storage and restart:packages/blockchain/src/commit.rs packages/blockchain/src/rows.rs packages/blockchain/src/restore.rs packages/blockchain/src/milestones.rs packages/blockchain/src/online.rs:"
-    "heartwood-blockchain processor:packages/blockchain/src/processor:1200"
+    # The processor goes from 1,200 to 1,350 for the same judgement; it measures 1,306, nothing trimmed.
+    "heartwood-blockchain processor:packages/blockchain/src/processor:1350"
     "heartwood-blockchain forger's blocks:packages/blockchain/src/forger_blocks.rs:"
     "heartwood-blockchain rollback:packages/blockchain/src/rollback.rs:"
     "heartwood-blockchain runtime:packages/blockchain/src/node.rs packages/blockchain/src/process_blocks_job.rs packages/blockchain/src/queue.rs packages/blockchain/src/pool_task.rs packages/blockchain/src/events.rs packages/blockchain/src/options.rs packages/blockchain/src/blockchain.rs packages/blockchain/src/state_machine packages/blockchain/src/fork_recovery.rs packages/blockchain/src/chain_state.rs packages/blockchain/src/network.rs packages/blockchain/src/work.rs:"
@@ -931,7 +950,9 @@ CHECKS=(
     # heartwood-p2p goes from 15,150 to 15,200 for the last chunk's deadline after the download's quickest reply, the
     # whitelist and blacklist read in the form a peer's address is compared in, and the post of 40 between relays; it
     # measures 15,179, nothing trimmed.
-    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15200"
+    # heartwood-p2p goes from 15,200 to 15,250 for the refusal of an IPv6 glob in whitelist or blacklist that is not
+    # written as a peer's address is written (#318); it measures 15,208, nothing trimmed.
+    "heartwood-p2p:packages/p2p/src !packages/p2p/src/testing:15250"
     "heartwood-p2p client side:packages/p2p/src/nes packages/p2p/src/transport.rs packages/p2p/src/connector.rs packages/p2p/src/rate_limiter.rs packages/p2p/src/utils packages/p2p/src/peer.rs packages/p2p/src/repository.rs packages/p2p/src/communicator.rs packages/p2p/src/attestation.rs packages/p2p/src/processor.rs packages/p2p/src/scoring.rs packages/p2p/src/verifier.rs packages/p2p/src/nsect.rs packages/p2p/src/monitor.rs packages/p2p/src/chunk_cache.rs packages/p2p/src/download.rs packages/p2p/src/broadcaster.rs packages/p2p/src/seeds.rs packages/p2p/src/diversity.rs packages/p2p/src/options.rs packages/p2p/src/view.rs packages/p2p/src/seams.rs packages/p2p/src/errors.rs packages/p2p/src/lib.rs:"
     "heartwood-p2p TLS profile (wire v2):packages/p2p/src/tls:"
     "heartwood-p2p server transport:packages/p2p/src/server !packages/p2p/src/server/controllers packages/p2p/src/node_services.rs packages/p2p/src/devnet.rs:"
@@ -984,7 +1005,16 @@ CHECKS=(
     # by digest and the early refusals that take a client's share, together; it measures 14,107, nothing trimmed.
     # heartwood-indexer goes from 14,150 to 14,200 for the journal a broken-off first start leaves beside the index,
     # rolled back before the start's check; it measures 14,152, nothing trimmed.
-    "heartwood-indexer:packages/indexer/src:14200"
+    # heartwood-indexer goes from 14,200 to 14,650 for the reward-sharing measurement kept from block to block (the
+    # intervals, weights and payment tails a later block continues from, the bound of the memory, the fixed-point sums
+    # over runs of snapshots and the range reads); it measures 14,597, and 14,601 with the open pull requests, nothing
+    # trimmed.
+    # heartwood-indexer goes from 14,650 to 14,700 for the search by account read from the account's own rows; it
+    # measures 14,671, nothing trimmed.
+    # heartwood-indexer goes from 14,700 to 14,800 for the pages of the terms and the declarations, the budget of the
+    # answers held for slow clients and the pace of an answer, and to 14,850 for the pages of the key history; it
+    # measures 14,812, nothing trimmed.
+    "heartwood-indexer:packages/indexer/src:14850"
     "heartwood-api in-memory listings:packages/api/src/search:"
     "heartwood-api store listings:packages/api/src/controllers/validator_history.rs packages/api/src/controllers/rounds.rs packages/api/src/controllers/votes.rs packages/api/src/controllers/blockchain.rs packages/api/src/resources/missed_block.rs packages/api/src/resources/round.rs packages/api/src/resources/fee_statistics.rs:"
     # heartwood-core goes from 5,050 to 5,100: the relay builds the TLS side of its listener and its
@@ -1145,7 +1175,19 @@ CHECKS=(
     # warning and the doctor's figure of what the connection limits need; it measures 14,314, nothing trimmed.
     # heartwood-core goes from 14,350 to 14,400 for the fixes joined in one tree: the open-files limit at a role's start
     # beside the node key refusal and the start, update and indexer fixes; together it measures 14,390, nothing trimmed.
-    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14400"
+    # heartwood-core goes from 14,300 to 14,400 for the total time of the update download (#307), the announcements keyed
+    # by a peer's source (#308) and the update's check of an app.json that lists a package twice (#305); it measures
+    # 14,368, nothing trimmed.
+    # heartwood-core goes from 14,400 to 14,550 for the fixes of 0.2.3 joined with 0.2.2 in one tree: the units and
+    # signals, the timer and oneshot callers, the update download's total time, the announcements keyed by source, the
+    # package listed twice and the version floor beside the open-files limit and the other fixes of 0.2.2; together it
+    # measures 14,540, nothing trimmed.
+    # heartwood-core goes from 14,550 to 14,600 for the peer-to-peer options an update asks the new binary about
+    # before anything stops, and the start's warnings of list entries that match no peer; it measures 14,562, nothing
+    # trimmed.
+    # heartwood-core goes from 14,600 to 14,650 for the seat and the key of a posted block's producer in the block's own
+    # round; it measures 14,609, nothing trimmed.
+    "heartwood-core:packages/core/src !packages/core/src/harness.rs !packages/core/src/selftest_seams.rs:14650"
     "heartwood-core test support (difftest only):packages/core/src/harness.rs packages/core/src/selftest_seams.rs:"
     # The secret memory crate (new): 280 measured; the one unsafe file is listed apart.
     "heartwood-memlock:packages/memlock/src:300"
@@ -1173,7 +1215,13 @@ CHECKS=(
     # trimmed.
     # heartwood-update goes from 1,550 to 1,600 for the fixes joined in one tree: the channel record beside the
     # reinstall and the broken-off rollback; together it measures 1,572, nothing trimmed.
-    "heartwood-update:packages/update/src:1600"
+    # heartwood-update goes from 1,550 to 1,600 for the copy of the new binary made before anything stops (write_beside,
+    # install_written) and the earlier record kept under a second name for an undo that needs no room on the disk; it
+    # measures 1,589, nothing trimmed.
+    # heartwood-update goes from 1,600 to 1,650 for the fixes joined in one tree: the copy made before anything stops
+    # and the earlier record kept under a second name beside the channel record, the reinstall and the broken-off
+    # rollback; together it measures 1,645, nothing trimmed.
+    "heartwood-update:packages/update/src:1650"
     # The start check of the key file and the holder of a node key's seed take heartwood-forger from
     # 4,000 to 4,150 (3,991 before, 4,113); nothing trimmed.
     # heartwood-forger goes from 4,150 to 4,400 for the block building and signing of header version 1 and the
@@ -1202,7 +1250,15 @@ CHECKS=(
     # heartwood-forger goes from 5,500 to 5,550 for the attestation of the round of the relay's tip after a standstill
     # (the tip round the service tells each key's schedule, and the attester's rule for it); it measures 5,513,
     # nothing trimmed.
-    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5550"
+    # heartwood-forger goes from 5,500 to 5,550 for the warning that a held validator holds no seat in the round
+    # (#293): told at the first round and at each lost seat; it measures 5,521, nothing trimmed.
+    # heartwood-forger goes from 5,500 to 5,550 for the refusal of a round whose forging order does not list the chain's
+    # seats, each validator once, with the pass-over of its relay and its naming at boot (#310); it measures 5,515,
+    # nothing trimmed.
+    # heartwood-forger goes from 5,550 to 5,600 for the fixes joined in one tree: the refusal of a forging order that
+    # does not list the seats once each (#310) beside the seat warning (#293) and the tip-round attestation; together it
+    # measures 5,561, nothing trimmed.
+    "heartwood-forger:packages/forger/src !packages/forger/src/malicious.rs:5600"
     "heartwood-forger loop and relay client:packages/forger/src/forger_service.rs packages/forger/src/client.rs packages/forger/src/deadlines.rs:"
     "heartwood-forger forging, keys, record and attester:packages/forger/src/signing_record.rs packages/forger/src/attestation.rs:"
     "heartwood-forger malicious mode (malicious feature only; listed apart):packages/forger/src/malicious.rs:"
@@ -1290,7 +1346,10 @@ CHECKS=(
     # to its last start, the sync wait that Ctrl-C or SIGTERM ends, the daemon supervisor spawned with them blocked and
     # dropping a Ctrl-C meant for its caller, the plan's checks apart from its run, and the warnings that a closed
     # terminal does not end; it measures 19,264 (19,131 before), nothing trimmed.
-    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19300"
+    # heartwood-cli goes from 19,300 to 19,550 for the fixes of 0.2.3 joined with 0.2.2 in one tree: the units and
+    # signals, the systemd caller and unit checks, slots.status and peers.height beside the doctor's host.open-files and
+    # the other fixes of 0.2.2; together it measures 19,515, nothing trimmed.
+    "heartwood-cli:packages/cli/src !packages/cli/src/bin:19550"
     "heartwood-cli supervisor, commands and network generate:packages/cli/src/argv.rs packages/cli/src/instance.rs packages/cli/src/supervisor packages/cli/src/process.rs packages/cli/src/process_table.rs packages/cli/src/network.rs packages/cli/src/lifecycle.rs:"
     "heartwood-cli devnet:packages/cli/src/devnet packages/cli/src/http.rs:"
     "heartwood-cli recovery commands:packages/cli/src/recovery.rs:"

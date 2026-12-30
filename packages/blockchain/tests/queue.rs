@@ -107,10 +107,10 @@ fn held_blocks_are_ordered_by_slot_and_the_farthest_goes_at_the_cap() {
         held_blocks: 2,
         ..limits()
     });
-    assert!(queue.hold(queued(&blocks[0]), 80, 0).is_empty());
-    assert!(queue.hold(queued(&blocks[1]), 40, 0).is_empty());
+    assert!(queue.hold(queued(&blocks[0]), 80, 0, false).is_empty());
+    assert!(queue.hold(queued(&blocks[1]), 40, 0, false).is_empty());
     // The third makes three held: the farthest slot (80) goes, and is handed back.
-    let dropped = queue.hold(queued(&blocks[2]), 64, 0);
+    let dropped = queue.hold(queued(&blocks[2]), 64, 0, false);
     assert_eq!(which(&dropped, &blocks), [0]);
     assert_eq!(queue.held(), 2);
     assert_eq!(queue.next_due(), Some(40));
@@ -121,20 +121,53 @@ fn held_blocks_are_ordered_by_slot_and_the_farthest_goes_at_the_cap() {
         held_bytes: 2 * widest,
         ..limits()
     });
-    assert!(queue.hold(queued(&blocks[0]), 24, 0).is_empty());
-    assert!(queue.hold(queued(&blocks[1]), 16, 0).is_empty());
-    let dropped = queue.hold(queued(&blocks[2]), 32, 0);
+    assert!(queue.hold(queued(&blocks[0]), 24, 0, false).is_empty());
+    assert!(queue.hold(queued(&blocks[1]), 16, 0, false).is_empty());
+    let dropped = queue.hold(queued(&blocks[2]), 32, 0, false);
     assert_eq!(which(&dropped, &blocks), [2], "the farthest slot goes");
     assert_eq!(queue.held(), 2);
     assert_eq!(queue.held_bytes(), blocks[0].len() + blocks[1].len());
 }
 
 #[test]
+fn a_held_block_nobody_could_judge_never_pushes_out_a_judged_one() {
+    let blocks = blocks(4);
+    let mut queue = BlockQueue::new(QueueLimits {
+        held_blocks: 2,
+        ..limits()
+    });
+    // A judged block of slot 40, then blocks of the same slot nobody could judge: each time the
+    // cap is passed one of those goes, the latest first, never the judged block.
+    assert!(queue.hold(queued(&blocks[0]), 40, 0, true).is_empty());
+    assert!(queue.hold(queued(&blocks[1]), 40, 0, false).is_empty());
+    let dropped = queue.hold(queued(&blocks[2]), 40, 0, false);
+    assert_eq!(which(&dropped, &blocks), [2]);
+    // An unjudged block of a nearer slot does not push out the judged one either: the unjudged
+    // block of the farthest slot goes.
+    let dropped = queue.hold(queued(&blocks[3]), 16, 0, false);
+    assert_eq!(which(&dropped, &blocks), [1]);
+    // A judged block comes: the last unjudged block goes, though its slot is the nearest.
+    let dropped = queue.hold(queued(&blocks[2]), 64, 0, true);
+    assert_eq!(which(&dropped, &blocks), [3]);
+    // Every held block is judged: the farthest slot goes.
+    let dropped = queue.hold(queued(&blocks[1]), 48, 0, true);
+    assert_eq!(which(&dropped, &blocks), [2]);
+    assert_eq!(queue.next_due(), Some(40));
+    assert_eq!(queue.release_due(48), 2);
+    assert_eq!(which(&queue.take_job(), &blocks), [0, 1]);
+    // A held block released or cleared leaves no mark: a new unjudged block is the one to go.
+    queue.hold(queued(&blocks[0]), 8, 0, true);
+    queue.hold(queued(&blocks[1]), 8, 0, true);
+    let dropped = queue.hold(queued(&blocks[2]), 4, 0, false);
+    assert_eq!(which(&dropped, &blocks), [2]);
+}
+
+#[test]
 fn a_held_block_is_offered_when_its_slot_starts_earliest_first() {
     let blocks = blocks(3);
     let mut queue = BlockQueue::new(limits());
-    queue.hold(queued(&blocks[0]), 64, 0);
-    queue.hold(queued(&blocks[1]), 40, 0);
+    queue.hold(queued(&blocks[0]), 64, 0, false);
+    queue.hold(queued(&blocks[1]), 40, 0, false);
     queue.push(queued(&blocks[2])).expect("room");
     assert_eq!(queue.release_due(39), 0);
     assert_eq!(queue.release_due(64), 2);
@@ -146,7 +179,7 @@ fn a_held_block_is_offered_when_its_slot_starts_earliest_first() {
     assert_eq!(queue.next_due(), None);
     assert_eq!(queue.held_bytes(), 0);
     queue.push(queued(&blocks[0])).expect("room");
-    queue.hold(queued(&blocks[1]), 99, 0);
+    queue.hold(queued(&blocks[1]), 99, 0, false);
     queue.clear();
     assert!(!queue.has_work());
     assert_eq!(queue.held(), 0);
@@ -160,10 +193,10 @@ fn a_block_whose_slot_is_too_far_ahead_is_answered_and_not_held() {
         ..limits()
     });
     // At the edge of the horizon the block is held ...
-    assert!(queue.hold(queued(&blocks[0]), 130, 100).is_empty());
+    assert!(queue.hold(queued(&blocks[0]), 130, 100, false).is_empty());
     assert_eq!(queue.held(), 1);
     // ... beyond it, the block comes straight back, and nothing is held for it.
-    let answered = queue.hold(queued(&blocks[1]), 131, 100);
+    let answered = queue.hold(queued(&blocks[1]), 131, 100, false);
     assert_eq!(which(&answered, &blocks), [1]);
     assert_eq!(queue.held(), 1);
     assert_eq!(queue.held_bytes(), blocks[0].len());

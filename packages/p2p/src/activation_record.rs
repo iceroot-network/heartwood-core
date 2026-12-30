@@ -128,13 +128,14 @@ pub struct Attested {
     pub activation: Option<(u32, u16)>,
 }
 
-/// What the record keeps across restarts: the peers' statements and the activations seated
-/// validators' own attestations announce.
+/// What the record keeps across restarts: the peers' statements and the newest attestation of
+/// each seated validator it holds, which announces an activation or names none (a withdrawal, so
+/// an older attestation that a peer serves again after a restart does not count).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
     /// The statements, by node id.
     pub stated: Vec<(NodeId, Stated)>,
-    /// The attestations that announce an activation, by validator.
+    /// The newest attestations, by validator.
     pub attested: Vec<(Address, Attested)>,
 }
 
@@ -222,10 +223,7 @@ impl ActivationRecord {
     pub fn restore(&self, kept: Kept) {
         let mut entries = self.lock();
         entries.stated = kept.stated.into_iter().take(MOST).collect();
-        entries.attested = (kept.attested.into_iter())
-            .filter(|(_, attested)| attested.activation.is_some())
-            .take(MOST)
-            .collect();
+        entries.attested = kept.attested.into_iter().take(MOST).collect();
     }
 
     /// Every statement, by node id.
@@ -235,8 +233,7 @@ impl ActivationRecord {
             .collect()
     }
 
-    /// What the record keeps across restarts: every statement, and the attestations that announce
-    /// an activation.
+    /// What the record keeps across restarts: every statement and every attestation.
     pub fn contents(&self) -> Kept {
         let entries = self.lock();
         Kept {
@@ -244,7 +241,6 @@ impl ActivationRecord {
                 .map(|(id, stated)| (*id, stated.clone()))
                 .collect(),
             attested: (entries.attested.iter())
-                .filter(|(_, attested)| attested.activation.is_some())
                 .map(|(validator, attested)| (*validator, *attested))
                 .collect(),
         }
@@ -259,8 +255,10 @@ impl ActivationRecord {
     /// its version text names none), against `own` and the activations `known` to the node's
     /// milestones. Only the validators of `seated` are kept, and the others are let go. An
     /// attestation older than the one held for the validator changes nothing; a newer one replaces
-    /// it, and one that announces nothing unknown keeps only its round. Whether what the record
-    /// keeps changed.
+    /// it, and one that announces nothing unknown keeps only its round, so an older one that names
+    /// an activation never counts after it. Whether what the record keeps changed: an attestation
+    /// that names an activation, or the first that names none after one that did (a withdrawal);
+    /// a later one that names none is no change to keep.
     pub fn note_attested(
         &self,
         (validator, round): (Address, u32),
@@ -284,7 +282,7 @@ impl ActivationRecord {
         }
         let word = Attested { round, activation };
         let room = held.is_some() || entries.attested.len() < MOST;
-        if is_seated(&validator) && room && (activation.is_some() || held.is_some()) {
+        if is_seated(&validator) && room {
             entries.attested.insert(validator, word);
         }
         changed |= before != entries.contents_of(&validator);

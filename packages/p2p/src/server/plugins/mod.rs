@@ -1,7 +1,8 @@
 //! The plugin chain, in the reference's order. Before the payload is read: the forger allowlist
 //! on internal routes (403 "IP unauthorised on internal route"), the rate limit (429 "Rate limit
-//! exceeded", the forger's addresses exempt), AwaitBlock on public routes; then the payload's
-//! limit (413). After: a public route marks its socket as having made an endpoint request, then
+//! exceeded", the forger's addresses exempt), the payload's limits (413: the route's, then the
+//! one the block parameters give postBlock and postTransactions), AwaitBlock on public routes.
+//! After: a public route marks its socket as having made an endpoint request, then
 //! the codec's decode, the version gate and the route's schema, a known peer's version recorded,
 //! readiness (499 "App is not ready" before the blockchain starts). Before the handler: every
 //! public route tries to accept the caller as a peer at its headers' port or the node's. Then the
@@ -144,9 +145,13 @@ impl Plugins {
         if !from_forger && !self.limiter.consume(ip, route, Instant::now()) {
             return Err(ServerRefusal::new(429, "Rate limit exceeded"));
         }
-        // The route's payload limit first: a payload over it is refused at once, and not held
-        // through the wait for the block.
+        // The payload's limits first: the route's, then the one the block parameters give
+        // postBlock and postTransactions (the largest over every milestone, so the tip does not
+        // change it). A payload over either is refused at once, and not held through the wait for
+        // the block.
         check_size(route, payload.len())?;
+        let largest = BlockParams::largest(parts.node.chain().milestones());
+        check_derived_size(route, payload.len(), &largest, parts.options.post_limit())?;
         if public {
             let tip = || parts.node.chain().last_block().height();
             let (tip_before, at_ms) = (tip(), parts.clock.now_ms());
@@ -162,8 +167,6 @@ impl Plugins {
                 tip_after: tip(),
             });
         }
-        let largest = BlockParams::largest(parts.node.chain().milestones());
-        check_derived_size(route, payload.len(), &largest, parts.options.post_limit())?;
         if public {
             parts.ban_hammer.established(ip, session);
         }

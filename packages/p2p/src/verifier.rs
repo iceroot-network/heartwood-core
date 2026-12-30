@@ -62,9 +62,9 @@ use heartwood_crypto::blocks::{BlockId, BlockWitness};
 use heartwood_kernel::{
     Clock, RoundInfo, RoundScheme, RoundShape, SlotOrigin, calculate_round, scheduled_index,
 };
-use heartwood_primitives::mldsa::{AnyPublicKey, InputKind, VerifyOutcome};
+use heartwood_primitives::mldsa::{AnyPublicKey, AnySignature, InputKind, VerifyOutcome};
 use heartwood_primitives::signing::verify_outcome;
-use heartwood_primitives::{Address, SigningContext, SigningScope, SigningTag, hex};
+use heartwood_primitives::{Address, ChainIdentity, SigningContext, SigningScope, SigningTag, hex};
 
 use crate::chain::ChainBlock;
 use crate::conflict::ConflictSanctions;
@@ -905,18 +905,7 @@ impl PeerVerifier {
             .chain
             .chain_identity()
             .ok_or(VerificationStopped::Verifier)?;
-        let scope = SigningScope {
-            chain: identity,
-            context: SigningContext::Chain,
-        };
-        let message = scope.message(SigningTag::Block, block.id.as_bytes());
-        match verify_outcome(
-            &CROSS_CHECK,
-            InputKind::ConsensusObject,
-            &key,
-            &message,
-            signature,
-        ) {
+        match verify_witness(&identity, block.id, &key, signature) {
             VerifyOutcome::Accepted if round.latest_slot.is_none_or(|latest| slot > latest) => {
                 Ok(with_framing(framed, Judged::NotYet))
             }
@@ -925,6 +914,22 @@ impl PeerVerifier {
             _ => Ok(with_framing(framed, Judged::Invalid)),
         }
     }
+}
+
+/// Whether `signature` is the one of `key` under the block `id` on the chain `identity`.
+pub(crate) fn verify_witness(
+    identity: &ChainIdentity,
+    id: BlockId,
+    key: &AnyPublicKey,
+    signature: &AnySignature,
+) -> VerifyOutcome {
+    let scope = SigningScope {
+        chain: *identity,
+        context: SigningContext::Chain,
+    };
+    let message = scope.message(SigningTag::Block, id.as_bytes());
+    let kind = InputKind::ConsensusObject;
+    verify_outcome(&CROSS_CHECK, kind, key, &message, signature)
 }
 
 impl StateCheck for PeerVerifier {

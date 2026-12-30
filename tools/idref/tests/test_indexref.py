@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -131,6 +132,20 @@ class Reference(unittest.TestCase):
         other = {"blockchain": "iceroot", "network": "iceroot-other"}
         self.assertEqual(I.answer(w, "/search/blocks", {"network_identifier": other})[1]["message"],
                          "network_mismatch")
+
+    def test_the_key_history_without_a_page_ends_after_1000_events(self):
+        w = R.load_world("tour")
+        account = sorted({e["account"] for e in C._key_holders(w)})[0]
+        event = I.key_events(w, account)[0]
+        who = {"account_identifier": C.ident_address(account)}
+        for count in (1000, 1001):
+            with mock.patch.object(I, "key_events", lambda _w, _account: [event] * count):
+                _, whole = ask(w, "/account/keys", **who)
+                _, rest = ask(w, "/account/keys", offset=1000, **who)
+            self.assertEqual(len(whole["events"]), 1000)
+            self.assertEqual((whole.get("total_count"), whole.get("next_offset")),
+                             (None, None) if count == 1000 else (1001, 1000))
+            self.assertEqual((len(rest["events"]), rest["total_count"]), (count - 1000, count))
 
     def test_a_vote_search_by_validator_finds_the_votes_that_name_it(self):
         w = self.devnet

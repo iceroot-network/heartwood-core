@@ -18,8 +18,9 @@
 //! its target, on every network. Then, on a network that enforces finality, a target below the
 //! relay's finality anchor file is refused, naming the anchor, and so is a file the start would
 //! refuse; without the file the rollback goes on. The file is never written here. Last, a
-//! rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
-//! `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused.
+//! rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the
+//! `heartwood-blockchain` entry in the `relay` profile of `app.json` allows (10,000 by default;
+//! that profile counts on a host that runs a core too) is refused.
 
 use std::fmt::Display;
 use std::path::Path;

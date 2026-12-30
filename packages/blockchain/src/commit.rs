@@ -584,7 +584,7 @@ fn write_effects(
     writer.put_state(&state_write(state, undo, record_chain)?)?;
     // The derived rows of the asset layer, once it exists: none of a block of a chain without it.
     if undo.layers {
-        let derived = derived_rows(state, undo, &transactions.decoded()?)?;
+        let derived = derived_rows(state, applied, &transactions.decoded()?)?;
         writer.put_asset_index(&derived.assets)?;
         writer.put_asset_exits(&derived.exits)?;
         writer.put_escrow_index(&derived.opened)?;
@@ -734,28 +734,16 @@ struct Derived {
 }
 
 /// The derived rows of the block just applied, from its transactions (`None` for one outside the
-/// asset group) and the undo logs of the transactions: the logs that belong to them are the last
-/// ones of the list (a migration's or a round start's log is placed before them).
+/// asset group) and the assets they created, as the apply reports them.
 fn derived_rows(
     state: &State,
-    undo: &BlockUndo,
+    applied: &Applied,
     transactions: &[Option<Transaction<Operation>>],
 ) -> Result<Derived, StoreError> {
     let corrupt = |what: &str| StoreError::Corrupt(what.to_owned());
     let height = state.height();
-    let skip = undo
-        .transactions
-        .len()
-        .checked_sub(transactions.len())
-        .ok_or_else(|| {
-            corrupt("the block's undo record has fewer logs than it has transactions")
-        })?;
     let mut derived = Derived::default();
-    for (sequence, (transaction, log)) in transactions
-        .iter()
-        .zip(undo.transactions.iter().skip(skip))
-        .enumerate()
-    {
+    for (sequence, transaction) in transactions.iter().enumerate() {
         let Some(transaction) = transaction else {
             continue;
         };
@@ -788,10 +776,7 @@ fn derived_rows(
         };
         match &unsigned.operation {
             Operation::AssetCreate(_) => {
-                for (id, image) in &log.asset_images().records {
-                    if image.is_some() {
-                        continue;
-                    }
+                for (_, id) in (applied.created_assets.iter()).filter(|(at, _)| *at == sequence) {
                     let record = (state.ledger().assets())
                         .and_then(|registry| registry.get(id))
                         .ok_or_else(|| corrupt("a created asset has no record after its block"))?;

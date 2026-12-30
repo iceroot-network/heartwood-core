@@ -66,7 +66,7 @@ pub fn is_validator_account(validators: &ValidatorSet, address: &Address) -> boo
 /// The shares of `account`'s ROOT balance over its vote, by validator name, in body order; empty
 /// when it has no vote or no ROOT. The one place the split is applied to an account, for the
 /// incremental weights and for the pure function alike.
-fn shares_of(account: &Account) -> Result<Vec<(Name, Amount)>, StateError> {
+fn shares_of(account: &Account) -> Result<Vec<(&Name, Amount)>, StateError> {
     let Some(vote) = account.vote() else {
         return Ok(Vec::new());
     };
@@ -77,7 +77,7 @@ fn shares_of(account: &Account) -> Result<Vec<(Name, Amount)>, StateError> {
     let shares = split_shares(balance, vote)?;
     Ok(vote
         .iter()
-        .map(|entry| entry.validator.clone())
+        .map(|entry| &entry.validator)
         .zip(shares)
         .collect())
 }
@@ -92,22 +92,30 @@ pub struct VoteWeights {
     voter_balances: BTreeSet<(Amount, Address)>,
 }
 
+/// Whether two lists of shares name the same validators, each once and ascending: the lists of an
+/// account whose balance alone changed.
+fn same_names(old: &[(&Name, Amount)], new: &[(&Name, Amount)]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(a, b)| a.0 == b.0)
+        && old.is_sorted_by(|a, b| a.0 < b.0)
+}
+
 /// What one account puts into the weights: its shares by validator name and its entry in the
 /// ordered index of balances.
-struct Contribution {
-    shares: Vec<(Name, Amount)>,
+struct Contribution<'a> {
+    shares: Vec<(&'a Name, Amount)>,
     index: Option<(Amount, Address)>,
 }
 
-impl Contribution {
-    const NONE: Contribution = Contribution {
+impl<'a> Contribution<'a> {
+    const NONE: Contribution<'a> = Contribution {
         shares: Vec::new(),
         index: None,
     };
 
     /// The contribution of `account`: nothing when it has no vote or holds no ROOT (a balance of
     /// 0 has no shares and can never exceed a threshold).
-    fn of(account: &Account) -> Result<Contribution, StateError> {
+    fn of(account: &'a Account) -> Result<Contribution<'a>, StateError> {
         let shares = shares_of(account)?;
         if shares.is_empty() {
             return Ok(Contribution::NONE);
@@ -183,24 +191,15 @@ impl VoteWeights {
             return Ok(());
         }
 
-        // The new weight of every name either side mentions, computed before anything is written.
-        let mut deltas: BTreeMap<&Name, (Amount, Amount)> = BTreeMap::new();
-        for (name, share) in &old.shares {
-            let entry = deltas.entry(name).or_default();
-            entry.1 = entry.1.checked_add(*share)?;
-        }
-        for (name, share) in &new.shares {
-            let entry = deltas.entry(name).or_default();
-            entry.0 = entry.0.checked_add(*share)?;
-        }
-        let mut next: Vec<(&Name, Amount)> = Vec::with_capacity(deltas.len());
-        for (name, (add, sub)) in deltas {
-            let weight = self.weight(name).checked_add(add)?;
-            let weight = weight.checked_sub(sub).ok_or(StateError::Invariant(
-                "vote weights: a weight would go below 0",
-            ))?;
-            next.push((name, weight));
-        }
+        // The new weight of every name either side mentions, ascending by name, computed before
+        // anything is written.
+        let next = if same_names(&old.shares, &new.shares) {
+            (old.shares.iter().zip(&new.shares))
+                .map(|(&(name, sub), &(_, add))| Ok((name, self.moved(name, add, sub)?)))
+                .collect::<Result<Vec<_>, StateError>>()?
+        } else {
+            self.moved_names(&old.shares, &new.shares)?
+        };
         if let Some(entry) = &old.index
             && !self.voter_balances.contains(entry)
         {
@@ -221,6 +220,8 @@ impl VoteWeights {
         for (name, weight) in next {
             if weight == Amount::ZERO {
                 self.weights.remove(name);
+            } else if let Some(held) = self.weights.get_mut(name) {
+                *held = weight;
             } else {
                 self.weights.insert(name.clone(), weight);
             }
@@ -232,6 +233,35 @@ impl VoteWeights {
             self.voter_balances.insert(entry);
         }
         Ok(())
+    }
+
+    /// The weight of `name` with `add` put in and `sub` taken out, in this order.
+    fn moved(&self, name: &Name, add: Amount, sub: Amount) -> Result<Amount, StateError> {
+        (self.weight(name).checked_add(add)?)
+            .checked_sub(sub)
+            .ok_or(StateError::Invariant(
+                "vote weights: a weight would go below 0",
+            ))
+    }
+
+    /// The new weights of the names of two different votes, ascending by name.
+    fn moved_names<'a>(
+        &self,
+        old: &[(&'a Name, Amount)],
+        new: &[(&'a Name, Amount)],
+    ) -> Result<Vec<(&'a Name, Amount)>, StateError> {
+        let mut deltas: BTreeMap<&Name, (Amount, Amount)> = BTreeMap::new();
+        for &(name, share) in old {
+            let entry = deltas.entry(name).or_default();
+            entry.1 = entry.1.checked_add(share)?;
+        }
+        for &(name, share) in new {
+            let entry = deltas.entry(name).or_default();
+            entry.0 = entry.0.checked_add(share)?;
+        }
+        (deltas.into_iter())
+            .map(|(name, (add, sub))| Ok((name, self.moved(name, add, sub)?)))
+            .collect()
     }
 
     /// The accounts whose ROOT balance exceeds `threshold`, found through the ordered index (only
@@ -313,14 +343,14 @@ impl VoteWeights {
                 ));
             }
             for (name, share) in shares {
-                let weight = weights.get(&name).copied().unwrap_or(Amount::ZERO);
+                let weight = weights.get(name).copied().unwrap_or(Amount::ZERO);
                 let rest = weight.checked_sub(share).ok_or(StateError::Invariant(
                     "vote weights: a snapshot weight would go below 0",
                 ))?;
                 if rest == Amount::ZERO {
-                    weights.remove(&name);
+                    weights.remove(name);
                 } else {
-                    weights.insert(name, rest);
+                    weights.insert(name.clone(), rest);
                 }
             }
         }
@@ -418,7 +448,7 @@ pub fn weights_from_accounts<'a>(
             continue;
         }
         for (name, share) in shares_of(account)? {
-            let slot = weights.entry(name).or_default();
+            let slot = weights.entry(name.clone()).or_default();
             *slot = slot.checked_add(share)?;
         }
     }
@@ -481,6 +511,151 @@ mod tests {
 
     fn units(shares: &[Amount]) -> Vec<u128> {
         shares.iter().map(|share| share.units()).collect()
+    }
+
+    /// The change of the weights in its general form alone: every old share summed by name, every
+    /// new one, and each weight written anew. [`VoteWeights::account_changed`] must equal it.
+    fn changed_in_full(
+        weights: &mut VoteWeights,
+        before: Option<&Account>,
+        after: Option<&Account>,
+    ) -> Result<(), StateError> {
+        let of = |account: Option<&Account>| match account {
+            Some(account) => Contribution::of(account).map(|c| {
+                let shares: Vec<(Name, Amount)> = (c.shares.iter())
+                    .map(|(name, share)| ((*name).clone(), *share))
+                    .collect();
+                (shares, c.index)
+            }),
+            None => Ok((Vec::new(), None)),
+        };
+        let (old, new) = (of(before)?, of(after)?);
+        if old == new {
+            return Ok(());
+        }
+        let mut deltas: BTreeMap<&Name, (Amount, Amount)> = BTreeMap::new();
+        for (name, share) in &old.0 {
+            let entry = deltas.entry(name).or_default();
+            entry.1 = entry.1.checked_add(*share)?;
+        }
+        for (name, share) in &new.0 {
+            let entry = deltas.entry(name).or_default();
+            entry.0 = entry.0.checked_add(*share)?;
+        }
+        let mut next = Vec::new();
+        for (name, (add, sub)) in deltas {
+            let weight = weights.weight(name).checked_add(add)?;
+            let below = StateError::Invariant("vote weights: a weight would go below 0");
+            next.push((name, weight.checked_sub(sub).ok_or(below)?));
+        }
+        let held = |entry: &(Amount, Address)| weights.voter_balances.contains(entry);
+        if old.1.as_ref().is_some_and(|entry| !held(entry)) {
+            return Err(StateError::Invariant(
+                "vote weights: a voter is missing from the balance index",
+            ));
+        }
+        if new.1 != old.1 && new.1.as_ref().is_some_and(held) {
+            return Err(StateError::Invariant(
+                "vote weights: a voter is already in the balance index",
+            ));
+        }
+        for (name, weight) in next {
+            weights.weights.remove(name);
+            if weight != Amount::ZERO {
+                weights.weights.insert(name.clone(), weight);
+            }
+        }
+        if let Some(entry) = &old.1 {
+            weights.voter_balances.remove(entry);
+        }
+        weights.voter_balances.extend(new.1);
+        Ok(())
+    }
+
+    /// Votes that stay, change and go, lists the rules refuse (a name twice, out of order, a sum
+    /// other than 10,000), balances and weights up to the last unit of 128 bits, and weights that
+    /// have drifted from the accounts: the same weights, the same index and the same error.
+    #[test]
+    fn a_change_of_the_balance_alone_moves_the_weights_like_the_general_form() {
+        let mut rng = crate::testkit::Rng::new(0x5_4A2E);
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        let vote = |rng: &mut crate::testkit::Rng| -> Vec<VoteEntry> {
+            let mut left = 10_000_u16;
+            let count = 1 + rng.index(6);
+            let mut entries: Vec<VoteEntry> = (0..count)
+                .map(|at| {
+                    let last = at + 1 == count && !rng.chance(10);
+                    let part = if last {
+                        left
+                    } else {
+                        left / 2 + rng.index(3) as u16
+                    };
+                    left = left.saturating_sub(part);
+                    let first = if rng.chance(5) { 0 } else { at as u8 };
+                    VoteEntry {
+                        validator: Name::from_bytes(&[b'a' + first]).expect("a letter"),
+                        basis_points: part,
+                    }
+                })
+                .collect();
+            if rng.chance(5) {
+                entries.reverse();
+            }
+            entries
+        };
+        let balance = |rng: &mut crate::testkit::Rng| match rng.index(6) {
+            0 => 0,
+            1 => 1 + rng.index(20) as u128,
+            2 => u128::MAX - rng.index(3) as u128,
+            3 => u128::MAX / 10_000 + rng.index(3) as u128,
+            _ => u128::from(rng.below(1 << 60)) * 1_000_003,
+        };
+        for _ in 0..60_000 {
+            let kept = (!rng.chance(10)).then(|| vote(&mut rng));
+            let other = if rng.chance(70) {
+                kept.clone()
+            } else {
+                Some(vote(&mut rng))
+            };
+            let before = voter(1, balance(&mut rng), kept);
+            let after = voter(1, balance(&mut rng), other);
+            let before = (!rng.chance(5)).then_some(before);
+            let after = (!rng.chance(5)).then_some(after);
+            // The weights of the account alone or of others too, now and then drifted.
+            let mut weights = VoteWeights::new();
+            if !rng.chance(3) {
+                let _ = changed_in_full(&mut weights, None, before.as_ref());
+            }
+            let around = voter(2, balance(&mut rng), Some(vote(&mut rng)));
+            if rng.chance(60) {
+                let _ = changed_in_full(&mut weights, None, Some(&around));
+            }
+            if rng.chance(5) {
+                weights.weights.pop_first();
+            }
+            if rng.chance(3) {
+                weights.voter_balances.clear();
+            }
+            let mut full = weights.clone();
+            let expected = changed_in_full(&mut full, before.as_ref(), after.as_ref());
+            let result = weights.account_changed(before.as_ref(), after.as_ref());
+            assert_eq!(result, expected, "{before:?} to {after:?}");
+            assert_eq!(weights, full, "{before:?} to {after:?}");
+            *seen.entry(format!("{result:?}")).or_default() += 1;
+        }
+        // Every way out was taken: done, over 128 bits, below 0, missing from the index.
+        for way in [
+            "Ok",
+            "Overflow",
+            "below 0",
+            "missing from the balance index",
+        ] {
+            let times: usize = (seen.iter())
+                .filter(|(text, _)| text.contains(way))
+                .map(|(_, times)| times)
+                .sum();
+            assert!(times > 100, "{way}: {seen:?}");
+        }
     }
 
     #[test]

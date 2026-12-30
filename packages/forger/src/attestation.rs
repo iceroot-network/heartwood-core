@@ -20,6 +20,11 @@
 //! The relay asks each link once a round and does not ask again in that round. The attester
 //! therefore takes no request until the forger's schedule has seen the chain's round: a request
 //! taken earlier would be declined as unknown and the validator would go a round without a mark.
+//! For the same reason a round refused only for its window is kept: a relay that catches up asks
+//! for the round of its tip before the forger has looked at that tip. The kept round is judged
+//! again, by [`Attester::attest`] unchanged, after each poll that asks for nothing, and signed
+//! once that judgement passes; a new request replaces it, and any other refusal or a failed call
+//! drops it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -139,6 +144,8 @@ pub struct Attester<L> {
     shutdown: ShutdownSignal,
     /// When the operator was last told of a refusal.
     told: Mutex<Option<Instant>>,
+    /// The round last asked for, when it was refused only for its window.
+    kept: Mutex<Option<u32>>,
 }
 
 impl<L: AttestLink> Attester<L> {
@@ -167,6 +174,7 @@ impl<L: AttestLink> Attester<L> {
             schedule,
             shutdown,
             told: Mutex::new(None),
+            kept: Mutex::new(None),
         })
     }
 
@@ -198,9 +206,9 @@ impl<L: AttestLink> Attester<L> {
     }
 
     /// Serve attestation requests until the shutdown: select a relay for the key, poll for the
-    /// round to attest, sign it and post the object. A failed call is logged (the same failure
-    /// at most once a minute) and asked again after a pause; a poll answered "nothing" is asked
-    /// again at once, never faster than [`POLL_FLOOR`].
+    /// round to attest (or judge the kept round again), sign it and post the object. A failed call
+    /// is logged (the same failure at most once a minute) and asked again after a pause; a poll
+    /// answered "nothing" is asked again at once, never faster than [`POLL_FLOOR`].
     pub async fn run(&mut self) {
         let mut shutdown = self.shutdown.clone();
         tokio::select! {
@@ -230,7 +238,8 @@ impl<L: AttestLink> Attester<L> {
         }
     }
 
-    /// One poll and, when the relay asked for a round, its attestation; the poll is not made before
+    /// One poll and, when the relay asked for a round, its attestation; after a poll that asks for
+    /// nothing, the kept round's, when the same judgement now signs it. The poll is not made before
     /// the forger has seen the chain's round. A failed call on the link tells the link, which
     /// passes the relay over; a failed selection does not.
     async fn once(&self) -> Result<(), String> {
@@ -238,27 +247,41 @@ impl<L: AttestLink> Attester<L> {
         // would be declined and not asked again until the next round, so none is taken before it
         // has.
         self.schedule.seen_once().await;
+        // Taken before the calls: a failed one drops it and a new request replaces it.
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.link.select().await.map_err(|e| e.to_string())?;
         let linked = |failure: crate::errors::RelayError| {
             self.link.failed();
             failure.to_string()
         };
-        match self.link.attestation_request().await.map_err(linked)? {
-            AttestationRequest::Idle => Ok(()),
-            AttestationRequest::Round(round) => {
-                let object = match self.attest(round) {
-                    Ok(object) => object,
-                    // A refusal is the attester's answer, not a failure of the link: nothing is
-                    // posted and the relay asks again when it wants to. It is told to the
-                    // operator, since a forger that never attests misses its validator's mark.
-                    Err(refusal) => {
-                        self.refused(round, &refusal);
-                        return Ok(());
-                    }
-                };
-                self.link.post_attestation(object).await.map_err(linked)
+        let (round, asked) = match self.link.attestation_request().await.map_err(linked)? {
+            AttestationRequest::Idle => match kept {
+                Some(round) => (round, false),
+                None => return Ok(()),
+            },
+            AttestationRequest::Round(round) => (round, true),
+        };
+        let object = match self.attest(round) {
+            Ok(object) => object,
+            // A refusal is the attester's answer, not a failure of the link: nothing is posted. The
+            // relay does not ask again for the round, so one refused only for its window is kept
+            // for the next look. A refusal of a request is told to the operator, since a forger
+            // that never attests misses its validator's mark.
+            Err(refusal) => {
+                if matches!(refusal, AttestError::Window { .. }) {
+                    *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(round);
+                }
+                if asked {
+                    self.refused(round, &refusal);
+                }
+                return Ok(());
             }
-        }
+        };
+        self.link.post_attestation(object).await.map_err(linked)
     }
 
     fn refused(&self, round: u32, refusal: &AttestError) {

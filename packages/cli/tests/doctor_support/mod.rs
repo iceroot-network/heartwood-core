@@ -21,7 +21,7 @@ use heartwood_cli::doctor::seams::{
     ProcessView, Readable, RelayFacts, StoreWindow, SupervisorFacts, Tail, WindowStart, World,
 };
 use heartwood_cli::doctor::sources::api::{
-    ApiBlock, ApiConfiguration, ApiPeers, ApiStatus, ApiSyncing,
+    ApiBlock, ApiConfiguration, ApiPeers, ApiStatus, ApiSyncing, ApiValidator,
 };
 use heartwood_cli::doctor::sources::fs::SigningRecordFacts;
 use heartwood_cli::doctor::sources::logs::{CaptureWindow, LogWindow};
@@ -98,6 +98,8 @@ pub struct FakeView {
     pub api_peers: Result<ApiPeers, Unknown>,
     pub api_last_block: Result<ApiBlock, Unknown>,
     pub validator_addresses: BTreeMap<String, String>,
+    /// The `/validator` answers by the address or name asked; one not set is unset.
+    pub validator_statuses: BTreeMap<String, Result<ApiValidator, Unknown>>,
     pub api_blocks: BTreeMap<u32, Result<Option<ApiBlock>, Unknown>>,
     pub logs: BTreeMap<Role, Result<LogWindow, Unknown>>,
     pub captures: BTreeMap<Role, Result<CaptureWindow, Unknown>>,
@@ -150,6 +152,7 @@ impl FakeView {
             api_peers: unset(Source::Api),
             api_last_block: unset(Source::Api),
             validator_addresses: BTreeMap::new(),
+            validator_statuses: BTreeMap::new(),
             api_blocks: BTreeMap::new(),
             logs: BTreeMap::new(),
             captures: BTreeMap::new(),
@@ -278,6 +281,9 @@ impl View for FakeView {
     }
     fn validator_address(&self, name: &str) -> Option<String> {
         self.validator_addresses.get(name).cloned()
+    }
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown> {
+        keyed(&self.validator_statuses, &validator.to_owned(), Source::Api).copied()
     }
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {
         keyed(&self.api_blocks, &height, Source::Api).cloned()

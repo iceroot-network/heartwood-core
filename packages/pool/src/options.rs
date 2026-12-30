@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 /// is lower: the batch every relay posts in (heartwood-p2p's `POST_BATCH`).
 pub const PEER_BATCH: usize = 40;
 
+/// The most transactions over [`Options::max_touched_balance_rows`] one sender may have waiting,
+/// unless it is in `allowed_senders`. Together they hold at most the rows its whole share
+/// ([`Options::max_transactions_per_sender`]) would hold at that limit, and so does a block with its
+/// own count.
+pub const OVER_LIMIT_PER_SENDER: usize = 16;
+
 /// The pool's settings. The fee floor is not here: it is the milestone's (`fees.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -29,11 +35,13 @@ pub struct Options {
     /// setting is parsed and carried here, but the pool is synchronous and starts no threads: it
     /// reads no worker count.
     pub worker_count: usize,
-    /// The most balance rows the accounts a transaction writes may hold in all (the sender, the
-    /// recipients of a transfer or a creation, the maker of a swap, the accounts an escrow claim
-    /// closes onto): a transaction over it is refused at admission and left out of a collation.
-    /// An account's balances are one record, so a write costs in proportion to the assets the
-    /// account holds, which anyone can raise. 4,096 by default.
+    /// The most balance rows the accounts a transaction writes may hold in all, those of an account
+    /// counted once for each credit it gets (the recipients of a transfer or a creation; the maker
+    /// of a swap once) and the sender's for at most half of the limit: a transaction over it is
+    /// refused at admission and left out of a collation. An account's balances are one record, so a
+    /// write costs in proportion to the assets the account holds, which anyone can raise. What is
+    /// over it by the sender's own rows alone, and a claim or a refund, is taken within bounds
+    /// ([`OVER_LIMIT_PER_SENDER`]). 4,096 by default.
     pub max_touched_balance_rows: usize,
     /// How many valid signature verifications the pool would remember: 32 bytes each, the oldest
     /// forgotten first. No option sets it (only this default); the pool keeps no such cache

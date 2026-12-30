@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
+use heartwood_indexer::budget::ANSWER_SHARE;
 use heartwood_indexer::reader::Reader;
 use heartwood_indexer::routes::Context;
 use heartwood_indexer::server::{ServerConfig, router};
+use heartwood_primitives::Address;
 use serde_json::{Value, json};
 use support::*;
 use tower::ServiceExt;
@@ -217,6 +219,119 @@ async fn the_holders_of_an_asset_take_a_place_for_heavy_reads_even_when_paged() 
         let (status, _) = waiting.await.expect("the request ran");
         assert_ne!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_key_history_and_the_declarations_take_the_place_for_heavy_reads_and_the_terms_do_not()
+{
+    let (_fixture, app, release) = held_server("heavy-histories", &[], Duration::ZERO);
+    let someone = Address::from_bytes([7; 32]);
+    let of = |path: &str, offset: u64| {
+        let mut body = network();
+        if path == "/account/keys" {
+            body["account_identifier"] = json!({ "address": text(&someone) });
+        } else {
+            body["validator_identifier"] = json!({ "name": "nobody" });
+            body["offset"] = json!(offset);
+        }
+        (format!("/api{path}"), body)
+    };
+    let ask = |from: &str, path: &str, offset| {
+        let (path, body) = of(path, offset);
+        request(from, &path, &body)
+    };
+    let mut waiting = Vec::new();
+    for (from, path) in [
+        ("192.0.2.1", "/account/keys"),
+        ("192.0.2.2", "/validator/declarations"),
+    ] {
+        // The client's first is let in, and its second of either route is not; a third client
+        // finds both places taken.
+        waiting.push(let_in(&app, ask(from, path, 0), path).await);
+        for again in ["/account/keys", "/validator/declarations"] {
+            refused_at_once(&app, ask(from, again, 0), again).await;
+        }
+        // A first page of the terms is no heavy read, a deep one is.
+        waiting.push(let_in(&app, ask(from, "/validator/terms", 999), "the terms").await);
+        refused_at_once(&app, ask(from, "/validator/terms", 1_000), "deep terms").await;
+    }
+    refused_at_once(&app, ask("192.0.2.3", "/account/keys", 0), "a third").await;
+    drop(release);
+    for waiting in waiting {
+        let (status, _) = waiting.await.expect("the request ran");
+        assert_ne!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+/// Give `account` a key of 1,952 bytes in each of `events` transactions of block 1, at the
+/// positions after `first`.
+fn rotate(fixture: &Fixture, account: &Address, first: u32, events: u32) {
+    let connection = rusqlite::Connection::open(&fixture.path).expect("the index");
+    let account = hex(account.as_bytes());
+    let numbers = format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {events})"
+    );
+    connection
+        .execute_batch(&format!(
+            "BEGIN;
+             INSERT INTO transactions {numbers} SELECT 1, {first} + i, randomblob(32), 1, 6,
+                 'KEY_ROTATE', x'{account}', zeroblob(8), zeroblob(16), '', 0, x'00' FROM n;
+             INSERT INTO key_events {numbers} SELECT 1, {first} + i, 0, x'{account}',
+                 'account_key_rotated', randomblob(32), zeroblob(1952), NULL, NULL FROM n;
+             COMMIT;"
+        ))
+        .expect("the events");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_large_answers_a_client_has_not_taken_yet_are_bounded() {
+    let mut fixture = Fixture::new("held-answers");
+    let producer = actor();
+    fixture.push(&BlockSpec::new(1, *producer.address.as_bytes(), Vec::new()));
+    let (large, small) = (Address::from_bytes([7; 32]), Address::from_bytes([8; 32]));
+    rotate(&fixture, &large, 1_000, 1_200);
+    rotate(&fixture, &small, 10_000, 20);
+    let mut config = ServerConfig::new(([127, 0, 0, 1], 0).into());
+    config.clients.exempt = Vec::new();
+    let app = router(four_connections(&fixture), &config);
+    let ask = |from: &str, of: &Address| {
+        let mut body = network();
+        body["account_identifier"] = json!({ "address": text(of) });
+        body["include_keys"] = json!(true);
+        app.clone()
+            .oneshot(request(from, "/api/account/keys", &body))
+    };
+    // Without a page the answer is the first 1,000 events, and a client that takes none of its
+    // answers gets as many as its share holds.
+    let mut held = Vec::new();
+    let mut length = 0;
+    while (held.len() + 1) * length <= ANSWER_SHARE {
+        let answer = ask("192.0.2.1", &large).await.expect("an answer");
+        assert_eq!(answer.status(), StatusCode::OK, "after {}", held.len());
+        let bytes = answer.headers()["content-length"]
+            .to_str()
+            .expect("a length");
+        length = bytes.parse::<usize>().expect("a number");
+        held.push(answer);
+    }
+    assert!(length > 4_000_000 && held.len() == 7, "{length}");
+    // One more is refused; it still gets small answers, and another client gets its own.
+    let again = ask("192.0.2.1", &large).await.expect("an answer");
+    assert_eq!(again.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let light = ask("192.0.2.1", &small).await.expect("an answer");
+    assert_eq!(light.status(), StatusCode::OK);
+    let other = ask("192.0.2.2", &large).await.expect("an answer");
+    assert_eq!(other.status(), StatusCode::OK);
+    // Taken, it is the whole answer, and its bytes are free again; so are those of one dropped.
+    let taken = held.pop().expect("an answer").into_body();
+    let taken = to_bytes(taken, usize::MAX).await.expect("a body");
+    assert_eq!(taken.len(), length);
+    let taken: Value = serde_json::from_slice(&taken).expect("JSON");
+    assert_eq!(taken["events"].as_array().map(Vec::len), Some(1_000));
+    assert_eq!(taken["total_count"], json!(1_200));
+    drop(ask("192.0.2.1", &large).await.expect("an answer"));
+    let last = ask("192.0.2.1", &large).await.expect("an answer");
+    assert_eq!(last.status(), StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

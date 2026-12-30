@@ -14,6 +14,10 @@ use crate::doctor::view::{Reason, Source, Unknown, View};
 
 /// How many blocks off the peers' median a relay may be and still pass.
 const TOLERANCE: i64 = 2;
+/// How old the peers' heights in a relay's answer may be, in seconds: the relay lists each peer
+/// at the height of its last answer to the relay's ping, and the answer carries no time. A
+/// healthy relay is ahead of their median by the blocks made since then.
+const PEER_HEIGHT_AGE_S: u32 = 60;
 /// The fewest public peers the diversity rule judges.
 const DIVERSITY_MIN: usize = 4;
 
@@ -51,6 +55,18 @@ pub(crate) fn behind(view: &dyn View) -> Result<(i64, u32), Unknown> {
     Ok((i64::from(median) - i64::from(height), height))
 }
 
+/// The blocks a relay may be ahead of its peers' median and still pass: [`TOLERANCE`] and the
+/// blocks made in [`PEER_HEIGHT_AGE_S`] at the block time in force at the tip (the API's, else the
+/// configuration's); [`TOLERANCE`] alone when neither is known.
+fn ahead_allowed(view: &dyn View) -> i64 {
+    let api = view.api_configuration().ok().and_then(|c| c.block_time_s);
+    let seconds = api.or_else(|| Some(view.relay_config().ok()?.chain.block_time_s));
+    let blocks = seconds
+        .filter(|s| *s > 0)
+        .map(|s| PEER_HEIGHT_AGE_S.div_ceil(s));
+    TOLERANCE + i64::from(blocks.unwrap_or(0))
+}
+
 /// `peers.height`.
 pub fn height(input: &CheckInput<'_>) -> Vec<Finding> {
     relay(input, |view| {
@@ -58,6 +74,7 @@ pub fn height(input: &CheckInput<'_>) -> Vec<Finding> {
         let blocks = behind.abs();
         let verdict = match behind {
             _ if blocks <= TOLERANCE => (Pass, "close"),
+            ..0 if blocks <= ahead_allowed(view) => (Pass, "close"),
             ..0 => (Warn, "ahead"),
             _ if behind < ROUND => (Warn, "behind"),
             // A relay that has not finished its first sync is expected to be far behind; when the

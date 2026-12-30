@@ -309,15 +309,12 @@ def check_recover(recipe):
     stops = [s for s in named("stop-forger") if s["do"].get("node") in ("B", "E")]
     if sorted(s["do"]["node"] for s in stops) != ["B", "E"] or any(slot_of(s) != SEATS - 1 for s in stops):
         raise RecipeError(f"{name}: the forgers of B and E stop at the last slot of round 1, before slot {SEATS}")
-    notes = named("note-anchor")
-    if len(notes) != 1 or slot_of(notes[0]) < max(slot_of(s) for s in stops):
-        raise RecipeError(f"{name}: the anchor H is noted once, at or after the stop")
     releases = named("release-step")
     if len(releases) != 1:
         raise RecipeError(f"{name}: one release step")
     rel = releases[0]
     first_slot = slot_of(rel)
-    if rel["at"]["round"] != 2 or first_slot <= max(slot_of(s) for s in stops + notes):
+    if rel["at"]["round"] != 2 or first_slot <= max(slot_of(s) for s in stops):
         raise RecipeError(f"{name}: the release step is in round 2, after the stop")
     do = rel["do"]
     margin = do.get("entryMargin") or {}
@@ -328,6 +325,12 @@ def check_recover(recipe):
     if (2 * SEATS - first_slot) * live < margin["max"] * SEATS:
         raise RecipeError(f"{name}: the entry at tip + {margin['max']} is not reached inside round 2 from slot {first_slot} "
                           f"at {live} blocks in {SEATS} slots")
+    # docs/finality.md 14.2, Anchor bound: the record is anchored at the tip of the halted chain when the release is cut,
+    # which every counted relay holds (recovery_check.py refuses an anchor below the tip)
+    notes = named("note-anchor")
+    if (len(notes) != 1 or slot_of(notes[0]) != first_slot or steps.index(notes[0]) > steps.index(rel)
+            or sorted(notes[0]["do"].get("nodes", [])) != sorted(survivors)):
+        raise RecipeError(f"{name}: the anchor H is the tip at the release step, noted once, on every counted relay")
     if do.get("record") != {"round": RECOVER_ROUND, "setId": RECOVER_SET_ID, "anchor": "H"} or do.get("tool") != "tools/release/recovery_check.py":
         raise RecipeError(f"{name}: the release step runs recovery_check.py on the record of round {RECOVER_ROUND}")
     if do.get("leadRounds") != RECOVER_ROUND - rel["at"]["round"]:

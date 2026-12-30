@@ -141,7 +141,7 @@ fn multi_line_advice_is_indented_under_its_first_line() {
 
 #[test]
 fn the_json_report_has_its_keys_in_order_and_typed_values() {
-    let mut first = finding(36, Status::Fail);
+    let mut first = finding(37, Status::Fail);
     first.subject = Subject::Forger;
     first.basis = Basis::System;
     let key = format!("02{}", "ab".repeat(32));
@@ -271,7 +271,7 @@ fn sizes_are_bytes_in_the_json_and_plain_units_in_the_advice() {
 
 #[test]
 fn the_json_report_always_redacts_addresses_and_show_addresses_changes_the_text_only() {
-    let mut first = finding(20, Status::Warn);
+    let mut first = finding(21, Status::Warn);
     first.advice = Advice {
         key: keys::UNKNOWN,
         values: vec![

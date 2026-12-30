@@ -10,7 +10,7 @@ Options:
       --env <ENV>
           The environment's name
       --passphrase-file <PASSPHRASE_FILE>
-          A file that holds the passphrase of the forger's encrypted key files, for a forger that has no terminal: a service manager's credential (systemd puts one at `$CREDENTIALS_DIRECTORY/<name>`). The file must be private to its user. Without it the passphrase is typed at the terminal. There is no flag or variable that carries the passphrase itself
+          A file that holds the passphrase of the forger's encrypted key files: a service manager's credential (systemd puts one at `$CREDENTIALS_DIRECTORY/<name>`). The file must be private to its user. A started forger has no terminal, so `start` needs this file for sealed keys; `run` without it asks for the passphrase at the terminal. There is no flag or variable that carries the passphrase itself
       --first-start-without-record
           Let a validator that has blocks on the chain and has lost its signing record forge: the record is rebuilt from the validator's latest block on the relay's chain and written before the first signature. The risk is that a block the validator signed and the chain never received is not in the rebuilt record, and a later header can contradict it. A validator the relay shows no block for is refused, whatever the relay says: a validator that has never signed starts with `--never-signed`. Only for `forger run`, on a chain by slot. It does nothing for a validator that has a record
       --never-signed [<ADDRESS>...]

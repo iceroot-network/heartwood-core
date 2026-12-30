@@ -190,7 +190,7 @@ const ONBOARDING: &[DoctorProfile] = &[DoctorProfile::Onboarding];
 
 /// Every check, in the report's order.
 #[rustfmt::skip]
-pub static ENTRIES: [CheckEntry; 48] = [
+pub static ENTRIES: [CheckEntry; 49] = [
     // Processes.
     CheckEntry { id: "process.roles", area: Area::Process, subjects: &[RELAY, FORGER, Subject::Indexer], sources: &[S::Process, S::Files], statuses: &[P, W, F, U], profiles: DEFAULT, run: checks::process::roles },
     CheckEntry { id: "process.core-role", area: Area::Process, subjects: &[HOST], sources: &[S::Process], statuses: &[K], profiles: DEFAULT, run: checks::process::core_role },
@@ -203,6 +203,7 @@ pub static ENTRIES: [CheckEntry; 48] = [
     CheckEntry { id: "sync.forks", area: Area::Sync, subjects: &[RELAY], sources: &[S::RelayLog, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::sync::forks },
     // Slots.
     CheckEntry { id: "slots.active", area: Area::Slots, subjects: &[FORGER], sources: &[S::ForgerLog, S::Api], statuses: &[P, U, K], profiles: DEFAULT, run: checks::slots::active },
+    CheckEntry { id: "slots.status", area: Area::Slots, subjects: &[FORGER], sources: &[S::Api, S::ForgerLog], statuses: &[P, F, U, K], profiles: DEFAULT, run: checks::slots::status },
     CheckEntry { id: "slots.missed", area: Area::Slots, subjects: &[FORGER], sources: &[S::Store, S::ForgerLog, S::Api, S::SigningRecord, S::Config, S::Process], statuses: &[P, W, F, U, K], profiles: DEFAULT, run: checks::slots::missed },
     // The forger's link and failover.
     CheckEntry { id: "forger.hosts", area: Area::Forger, subjects: &[FORGER], sources: &[S::Config], statuses: &[P, W, U, K], profiles: DEFAULT, run: checks::forger::hosts },

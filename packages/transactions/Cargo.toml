@@ -1,6 +1,6 @@
 [package]
 name = "heartwood-transactions"
-description = "The transaction rules of Heartwood Core: the thirteen operations with their checks and effects, the staged judgement of a transaction, the fee floor and the typed refusals"
+description = "The transaction rules of Heartwood Core: the fourteen base operations and the thirteen asset operations with their checks and effects, the staged judgement of a transaction, the fee floor and the typed refusals"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

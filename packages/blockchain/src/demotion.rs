@@ -30,8 +30,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use heartwood_crypto::Milestones;
-use heartwood_crypto::blocks::{BlockId, HEADER_V1_LEN, decode_header};
+use heartwood_crypto::blocks::{BlockId, GENESIS_HEIGHT, HEADER_V1_LEN, decode_header};
+use heartwood_crypto::{Milestones, Params};
 use heartwood_database::{ChainRead, StoredBlock};
 use heartwood_finality::cross_slot::CrossSlotBook;
 use heartwood_finality::demotion::{
@@ -42,11 +42,13 @@ use heartwood_finality::evidence::SignedHeader;
 use heartwood_finality::fork_choice::TipView;
 
 use crate::branch::{chain_block, stored_bytes};
-use crate::chain_state::{params_of_block, round_of_timestamp, rounds_needed};
+use crate::chain_state::{params_of_block, round_of_timestamp, round_rules, rounds_needed};
 use crate::errors::{NodeFatal, StoreError};
 use crate::fork_choice::{MAX_BRANCH_DEPTH, mode_at};
 use crate::fork_round::{Records, copy_back_to};
-use crate::processor::{BlockProcess, IncomingBlock, ProcessContext, ProcessError, Twin, Verdict};
+use crate::processor::{
+    BlockProcess, IncomingBlock, ProcessContext, ProcessError, Signer, Twin, Verdict,
+};
 use crate::queue::QueuedBlock;
 use crate::rules::ChainRules;
 use crate::runtime::{Runtime, now_secs};
@@ -330,6 +332,17 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
             self.tell_refused(queued, &refusal);
             return Ok(false);
         }
+        // Anywhere else, a witness that no key of the producer the parent could use verifies.
+        let signer = Signer {
+            tip: &self.state,
+            settled: self.key_settled(&header.producer, parent)?,
+            params: self.params_at(header.height, header.timestamp)?,
+        };
+        if let Some(refusal) = (self.processor).unsigned_before_copy(&early, &queued.block, &signer)
+        {
+            self.tell_refused(queued, &refusal);
+            return Ok(false);
+        }
         let forms =
             crate::milestones::store_forms(milestones, database).map_err(NodeFatal::Store)?;
         let copy = copy_back_to(&self.state, parent, |at, round| {
@@ -382,22 +395,7 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
                 None => return Ok(None),
             },
         };
-        // The values of the block's round, as a reader of the chain finds them for the node's
-        // block: the rounds of the blocks below it are read from the chain of the parent.
-        let milestones = self.rules.milestones();
-        let mut rounds = BTreeMap::new();
-        for at in rounds_needed(milestones, height) {
-            let time = match at == height {
-                true => Some(other.block.timestamp),
-                false => stored(at)?.map(|block| block.block.timestamp),
-            };
-            rounds.insert(
-                at,
-                time.and_then(|time| round_of_timestamp(milestones, time)),
-            );
-        }
-        let round_at = |at: u32| rounds.get(&at).copied().flatten();
-        let Some(params) = params_of_block(milestones, height, round_at) else {
+        let Some(params) = self.params_at(height, other.block.timestamp)? else {
             return Ok(None);
         };
         let twin = Twin {
@@ -408,6 +406,64 @@ impl<R: ChainRules, P: BlockProcess> Runtime<R, P> {
         Ok(self
             .processor
             .refusal_before_copy(ctx, &queued.block, &twin))
+    }
+
+    /// The milestone values of the round of a block at `height` with `timestamp` on the node's
+    /// chain below it, as a reader of the chain finds them: the rounds of the blocks below it are
+    /// read from the store.
+    fn params_at(&self, height: u32, timestamp: u32) -> Result<Option<&Params>, NodeFatal> {
+        let milestones = self.rules.milestones();
+        let database = self.store.database();
+        let mut rounds = BTreeMap::new();
+        for at in rounds_needed(milestones, height) {
+            let time = match at == height {
+                true => Some(timestamp),
+                false => (database.block_at(at).map_err(StoreError::from))
+                    .map_err(NodeFatal::Store)?
+                    .map(|block| block.block.timestamp),
+            };
+            rounds.insert(
+                at,
+                time.and_then(|time| round_of_timestamp(milestones, time)),
+            );
+        }
+        let round_at = |at: u32| rounds.get(&at).copied().flatten();
+        Ok(params_of_block(milestones, height, round_at))
+    }
+
+    /// Whether the consensus key the tip holds for `producer` was its key at the height `parent`
+    /// already ([`Signer::settled`]): a key of the genesis block, or one registered below the
+    /// parent whose round is at least two rounds before the parent's, read from the node's chain.
+    fn key_settled(&self, producer: &[u8; 32], parent: u32) -> Result<bool, NodeFatal> {
+        let validators = self.state.ledger().validators();
+        let Some(record) = (validators.iter()).find(|record| record.account.as_bytes() == producer)
+        else {
+            return Ok(true);
+        };
+        let since = record.keys.consensus.since;
+        if since <= GENESIS_HEIGHT {
+            return Ok(true);
+        }
+        if since >= parent {
+            return Ok(false);
+        }
+        let milestones = self.rules.milestones();
+        let database = self.store.database();
+        let round = |at: u32| -> Result<Option<u32>, NodeFatal> {
+            let Ok(rules) = round_rules(milestones, at) else {
+                return Ok(None);
+            };
+            if !rules.is_by_slot() {
+                return Ok(rules.round_of_block(at, 0).ok());
+            }
+            let block = database.block_at(at).map_err(StoreError::from);
+            let block = block.map_err(NodeFatal::Store)?;
+            Ok(block.and_then(|block| round_of_timestamp(milestones, block.block.timestamp)))
+        };
+        Ok(match (round(since)?, round(parent)?) {
+            (Some(key), Some(parent)) => parent >= key.saturating_add(2),
+            _ => false,
+        })
     }
 
     /// Tell the sink of `refusal` of `queued`, a block taken in, when it is held against the block

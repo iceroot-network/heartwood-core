@@ -1089,6 +1089,16 @@ where
             .map_err(|error| PageRefused::Unavailable(error.to_string()))
     }
 
+    /// Whether a page of `blocks` asked with `limit` ([`NetworkMonitor::fetch_page`]) is all its
+    /// peer serves after that height: fewer than asked, with room for one more ([`stopped_early`]).
+    pub fn page_stopped_early(&self, blocks: &[DownloadedBlock], limit: u32) -> bool {
+        stopped_early(
+            blocks,
+            limit.clamp(1, PAGE_BLOCKS),
+            self.p.chain.milestones(),
+        )
+    }
+
     /// The blocks after `from`, downloaded in parallel chunks: an unbroken run of heights from
     /// `from + 1`, up to the first chunk no peer gave, or that does not follow the one before it.
     ///
