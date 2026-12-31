@@ -19,6 +19,7 @@ use crate::doctor::report::{Advice, Basis, Fact, Finding, Id, IdKind, Status, ke
 use crate::doctor::seams::{
     ChainFacts, MissedSlot, RoleState, StoreWindow, StoredBlock, Subject, WindowStart,
 };
+use crate::doctor::sources::api::ApiValidatorStatus;
 use crate::doctor::sources::logs::{LineKind as K, LogWindow};
 use crate::doctor::view::{Reason, Source, Unknown, View};
 use crate::seams::Role;
@@ -128,16 +129,23 @@ impl Ours {
 }
 
 /// Our validators, in this order: the `--validator` names or addresses; the validators of the
-/// forger's "Loaded" line since its last start, before the window included; the signing record's
-/// key ids, which hold no name.
+/// forger's "Loaded" line since its last start, before the window included, and of its "forged a
+/// new block" lines in the window, which hold when the "Loaded" line is no longer read; the signing
+/// record's key ids, which hold no name.
 pub(super) fn ours(view: &dyn View, options: &DoctorOptions) -> Ours {
     let valid = |name: &String| validator_id(name).is_some();
     let mut names = BTreeSet::new();
     names.extend(options.validators.iter().filter(|n| valid(n)).cloned());
     if let Some(log) = view.log(Role::Forger).ok().filter(|_| names.is_empty()) {
         for event in log.roster.iter().chain(&log.events) {
-            if let K::ValidatorsLoaded { names: ids, .. } = &event.kind {
-                names.extend(ids.iter().map(|id| id.as_str().to_owned()));
+            match &event.kind {
+                K::ValidatorsLoaded { names: ids, .. } => {
+                    names.extend(ids.iter().map(|id| id.as_str().to_owned()));
+                }
+                K::Forged { name, .. } => {
+                    names.insert(name.as_str().to_owned());
+                }
+                _ => {}
             }
         }
     }
@@ -233,6 +241,57 @@ pub fn active(input: &CheckInput<'_>) -> Vec<Finding> {
             0 if unresolved => out.one(Status::Unknown, Log, "name-unresolved", Vec::new()),
             0 => out.one(Status::Unknown, Log, "no-evidence", Vec::new()),
             n => out.one(Pass, Log, "active", vec![("count", int(n))]),
+        }
+    })
+}
+
+/// `slots.status`: our validators' status on the chain, from the local relay's `/validator`. A
+/// validator that is resigned gets no new seat while its forger runs on. It keeps the seat it
+/// holds, and forges in it, until the chain replaces it; `/validator` does not say whether it
+/// still holds one, so the texts say both.
+pub fn status(input: &CheckInput<'_>) -> Vec<Finding> {
+    about(input, |out| {
+        let ours = ours(input.view, input.options);
+        if ours.names.is_empty() {
+            return out.one(Status::Skipped, Log, "no-validators", Vec::new());
+        }
+        let (mut resigned, mut unread) = (Vec::new(), None);
+        for name in &ours.names {
+            let validator = match input.view.validator_status(name) {
+                Ok(validator) => validator,
+                Err(unknown) => {
+                    unread.get_or_insert(unknown);
+                    continue;
+                }
+            };
+            let key = match validator.status {
+                ApiValidatorStatus::Active => continue,
+                ApiValidatorStatus::ResignedPermanent => "resigned-permanent",
+                ApiValidatorStatus::ResignedTemporary if validator.inactivity => {
+                    "resigned-inactivity"
+                }
+                ApiValidatorStatus::ResignedTemporary => "resigned-temporary",
+            };
+            let mut values = vec![named_as(name)];
+            if validator.inactivity {
+                values.extend(validator.resigned_at.map(|height| ("height", int(height))));
+                let earliest = validator.earliest_revoke.map(int);
+                values.push((
+                    "earliest_revoke_height",
+                    earliest.unwrap_or(Fact::Word("unknown-height")),
+                ));
+            }
+            resigned.push(out.to(Fail, Chain, key, values));
+        }
+        match (resigned.is_empty(), unread) {
+            (false, _) => Ok(resigned),
+            (true, Some(unknown)) => Err(unknown),
+            (true, None) => out.one(
+                Pass,
+                Chain,
+                "active",
+                vec![("count", int(ours.names.len()))],
+            ),
         }
     })
 }

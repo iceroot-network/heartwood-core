@@ -265,6 +265,9 @@ struct ChainRelay {
     passed_over: AtomicU64,
     /// The round number the relay names, instead of the state's.
     current_override: Mutex<Option<u64>>,
+    /// The forging order the relay lists instead of the state's, its current and next forger read
+    /// from it by the one index function, as a relay whose answer is all of that one list.
+    order_override: Mutex<Option<Vec<Address>>>,
 }
 
 impl ChainRelay {
@@ -307,6 +310,7 @@ impl ChainRelay {
             ahead_script: Mutex::default(),
             passed_over: AtomicU64::new(0),
             current_override: Mutex::new(None),
+            order_override: Mutex::new(None),
         })
     }
 
@@ -387,11 +391,13 @@ impl ChainRelay {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = self.next_slot(&state) + ahead;
         let height = state.height() + 1;
-        let scheduled = *state.round().scheduled(slot).expect("a forging order");
-        let next = *state.round().scheduled(slot + 1).expect("a forging order");
+        let order = (self.order_override.lock().unwrap().clone())
+            .unwrap_or_else(|| state.round().order().to_vec());
+        let at = |slot: u64| order[heartwood_kernel::scheduled_index(slot, order.len()).unwrap()];
+        let (scheduled, next) = (at(slot), at(slot + 1));
         let rewards = RewardRules::from_params(self.net.params(height)).expect("rules");
         let reward = reward_for(state.round(), &scheduled, &rewards).expect("a reward");
-        let wallets: Vec<ValidatorWallet> = (state.round().order().iter())
+        let wallets: Vec<ValidatorWallet> = (order.iter())
             .map(|account| self.wallet(&state, account))
             .collect();
         let mut fields = Map::new();
@@ -1475,6 +1481,174 @@ async fn a_slot_of_a_validator_the_forger_does_not_hold_is_not_its_own() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The length of the relay's forging order
+
+/// The milestone file of [`milestones`] for three seats, with `later` (entries after the first,
+/// each with its comma) appended.
+fn three_seats_with(later: &str) -> String {
+    format!(
+        r#"{{"milestones": [{{"height": 1, "activeValidators": 3, "blockTime": 8,
+        "block.headerVersions": [1], "transaction.formats": [1], "feeBasisPoints": 9000,
+        "block.maxTransactions": 150, "block.maxPayload": 4194304,
+        "block.maxTransactionBytes": 32768, "validator.revokeDelay": 5,
+        "dynamicFees.minFee": "31250000000000", "dynamicFees.witnessAllowance": {{"ml-dsa-65": 3000}},
+        "dynamicFees.addonBytes": {{"transfer": 85}}, "names.listVersion": 1,
+        "burn.minimumAmount": "{}",
+        "reward.tiers": ["{}", "{}", "{}", "{}", "{}"], "reward.secondary": "{SECONDARY}",
+        "voteWeight.supplyThresholdBasisPoints": 500,
+        "donations": [{{"address": "{}", "basisPoints": 500}}, {{"address": "{}", "basisPoints": 250}}]}}{later}]}}"#,
+        common::BURN_MINIMUM,
+        TIERS[0],
+        TIERS[1],
+        TIERS[2],
+        TIERS[3],
+        TIERS[4],
+        Address::from_bytes([0x60; 32]).to_text(Hrp::Tice),
+        Address::from_bytes([0x61; 32]).to_text(Hrp::Tice),
+    )
+}
+
+/// Forge the next `blocks` blocks, each on a round answer that lists `seats` validators; the slots
+/// of validators the forger does not hold are missed. The relay is never passed over.
+async fn forge_listing(rig: &Rig, seats: usize, blocks: u32) {
+    let mut forged = 0;
+    let mut first = true;
+    while forged < blocks {
+        let round = rig.relay.round_now();
+        assert_eq!(
+            round.validators.len(),
+            seats,
+            "at height {}",
+            rig.relay.tip_height()
+        );
+        match rig.step(first).await {
+            AttemptEnd::Forged { .. } => {
+                forged += 1;
+                rig.relay.skip.store(0, Ordering::SeqCst);
+            }
+            AttemptEnd::NotOurs => {
+                rig.relay.skip.fetch_add(1, Ordering::SeqCst);
+            }
+            other => panic!("at height {}: {other:?}", rig.relay.tip_height()),
+        }
+        first = false;
+    }
+    assert_eq!(rig.relay.passed_over.load(Ordering::SeqCst), 0);
+    accepted(&rig.relay, usize::try_from(blocks).unwrap());
+}
+
+#[tokio::test]
+async fn a_forging_order_of_another_length_than_the_seats_or_with_a_validator_twice_is_refused() {
+    // Each relay lists the state's order of three seats with one wallet dropped, one added, or
+    // one named in place of another, and reads its current forger from that same list.
+    type Edit = fn(&mut Vec<Address>);
+    let edits: [(&str, &str, Edit); 3] = [
+        ("short", "lists 2 validators", |order| {
+            order.pop();
+        }),
+        ("long", "lists 4 validators", |order| order.push(order[0])),
+        ("twice", "twice", |order| order[1] = order[0]),
+    ];
+    let mut signed = Vec::new();
+    for (name, part, edit) in edits {
+        let rig = rig(&format!("order-{name}"), 3, 2);
+        let mut order = rig.relay.with_state(|state| state.round().order().to_vec());
+        edit(&mut order);
+        *rig.relay.order_override.lock().unwrap() = Some(order);
+        rig.clock_into_slot();
+        let failure = match rig.service.attempt_slot(true).await {
+            Err(failure) => failure,
+            Ok(end) => {
+                signed.push(format!(
+                    "{name}: {end:?}, {} posted",
+                    rig.relay.posted().len()
+                ));
+                continue;
+            }
+        };
+        let text = failure.to_string();
+        assert!(text.contains(part), "{name}: {text}");
+        assert!(text.contains("stand-in.test:6002"), "{name}: {text}");
+        if name != "twice" {
+            assert!(text.contains("the chain seats 3"), "{name}: {text}");
+        }
+        assert!(rig.relay.passed_over.load(Ordering::SeqCst) >= 1, "{name}");
+        assert!(rig.relay.posted().is_empty(), "{name}");
+        // Nothing was signed or recorded for the slot: the honest answer is signed on in it.
+        *rig.relay.order_override.lock().unwrap() = None;
+        assert!(
+            matches!(rig.step(false).await, AttemptEnd::Forged { .. }),
+            "{name}"
+        );
+        accepted(&rig.relay, 1);
+    }
+    assert!(signed.is_empty(), "signed on: {signed:?}");
+}
+
+#[tokio::test]
+async fn the_genesis_round_lists_every_seat_though_it_has_a_block_fewer_to_forge() {
+    // Round 1 is opened by the genesis block, so two of its three slots are forged; the relay's
+    // order for it seats all three, as for the rounds after it.
+    let rig = rig("order-genesis", 3, 2);
+    assert_eq!(rig.relay.tip_height(), 1);
+    forge_listing(&rig, 3, 6).await;
+    assert_eq!(rig.relay.tip_height(), 7);
+}
+
+#[tokio::test]
+async fn a_devnet_that_runs_fewer_validators_than_seats_lists_every_seat() {
+    // Five seats, two of them held here and the others run by no one: the relay lists the five
+    // seated validators, and the slots of the three are missed.
+    let rig = rig_with("order-few", 5, 2, Limits::default(), true, |net| {
+        hold_all(net).into_iter().take(2).collect()
+    });
+    forge_listing(&rig, 5, 4).await;
+}
+
+#[tokio::test]
+async fn a_milestone_at_the_next_round_keeps_the_seats_the_order_lists() {
+    // A milestone may not set another `activeValidators` than the first entry's: the round length
+    // and so the seats of every round, the one asked for included, are the first entry's.
+    let refused = heartwood_crypto::Milestones::load(
+        &three_seats_with(r#", {"height": 4, "activeValidators": 2}"#),
+        Hrp::Tice,
+    );
+    let refused = refused.expect_err("another count of seats");
+    assert!(
+        refused.to_string().contains("activeValidators at height 4"),
+        "{refused}"
+    );
+    // An entry at height 4, which opens round 2, that repeats the count and changes another value.
+    let later = r#", {"height": 4, "activeValidators": 3, "block.maxTransactions": 100}"#;
+    let load = || heartwood_crypto::Milestones::load(&three_seats_with(later), Hrp::Tice);
+    let net = Arc::new(Net::with_milestones(3, 2, load().expect("milestones")));
+    let relay = ChainRelay::new(&net, true);
+    let scratch = Scratch::new("order-milestone");
+    let clock = Arc::new(ManualClock::default());
+    let service = ForgerService::new(ForgerParts {
+        link: relay.clone(),
+        chain: chain_of(&net),
+        validators: hold_all(&net),
+        milestones: Arc::new(load().expect("milestones")),
+        record: Some(open_record(&scratch, &net)),
+        clock: clock.clone(),
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    let rig = Rig {
+        net,
+        relay,
+        service,
+        clock,
+        scratch,
+    };
+    // Heights 2 and 3 end round 1, height 4 opens round 2 under the new entry.
+    forge_listing(&rig, 3, 6).await;
+    assert_eq!(rig.relay.tip_height(), 7);
+}
+
+// ---------------------------------------------------------------------------------------------
 // The attester and the round the forger has seen
 
 /// A link that answers each request with the next of a script and keeps what is posted.
@@ -1794,6 +1968,70 @@ async fn a_round_far_ahead_of_the_clock_does_not_park_the_slot_loop() {
         1,
         "a relay whose round is far from the clock is passed over once"
     );
+}
+
+/// A validator of this forger that the relay's round does not seat (resigned, or ranked below the
+/// seats) is told once with one warning, at the start: the loop reads the round at every slot and
+/// says it again only when a validator loses a seat it held. The seated ones forge as before.
+#[tokio::test(start_paused = true)]
+async fn a_held_validator_without_a_seat_is_told_once_at_the_start() {
+    let lines = capture_lines();
+    let net = Arc::new(Net::new(3, 2, Limits::default()));
+    let clock: Arc<dyn Clock> = Arc::new(LoopClock {
+        base_ms: 8_100,
+        start: tokio::time::Instant::now(),
+    });
+    let relay = ChainRelay::with_clock(&net, clock.clone());
+    let scratch = Scratch::new("no-seat");
+    let mut validators = hold_all(&net);
+    let unseated = net.others[0].address;
+    validators.push(ForgeValidator {
+        address: unseated,
+        keys: vec![ValidatorKey::new(
+            Arc::new(HeldKey {
+                secret: AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed")),
+            }),
+            Schedule::new(0),
+        )],
+    });
+    let service = ForgerService::new(ForgerParts {
+        link: relay.clone(),
+        chain: chain_of(&net),
+        validators,
+        milestones: Arc::new(milestones(3, Limits::default(), 5)),
+        record: Some(open_record(&scratch, &net)),
+        clock,
+        epoch_ms: 0,
+        delay: Duration::ZERO,
+    })
+    .expect("a service");
+    service.boot().await;
+    let (trigger, shutdown) = ShutdownSignal::new();
+    {
+        let run = service.run(shutdown);
+        tokio::pin!(run);
+        // Seven slots: more than two rounds of three seats.
+        tokio::select! {
+            () = &mut run => panic!("the loop ended by itself"),
+            () = tokio::time::sleep(Duration::from_secs(60)) => {}
+        }
+        trigger.trigger();
+        run.await;
+    }
+    let posted = relay.posted();
+    assert!((7..=8).contains(&posted.len()), "{}", posted.len());
+    let told = lines_with(&lines, "holds no seat");
+    assert_eq!(told.len(), 1, "{:?}", lines_with(&lines, ""));
+    assert!(told[0].contains(&unseated.to_text(Hrp::Tice)), "{told:?}");
+    assert!(told[0].contains("WARN"), "{told:?}");
+    for seated in &net.validators {
+        let address = seated.account.address.to_text(Hrp::Tice);
+        assert!(
+            lines_with(&lines, "holds no seat")
+                .iter()
+                .all(|l| !l.contains(&address))
+        );
+    }
 }
 
 /// A relay that leaves every attempt out of sync (its network state names another tip than its

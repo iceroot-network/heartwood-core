@@ -355,7 +355,7 @@ For the first and for the listed data file included as code, the text check's co
 | `RUN`, `NODES`, `VALIDATORS`, `ROUNDS`, `SCENARIOS` | none, 5, 53, 5, none | `id-devnet-live` |
 | `ID_LIVE_RESULTS`, `ID_HEARTWOOD`, `ID_TXGEN` | `target/id-live`, `target/debug/heartwood`, `target/debug/heartwood-txgen` | the live runs' results and binaries |
 | `GATE_RECORDS`, `LEDGER_DIR` | empty | where `tools/gate-record.sh` writes records; empty in development |
-| `OPS_GUIDE`, `OPS_DOC_PREFIX`, `OPS_DOC_ROOT`, `OPS_DOC_TARGET` | `docs/operating.md`, `127.49.0`, `.ops-doc-check`, `target/plain` | the guide `make ops-doc-check` runs, its loopback block, its scratch homes and the build directory of its release binary |
+| `OPS_GUIDE`, `OPS_DOC_PREFIX`, `OPS_DOC_ROOT`, `OPS_DOC_TARGET` | `docs/operating.md`, `HEARTWOOD_DEVNET_PREFIX` from the environment or else `127.49.0`, `.ops-doc-check`, `target/plain` | the guide `make ops-doc-check` runs, its loopback block (a `HEARTWOOD_DEVNET_PREFIX` that is not the `OPS_DOC_PREFIX` given is refused), its scratch homes and the build directory of its release binary |
 
 Settings for one machine go in `local.mk` beside the Makefile (git-ignored, read before the defaults) or
 on the command line.

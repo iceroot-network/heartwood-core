@@ -182,8 +182,9 @@ pub struct Lifted<'a> {
     /// The consensus keys of each validator besides the one it registered at the genesis block (the
     /// network holds those), with the round from which each is in force, oldest first.
     keys: BTreeMap<Address, Vec<(u32, AnySecretKey)>>,
-    /// The fresh keys of updates in a block not applied yet.
-    staged: Vec<(Address, AnySecretKey)>,
+    /// The fresh keys of updates in a block not applied yet, each with the rounds after the block's
+    /// round from which it is in force (1, or 2 for an update in the last block of a round).
+    staged: Vec<(Address, AnySecretKey, u32)>,
     /// The height of the last block each validator made.
     last_own: BTreeMap<Address, u32>,
     /// The accepted blocks, in order.
@@ -199,7 +200,7 @@ pub struct Lifted<'a> {
 pub struct Held {
     state: State,
     keys: BTreeMap<Address, Vec<(u32, AnySecretKey)>>,
-    staged: Vec<(Address, AnySecretKey)>,
+    staged: Vec<(Address, AnySecretKey, u32)>,
     last_own: BTreeMap<Address, u32>,
     blocks: Vec<Vec<u8>>,
     registered: BTreeMap<Address, usize>,
@@ -509,9 +510,9 @@ impl<'a> Lifted<'a> {
             Address::from_bytes(processed.block.block.producer),
             self.state.height(),
         );
-        let from = self.state.round().number() + 1;
-        for (validator, fresh) in self.staged.drain(..) {
-            self.keys.entry(validator).or_default().push((from, fresh));
+        let round = self.state.round().number();
+        for (validator, fresh, after) in self.staged.drain(..) {
+            (self.keys.entry(validator).or_default()).push((round + after, fresh));
         }
         self.blocks.push(bytes);
         Ok(())
@@ -608,6 +609,23 @@ impl<'a> Lifted<'a> {
     /// The same update of `validator`'s consensus key, signed by `by` (an account key the validator
     /// rotated to).
     pub fn rotate_signed_by(&mut self, validator: &Address, by: &Actor) -> Transaction<Operation> {
+        self.rotate_in_force_after(validator, by, 1)
+    }
+
+    /// An update of the consensus key of `validator` carried by the last block of its round: the key
+    /// is in force from the round after the next one (`docs/finality.md` section 4). The block after
+    /// it must open a new round.
+    pub fn rotate_in_last_block(&mut self, validator: &Address) -> Transaction<Operation> {
+        let by = self.actor_of(validator);
+        self.rotate_in_force_after(validator, by, 2)
+    }
+
+    fn rotate_in_force_after(
+        &mut self,
+        validator: &Address,
+        by: &Actor,
+        after: u32,
+    ) -> Transaction<Operation> {
         let fresh = AnySecretKey::MlDsa65(MlDsaSeed::generate().expect("a seed"));
         let nonce = self
             .state
@@ -628,7 +646,7 @@ impl<'a> Lifted<'a> {
             b.validator_update(KeyRole::Consensus, proven.clone())
                 .expect("an update")
         });
-        self.staged.push((*validator, fresh));
+        self.staged.push((*validator, fresh, after));
         transaction
     }
 }

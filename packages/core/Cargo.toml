@@ -51,7 +51,8 @@ malicious = ["heartwood-forger/malicious"]
 # locks and waits for a signal, so the binary's command tests (`tests/cli_matrix.rs`) drive the real
 # supervisor without a chain. Only those tests enable it; a release build never does
 # (`make release-check`, `heartwood version --verbose`). It also turns on the supervisor's seam
-# that holds each exit of its node (`HEARTWOOD_TEST_EXIT_HOLD_MS`).
+# that holds each exit of its node (`HEARTWOOD_TEST_EXIT_HOLD_MS`), and `HEARTWOOD_TEST_CGROUP` names
+# the file read for the command's control group (`/proc/self/cgroup`).
 test-program = ["heartwood-cli/test-exit-hold"]
 
 # The composition roots depend on every crate of the node, the forger and the commands.

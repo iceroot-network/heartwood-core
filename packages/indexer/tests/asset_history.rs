@@ -641,6 +641,24 @@ fn the_balances_list_every_asset_the_account_holds_and_judge_a_native_currency()
     refused(&reply, 400, "currency_mismatch");
 }
 
+#[test]
+fn a_balance_read_with_no_time_left_answers_unavailable() {
+    use heartwood_indexer::reader::Reader;
+    let mut w = world("history-balances-budget");
+    // With no time at all the walk over the assets the account ever held is stopped at its first
+    // look at the clock: `unavailable` (retriable), as a long statement is.
+    w.fixture.context.reader = Reader::open(&w.fixture.path, 1)
+        .expect("a reader")
+        .with_budget(std::time::Duration::ZERO);
+    let account = json!({ "account_identifier": { "address": text_of(&w.alice) } });
+    for route in ["/account/all-balances", "/account/balance"] {
+        let stopped = w.fixture.ask(route, account.clone());
+        assert_eq!(stopped.status, 503, "{route}: {}", stopped.body);
+        assert_eq!(stopped.body["code"], 6001, "{route}: {}", stopped.body);
+        assert_eq!(stopped.body["retriable"], true, "{route}: {}", stopped.body);
+    }
+}
+
 /// `/account/all-balances` adds the locks of the account after `spendable`, read at the block the
 /// request names: at block 3 alice holds 140 GLD in two open locks and bob may claim the 40 of the
 /// hash lock (the time lock opens at slot 10); at block 5 one hash lock of 20 is open; at the tip

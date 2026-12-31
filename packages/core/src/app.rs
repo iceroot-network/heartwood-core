@@ -7,8 +7,9 @@
 //! (the rules and the pinned genesis block of the network's files), [`follow`] (the follower's
 //! seams over the network monitor and the node thread), [`faults`] (who is held to a block the
 //! node refused, and when), [`posted_codes`] (which refusals of a posted block need no local
-//! state), [`seed_start`] (the seed list's fetch, once, in the background) and
-//! [`hardening`] (what a process that holds a seed does first).
+//! state), [`seed_start`] (the seed list's fetch, once, in the background),
+//! [`hardening`] (what a process that holds a seed does first) and [`open_files`] (the limit of
+//! open files a role raises at its start).
 
 pub mod activation_file;
 pub mod announce;
@@ -25,6 +26,7 @@ pub mod indexer;
 #[cfg(test)]
 mod loopback;
 pub mod network;
+pub mod open_files;
 pub mod own_latest;
 pub mod posted_codes;
 pub mod publish;

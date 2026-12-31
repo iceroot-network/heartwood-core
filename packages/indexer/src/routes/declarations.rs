@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::render::{block_identifier, transaction_identifier};
 use super::request::Fields;
-use super::search::{finish, start};
+use super::search::{Where, blob, counted, finish_list, int, start};
 use super::sharing::{read_block, time_ms, validator_at};
 use super::{Answer, Context};
 use crate::declarations::Declared;
@@ -51,26 +51,24 @@ pub fn declarations(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let mut found = source::candidates(connection, &validator, at.height)?;
+        let between = source::declaring(connection, &validator, at.height)?;
+        let mut memos = Where::default();
+        memos.and("t.sender = ?", [blob(&validator.address)]);
+        memos.and("t.memo <> ''", []);
+        memos.and(
+            "t.height >= ? AND t.height <= ?",
+            [int(between.0), int(between.1)],
+        );
+        let total = counted(context, tip, connection, "transactions t", &memos)?;
         // newest first
-        found.reverse();
+        let (current, found) =
+            source::candidates(connection, &validator, between, page.offset, page.limit)?;
         let mut answer = start(context, at)?;
-        if let Some(current) = found.iter().find(|item| item.declared.is_some()) {
+        if let Some(current) = &current {
             answer.insert("current".into(), entry(context, current));
         }
-        let (first, last) = page.window(found.len());
-        let list: Vec<Value> = (found.get(first..last).unwrap_or(&[]))
-            .iter()
-            .map(|item| entry(context, item))
-            .collect();
-        let returned = list.len();
-        answer.insert("declarations".into(), Value::Array(list));
-        finish(
-            &mut answer,
-            &page,
-            returned,
-            u64::try_from(found.len()).unwrap_or(u64::MAX),
-        );
+        let list = found.iter().map(|item| entry(context, item)).collect();
+        finish_list(&mut answer, "declarations", list, &page, total);
         Ok(answer)
     })
 }

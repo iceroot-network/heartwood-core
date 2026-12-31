@@ -591,7 +591,7 @@ transaction_signing_message_length = 93
   their own in an earlier block, and the funds sent to the address (the hash of that key) could never move. Only a key that
   is already an account's own key, second key or earlier proven key counts as in use. The swap gives the key the single
   membership `(account, maker)` and no other. The rows of the table in section 6 of `operations.md`, which name the key a
-  later release's `SWAP` binds, are the source of the two codes and of their order; a node that applied only the
+  `SWAP` binds, are the source of the two codes and of their order; a node that applied only the
   validator-key row would accept a key that another account already holds. When the account has any key, second key
   or multisig record, no key is carried. An account that is multisig from height 1 (a pool account converted
   in the genesis block) therefore makes offers without a carried key.
@@ -942,7 +942,7 @@ changes after creation, and nothing in this layer can increase it. The check may
 incremental form that keeps the per-asset sums up to date in the balance accessors; both give the same verdict. A node that starts, imports records or replays blocks recounts in full; after each block it may check item 1 only for the assets, and over the accounts, that the block changed, which gives the same verdict whenever the invariant held before the block.
 
 The units in escrow are hosted too, so `hosted(X)` is the sum of the balances of X plus the escrow total of X, for ROOT
-as for every other asset (`economics.md` defines `hosted` so, and `state.md` says that the escrow of a later release is one
+as for every other asset (`economics.md` defines `hosted` so, and `state.md` says that the escrow is one
 of the open locks it counts, while `hosted` is accumulated separately from both). ROOT's fees, burns and rewards change `hosted(ROOT)` as `state.md` and `economics.md`
 say (a block reward is issued to the producer: it raises ROOT's `issued` and `hosted`, and the burned part of the block's
 fees lowers `hosted` and raises `burned`); nothing in this file changes them.
@@ -981,7 +981,7 @@ caller, so the rules stay free of clocks and I/O.
 | `slot` | the block's slot, from its header | for `TIME_LOCK_CLAIM`, the slot of the tip plus 1, the earliest slot the next block can have; for `TIME_LOCK_TRANSFER`, the last slot of the round of the pool's clock slot, never below the slot of the tip plus 1 (the bound of the collation, so a transfer that the collation would leave out is refused at admission as `unlock_not_in_future`) | for `TIME_LOCK_CLAIM`, the slot of the tip plus 1; for `TIME_LOCK_TRANSFER`, the last slot of the round of the relay clock's slot, above which no slot the forger can sign lies (the collation request does not carry the forger's validator); a transfer that was admitted under an earlier clock slot and whose unlock slot is not after that slot stays in the pool and is left out of the candidate | `TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM` |
 | `height` | H | tip + 1 | tip + 1 | `HTLC_LOCK`, `SWAP` |
 | `finalized_height` | the finalized height computed over the chain up to and including the parent block | the tip's finalized height | the tip's finalized height | `HTLC_CLAIM`, `HTLC_REFUND` |
-| `paused` | whether the block is paused: its own round less the round of the last advance of the finalized height as stored after its parent, against the pause threshold | the same test with the round of the current slot by the node's clock and the last-advance round at its tip | the same test with the round of the block being built | the pause filter |
+| `paused` | whether the block is paused: its own round less the round of the last advance of the finalized height as stored after its parent, against the pause threshold | the same test with the round of the current slot by the node's clock and the last-advance round at its tip | the relay's pool applies the same test again when it chooses the candidates, with the round of the current slot by its clock (never one before the tip's round) and the last-advance round at its tip; the forger applies no pause test and puts in the block what it is given | the pause filter |
 | `chain` | the chain binding: chain id and genesis hash | the same | the same | `ASSET_CREATE`, `SWAP` (and the signing messages of every transaction) |
 | in force | whether each feature of section 7, with the parameters of its entry, has taken effect at the block: its entry is in force from the first block at or after the entry's height that opens a round (section 7) | judged for the next block: the block at height tip + 1 in the slot of the tip plus 1 | judged for the block being built, at its own slot; the collation re-checks every pool transaction | the decoder (`reserved_type`, `asset_not_accepted`), the fee floor and the rules that read a parameter |
 
@@ -1193,18 +1193,35 @@ burned instead of credited, which raises ROOT's `issued` and `burned` by the sha
   this layer's kinds only `HTLC_CLAIM` and `HTLC_REFUND` are admitted; a transaction admitted before the pause and not
   allowed during it waits in the pool.
 - **Work on balances.** An account's balances are one record, so a write to it costs in proportion to the assets it
-  holds, a number anyone can raise for any account. The pool refuses a transaction (`too_many_balance_rows`) when the
-  accounts it writes (its sender, the recipients of a transfer or of a creation's list, the maker of a swap, the
-  recipient or sender of the escrow entries a claim or a refund closes) hold more than 4,096 balance rows in all, and
-  a collation leaves such a transaction out and removes it with the later transactions of its sender. This is a rule of
-  this node's pool, not of a block: a block that carries such a transaction is judged by the rules of the operation
-  alone.
+  holds, a number anyone can raise for any account. Everything in this item is a rule of this node's pool and of the
+  blocks it builds, and no rule of a block: a block that carries any of these transactions is judged by the rules of the
+  operation alone.
+  - **What is counted.** The balance rows of each account a transaction writes, once for each credit: each line of a
+    transfer, each entry of a creation's list, the maker of a swap, the holder of a claimed name, the account that each
+    escrow entry of a claim or a refund pays. An account named in 256 lines counts 256 times. The sender's own rows count
+    once, once more for each credit to itself, and once for each entry of a time lock.
+  - **The limit** is 4,096 rows. A transaction is refused (`too_many_balance_rows`) when the rows of the other accounts,
+    with the sender's own for at most half of the limit, pass it, and a collation leaves such a transaction out and
+    removes it with the later transactions of its sender. The sender's own rows alone therefore refuse nothing: an account
+    that holds more than 4,096 assets can always send, burn, exit or lock them, and so come below the limit.
+  - **Claims and refunds** (`TIME_LOCK_CLAIM`, `HTLC_CLAIM`, `HTLC_REFUND`, `NAME_CLAIM`) are never refused for rows. The
+    account they pay is not chosen by who sends them, and a hash lock that is not claimed before its expiry goes back to
+    its sender.
+  - **Bounds on what is taken over the limit.** One sender may have 16 transactions waiting that pass the limit with all
+    their rows counted, of at most 614,400 rows together (150 x 4,096; `allowedSenders` have no such bound); the next one finds no room (`sender_pool_limit`)
+    until a block has taken some. A collation takes at most `block.maxTransactions` x 4,096 rows of such transactions, and
+    as many again of hash-lock claims and refunds, which nothing else can therefore hold up. A transaction that passes
+    such a bound on its own is taken as the one of its kind: one waiting for each sender, and in a block one among the
+    hash-lock claims and refunds and one among the others. What finds no place in a block stays in the pool for a later
+    one, with the later transactions of its sender.
 - **An exit of ROOT** is refused at admission with the same code as in a block (`root_cannot_exit`).
-- **Collation.** A forger builds the next block by applying pool transactions to a scratch state in order and
-  skipping any that fail, with the context of the block being built (section 10): its actual slot, height
-  tip + 1, the tip's finalized height and the pause test with the round of the block it assembles. A swap and a maker transaction
-  that race never both enter a block, and no transaction admitted under `slot(tip) + 1` enters a block whose
-  actual slot refuses it.
+- **Collation.** The relay's pool chooses the transactions of the next block for the forger by applying pool
+  transactions to a scratch state in order and skipping any that fail, with the context of the block being built
+  (section 10): its actual slot, height tip + 1, the tip's finalized height and the pause test with the round of the
+  current slot by the relay's clock (never one before the tip's round) and the last-advance round at its tip. The
+  forger applies no pause test of its own and puts in the block what it is given, cut only at the block's limits.
+  A swap and a maker transaction that race never both enter a block, and no transaction admitted under
+  `slot(tip) + 1` enters a block whose actual slot refuses it.
 
 ## 14. Digest, records and undo
 

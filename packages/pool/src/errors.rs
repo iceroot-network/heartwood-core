@@ -72,8 +72,9 @@ impl PoolCode {
         }
     }
 
-    /// Whether the transaction was valid but not admitted for lack of room: the API reports it as
-    /// an `excess` and not as an invalid transaction.
+    /// Whether the transaction was not admitted for lack of room (valid, or at its sender's next
+    /// nonce, where the room is judged before the view): the API reports it as an `excess` and not
+    /// as an invalid transaction.
     pub const fn is_excess(self) -> bool {
         matches!(self, PoolCode::PoolFull | PoolCode::ExceedsMaxCount)
     }

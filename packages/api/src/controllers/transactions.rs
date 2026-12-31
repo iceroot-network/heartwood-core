@@ -70,12 +70,15 @@ struct Invalid {
     index: usize,
     id: Option<[u8; 32]>,
     refusal: String,
+    /// The pool's text, where the code alone does not say what to do.
+    description: Option<String>,
 }
 
 impl Invalid {
     fn value(&self) -> Value {
-        let error =
+        let mut error =
             ApiError::new(ApiCode::TransactionRefused).with("refusal", self.refusal.as_str());
+        error.description.clone_from(&self.description);
         let mut object = Map::new();
         object.insert("index".into(), json!(self.index));
         if let Some(id) = &self.id {
@@ -181,6 +184,7 @@ pub async fn submit(context: &ApiContext, fields: &Fields, client: ClientKey) ->
                 index,
                 id: None,
                 refusal,
+                description: None,
             }),
             Ok(transaction) => {
                 let id = transaction.id().0;
@@ -189,6 +193,7 @@ pub async fn submit(context: &ApiContext, fields: &Fields, client: ClientKey) ->
                         index,
                         id: Some(id),
                         refusal: "already_confirmed".into(),
+                        description: None,
                     });
                 } else {
                     offered.push((index, id));
@@ -230,6 +235,8 @@ pub async fn submit(context: &ApiContext, fields: &Fields, client: ClientKey) ->
                     index,
                     id: Some(id),
                     refusal: refused.refusal.reason.to_owned(),
+                    description: (refused.refusal.reason == "too_many_balance_rows")
+                        .then(|| refused.refusal.message.clone()),
                 });
             }
         }

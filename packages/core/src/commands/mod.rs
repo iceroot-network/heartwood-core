@@ -421,6 +421,20 @@ fn unconfirmed(error: &dyn std::any::Any) -> bool {
     process(error.downcast_ref()) || process(role)
 }
 
+/// Refuse the start of `instance` under the built-in supervisor from a systemd service that stops
+/// it ([`systemctl::check_caller`]), before anything is stopped. Test seam (feature
+/// `test-program`): `HEARTWOOD_TEST_CGROUP` names the file read for `/proc/self/cgroup`.
+pub(crate) fn check_caller(instance: &Instance) -> Result<(), ProcessError> {
+    let file = PathBuf::from("/proc/self/cgroup");
+    #[cfg(feature = "test-program")]
+    let file = std::env::var_os("HEARTWOOD_TEST_CGROUP").map_or(file, PathBuf::from);
+    let cgroup = std::fs::read_to_string(file).unwrap_or_default();
+    systemctl::check_caller(&cgroup).map_err(|reason| ProcessError::Refused {
+        name: instance.name(),
+        reason,
+    })
+}
+
 /// Start `instance` under its supervisor, the node run as `<program> <role> run --token <token>
 /// --network <network>` and `args`, as a daemon or not; a daemon's start is said unless `quiet`.
 pub(crate) fn start(
@@ -440,6 +454,9 @@ pub(crate) fn start(
     ];
     argv.extend(["run", "--token", token, "--network", network].map(OsString::from));
     argv.extend(args);
+    if daemon {
+        check_caller(instance)?;
+    }
     process::start(instance, &argv, &Vec::new(), daemon)?;
     if daemon {
         let row = process::confirm_start(instance)?;
@@ -637,6 +654,7 @@ pub(crate) fn manage(role: Role, command: Manage) -> ExitCode {
                     e => e,
                 })?;
                 // Checked before anything is stopped, as the role's own start checks.
+                check_caller(i)?;
                 start_checks(i, &argv, None)?;
                 let _held = heartwood_cli::supervisor::signals::Held::new();
                 process::stop(i)?;

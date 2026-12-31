@@ -11,7 +11,10 @@
 //!    `<binary>.d/update/<tag>/`. The unpacked binary is asked what it is (`version --verbose`:
 //!    its release, no features, its store schema and, since it is stated, its index schema).
 //! 4. Before anything stops: each role to restart must run this file and pass its start checks,
-//!    the new binary must parse its command line (`internal parse-argv`), the version floor in
+//!    the new binary must parse its command line (`internal parse-argv`, which also refuses a
+//!    start whose `app.json` the new binary would refuse for a package listed twice in a profile
+//!    or for its peer-to-peer options, such as an address range in `whitelist`, so that the update
+//!    of a role that runs with such a file stops here), the version floor in
 //!    force must admit the new version, and a store or index schema change needs `--yes`. An
 //!    indexer whose index the binary to be run does not read, or whose index cannot be read, is
 //!    left as it is and named, and the other roles go on (`unread_index`).
@@ -41,7 +44,7 @@ use heartwood_database::{Reader, Settings};
 use heartwood_kernel::{Clock, SystemClock};
 use heartwood_update::channel::Channel;
 use heartwood_update::decide::{self, Installed, Step};
-use heartwood_update::record::InstalledRecord;
+use heartwood_update::record::{InstalledRecord, SEEN_NAME, SeenChannels};
 use heartwood_update::staging::{self, DirSource, Source, StagedRelease};
 use heartwood_update::swap::{self, InstallRequest, KeepOld};
 use heartwood_update::{ReleaseTag, TrustedKeys, UpdateError, facts, hex, sha256_file};
@@ -121,7 +124,9 @@ pub struct Update {
 pub enum Internal {
     /// Check the stopped store against this release and offer a guarded rollback.
     OfferRollback(super::snapshot::RollbackFlags),
-    /// Exit 0 when this binary parses the command line after `--` (the program first), 2 when not.
+    /// Exit 0 when this binary parses the command line after `--` (the program first), 2 when not,
+    /// or when it is a role's start or run whose `app.json` lists a package twice in a profile or
+    /// holds peer-to-peer options that a relay or core refuses (this binary would not start it).
     ParseArgv {
         /// The command line.
         #[arg(last = true, num_args = 0.., allow_hyphen_values = true)]
@@ -139,12 +144,77 @@ pub fn run_internal(command: Internal) -> ExitCode {
         Internal::OfferRollback(_) => return ExitCode::FAILURE,
     };
     match super::parse(argv) {
-        Ok(_) => ExitCode::SUCCESS,
+        Ok(command) => match app_refusal(&command) {
+            None => ExitCode::SUCCESS,
+            Some(why) => {
+                eprintln!("{why}");
+                ExitCode::from(2)
+            }
+        },
         Err(error) => {
             eprintln!("{}", error.render().to_string().trim_end());
             ExitCode::from(2)
         }
     }
+}
+
+/// The role and the instance of the start or run of a role that `command` is, if it is one.
+fn started(command: &super::Command) -> Option<(Role, heartwood_cli::instance::InstanceFlags)> {
+    use super::Command as C;
+    use super::core::CoreCommand as Co;
+    use super::forger::{ForgerCommand as F, run_instance};
+    use super::indexer::IndexerCommand as I;
+    use super::relay::RelayCommand as R;
+    Some(match command {
+        C::Relay(R::Run(run)) => (Role::Relay, run.instance()),
+        C::Relay(R::Start(start)) => (Role::Relay, start.run.instance()),
+        C::Core(Co::Run(run)) => (Role::Core, run.relay.instance()),
+        C::Core(Co::Start(start)) => (Role::Core, start.run.relay.instance()),
+        C::Forger(F::Run(run)) => (Role::Forger, run_instance(run)),
+        C::Forger(F::Start(start)) => (Role::Forger, run_instance(&start.run)),
+        C::Indexer(I::Run(run)) => (Role::Indexer, run.instance()),
+        C::Indexer(I::Start(start)) => (Role::Indexer, start.run.instance()),
+        _ => return None,
+    })
+}
+
+/// For `internal parse-argv`: the refusal of a role's start `command` whose `app.json` lists a
+/// package twice in a profile, which this binary refuses to start since 0.2.3 (the relay read
+/// the last entry, the forger the first), or whose peer-to-peer options a relay or core refuses,
+/// such as an address range in `whitelist` or `blacklist`, which 0.2.1 started with. An earlier
+/// binary that updates to this one asks before anything stops, so a role that runs with such a
+/// file is left running and the text says what to change. The options are read without the
+/// variables, which the role's own start may see otherwise. Any other trouble with the file is
+/// left to that start.
+fn app_refusal(command: &super::Command) -> Option<String> {
+    use crate::config::Package;
+    use heartwood_kernel::config::{Env, Role as Profile, app};
+    let (role, flags) = started(command)?;
+    let env = |name: &str| std::env::var(name).ok();
+    let (home, cwd) = (std::env::home_dir(), std::env::current_dir());
+    let (home, cwd) = (home.unwrap_or_default(), cwd.unwrap_or_default());
+    let instance = heartwood_cli::instance::resolve(role, &flags, &env, &home, &cwd).ok()?;
+    let profile = match role {
+        Role::Relay => Profile::Relay,
+        Role::Forger => Profile::Forger,
+        Role::Core => Profile::Core,
+        Role::Indexer => Profile::Indexer,
+    };
+    let why = match app::load(&instance.paths.config, profile) {
+        Err(twice @ app::AppConfigError::Twice { .. }) => twice.to_string(),
+        Ok(app) if matches!(role, Role::Relay | Role::Core) => {
+            let named = |p: &&app::PluginEntry| Package::named(&p.package) == Some(Package::P2p);
+            let entry = app.plugins.iter().find(named)?;
+            let refused = crate::options::p2p(&entry.options, &Env::default()).err()?;
+            format!("{refused}: correct it")
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "{}: {why}, then run the update again: this release does not start the {} with that file; nothing was stopped",
+        instance.paths.config.join("app.json").display(),
+        role.name()
+    ))
 }
 
 /// Run `update`.
@@ -234,11 +304,8 @@ impl Run {
         // Refuse a pre-existing directory that others can redirect or write to.
         let uid = self.target.metadata().map_err(message)?.uid();
         for path in [&self.data_root, &self.update_dir()] {
-            if path.try_exists().map_err(message)? {
-                let meta = path.symlink_metadata().map_err(message)?;
-                if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
-                    return Err(format!("{}: expected a private directory", path.display()));
-                }
+            if path.try_exists().map_err(message)? && !private_dir(path, uid) {
+                return Err(format!("{}: expected a private directory", path.display()));
             }
         }
         let _lock = heartwood_update::lock::acquire(&self.update_dir()).map_err(message)?;
@@ -260,7 +327,8 @@ impl Run {
                 let named = u.restart_relay || u.restart_forger || u.restart_core;
                 if u.restart || named || u.restart_indexer {
                     let index = index_schema(&output(&self.target, &["version", "--verbose"])?);
-                    self.restart(&self.target, index, &|| Ok(()), &|| Ok(()), say)?;
+                    let none = || Ok::<(), String>(());
+                    self.restart(&self.target, index, &none, &none, &none, say)?;
                 } else {
                     self.name_stopped(&[], &[], say);
                 }
@@ -286,11 +354,39 @@ impl Run {
         done
     }
 
-    /// The network's channel file, checked.
+    /// The network's channel file, checked, and refused when it was issued before the newest one
+    /// accepted here (`channel-seen.json`), which a newer one replaces. A record that is missing,
+    /// damaged or cannot be read is a warning and is written anew; `--check` writes it only where an
+    /// update has made the private directories. Writing it never stops the run.
     fn channel(&self) -> Result<Channel, String> {
         let mut source = self.source("channel")?;
         let channel = Channel::fetch(source.as_mut(), &self.keys, &self.network, now());
-        channel.map_err(|e| format!("could not check for updates: {e}"))
+        let channel = channel.map_err(|e| format!("could not check for updates: {e}"))?;
+        let dir = self.update_dir();
+        let file = dir.join(SEEN_NAME).display().to_string();
+        let mut seen = SeenChannels::read(&dir).unwrap_or_else(|e| {
+            eprintln!("warning: {file} cannot be read ({e}): it is written anew");
+            SeenChannels::default()
+        });
+        let changed = match seen.admit(&channel) {
+            Err(e @ UpdateError::ChannelOlder { .. }) => {
+                return Err(format!(
+                    "could not check for updates: {e}. The newest file accepted is recorded in {file}: check where the channel file comes from (a `--release-dir` copy may be behind) and run again once it is current; delete that file only if you know the older channel file is the right one"
+                ));
+            }
+            changed => changed.unwrap_or(false),
+        };
+        let private = || {
+            let mine = |uid| [&self.data_root, &dir].iter().all(|p| private_dir(p, uid));
+            self.target.metadata().is_ok_and(|meta| mine(meta.uid()))
+        };
+        if changed
+            && (!self.update.check || private())
+            && let Err(e) = seen.write(&dir)
+        {
+            eprintln!("warning: {e}: the newest channel file accepted is not remembered");
+        }
+        Ok(channel)
     }
 
     /// `--check`: the newest release against the installed one.
@@ -336,19 +432,32 @@ impl Run {
         ));
         let dir = self.update_dir();
         let target = &self.target;
+        let request = || InstallRequest {
+            target,
+            staged: binary,
+            update_dir: &dir,
+            tag,
+            previous_tag: from,
+            now: now(),
+        };
+        // The copy beside the binary is made before anything stops: a disk without room for it
+        // refuses the update with the roles running on.
+        let new = std::cell::RefCell::new(None);
+        let write = || {
+            let file = swap::write_beside(&request());
+            let refused = |e| format!("the binary was not replaced: {e}: nothing was stopped");
+            *new.borrow_mut() = Some(file.map_err(refused)?);
+            Ok(())
+        };
         // The earlier `heartwood.prev` and record are kept until the run ends, so that undoing a
         // failed restart puts them back too and `update --rollback` still works.
         let swapped = std::cell::RefCell::new(None);
         let swap_in = || {
-            let request = InstallRequest {
-                target,
-                staged: binary,
-                update_dir: &dir,
-                tag,
-                previous_tag: from,
-                now: now(),
-            };
-            let done = swap::install_keeping(&request, KeepOld::LinkOrCopy);
+            // The offer that runs the staged binary is over: the staged files make room for the swap.
+            let _ = staged.staging.remove();
+            let new = new.borrow();
+            let new = new.as_ref().ok_or("the new binary was not written")?;
+            let done = swap::install_written(&request(), KeepOld::LinkOrCopy, new);
             done.map(|i| *swapped.borrow_mut() = Some(i))
                 .map_err(message)
         };
@@ -356,7 +465,8 @@ impl Run {
             Some(swapped) => swapped.put_back(&dir).map_err(message),
             None => Err("the binary was not replaced".to_owned()),
         };
-        let restarted = self.restart(binary, index_schema(&text), &swap_in, &swap_back, say)?;
+        let index = index_schema(&text);
+        let restarted = self.restart(binary, index, &write, &swap_in, &swap_back, say)?;
         say(format!("installed {tag} at {}", self.target.display()));
         self.print_json(&format!(
             r#"{{"installed":"{tag}","previous":"{installed}","restarted":{restarted:?}}}"#
@@ -450,7 +560,8 @@ impl Run {
             Some(kept) => kept.put_back(&dir).map_err(message),
             None => Err("the binary was not replaced".to_owned()),
         };
-        let restarted = self.restart(&prev, index_schema(&text), &swap_in, &swap_back, say)?;
+        let index = index_schema(&text);
+        let restarted = self.restart(&prev, index, &|| Ok(()), &swap_in, &swap_back, say)?;
         let target = self.target.display();
         say(format!("rolled back to {back} at {target}"));
         self.print_json(&format!(
@@ -460,11 +571,13 @@ impl Run {
     }
 
     /// The roles to restart, their pre-flights against the binary `new` (which reads index schema
-    /// `index`), the question, and the restart around `swap_in`; the names of the roles restarted.
+    /// `index`), the question, `ready` (what is made before anything stops), and the restart around
+    /// `swap_in`; the names of the roles restarted.
     fn restart(
         &self,
         new: &Path,
         index: u32,
+        ready: &dyn Fn() -> Result<(), String>,
         swap_in: &dyn Fn() -> Result<(), String>,
         swap_back: &dyn Fn() -> Result<(), String>,
         say: &mut dyn FnMut(String),
@@ -552,6 +665,7 @@ impl Run {
         if let Some(line) = std::env::var_os("HEARTWOOD_TEST_AT_QUESTION") {
             let _ = Command::new("sh").arg("-c").arg(line).status();
         }
+        ready()?;
         let prepare = || {
             for profile in &self.profiles {
                 retire_copies(profile)?;
@@ -718,21 +832,23 @@ impl Run {
 
     /// Refuse a release whose version the version floor in force on this network refuses; without
     /// the network's files to judge by, refuse unless `--yes`. The floor in force is the one at the
-    /// relay's tip, read from its API, else from its store. Without a tip an install is judged by
-    /// the last floor scheduled; a rollback (whose relay is usually stopped because the new release
-    /// did not come up) is refused only by the floor in force from the first height, and a later
-    /// floor that refuses it needs `--yes`, since whether it is in force is not known.
+    /// relay's tip, the higher of what its API and its store read. Without a tip an install is
+    /// judged by the last floor scheduled; a rollback (whose relay is usually stopped because the
+    /// new release did not come up) is refused only by the floor in force from the first height,
+    /// and a later floor that refuses it needs `--yes`, since whether it is in force is not known.
     fn floor(&self, version: &str) -> Result<(), String> {
         use heartwood_cli::doctor::seams::NodeView;
         use heartwood_cli::seams::NodeApi;
         let Some(relay) = self.profiles.first() else {
             return self.unless_yes("no relay instance to read the version floor from");
         };
-        let tip = super::all::api_address(relay)
+        // The higher of the two: the API on the relay's port may be another process while the
+        // relay is stopped, and a tip it reports below the store's would hide a floor in force.
+        let api_tip = super::all::api_address(relay)
             .ok()
             .and_then(|api| super::all::loopback().last_block(api).ok())
-            .map(|block| block.height)
-            .or_else(|| store_tip(relay));
+            .map(|block| block.height);
+        let tip = api_tip.max(store_tip(relay));
         let view = crate::doctor_view::CoreNodeView::from_process();
         let facts = |height| {
             #[cfg(feature = "test-program")]
@@ -1038,6 +1154,12 @@ fn plain_step(
         }
         decided => decided.map(|step| (step, None)).map_err(message),
     }
+}
+
+/// Whether `path` is a directory of the user `uid` that no one else can write to.
+fn private_dir(path: &Path, uid: u32) -> bool {
+    let meta = path.symlink_metadata();
+    meta.is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
 }
 
 /// Whether a release `newest` is an update for the `installed` stamp, and the line that says so: a

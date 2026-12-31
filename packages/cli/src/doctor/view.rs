@@ -41,12 +41,14 @@ use crate::doctor::seams::{
 };
 use crate::doctor::sources::api::{
     self, ApiBlock, ApiConfiguration, ApiContext, ApiNetwork, ApiNetworkStatus, ApiPeers,
-    ApiStatus, ApiSyncing,
+    ApiStatus, ApiSyncing, ApiValidator,
 };
 use crate::doctor::sources::fs::{ReadableRoots, SigningRecordFacts};
 use crate::doctor::sources::logs::{self, CaptureWindow, LogContext, LogFiles, LogWindow};
 use crate::doctor::sources::probes::{ChronyTracking, FirewallServices, NtpState, UfwConf};
-use crate::doctor::sources::procfs::{BlockDevice, MemInfo, MountRow, ProcStatus, SocketRow};
+use crate::doctor::sources::procfs::{
+    BlockDevice, MemInfo, MountRow, OpenFilesLimit, ProcStatus, SocketRow,
+};
 use crate::doctor::sources::{ParseError, probes, procfs};
 use crate::doctor::{DoctorOptions, DoctorScope};
 use crate::seams::{Role, StatusRow};
@@ -493,6 +495,10 @@ pub trait View {
     fn role_status(&self, role: Role) -> Result<&ProcStatus, Unknown>;
     /// A running role's socket inodes, from `/proc/<pid>/fd`.
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown>;
+    /// A running role's limit of open files, from `/proc/<pid>/limits`.
+    fn role_open_files(&self, role: Role) -> Result<OpenFilesLimit, Unknown>;
+    /// The open files the relay's or the indexer's connection limits need, through its loader.
+    fn open_files_needed(&self, role: Role) -> Result<u64, Unknown>;
     /// How a running role's listening sockets are told in the socket table: by the inodes of its
     /// descriptors ([`View::role_socket_inodes`]) or, for a relay whose descriptors this user may
     /// not read, by the user id of its `/proc/<pid>/status`. A relay makes itself not dumpable to
@@ -547,6 +553,9 @@ pub trait View {
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown>;
     /// A registered validator's address from the local relay, when available.
     fn validator_address(&self, name: &str) -> Option<String>;
+    /// The status on the chain of the validator `validator` (an address or a registered name),
+    /// from `POST /validator`.
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown>;
 
     /// A role's log in the window.
     fn log(&self, role: Role) -> Result<&LogWindow, Unknown>;
@@ -593,6 +602,8 @@ struct Cells {
     processes: [Slot<ProcessFacts>; Role::ALL.len()],
     indexer: Slot<Vec<String>>,
     statuses: [Slot<ProcStatus>; Role::ALL.len()],
+    open_files: [Slot<OpenFilesLimit>; Role::ALL.len()],
+    open_files_needed: [Slot<u64>; Role::ALL.len()],
     inodes: Pair<Vec<u64>>,
     relay: Slot<RelayFacts>,
     forger: Slot<ForgerFacts>,
@@ -1003,6 +1014,37 @@ impl View for Gathered<'_> {
         slot.map_or(Err(Unknown::new(Source::Proc, Reason::Unreadable)), get)
     }
 
+    fn role_open_files(&self, role: Role) -> Result<OpenFilesLimit, Unknown> {
+        let slot = self.cells.open_files.get(at(role)).map(|slot| {
+            slot.get_or_init(|| {
+                let pid = self.pid(role, Source::Proc)?;
+                self.proc(
+                    ProcFile::PidLimits(pid),
+                    Source::Proc,
+                    procfs::parse_open_files,
+                )
+            })
+        });
+        slot.map_or(Err(Unknown::new(Source::Proc, Reason::Unreadable)), get)
+            .copied()
+    }
+
+    fn open_files_needed(&self, role: Role) -> Result<u64, Unknown> {
+        let slot = self.cells.open_files_needed.get(at(role)).map(|slot| {
+            slot.get_or_init(|| {
+                self.time(Source::Config)?;
+                self.loaders_allowed()?;
+                let need = self
+                    .world
+                    .node()
+                    .open_files_needed(&self.scope.instance(role));
+                need.map_err(|error| Unknown::from_node(Source::Config, &error))
+            })
+        });
+        slot.map_or(Err(Unknown::new(Source::Config, Reason::Unreadable)), get)
+            .copied()
+    }
+
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown> {
         let [relay, forger] = &self.cells.inodes;
         let slot = if role == Role::Forger { forger } else { relay };
@@ -1217,6 +1259,11 @@ impl View for Gathered<'_> {
     fn validator_address(&self, name: &str) -> Option<String> {
         self.api_network_status().ok()?;
         api::validator_address(&self.api_context().ok()?, self.api_network().ok()?, name)
+    }
+
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown> {
+        self.api_network_status()?;
+        api::read_validator(&self.api_context()?, self.api_network()?, validator)
     }
 
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {

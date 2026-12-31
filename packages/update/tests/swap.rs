@@ -281,6 +281,63 @@ fn an_install_undone_after_its_swap_keeps_the_earlier_rollback_copy_and_record()
     assert_eq!(fs::read(&setup.target).unwrap(), NEW);
 }
 
+/// The dot files in the update directory: the temporary names of a record, its second name.
+fn update_dir_leftovers(setup: &Setup) -> Vec<String> {
+    fs::read_dir(&setup.update_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.'))
+        .collect()
+}
+
+/// The undo of an install needs no room on the disk: the earlier record is kept under a second
+/// name until the run ends and is put back by a rename. Here no record can be written (a directory
+/// holds the record's temporary name), as on a full disk.
+#[test]
+fn an_install_is_undone_where_no_record_can_be_written() {
+    const THIRD: &[u8] = b"#!/bin/sh\necho third heartwood\n";
+    let setup = setup();
+    let first = setup.install(KeepOld::LinkOrCopy).unwrap();
+    fs::write(&setup.staged, THIRD).unwrap();
+    let (release, previous) = (tag("v0.1.0-testnet.4"), tag("v0.1.0-testnet.3"));
+    let request = InstallRequest {
+        target: &setup.target,
+        staged: &setup.staged,
+        update_dir: &setup.update_dir,
+        tag: &release,
+        previous_tag: Some(&previous),
+        now: 1_797_014_000,
+    };
+    let blocked = (setup.update_dir).join(format!(".installed.json.{}", std::process::id()));
+    let installed = install_keeping(&request, KeepOld::LinkOrCopy).unwrap();
+    fs::create_dir(&blocked).unwrap();
+    let undone = installed.put_back(&setup.update_dir);
+    drop(installed);
+    fs::remove_dir(&blocked).unwrap();
+    undone.unwrap();
+    assert_eq!(fs::read(&setup.target).unwrap(), NEW);
+    assert_eq!(fs::read(prev_path(&setup.target)).unwrap(), OLD);
+    let record = InstalledRecord::read(&setup.update_dir).unwrap();
+    assert_eq!(record, Some(first.clone()));
+    assert!(setup.leftovers().is_empty(), "{:?}", setup.leftovers());
+    let left = update_dir_leftovers(&setup);
+    assert!(left.is_empty(), "{left:?}");
+    // A reinstall undone the same way: only the record is put back.
+    fs::write(&setup.staged, NEW).unwrap();
+    let installed = setup.reinstall(1_797_015_000);
+    fs::create_dir(&blocked).unwrap();
+    let undone = installed.put_back(&setup.update_dir);
+    drop(installed);
+    fs::remove_dir(&blocked).unwrap();
+    undone.unwrap();
+    assert_eq!(
+        InstalledRecord::read(&setup.update_dir).unwrap(),
+        Some(first)
+    );
+    let left = update_dir_leftovers(&setup);
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[test]
 fn rollback_is_refused_without_prev_or_with_a_changed_prev() {
     let setup = setup();
@@ -488,6 +545,11 @@ fn an_install_removes_the_temporary_files_a_stopped_update_left() {
     }
     fs::write(bin.join(".heartwood.notes"), b"kept").unwrap();
     fs::write(bin.join(format!(".heartwood.other.{GONE}")), b"kept").unwrap();
+    // The second name of an earlier record, kept by an install for its undo.
+    fs::create_dir_all(&setup.update_dir).unwrap();
+    let saved = format!(".installed.json.saved.{GONE}");
+    fs::write(setup.update_dir.join(&saved), b"{}").unwrap();
+    fs::write(setup.update_dir.join(".installed.json.notes"), b"kept").unwrap();
     setup.install(KeepOld::LinkOrCopy).unwrap();
     let mut left = setup.leftovers();
     left.sort();
@@ -495,6 +557,7 @@ fn an_install_removes_the_temporary_files_a_stopped_update_left() {
         left,
         [".heartwood.notes", &format!(".heartwood.other.{GONE}")]
     );
+    assert_eq!(update_dir_leftovers(&setup), [".installed.json.notes"]);
 }
 
 /// A `.saved` file is the `heartwood.prev` an install set aside. When it, and not `heartwood.prev`,

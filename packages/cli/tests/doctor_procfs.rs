@@ -18,8 +18,8 @@ use heartwood_cli::doctor::seams::{
 use heartwood_cli::doctor::sources::ParseError;
 use heartwood_cli::doctor::sources::procfs::{
     BlockDevice, HostProc, MountRow, TcpState, doctor_mcp_servers, is_doctor_mcp, parse_meminfo,
-    parse_mountinfo, parse_net_tcp, parse_os_release, parse_rotational, parse_stat_start,
-    parse_status, socket_inodes,
+    parse_mountinfo, parse_net_tcp, parse_open_files, parse_os_release, parse_rotational,
+    parse_stat_start, parse_status, socket_inodes,
 };
 use heartwood_cli::doctor::view::{Gathered, Reason, View};
 use heartwood_cli::doctor::{DoctorOptions, HostWorld};
@@ -358,6 +358,8 @@ fn the_host_proc_reads_this_hosts_tables() {
     assert!(pids.windows(2).all(|pair| pair[0] < pair[1]));
     let cmdline = proc.read(ProcFile::PidCmdline(pid)).unwrap();
     assert!(!is_doctor_mcp(&cmdline));
+    let files = parse_open_files(&proc.read(ProcFile::PidLimits(pid)).unwrap()).unwrap();
+    assert!(files.soft > 0 && files.soft <= files.hard, "{files:?}");
     let gone = proc.read(ProcFile::PidStatus(u32::MAX));
     assert_eq!(gone, Err(FsError::Io(std::io::ErrorKind::NotFound)));
 }
@@ -598,4 +600,21 @@ impl World for SlowReads<'_> {
     fn clock(&self) -> &dyn Clock {
         self.0.clock()
     }
+}
+
+#[test]
+fn the_limit_of_open_files_is_read_from_its_row() {
+    let limits =
+        b"Limit                     Soft Limit           Hard Limit           Units     \n\
+Max cpu time              unlimited            unlimited            seconds   \n\
+Max open files            256                  1048576              files     \n\
+Max locked memory         8388608              8388608              bytes     \n";
+    let files = parse_open_files(limits).unwrap();
+    assert_eq!((files.soft, files.hard), (256, 1_048_576));
+    let open = b"Max open files            unlimited            unlimited            files\n";
+    let files = parse_open_files(open).unwrap();
+    assert_eq!((files.soft, files.hard), (u64::MAX, u64::MAX));
+    assert!(parse_open_files(b"Max cpu time  unlimited  unlimited  seconds\n").is_err());
+    assert!(parse_open_files(b"Max open files  many  1024  files\n").is_err());
+    assert!(parse_open_files(b"").is_err());
 }

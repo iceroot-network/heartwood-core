@@ -352,6 +352,33 @@ class Recover(unittest.TestCase):
                 F.check_recover(broken_recover(edit))
             self.assertIn(text, str(raised.exception))
 
+    def test_the_anchor_is_the_tip_at_the_release_step_on_every_counted_relay(self):
+        # docs/finality.md 14.2, Anchor bound: the release anchors at the tip of the halted chain when it is cut, and
+        # recovery_check.py refuses an anchor below the facts' tip
+        recipe = F.load(path("recover"))
+        steps = recipe["steps"]
+        note = next(s for s in steps if s["do"]["action"] == "note-anchor")
+        release = next(s for s in steps if s["do"]["action"] == "release-step")
+        self.assertEqual(note["at"], release["at"])
+        self.assertLess(steps.index(note), steps.index(release))
+        self.assertEqual(sorted(note["do"]["nodes"]), sorted(recipe["chain"]["release"]["counted"]["survivors"]))
+        self.assertIn("tip at the release step", note["do"]["rule"])
+        self.assertIn("tip at the release step", recipe["chain"]["release"]["record"]["anchor"])
+
+        def at_the_stop(r):
+            next(s for s in r["steps"] if s["do"]["action"] == "note-anchor")["at"] = {"round": 1, "slot": 52}
+
+        def after_the_release(r):
+            next(s for s in r["steps"] if s["do"]["action"] == "note-anchor")["at"] = {"round": 2, "slot": 8}
+
+        def on_one_relay(r):
+            next(s for s in r["steps"] if s["do"]["action"] == "note-anchor")["do"]["nodes"] = ["A"]
+
+        for edit in (at_the_stop, after_the_release, on_one_relay):
+            with self.assertRaises(F.RecipeError) as raised:
+                F.check_recover(broken_recover(edit))
+            self.assertIn("the anchor H is the tip at the release step", str(raised.exception))
+
     def test_the_record_is_round_3_set_id_2_and_the_lead_is_one_round(self):
         for edit, text in ((lambda r: r["chain"]["release"]["record"].update(round=2), "round 3 with set id 2"),
                            (lambda r: r["chain"]["release"]["record"].update(setId=1), "round 3 with set id 2"),

@@ -5,11 +5,10 @@ use serde_json::{Map, Value};
 
 use super::render::{block_identifier, transaction_identifier};
 use super::request::Fields;
-use super::search::{finish, start};
+use super::search::{Where, blob, counted, finish_list, int, start};
 use super::sharing::{read_block, terms_json, time_ms, time32, validator_at};
 use super::{Answer, Context};
 use crate::source::{self, Declared1};
-use crate::terms;
 
 fn entry(context: &Context, item: &Declared1) -> Value {
     let declaration = &item.declaration;
@@ -47,27 +46,22 @@ pub fn terms(context: &Context, fields: &Fields) -> Answer {
     context.read_tip(|connection, tip| {
         let at = read_block(connection, tip, fields)?;
         let validator = validator_at(context, connection, fields, at.height)?;
-        let declared = source::terms_of(connection, &validator.address, at.height)?;
-        let plain: Vec<_> = declared.iter().map(|item| item.declaration).collect();
+        let mut sent = Where::default();
+        sent.and(
+            "s.validator = ? AND s.height <= ?",
+            [blob(&validator.address), int(at.height)],
+        );
+        let total = counted(context, tip, connection, "share_terms s", &sent)?;
         let mut answer = start(context, at)?;
-        let current = terms::in_force(&plain, i64::from(at.timestamp))
-            .and_then(|found| declared.iter().find(|item| item.declaration == *found));
-        if let Some(item) = current {
+        let now = i64::from(at.timestamp);
+        let current = source::terms_in_force(connection, &validator.address, at.height, now)?;
+        if let Some(item) = &current {
             answer.insert("in_force".into(), entry(context, item));
         }
-        let (first, last) = page.window(declared.len());
-        let list: Vec<Value> = (declared.get(first..last).unwrap_or(&[]))
-            .iter()
-            .map(|item| entry(context, item))
-            .collect();
-        let returned = list.len();
-        answer.insert("terms".into(), Value::Array(list));
-        finish(
-            &mut answer,
-            &page,
-            returned,
-            u64::try_from(declared.len()).unwrap_or(u64::MAX),
-        );
+        let (offset, limit) = (page.offset, page.limit);
+        let found = source::terms_page(connection, &validator.address, at.height, offset, limit)?;
+        let list = found.iter().map(|item| entry(context, item)).collect();
+        finish_list(&mut answer, "terms", list, &page, total);
         Ok(answer)
     })
 }

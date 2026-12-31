@@ -345,7 +345,8 @@ and `genesis verify` recomputes the mapping. Plans with no shared recipients ret
 existing output.
 
 **The accounts.** The six pools that hold an account name one address each: a missing one is
-`pool_account_missing`, one given twice, or two pools sharing an address, is `pool_account_duplicate`, and an
+`pool_account_missing`, one given twice, or two pools sharing an address, is `pool_account_duplicate` (a pool key that
+`distribution.json` gives twice is refused before, as `bad_input`), and an
 account for a pool that has none in the version is `pool_account_unexpected` (in version 1 the participation pool).
 The two donation accounts are the accounts of the Development Fund and the Ecosystem Fund, and they start empty. The
 milestones and the API call the payments to them `donations`. Two donation accounts are configured in the
@@ -427,7 +428,10 @@ mode 0700, never replaced); no command prints a seed or a key or reads a phrase.
 when it fails and a file it writes is never replaced. `genesisBlock.json` carries the DRAFT marking in its
 `status` member; `genesis verify` compares that file's text, so the marking is
 checked. A key under `pools` in `distribution.json`, or the `pool` of a line, that is not a pool key of the file's
-version is `bad_input`; `team` is a key of version 1 only.
+version is `bad_input`; `team` is a key of version 1 only. A name given twice in one object of a file the commands
+read (a key under `pools`, `lines`, a member of a line, a member of `ceremony.json`, a request file or the exclusion
+list) is `bad_input`: a JSON parser keeps the last, so the file would not describe what it says. The reference reads
+the ceremony files the same way.
 PROVISIONAL (pool-key-unknown): a key that names no pool is a file that does not describe what it says;
 `pool_account_unexpected` stays for an account named for the participation pool of version 1.
 

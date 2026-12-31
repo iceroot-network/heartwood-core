@@ -74,6 +74,30 @@
         "other-user": "The doctor runs as user {uid}, and the data directory belongs to user {holder}, so some checks may not read what they need. Run the doctor as the node's user. It needs no privilege. See https://docs.iceroot.com/validators/doctor/#host-user."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#host-user"
+    },
+    {
+      "id": "host.open-files",
+      "title": "The roles' limit of open files",
+      "area": "host",
+      "subjects": [
+        "host"
+      ],
+      "sources": [
+        "/proc",
+        "the configuration",
+        "the process table"
+      ],
+      "rules": {
+        "pass": "The relay and the indexer that run here may open at least the files their connection limits need.",
+        "warn": "A running relay or indexer may open fewer files than its connection limits need.",
+        "unknown": "A role's limit of open files, its configuration or the roles could not be read.",
+        "skipped": "No relay and no indexer runs on this host."
+      },
+      "advice": {
+        "enough": "The {role} may open {limit} files, at least the {need} its connection limits need.",
+        "below-need": "The {role} may open {limit} files, and its connection limits need {need}. When its files run out, the node cannot open its database files and stops. Raise the hard limit: LimitNOFILE= in its service unit (the unit heartwood service install writes sets 65536), or the user's limit. The node raises its soft limit to the hard limit at its start. See https://docs.iceroot.com/validators/doctor/#host-open-files."
+      },
+      "docs": "https://docs.iceroot.com/validators/doctor/#host-open-files"
     }
   ]
 }

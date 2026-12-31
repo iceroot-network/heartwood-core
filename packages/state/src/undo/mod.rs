@@ -149,6 +149,11 @@ impl UndoLog {
         &self.assets
     }
 
+    /// The assets the scope registered: those that had no record when it first touched them.
+    pub fn created_assets(&self) -> impl Iterator<Item = AssetId> {
+        (self.assets.records.iter()).filter_map(|(id, image)| image.is_none().then_some(*id))
+    }
+
     /// The images of the escrow: its presence, the entries and the totals touched.
     pub fn escrow_images(&self) -> &escrow::EscrowImages {
         &self.escrow
@@ -256,6 +261,18 @@ impl UndoLog {
         }
         absorb_map(&mut self.escrow.entries, &child.escrow.entries);
         absorb_map(&mut self.escrow.totals, &child.escrow.totals);
+    }
+
+    /// The logs of scopes that were closed one after the other, `logs` from the first, as one log:
+    /// of each record the image of the first scope that touched it. Restoring it gives the same
+    /// records as restoring `logs` from the last. Empty when `logs` is.
+    pub fn joined(logs: Vec<UndoLog>) -> UndoLog {
+        let mut logs = logs.into_iter();
+        let mut joined = logs.next().unwrap_or_default();
+        for log in logs {
+            joined.absorb(&log);
+        }
+        joined
     }
 
     /// The number of records the log holds an image of: the measure the journal's memory budget
@@ -500,12 +517,13 @@ impl UndoLog {
 /// The chain position and round before a block, kept with its undo so that a revert returns to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockUndo {
-    /// The undo of each transaction, in block order. In a block that runs a one-shot migration (the
-    /// `migration-drill` test feature), the migration's undo is one more log, placed first, and in a
-    /// block that opens a round counted by slot the round start's undo is one more, placed before
-    /// that (`round_start` is `None` there: the revert restores the logs from the last, so the round
-    /// start is taken back last). The list is then longer than the block's transaction count and is
-    /// read as a whole, never paired with the transactions by index.
+    /// The undo of the transactions, joined into one log ([`UndoLog::joined`]; none for a block
+    /// without a transaction), which holds each record's image once. In a block that runs a one-shot
+    /// migration, the migration's undo is a log of its own, placed first, and in a block that opens a
+    /// round counted by slot the round start's undo is one more, placed before that (`round_start` is
+    /// `None` there: the revert restores the logs from the last, so the round start is taken back
+    /// last). A record stored by a release before 0.2.3 holds one log for each transaction. The list
+    /// is read as a whole, never paired with the transactions by index.
     pub transactions: Vec<TxUndo>,
     /// The undo of the block's payout and counters.
     pub payout: UndoLog,

@@ -121,7 +121,15 @@ where
 
     async fn fetch_page(&self, peer: IpAddr, after: u32, limit: u32) -> Page {
         match self.monitor.fetch_page(peer, after, limit).await {
-            Ok(blocks) => Page::Blocks(blocks.into_iter().map(peer_block).collect()),
+            Ok(blocks) => {
+                let last = self.monitor.page_stopped_early(&blocks, limit);
+                let blocks = blocks.into_iter().map(peer_block).collect();
+                if last {
+                    Page::Last(blocks)
+                } else {
+                    Page::Blocks(blocks)
+                }
+            }
             Err(PageRefused::Wait(wait)) => Page::Wait(wait),
             Err(PageRefused::Unavailable(why)) => {
                 heartwood_kernel::debug!("No page of the branch of {peer} after {after}: {why}");

@@ -129,8 +129,8 @@ rules above.
 ## Asset id
 
 An asset id is 32 bytes. ROOT, the native token, has the reserved id of 32 zero bytes. A request
-that names no asset means ROOT. Operations accept only ROOT before the asset release;
-a body that names another asset id is refused (`asset_not_accepted`).
+that names no asset means ROOT. Operations accept only ROOT where `seedbed.assets` is not in force;
+a body that names another asset id is refused there (`asset_not_accepted`).
 
 **Text form.** In JSON, configuration and the API an asset id is 64 lowercase hexadecimal digits (the
 **Hexadecimal text** rule below). Reading it is judged in this order: a character outside `0-9a-f`

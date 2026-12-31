@@ -32,6 +32,16 @@ pub enum UpdateError {
         /// When the file was issued, as written in it.
         issued: String,
     },
+    /// The channel file was issued before one already accepted here.
+    #[error(
+        "channel file was issued {issued}, before the channel file already accepted here (issued {seen}): an older file may hide newer releases"
+    )]
+    ChannelOlder {
+        /// When the file was issued, as written in it.
+        issued: String,
+        /// When the newest file accepted here was issued.
+        seen: String,
+    },
     /// The text is not a release tag.
     #[error("{0:?} is not a release tag (vX.Y.Z or vX.Y.Z-testnet.N)")]
     Tag(String),
@@ -106,8 +116,9 @@ pub enum UpdateError {
     /// No rollback is possible.
     #[error("cannot roll back: {0}")]
     Rollback(String),
-    /// `installed.json` is malformed.
-    #[error("installed.json: {0}")]
+    /// A record of the update directory (`installed.json`, `channel-seen.json`) is malformed; the
+    /// text begins with the file's name.
+    #[error("{0}")]
     Record(String),
 }
 

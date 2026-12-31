@@ -20,4 +20,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 heartwood-crypto = { workspace = true, features = ["mldsa-deterministic"] }
-heartwood-primitives.workspace = true
+# The evidence tests make the verifier panic on one thread (the `difftest` fault seam).
+heartwood-primitives = { workspace = true, features = ["difftest"] }

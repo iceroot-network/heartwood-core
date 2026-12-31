@@ -575,6 +575,9 @@ const FORGER_NOT_READ: &[&str] = &[
     // The same relay passed over at the slot check, told once for each run.
     "is passed over: its network state does not allow forging",
     "showed its latest block at height",
+    // A validator without a seat may be resigned or ranked below the seats: slots.status reads
+    // which from the relay's /validator.
+    "holds no seat in round",
 ];
 
 #[test]

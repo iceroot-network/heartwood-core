@@ -7,11 +7,12 @@
 //! put back in front ([`BlockQueue::requeue_front`], and the held blocks released when their slot
 //! starts) can take the queue past them by at most one job and the held blocks. A block whose slot has not started by the
 //! clock is held (at most [`QueueLimits::held_blocks`] blocks and [`QueueLimits::held_bytes`]
-//! bytes, ordered by slot; at the cap the farthest slot goes) and offered again when its slot
-//! starts. A job takes at most [`QueueLimits::job_blocks`] blocks and [`QueueLimits::job_bytes`]
+//! bytes, ordered by slot; at the cap a block nobody could judge yet goes first, the farthest slot
+//! first, and a judged block goes only when every held block is judged) and offered again when its
+//! slot starts. A job takes at most [`QueueLimits::job_blocks`] blocks and [`QueueLimits::job_bytes`]
 //! bytes from the front.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::processor::IncomingBlock;
 
@@ -111,6 +112,8 @@ pub struct BlockQueue {
     queued_bytes: usize,
     /// Held blocks by the first second of their slot, then by arrival.
     held: BTreeMap<(u32, u64), QueuedBlock>,
+    /// The keys of the held blocks that were not judged when they were held.
+    unjudged: BTreeSet<(u32, u64)>,
     held_bytes: usize,
     arrivals: u64,
 }
@@ -171,21 +174,38 @@ impl BlockQueue {
     }
 
     /// Hold `block` until the slot starting at `slot_start` (seconds since the epoch), `now` being
-    /// the clock. A block whose slot starts more than [`QueueLimits::held_ahead`] seconds ahead is
-    /// not held, and is handed back at once. Past the held bounds the blocks with the farthest
-    /// slots go, and are answered: no one is blamed.
-    pub fn hold(&mut self, block: QueuedBlock, slot_start: u32, now: u32) -> Vec<QueuedBlock> {
+    /// the clock. `judged` is whether the block follows the tip and its header, body and block
+    /// witness passed on the tip's state when it was held. A block whose slot starts more than
+    /// [`QueueLimits::held_ahead`] seconds ahead is not held, and is handed back at once. Past the
+    /// held bounds blocks go, and are answered (no one is blamed): first the blocks that were not
+    /// judged, the farthest slot first, so that such blocks never push out a judged one; then the
+    /// judged blocks with the farthest slots. Of one slot the latest to come goes first.
+    pub fn hold(
+        &mut self,
+        block: QueuedBlock,
+        slot_start: u32,
+        now: u32,
+        judged: bool,
+    ) -> Vec<QueuedBlock> {
         if slot_start > now.saturating_add(self.limits.held_ahead) {
             return vec![block];
         }
         self.arrivals = self.arrivals.wrapping_add(1);
         self.held_bytes = self.held_bytes.saturating_add(block.size());
-        self.held.insert((slot_start, self.arrivals), block);
+        let key = (slot_start, self.arrivals);
+        self.held.insert(key, block);
+        if !judged {
+            self.unjudged.insert(key);
+        }
         let mut dropped = Vec::new();
         while self.held.len() > self.limits.held_blocks
             || (self.held_bytes > self.limits.held_bytes && self.held.len() > 1)
         {
-            let Some((_, farthest)) = self.held.pop_last() else {
+            let last = match self.unjudged.pop_last() {
+                Some(key) => self.held.remove(&key),
+                None => self.held.pop_last().map(|(_, block)| block),
+            };
+            let Some(farthest) = last else {
                 break;
             };
             self.held_bytes = self.held_bytes.saturating_sub(farthest.size());
@@ -202,6 +222,7 @@ impl BlockQueue {
             if entry.key().0 > now {
                 break;
             }
+            self.unjudged.remove(entry.key());
             let block = entry.remove();
             self.held_bytes = self.held_bytes.saturating_sub(block.size());
             due.push(block);
@@ -242,6 +263,7 @@ impl BlockQueue {
     pub fn clear(&mut self) {
         self.queued.clear();
         self.held.clear();
+        self.unjudged.clear();
         self.queued_bytes = 0;
         self.held_bytes = 0;
     }

@@ -129,6 +129,8 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
         IndexerError::Config(format!("{}: {error}", what.display()))
     };
     fs::create_dir_all(&paths.config).map_err(|error| io(error, &paths.config))?;
+    // Before a store or a socket is opened.
+    let files = heartwood_cli::open_files::raise();
     // The indexer holds a node key: it takes the precautions of a seed holder first.
     let precautions = seed_holder(paths, &config.network).map_err(IndexerError::Config)?;
     let runtime = Builder::new_multi_thread()
@@ -151,6 +153,7 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
     let (token, network) = (&config.token, &config.network);
     heartwood_kernel::info!("Heartwood Core {VERSION}: an indexer of {token} on {network}");
     log_warnings(&config.warnings);
+    super::open_files::warn_if_short(files, super::open_files::needed(&config, role));
     if !precautions.process {
         heartwood_kernel::warning!(
             "Could not turn off core files and attaches for this process (RLIMIT_CORE and PR_SET_DUMPABLE)"

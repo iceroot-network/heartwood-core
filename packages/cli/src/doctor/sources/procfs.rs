@@ -59,6 +59,15 @@ pub struct ProcStatus {
     pub swap_bytes: Option<u64>,
 }
 
+/// The limit of open files of `/proc/<pid>/limits` (`Max open files`); `u64::MAX` for unlimited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenFilesLimit {
+    /// The soft limit: the one the process is held to.
+    pub soft: u64,
+    /// The hard limit.
+    pub hard: u64,
+}
+
 /// One row of `/proc/self/mountinfo`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountRow {
@@ -192,6 +201,25 @@ pub fn parse_status(bytes: &[u8]) -> Result<ProcStatus, ParseError> {
         uid: uid.ok_or(ParseError::Malformed("status"))?,
         rss_bytes: kib(text, "VmRSS"),
         swap_bytes: kib(text, "VmSwap"),
+    })
+}
+
+/// `/proc/<pid>/limits`: the row `Max open files  <soft> <hard> files`.
+pub fn parse_open_files(bytes: &[u8]) -> Result<OpenFilesLimit, ParseError> {
+    let bad = ParseError::Malformed("limits");
+    let text = text(bytes, "limits")?;
+    let row = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"));
+    let mut fields = row.ok_or(bad)?.split_whitespace();
+    let mut limit = || match fields.next() {
+        Some("unlimited") => Ok(u64::MAX),
+        Some(number) => number.parse().map_err(|_| bad),
+        None => Err(bad),
+    };
+    Ok(OpenFilesLimit {
+        soft: limit()?,
+        hard: limit()?,
     })
 }
 

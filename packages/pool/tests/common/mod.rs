@@ -6,6 +6,8 @@
 
 #![allow(dead_code)] // each test file uses some of it
 
+pub mod assets;
+
 use std::path::PathBuf;
 use std::sync::OnceLock;
 

@@ -67,7 +67,7 @@ it.
 
 The weight an account gives is its liquid ROOT balance, split over the validators it votes for. Only
 ROOT carries weight, and every change to a voter's balance changes its weight. An account that holds
-units in escrow (a later release) counts only its liquid balance.
+units in escrow counts only its liquid balance.
 
 **The split.** Let `B` be the voter's ROOT balance and the vote's entries, in body order (which is
 ascending order of the validators' names), have basis points `p_1 … p_n`. Entry `i` receives

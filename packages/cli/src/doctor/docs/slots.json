@@ -29,6 +29,36 @@
       "docs": "https://docs.iceroot.com/validators/doctor/#slots-active"
     },
     {
+      "id": "slots.status",
+      "title": "Our validators are not resigned",
+      "area": "slots",
+      "subjects": [
+        "forger"
+      ],
+      "sources": [
+        "the relay's API",
+        "the forger's log"
+      ],
+      "rules": {
+        "pass": "Every validator of ours is active on the chain, as the local relay's /validator answers.",
+        "fail": "A validator of ours is resigned: temporarily (for inactivity, or by its own transaction) or for good. A resigned validator gets no new seat, though its forger runs; it keeps a seat it still holds until the chain gives that seat to another validator, and forges nothing after that.",
+        "unknown": "The relay's API cannot be read, or it does not know the validator.",
+        "skipped": "No forger runs on this host, or no validator of ours is known (name it with --validator)."
+      },
+      "advice": {
+        "active": "{count} of our validators are active on the chain.",
+        "resigned-inactivity": "{validator} was resigned for inactivity at height {height}: it gets no new seat until the resignation is revoked, though its forger runs. It keeps a seat it still holds, and forges in it, until the chain gives that seat to another validator; without a seat it earns nothing. Keep the forger running and linked so that the validator is attested, then send a revoke of the resignation (a VALIDATOR_RESIGN of kind revoke, \"Revoke the resignation\" in the wallet) from the validator's account. The earliest height a revoke is accepted at: {earliest_revoke_height}. A revoke from a validator that is not attested is refused as validator_offline (see quorum.attestation).",
+        "resigned-temporary": "{validator} resigned temporarily: it gets no new seat until the resignation is revoked, though its forger runs. It keeps a seat it still holds, and forges in it, until the chain gives that seat to another validator; without a seat it earns nothing. To be seated again, keep the forger running and linked so that the validator is attested, then send a revoke of the resignation (a VALIDATOR_RESIGN of kind revoke, \"Revoke the resignation\" in the wallet) from the validator's account.",
+        "resigned-permanent": "{validator} resigned for good: that can never be revoked, and it gets no new seat. It keeps a seat it still holds, and forges in it, until the chain gives that seat to another validator. Once the forger warns that the validator holds no seat, stop the forger, or register a new validator for it.",
+        "no-validators": "No validator of this forger is known. Use --validator with the logged address or a registered name."
+      },
+      "words": {
+        "unnamed": "a validator",
+        "unknown-height": "not given by the relay (the height of the resignation, plus the network's revoke delay, plus one)"
+      },
+      "docs": "https://docs.iceroot.com/validators/doctor/#slots-status"
+    },
+    {
       "id": "slots.missed",
       "title": "Missed slots",
       "area": "slots",

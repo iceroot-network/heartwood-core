@@ -13,6 +13,10 @@
 //!   starts the request clock, and a read that delivers data after [`REQUEST_TIMEOUT`] has passed
 //!   since then fails; the first write of the answer stops it. A client that drips a request one
 //!   byte at a time inside the idle time is cut at the next byte after the request time;
+//! - the answer rule: from [`ANSWER_GRACE`] after the first write of an answer on, the client must
+//!   have taken [`ANSWER_PACE`] bytes for each second since then, or the next write fails. Every
+//!   write that moves a few bytes starts the idle time again, so without this rule a client that
+//!   reads a little now and then keeps a large answer in the memory of the server;
 //! - the life rule: a connection older than [`MAX_CONNECTION_AGE`] is closed when it is idle
 //!   between two requests, so a client that asks one cheap question per idle time does not hold
 //!   its place for ever (it opens a new connection, which waits in the system's queue).
@@ -22,7 +26,7 @@
 //! Neither the idle timer nor the life rule runs meanwhile, and the idle time starts again when the
 //! mark is released. The stream writes a keepalive comment well inside the idle time. A write that
 //! makes no progress for the idle time fails all the same, so a client that reads nothing does not
-//! keep an open stream's place once the buffers are full.
+//! keep an open stream's place once the buffers are full. The answer rule does not judge a stream.
 //!
 //! This is the same guarded connection as the relay's, written again here because the indexer's
 //! dependencies do not include the API crate.
@@ -47,6 +51,14 @@ use crate::clients::{Clients, Kind, Slot};
 /// A fixed bound, not an option.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long an answer may be on its way before its pace is judged. A fixed bound, not an option.
+pub const ANSWER_GRACE: Duration = Duration::from_secs(60);
+
+/// The bytes a second, from the start of an answer on, that a client must take once
+/// [`ANSWER_GRACE`] is over: 4 KiB, half of what a line of 64 kbit/s carries. A fixed bound, not
+/// an option.
+pub const ANSWER_PACE: u32 = 4_096;
+
 /// How long a connection may live before it is closed when it is idle between two requests. A
 /// fixed bound, not an option.
 pub const MAX_CONNECTION_AGE: Duration = Duration::from_secs(600);
@@ -60,6 +72,7 @@ pub struct Edge {
     idle: Duration,
     request: Duration,
     max_age: Duration,
+    answer: (Duration, u32),
     clients: Option<Arc<Clients>>,
 }
 
@@ -75,6 +88,7 @@ impl Edge {
             idle,
             request: REQUEST_TIMEOUT,
             max_age: MAX_CONNECTION_AGE,
+            answer: (ANSWER_GRACE, ANSWER_PACE),
             clients: None,
         }
     }
@@ -99,6 +113,14 @@ impl Edge {
     pub fn with_times(mut self, request: Duration, max_age: Duration) -> Edge {
         self.request = request;
         self.max_age = max_age;
+        self
+    }
+
+    /// The same edge with another grace and another pace, in bytes a second, for the answers (the
+    /// defaults are [`ANSWER_GRACE`] and [`ANSWER_PACE`]).
+    #[must_use]
+    pub fn with_pace(mut self, grace: Duration, pace: u32) -> Edge {
+        self.answer = (grace, pace);
         self
     }
 }
@@ -129,6 +151,7 @@ impl Listener for Edge {
                 idle: self.idle,
                 request: self.request,
                 max_age: self.max_age,
+                answer: self.answer,
             };
             return (Limited::new(stream, times, place, client), address);
         }
@@ -142,27 +165,35 @@ impl Listener for Edge {
 /// The requests a connection is serving at the moment (and the event streams it has open); while
 /// there are any, the connection is not idle.
 #[derive(Debug, Clone, Default)]
-pub struct Busy(Arc<AtomicUsize>);
+pub struct Busy(Arc<Served>);
+
+/// The requests being served now, and how many have been in all.
+#[derive(Debug, Default)]
+struct Served {
+    active: AtomicUsize,
+    entered: AtomicUsize,
+}
 
 impl Busy {
     /// Mark one more request as being served until the returned mark is dropped.
     pub fn enter(&self) -> BusyMark {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.active.fetch_add(1, Ordering::SeqCst);
+        self.0.entered.fetch_add(1, Ordering::SeqCst);
         BusyMark(Arc::clone(&self.0))
     }
 
     fn active(&self) -> bool {
-        self.0.load(Ordering::SeqCst) > 0
+        self.0.active.load(Ordering::SeqCst) > 0
     }
 }
 
 /// A request being served; released on drop.
 #[derive(Debug)]
-pub struct BusyMark(Arc<AtomicUsize>);
+pub struct BusyMark(Arc<Served>);
 
 impl Drop for BusyMark {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -171,10 +202,11 @@ struct Times {
     idle: Duration,
     request: Duration,
     max_age: Duration,
+    answer: (Duration, u32),
 }
 
 /// A connection that holds its place and ends after an idle time, a request that takes too long
-/// to arrive, or a life that is over.
+/// to arrive, an answer that is taken too slowly, or a life that is over.
 #[derive(Debug)]
 pub struct Limited {
     stream: TcpStream,
@@ -182,6 +214,11 @@ pub struct Limited {
     request: Duration,
     /// When the request being read started; none between an answer and the next request.
     request_started: Option<Instant>,
+    /// When the answer being written started and the bytes of it written; none for a stream.
+    answer_started: Option<(Instant, u64)>,
+    /// The requests served when it started: another number is another answer.
+    answer_of: usize,
+    answer: (Duration, u32),
     timer: Pin<Box<Sleep>>,
     /// The requests being served, and whether the last poll saw any.
     busy: Busy,
@@ -211,6 +248,9 @@ impl Limited {
             idle: times.idle,
             request: times.request,
             request_started: None,
+            answer_started: None,
+            answer_of: 0,
+            answer: times.answer,
             timer: Box::pin(tokio::time::sleep_until(due)),
             busy: Busy::default(),
             was_busy: false,
@@ -239,6 +279,28 @@ impl Limited {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "the request took too long to arrive",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A write of an answer moved `written` bytes (`fresh` for the first after a read): it fails
+    /// when the grace is over and the client took less than the pace since the answer started.
+    fn answer_moves(&mut self, written: usize, fresh: bool) -> io::Result<()> {
+        let now = Instant::now();
+        let of = self.busy.0.entered.load(Ordering::SeqCst);
+        let same = std::mem::replace(&mut self.answer_of, of) == of && !fresh;
+        let before = self.answer_started.filter(|_| same).unwrap_or((now, 0));
+        let written = u64::try_from(written).unwrap_or(u64::MAX);
+        let (started, taken) = (before.0, before.1.saturating_add(written));
+        self.answer_started = Some((started, taken));
+        let (grace, pace) = self.answer;
+        let spent = now.saturating_duration_since(started);
+        let owed = spent.as_millis().saturating_mul(u128::from(pace)) / 1_000;
+        if spent >= grace && u128::from(taken) < owed {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the client takes the answer too slowly",
             ));
         }
         Ok(())
@@ -355,9 +417,18 @@ impl AsyncWrite for Limited {
         let this = &mut *self;
         let polled = Pin::new(&mut this.stream).poll_write(cx, data);
         // The answer has started: the request was read.
-        this.request_started = None;
-        if polled.is_pending() && this.busy.active() {
-            return this.write_waits(cx);
+        let fresh = this.request_started.take().is_some();
+        if this.busy.active() {
+            this.answer_started = None;
+            if polled.is_pending() {
+                return this.write_waits(cx);
+            }
+        } else {
+            let written = match &polled {
+                Poll::Ready(Ok(written)) => *written,
+                _ => 0,
+            };
+            this.answer_moves(written, fresh)?;
         }
         this.write_since = None;
         this.step(cx, polled, true)

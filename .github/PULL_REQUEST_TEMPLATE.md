@@ -1,52 +1,51 @@
-## Changes
+<!-- Title: type(scope): short summary. Base branch: dev. Rules: CONTRIBUTING.md -->
 
-What changed, and why. Link the issue or the specification section.
+## What and why
 
-## Verification
+## Issue
+<!-- Write "Closes #123" or "Refs #123", and the specification section if there is one.
+     If no issue is needed, write a line "No issue: reason"
+     (titles with docs or test do not need it). -->
 
-List the exact commands you ran and what each printed (pass, fail, skipped). List separately what you
-did not run and why. Passing CI is not proof that the change is right.
+## Tests
 
-- [ ] Commands run:
-- [ ] Not run, and why:
+Commands run and result of each (pass, fail, skipped):
 
-## AI assistance
+Other checks not run, and why (if a test of your change did not run, open a draft):
 
-- [ ] No AI tool wrote or edited any part of this change.
-- [ ] An AI tool helped. Tool and model:
-  - What it did:
-  - What a person read, ran and checked:
-
-AI-written text, tests and claims must be checked by the author. See `AGENTS.md`.
+## AI tools
+<!-- "None", or the tool, what it did, and what you checked. -->
 
 ## Flags
 
-- [ ] **Consensus.** This can change a block, a hash, a validity verdict, a stored record, a wire byte,
-      genesis, a fee, a reward, supply, a milestone or a validator requirement
-      (`governance/consensus.md`). If checked, say what and why.
-- [ ] **Cryptography.** This touches signatures, hashes, key files, randomness, `vendor/`, `deny.toml`
-      or the self-test (`governance/cryptography.md`). If checked, say what and why.
-- [ ] **Frozen path.** This touches `packages/`, `tools/`, `vendor/`, `vectors/`, `fuzz/`, a manifest,
-      a lockfile, the `Makefile`, `.cargo/` or network data while the freeze holds
-      (`governance/release-and-freeze.md`). A maintainer has allowed it: where?
-- [ ] **Format or compatibility.** This changes a wire, file or store format, or a command or option name.
-- [ ] **Governance.** This touches `AGENTS.md`, `governance/`, `SECURITY.md`, `CODEOWNERS`, a template or
-      a workflow. A maintainer authorized it: who and where? A maintainer must set the label
-      `governance-approved`.
+Tick what applies. Not sure? Tick it and say so.
 
-## Hygiene
+- [ ] **Consensus.** This can change a block, hash, validity verdict, stored record, wire byte, genesis,
+      fee, reward, supply, milestone or validator requirement. Say what and why.
+- [ ] **Cryptography.** Signatures, hashes, key files, randomness, `vendor/`, `deny.toml` or the
+      self-test. Say what and why.
+- [ ] **Format or compatibility.** A wire, file or store format, or a command or option name.
+- [ ] **Frozen path** (`governance/release-and-freeze.md`). Link where a maintainer said it can change now.
+- [ ] **Governance** (`AGENTS.md`, `governance/`, `SECURITY.md`, `CODEOWNERS`, a template or a workflow).
+      Link the issue where a maintainer agreed. A maintainer sets the label `governance-approved`.
 
-- [ ] No secrets, keys, seeds, passphrases or private addresses in the diff, the description or the logs.
-- [ ] No check, test, lint, audit or limit was weakened, skipped or removed to make this pass.
-- [ ] No vulnerability is described here. (Report those privately: `SECURITY.md`.)
-- [ ] Documentation is updated for any change in behaviour.
-- [ ] Licence: new files are covered by `REUSE.toml`, an Apache-2.0 crate depends on no AGPL-3.0-only
-      crate, and outside pull requests need a signed CLA (`CONTRIBUTING.md`).
-- [ ] Regression test added for any bug fix.
+## Checklist
+
+- [ ] One purpose, and every changed line is needed: no lines moved or wrapped again, no comments removed or rewritten.
+- [ ] New functions, names, entries and texts are in the right place; sorted lists stay sorted.
+- [ ] `make fmt-check` and `make clippy` pass.
+- [ ] For code: a fix has a regression test, new behaviour has tests.
+- [ ] For code: I ran `make check` and `cargo test --locked -p <crate>` for each crate I changed.
+- [ ] Documentation is updated.
+- [ ] No check, test, lint, audit or limit was weakened, skipped or removed.
+- [ ] No new dependency or tool without an agreed issue.
+- [ ] New files are covered by `REUSE.toml`; no Apache-2.0 crate depends on an AGPL-3.0-only crate.
+- [ ] No secrets or private addresses, and no vulnerability is described here.
+- [ ] I read and understand every line of my change, and I ran it.
 
 ## Production promotion
 
-Fill in only for a pull request from `dev` to `prod`.
+Only for a pull request from `dev` to `prod`.
 
 - [ ] The head is this repository's `dev` branch and the base is `prod`.
 - [ ] The documentation is included.

@@ -581,9 +581,19 @@ REQUEST_FILE_FORMAT = "heartwood-genesis-request/1"
 REQUEST_GROUPS = {"conversion": "conversions", "name": "names", "validator": "validators"}
 
 
+def _unique_names(pairs) -> Dict:
+    """One object of a ceremony file: a name given twice is refused, where a JSON parser keeps the last."""
+    names = set()
+    for name, _ in pairs:
+        if name in names:
+            raise Refusal("bad_input", "the name %r is given twice in one object" % name)
+        names.add(name)
+    return dict(pairs)
+
+
 def _read_json(path: str, fmt: Optional[str] = None) -> Dict:
     with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+        doc = json.load(f, object_pairs_hook=_unique_names)
     if not isinstance(doc, dict) or (fmt is not None and doc.get("format") != fmt):
         raise Refusal("bad_input", "%s: not a %s" % (os.path.basename(path), fmt + " file" if fmt else "JSON object"))
     return doc

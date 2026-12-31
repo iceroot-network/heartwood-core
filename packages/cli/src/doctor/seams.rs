@@ -417,6 +417,11 @@ pub trait NodeView {
     fn indexer(&self, _instance: &Instance) -> Result<Vec<String>, NodeViewError> {
         Err(NodeViewError::NotBuilt)
     }
+    /// The open files that the servers of the relay or the indexer `instance` need by its
+    /// configuration: their connection limits and the files a node holds besides them.
+    fn open_files_needed(&self, _instance: &Instance) -> Result<u64, NodeViewError> {
+        Err(NodeViewError::NotBuilt)
+    }
     /// Parse a per-validator record under its actual file name, returning only diagnostic facts.
     fn parse_validator_record(
         &self,
@@ -472,6 +477,8 @@ pub enum ProcFile {
     PidStat(u32),
     /// `/proc/<pid>/cmdline`: read only by the MCP server's count of its own servers.
     PidCmdline(u32),
+    /// `/proc/<pid>/limits`: a role's limit of open files.
+    PidLimits(u32),
     /// `/sys/dev/block/<major>:<minor>/queue/rotational`.
     BlockRotational {
         /// The device's major number.
@@ -509,6 +516,7 @@ impl ProcFile {
             ProcFile::PidStatus(pid) => format!("/proc/{pid}/status").into(),
             ProcFile::PidStat(pid) => format!("/proc/{pid}/stat").into(),
             ProcFile::PidCmdline(pid) => format!("/proc/{pid}/cmdline").into(),
+            ProcFile::PidLimits(pid) => format!("/proc/{pid}/limits").into(),
             ProcFile::BlockRotational { major, minor } => {
                 format!("/sys/dev/block/{major}:{minor}/queue/rotational").into()
             }

@@ -54,7 +54,7 @@ ROUTES: Dict[str, Tuple[List[str], List[str]]] = {
     "/search/votes": ([NET, "voter", "validator_identifier", "min_block", "max_block", "offset", "limit"], [NET]),
     "/account/received": ([NET, "account_identifier", "kinds", "currency", "min_block", "max_block", "offset",
                            "limit"], [NET, "account_identifier"]),
-    "/account/keys": ([NET, "account_identifier", "include_keys", "min_block", "max_block"],
+    "/account/keys": ([NET, "account_identifier", "include_keys", "min_block", "max_block", "offset", "limit"],
                       [NET, "account_identifier"]),
     "/validator/rounds": ([NET, "validator_identifier", "min_round", "max_round", "offset", "limit"],
                           [NET, "validator_identifier"]),
@@ -421,9 +421,15 @@ def key_events(w: R.World, account: bytes) -> List[dict]:
     return events
 
 
+KEY_EVENTS_MAX = 1000  # the most events of an answer to a request that asks for no page
+
+
 def account_keys(w: R.World, req: dict) -> dict:
     account = R.account_of(w, req["account_identifier"])
     include = req.get("include_keys", False)
+    asked = "offset" in req or "limit" in req
+    if asked:
+        R.paging(req)
     lo, hi = heights(w, req)
     key, second, multisig = None, None, None
     out_events = []
@@ -472,7 +478,12 @@ def account_keys(w: R.World, req: dict) -> dict:
             auth["key"], auth["second_key"] = R.hexs(key), R.hexs(second)
     out = dict(stamped(w))
     out["authentication"] = auth
-    out["events"] = out_events
+    if asked:
+        paged(out_events, req, "events", out)
+    else:
+        out["events"] = out_events[:KEY_EVENTS_MAX]
+        if len(out_events) > KEY_EVENTS_MAX:
+            out["total_count"], out["next_offset"] = len(out_events), KEY_EVENTS_MAX
     return out
 
 

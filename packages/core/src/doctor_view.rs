@@ -212,6 +212,16 @@ impl NodeView for CoreNodeView {
         Ok(config.warnings)
     }
 
+    fn open_files_needed(&self, instance: &Instance) -> Result<u64, NodeViewError> {
+        let role = match instance.role {
+            heartwood_cli::Role::Indexer => config::Role::Indexer,
+            _ => config::Role::Relay,
+        };
+        let (loaded, _) = self.load_relay(instance, role)?;
+        let need = crate::app::open_files::needed(&loaded, instance.role);
+        need.ok_or_else(|| options_refused(&loaded.paths.config))
+    }
+
     fn forger(&self, forger: &Instance) -> Result<ForgerFacts, NodeViewError> {
         let mut run = ForgerRun::default();
         (run.token, run.network) = (Some(forger.token.clone()), Some(forger.network.clone()));

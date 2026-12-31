@@ -278,7 +278,14 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     post!(
         "/account/keys",
-        [ACCOUNT, "include_keys", "min_block", "max_block"],
+        [
+            ACCOUNT,
+            "include_keys",
+            "min_block",
+            "max_block",
+            "offset",
+            "limit"
+        ],
         [ACCOUNT],
         account::keys
     ),
@@ -495,9 +502,11 @@ pub fn run(context: &Context, spec: &RouteSpec, content_type: Option<&str>, body
 /// reading and dropping that many rows.
 pub const HEAVY_OFFSET: u64 = 1_000;
 
-/// The routes that read the registry, read the whole history of an asset or measure validator
-/// history: every request is a heavy read.
+/// The routes that read the registry, read the whole history of an asset, an account's keys or a
+/// validator's memos, or measure validator history: every request is a heavy read.
 const ALWAYS_HEAVY: &[&str] = &[
+    "/account/keys",
+    "/validator/declarations",
     "/name/list",
     "/asset/holders",
     "/validator/snapshot",
@@ -515,6 +524,7 @@ const DEEP_PAGED: &[&str] = &[
     "/finality/rounds",
     "/validator/penalties",
     "/validator/rounds",
+    "/validator/terms",
     "/account/received",
 ];
 
@@ -538,7 +548,8 @@ const NARROWED_BY: &[(&str, &[&str])] = &[
 ];
 
 /// Whether the request `body` to `spec` is a heavy read: a request for the name registry, the
-/// holders of an asset or validator measurements, to a list route for a page from
+/// holders of an asset, the key history of an account, the declarations or the measurements of a
+/// validator, to a list route for a page from
 /// [`HEAVY_OFFSET`] on, or to a search route that is not narrowed by a key, asks for a page from
 /// [`HEAVY_OFFSET`] on, or joins its conditions with `or`. A body that is not a JSON object is
 /// not heavy unless its route always is: the request is refused before it reads anything. The
@@ -625,7 +636,8 @@ mod heavy_tests {
         ));
         // Other routes, and a body that is no object, are not heavy.
         assert!(!heavy("/block", &id));
-        assert!(!heavy("/account/keys", &id));
+        assert!(heavy("/account/keys", &id));
+        assert!(heavy("/validator/declarations", &json!({ "limit": 1 })));
         assert!(!heavy("/account/balance", &id));
         assert!(!heavy("/indexer/status", &id));
         let spec = ROUTES
@@ -634,6 +646,47 @@ mod heavy_tests {
             .expect("a route");
         assert!(!is_heavy(spec, b"[1]"));
         assert!(!is_heavy(spec, b"not json"));
+    }
+
+    /// The routes whose read does not grow with a history: one block, the newest rows of an
+    /// account, a page by key, or values the process holds.
+    const BOUNDED: &[&str] = &[
+        "/network/list",
+        "/network/status",
+        "/network/options",
+        "/network/configuration",
+        "/network/fees",
+        "/block",
+        "/block/transaction",
+        "/account/balance",
+        "/events/blocks",
+        "/indexer/status",
+        // One seek for each asset the account ever held, and the locks it is a party of: an entry
+        // for each asset, whatever the history.
+        "/account/all-balances",
+    ];
+
+    /// A new route is classed when it is added: a route that reads the rows of a history belongs
+    /// in one of the three lists of [`is_heavy`], any other in `BOUNDED`.
+    #[test]
+    fn every_route_is_classed_once() {
+        let narrowed: Vec<&str> = NARROWED_BY.iter().map(|(path, _)| *path).collect();
+        let lists = [ALWAYS_HEAVY, DEEP_PAGED, &narrowed, BOUNDED];
+        let named = |path: &str| lists.iter().filter(|list| list.contains(&path)).count();
+        let paths = ROUTES.iter().map(|spec| spec.path);
+        let wrong: Vec<&str> = paths.filter(|path| named(path) != 1).collect();
+        assert!(wrong.is_empty(), "in no list, or in two: {wrong:?}");
+        for path in lists.iter().flat_map(|list| list.iter()) {
+            assert!(ROUTES.iter().any(|spec| spec.path == *path), "{path}");
+        }
+        // A list that is only heavy from a deep page on has pages.
+        for path in DEEP_PAGED {
+            let spec = ROUTES.iter().find(|spec| spec.path == *path);
+            assert!(
+                spec.is_some_and(|spec| spec.allowed.contains(&"offset")),
+                "{path}"
+            );
+        }
     }
 
     #[test]

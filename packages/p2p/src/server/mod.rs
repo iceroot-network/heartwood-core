@@ -95,8 +95,8 @@ pub struct ServerOptions {
     pub rate_limit: u32,
     /// The postTransactions per second from one address (`rateLimitPostTransactions`).
     pub rate_limit_post_transactions: u32,
-    /// The most transactions a postTransactions request carries (the pool's
-    /// `maxTransactionsPerRequest`).
+    /// The pool's `maxTransactionsPerRequest`; a postTransactions request carries at most
+    /// [`ServerOptions::post_limit`].
     pub max_transactions_per_request: usize,
     /// The most addresses of one /24 or /48 with inbound sockets (`maxSameSubnetPeers`).
     pub max_same_subnet_peers: usize,
@@ -130,6 +130,13 @@ pub struct ServerOptions {
 }
 
 impl ServerOptions {
+    /// The most transactions a postTransactions request may carry: the pool's count, and never
+    /// fewer than [`crate::options::POST_BATCH`], the batch every relay posts in.
+    pub fn post_limit(&self) -> usize {
+        self.max_transactions_per_request
+            .max(crate::options::POST_BATCH)
+    }
+
     /// The server's options of `options`. The exact `remoteAccess` entries are kept, normalised
     /// (an IPv4-mapped IPv6 address as its IPv4 address); an entry with a prefix length matches
     /// no source, as the reference's match of its text matches none, and is left out.

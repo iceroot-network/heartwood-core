@@ -187,7 +187,7 @@ pub enum AttestError {
     /// it: a relay asking for a round that has not come, or one far from the chain's, is not
     /// asking for an online proof.
     #[error(
-        "round {round} is not the forger's round {known}, the one before it or the one after it"
+        "round {round} is not the forger's round {known}, the one before it, the one after it or the round of the relay's tip"
     )]
     Window {
         /// The round asked for.

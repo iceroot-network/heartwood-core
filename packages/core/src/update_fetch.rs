@@ -8,6 +8,11 @@
 //! - At most [`MAX_REDIRECTS`] redirects, each to an allowed host.
 //! - The answer must give its `Content-Length`, at most [`MAX_BODY`]; a body longer or shorter than
 //!   it says is refused.
+//! - Each request ends within a total time, whatever the site does: [`HEAD_DEADLINE`] from the
+//!   connection to the end of the answer's headers, then the time [`body_deadline`] gives the body
+//!   by its `Content-Length` (a line of [`SLOWEST_LINE`] bytes a second meets it). Between two
+//!   reads the site may stay silent for at most 30 seconds. A download that ends so ends the
+//!   update before anything is stopped, and the update's lock is released with it.
 
 use std::io::{Cursor, Read};
 use std::time::Duration;
@@ -33,6 +38,30 @@ const MAX_HEAD: usize = 16 * 1024;
 
 /// How long the site may stay silent between two reads.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most time from the start of a request to the end of the answer's headers: the connection
+/// (at most [`CONNECT_TIMEOUT`] of it), the TLS handshake, the request and the headers.
+pub const HEAD_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The slowest line, in bytes a second, whose download still ends within [`body_deadline`]:
+/// 32 KiB/s, about 256 kbit/s, slower than a mobile line of the second generation at its best. A
+/// release archive of at most [`MAX_BODY`] (64 MiB) then takes at most 34 minutes and 8 seconds.
+pub const SLOWEST_LINE: u64 = 32 * 1024;
+
+/// The most time the body of `length` bytes may take once the headers are in: 60 seconds, then a
+/// second for each [`SLOWEST_LINE`] bytes, counted up.
+pub fn body_deadline(length: u64) -> Duration {
+    Duration::from_secs(60_u64.saturating_add(length.div_ceil(SLOWEST_LINE)))
+}
+
+/// The refusal of a request that did not end within `limit`.
+fn too_slow(limit: Duration, what: &str) -> String {
+    format!(
+        "{what} did not come within {} s, the time a line of {} KiB/s needs: nothing was changed; run the update again later, or download the release's files yourself and pass --release-dir",
+        limit.as_secs(),
+        SLOWEST_LINE / 1024
+    )
+}
 
 /// Where the project's releases are downloaded from: `<RELEASES>/<tag>/<file>`, and the channel
 /// files from `<RELEASES>/channel/<file>`.
@@ -113,11 +142,35 @@ async fn read_some(
     read.map_err(|e| e.to_string())
 }
 
-/// One request to `target`: its status, its `Location`, and its body when the status is 200.
+/// One request to `target`: its status, its `Location`, and its body when the status is 200. The
+/// headers come within [`HEAD_DEADLINE`], the body within [`body_deadline`] of its length.
 async fn exchange(
     connect: &Connect,
     target: &Target,
 ) -> Result<(u16, Option<String>, Vec<u8>), String> {
+    let head = timeout(HEAD_DEADLINE, head_of(connect, target)).await;
+    let (mut stream, mut head, end) = head.map_err(|_| too_slow(HEAD_DEADLINE, "the answer"))??;
+    let (code, length, location) = parse_head(head.get(..end).unwrap_or_default())?;
+    if code != 200 {
+        return Ok((code, location, Vec::new()));
+    }
+    let length = length.ok_or("the answer gives no Content-Length")?;
+    if length > MAX_BODY {
+        return Err(format!("the file is larger than {MAX_BODY} bytes"));
+    }
+    let body = head.split_off(end + 4);
+    let limit = body_deadline(length);
+    let body = timeout(limit, body_of(&mut stream, body, length)).await;
+    let body = body.map_err(|_| too_slow(limit, &format!("the file of {length} bytes")))??;
+    Ok((code, None, body))
+}
+
+/// Connect to `target`, send the request and read up to the end of the answer's headers: the
+/// stream, what was read and where the headers end.
+async fn head_of(
+    connect: &Connect,
+    target: &Target,
+) -> Result<(Box<dyn heartwood_p2p::transport::Stream>, Vec<u8>, usize), String> {
     let opened = timeout(CONNECT_TIMEOUT, connect(target.clone())).await;
     let mut stream = opened
         .map_err(|_| "timed out".to_owned())?
@@ -146,18 +199,19 @@ async fn exchange(
         }
         head.extend_from_slice(buffer.get(..read).unwrap_or_default());
     };
-    let (code, length, location) = parse_head(head.get(..end).unwrap_or_default())?;
-    if code != 200 {
-        return Ok((code, location, Vec::new()));
-    }
-    let length = length.ok_or("the answer gives no Content-Length")?;
-    if length > MAX_BODY {
-        return Err(format!("the file is larger than {MAX_BODY} bytes"));
-    }
-    let mut body = head.split_off(end + 4);
+    Ok((stream, head, end))
+}
+
+/// The body of `length` bytes, `body` being what came with the headers.
+async fn body_of(
+    stream: &mut Box<dyn heartwood_p2p::transport::Stream>,
+    mut body: Vec<u8>,
+    length: u64,
+) -> Result<Vec<u8>, String> {
+    let mut buffer = vec![0_u8; 64 * 1024];
     let longer = "the answer is longer than its Content-Length";
     while body.len() as u64 <= length {
-        let read = read_some(&mut stream, &mut buffer).await?;
+        let read = read_some(stream, &mut buffer).await?;
         if read == 0 {
             break;
         }
@@ -166,7 +220,7 @@ async fn exchange(
     match (body.len() as u64).cmp(&length) {
         std::cmp::Ordering::Greater => Err(longer.to_owned()),
         std::cmp::Ordering::Less => Err("the answer is shorter than its Content-Length".to_owned()),
-        std::cmp::Ordering::Equal => Ok((code, None, body)),
+        std::cmp::Ordering::Equal => Ok(body),
     }
 }
 
@@ -274,6 +328,83 @@ mod tests {
         let (body, requests) = fetch(vec![("github.com", again)]);
         assert!(body.unwrap_err().contains("more than 3 redirects"));
         assert_eq!(requests.len(), 4);
+    }
+
+    /// A connection that sends `first` at once, then `pieces` copies of `piece`, one every
+    /// `every` (on the test's paused clock).
+    fn trickle(first: Vec<u8>, piece: Vec<u8>, every: Duration, pieces: usize) -> Connect {
+        Box::new(move |_target: Target| {
+            let (first, piece) = (first.clone(), piece.clone());
+            Box::pin(async move {
+                let (near, mut far) = tokio::io::duplex(256 * 1024);
+                tokio::spawn(async move {
+                    let mut request = vec![0_u8; 4096];
+                    let _ = far.read(&mut request).await;
+                    if far.write_all(&first).await.is_err() {
+                        return;
+                    }
+                    for _ in 0..pieces {
+                        tokio::time::sleep(every).await;
+                        if far.write_all(&piece).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+                Ok(Box::new(near) as Box<dyn heartwood_p2p::transport::Stream>)
+            })
+        })
+    }
+
+    const URL: &str =
+        "https://github.com/iceroot-network/heartwood-core/releases/download/v1/SHA256SUMS";
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_trickles_in_is_ended_by_its_total_time() {
+        // A byte every 20 s, never 30 s of silence: 10,000 bytes would take 55 hours. The body
+        // gets 60 s and a second for each 32 KiB.
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\n".to_vec();
+        let connect = trickle(head, b"x".to_vec(), Duration::from_secs(20), 10_000);
+        let started = tokio::time::Instant::now();
+        let error = get(&connect, URL).await.expect_err("too slow");
+        assert!(
+            error.contains("the file of 10000 bytes did not come within 61 s"),
+            "{error}"
+        );
+        assert!(error.contains("--release-dir"), "{error}");
+        assert!(
+            started.elapsed() <= Duration::from_secs(61),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn headers_that_trickle_in_are_ended_by_their_total_time() {
+        let first = b"HTTP/1.1 200 OK\r\nX-Slow: ".to_vec();
+        let connect = trickle(first, b"x".to_vec(), Duration::from_secs(20), 10_000);
+        let started = tokio::time::Instant::now();
+        let error = get(&connect, URL).await.expect_err("too slow");
+        assert!(
+            error.contains("the answer did not come within 60 s"),
+            "{error}"
+        );
+        assert!(
+            started.elapsed() <= Duration::from_secs(60),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_but_steady_line_still_meets_the_total_time() {
+        // 1 MiB at 32 KiB/s, in pieces of 4 KiB every eighth of a second: 32 s of the 92 s the
+        // body gets.
+        let length = 1024 * 1024;
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n").into_bytes();
+        let every = Duration::from_millis(125);
+        let connect = trickle(head, vec![7_u8; 4096], every, length / 4096);
+        let body = get(&connect, URL).await.expect("the whole file");
+        assert_eq!(body.len(), length);
     }
 
     #[test]

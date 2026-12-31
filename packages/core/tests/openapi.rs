@@ -142,7 +142,7 @@ fn all_methods_paths_and_request_fields_match_the_dispatchers() {
 
 #[test]
 fn nested_request_objects_and_filter_bounds_match_the_readers() {
-    use heartwood_crypto::transactions::codec::MAX_TX_SIGNATURES;
+    use heartwood_crypto::transactions::codec::MAX_SWAP_SIGNATURES;
     let document: Value =
         serde_json::from_str(include_str!("../../api/assets/api.json")).expect("OpenAPI");
     let schemas = &document["components"]["schemas"];
@@ -169,7 +169,8 @@ fn nested_request_objects_and_filter_bounds_match_the_readers() {
         );
     }
     let estimate = &schemas["FeeEstimateRequest"]["properties"];
-    assert_eq!(estimate["signatures"]["maximum"], MAX_TX_SIGNATURES);
+    // A swap's estimate counts its offer's signatures too, so the bound is the swap's.
+    assert_eq!(estimate["signatures"]["maximum"], MAX_SWAP_SIGNATURES);
     assert_eq!(estimate["size"]["maximum"], u32::MAX);
     assert_eq!(
         schemas["AssetListRequest"]["properties"]["symbol"]["pattern"],

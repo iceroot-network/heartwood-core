@@ -21,13 +21,13 @@ use heartwood_cli::doctor::seams::{
     ProcessView, Readable, RelayFacts, StoreWindow, SupervisorFacts, Tail, WindowStart, World,
 };
 use heartwood_cli::doctor::sources::api::{
-    ApiBlock, ApiConfiguration, ApiPeers, ApiStatus, ApiSyncing,
+    ApiBlock, ApiConfiguration, ApiPeers, ApiStatus, ApiSyncing, ApiValidator,
 };
 use heartwood_cli::doctor::sources::fs::SigningRecordFacts;
 use heartwood_cli::doctor::sources::logs::{CaptureWindow, LogWindow};
 use heartwood_cli::doctor::sources::probes::{ChronyTracking, FirewallServices, NtpState, UfwConf};
 use heartwood_cli::doctor::sources::procfs::{
-    BlockDevice, MemInfo, MountRow, ProcStatus, SocketRow,
+    BlockDevice, MemInfo, MountRow, OpenFilesLimit, ProcStatus, SocketRow,
 };
 use heartwood_cli::doctor::view::{
     NodeDir, NodeFile, ProcessFacts, Reason, RolePresence, Source, Unknown, View, Window,
@@ -82,6 +82,8 @@ pub struct FakeView {
     pub processes: BTreeMap<Role, Result<ProcessFacts, Unknown>>,
     pub role_statuses: BTreeMap<Role, Result<ProcStatus, Unknown>>,
     pub role_inodes: BTreeMap<Role, Result<Vec<u64>, Unknown>>,
+    pub role_open_files: BTreeMap<Role, Result<OpenFilesLimit, Unknown>>,
+    pub open_files_needed: BTreeMap<Role, Result<u64, Unknown>>,
     pub relay_config: Result<RelayFacts, Unknown>,
     pub forger_config: Result<ForgerFacts, Unknown>,
     pub floors: BTreeMap<(String, u32), Result<FloorFacts, Unknown>>,
@@ -96,6 +98,8 @@ pub struct FakeView {
     pub api_peers: Result<ApiPeers, Unknown>,
     pub api_last_block: Result<ApiBlock, Unknown>,
     pub validator_addresses: BTreeMap<String, String>,
+    /// The `/validator` answers by the address or name asked; one not set is unset.
+    pub validator_statuses: BTreeMap<String, Result<ApiValidator, Unknown>>,
     pub api_blocks: BTreeMap<u32, Result<Option<ApiBlock>, Unknown>>,
     pub logs: BTreeMap<Role, Result<LogWindow, Unknown>>,
     pub captures: BTreeMap<Role, Result<CaptureWindow, Unknown>>,
@@ -133,6 +137,8 @@ impl FakeView {
             processes: BTreeMap::new(),
             role_statuses: BTreeMap::new(),
             role_inodes: BTreeMap::new(),
+            role_open_files: BTreeMap::new(),
+            open_files_needed: BTreeMap::new(),
             relay_config: unset(Source::Config),
             forger_config: unset(Source::Config),
             floors: BTreeMap::new(),
@@ -146,6 +152,7 @@ impl FakeView {
             api_peers: unset(Source::Api),
             api_last_block: unset(Source::Api),
             validator_addresses: BTreeMap::new(),
+            validator_statuses: BTreeMap::new(),
             api_blocks: BTreeMap::new(),
             logs: BTreeMap::new(),
             captures: BTreeMap::new(),
@@ -229,6 +236,12 @@ impl View for FakeView {
     fn role_socket_inodes(&self, role: Role) -> Result<&[u64], Unknown> {
         keyed(&self.role_inodes, &role, Source::Sockets).map(Vec::as_slice)
     }
+    fn role_open_files(&self, role: Role) -> Result<OpenFilesLimit, Unknown> {
+        keyed(&self.role_open_files, &role, Source::Proc).copied()
+    }
+    fn open_files_needed(&self, role: Role) -> Result<u64, Unknown> {
+        keyed(&self.open_files_needed, &role, Source::Config).copied()
+    }
     fn indexer_config(&self) -> Result<&[String], Unknown> {
         unset(Source::Config)
     }
@@ -268,6 +281,9 @@ impl View for FakeView {
     }
     fn validator_address(&self, name: &str) -> Option<String> {
         self.validator_addresses.get(name).cloned()
+    }
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown> {
+        keyed(&self.validator_statuses, &validator.to_owned(), Source::Api).copied()
     }
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {
         keyed(&self.api_blocks, &height, Source::Api).cloned()
