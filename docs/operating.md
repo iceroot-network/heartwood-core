@@ -850,6 +850,9 @@ heartwood config publish --network testnet
 chmod 700 ~/.config/heartwood/testnet
 ```
 
+If the forger runs as a systemd unit on the first machine, remove the unit first, as section 14 says for
+the relay's: an enabled unit starts the forger again at the next boot.
+
 On the first machine, stop the forger and copy the network's `crypto` directory, `validators.json`
 with the encrypted key files it names (each `keystore` in it; the names are plain file names of the
 configuration directory), and the record directory. Each `sha256sum -c` checks on the second machine
@@ -868,20 +871,25 @@ sha256sum signing-record-by-validator/* | ssh forger-host 'cd ~/.local/share/hea
 ```
 
 Every line of both checks must end in `OK`. If one says `FAILED` or a file is missing, delete
-nothing: copy that file again and run the check again. Only when every line ends in `OK`, delete the
-keys and the record from the first machine:
+nothing: copy that file again and run the check again. If `heartwood forger stop` did not say `stopped` or
+`already stopped`, the forger may have signed since the copy: stop it and copy the record again. Only when
+it is stopped and every line ends in `OK`, delete the keys and the record from the first machine:
 
 ```text
 rm -r ~/.local/share/heartwood/testnet/forger/signing-record-by-validator
 cd ~/.config/heartwood/testnet
 rm $(grep -o '"keystore": *"[^"]*"' validators.json | cut -d '"' -f 4) validators.json
-rm -f ~/.local/share/heartwood/testnet/run/forger.*
+cd ~/.local/share/heartwood/testnet/run &&
+  flock -n forger.supervisor.lock flock -n forger.lock \
+    rm -f forger.state.json forger.manager.json forger.pid forger.supervisor.lock forger.lock ||
+  echo "the forger's run files were not deleted: a forger still runs here, or the line above says why"
 ```
 
-The last line deletes the run files the forger left. While they are there, `heartwood doctor` and
-`heartwood start all --forger` on this machine still count the forger as one of its roles: the doctor
-says to start it, and the command is refused. So is `heartwood update --restart`. If the forger ran as
-a systemd unit there, remove the unit too, as section 14 says for the relay's.
+The last command deletes the run files the forger left, and only when both of its locks are free. If it
+says that they were not deleted, do not start the forger on the second machine before you know why. While
+they are there, `heartwood doctor` and `heartwood start all --forger` on this machine still count the
+forger as one of its roles: the doctor says to start it, and the command is refused. So is `heartwood
+update --restart`.
 
 The first machine's relay then holds no consensus key and no `validators.json`, which is what a relay's
 machine should hold. A validator that has never signed has no file in the directory: start it on the
@@ -1823,15 +1831,32 @@ the forger link). Failover changes which relay the forger talks to. It does not 
 keep one forger per key. Link the forger to its relays over a private link.
 
 **A relay that leaves the forger's machine.** When the relay moves to another machine and the forger
-stays, stop the relay, change the forger's `relays`, and delete the run files the relay left:
+stays, change the forger's `relays` (section 9, steps 2 and 3) and restart the forger: it reads the list only
+when it starts. Then remove the relay's systemd unit if it has one (section 14), stop the relay and delete
+the run files it left:
 
 ```text
-rm -f ~/.local/share/heartwood/testnet/run/relay.*
+heartwood relay stop --network testnet
+cd ~/.local/share/heartwood/testnet/run &&
+  flock -n relay.supervisor.lock flock -n relay.lock \
+    rm -f relay.state.json relay.manager.json relay.pid relay.supervisor.lock relay.lock ||
+  echo "the relay's run files were not deleted: a relay still runs here, or the line above says why"
 ```
 
-While they are there, `heartwood start all` and `heartwood update --restart` on the forger's machine
-start that relay again, or are refused when its node key is gone, and `heartwood doctor` says to start
-it.
+The last command deletes them only when both of the relay's locks are free. While they are there,
+`heartwood start all` and `heartwood update --restart` on the forger's machine start that relay again, or
+are refused when its node key is gone, and `heartwood doctor` says to start it.
+
+If the forger runs as a systemd unit, that unit still names the relay's (section 14). Write it again with the
+options it had, such as `--passphrase-file`, and reload the manager:
+
+```text
+heartwood service install --role forger --network testnet
+systemctl --user daemon-reload
+```
+
+Until then `heartwood restart all`, `heartwood start all --forger` and `heartwood update --restart` are refused
+and say to start the relay first.
 
 **A relay whose API is off.** A relay can run without serving the API: set the `server.http.enabled`
 option of the `heartwood-api` entry in the relay's profile to `false`, or leave the API component out of
@@ -2933,20 +2958,30 @@ By symptom:
   The next start syncs the configured chain from its genesis.
 - "... node-key.json is missing: the relay's wire is authenticated by its node key": put its backup
   back, or make a new one (section 8). A new one is enough only for a relay that hosts no validator.
-- "No validator this relay hosts registered the node key ...": a relay with a `validators.json` starts
-  only with a node key that one of its validators registered. After a lost key, make a new one, register
-  it and let the relay catch up:
+- "No validator this relay hosts registered the node key ...": a relay with a `validators.json` compares
+  its node key at each start with the ones those validators registered in its own copy of the chain, and
+  is refused when none is the same. When that copy holds no registered node key of any of them, as in a new
+  database that has not reached their registrations, the relay only warns that "the node key of this
+  relay is not checked" and starts. After a lost key, make a new one, register it and let the relay
+  catch up:
 
   1. Make the new seed in a private file and seal it under the passphrase of the old one. The registration
      carries a proof made with the new key, so the program that sends it needs the seed.
      `heartwood key new` never shows its seed, so a key it made cannot be registered this way. If the old
-     `node-key.json` is still there, add `--force` to the last command.
+     `node-key.json` is still there, add `--force` to the last command. The commands stop at the first
+     one that fails, and they never write over a `node-2.seed` or `node-2.key` that is already there: use
+     other names for both files then, in step 2 too. The seed you register must be the one that was sealed
+     into the key file that `node-key.json` names.
 
 ```text
-cd "${HEARTWOOD_PATH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/heartwood/testnet}" || exit 1
-(umask 077; head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > node-2.seed)
-heartwood key encrypt node-2.seed --out node-2.key
-heartwood config node-key --network testnet --keystore node-2.key
+cd "${HEARTWOOD_PATH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/heartwood/testnet}" && (
+  set -eC
+  umask 077
+  head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > node-2.seed
+  test "$(wc -c < node-2.seed)" -eq 64
+  heartwood key encrypt node-2.seed --out node-2.key
+  heartwood config node-key --network testnet --keystore node-2.key
+)
 ```
 
   2. Send a `VALIDATOR_UPDATE` of role 3 (the node key), made with the seed in `node-2.seed`, through
