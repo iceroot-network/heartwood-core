@@ -17,6 +17,23 @@ pub(crate) struct Idle {
     deferred: u64,
 }
 
+fn next_wait(
+    result: Result<bool, String>,
+    elapsed: Duration,
+    next_derived: bool,
+) -> Result<Duration, NodeFatal> {
+    Ok(match result {
+        Err(error) if error == heartwood_database::DatabaseError::Busy.to_string() => BACKOFF,
+        Err(error) => return Err(NodeFatal::Internal(format!("history maintenance: {error}"))),
+        Ok(_) if elapsed > SLOW => elapsed
+            .saturating_mul(10)
+            .clamp(Duration::from_millis(500), BACKOFF),
+        Ok(true) => Duration::from_millis(5),
+        Ok(false) if !next_derived => Duration::from_millis(20),
+        Ok(false) => Duration::from_millis(500),
+    })
+}
+
 fn slack(now_ms: i64, epoch: i64, seconds: u16) -> bool {
     let span = i64::from(seconds).saturating_mul(1000);
     let elapsed = now_ms.saturating_sub(epoch.saturating_mul(1000));
@@ -142,15 +159,8 @@ impl Idle {
         if self.maintenance.covered() != covered {
             self.proof_change = start;
         }
-        let wait = match result {
-            Err(error) if error == heartwood_database::DatabaseError::Busy.to_string() => BACKOFF,
-            Err(error) => return Err(NodeFatal::Internal(format!("history maintenance: {error}"))),
-            Ok(_) if self.last > SLOW => BACKOFF,
-            Ok(true) => Duration::from_millis(5),
-            Ok(false) if !self.derived => Duration::from_millis(20),
-            Ok(false) => Duration::from_millis(500),
-        };
-        if wait == BACKOFF {
+        let wait = next_wait(result, self.last, self.derived)?;
+        if self.last > SLOW || wait == BACKOFF {
             self.deferred = self.deferred.saturating_add(1);
         }
         let end = Instant::now();
@@ -162,6 +172,29 @@ impl Idle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wait_after_a_maintenance_unit() {
+        let ms = Duration::from_millis;
+        assert_eq!(next_wait(Ok(true), ms(5), true).unwrap(), ms(5));
+        assert_eq!(next_wait(Ok(true), SLOW, false).unwrap(), ms(5));
+        assert_eq!(next_wait(Ok(false), ms(1), true).unwrap(), ms(500));
+        assert_eq!(next_wait(Ok(false), ms(1), false).unwrap(), ms(20));
+        let busy = heartwood_database::DatabaseError::Busy.to_string();
+        assert_eq!(next_wait(Err(busy), ms(60), true).unwrap(), BACKOFF);
+        assert!(next_wait(Err("failed".into()), ms(60), false).is_err());
+        for (elapsed, wait) in [
+            (60, 600),
+            (117, 1170),
+            (400, 4000),
+            (800, 8000),
+            (1000, 8000),
+        ] {
+            assert_eq!(next_wait(Ok(true), ms(elapsed), true).unwrap(), ms(wait));
+        }
+        assert_eq!(next_wait(Ok(false), ms(60), false).unwrap(), ms(600));
+        assert_eq!(next_wait(Ok(true), Duration::MAX, false).unwrap(), BACKOFF);
+    }
+
     #[test]
     fn no_margin_for_unknown_or_low_capacity_or_a_close_slot() {
         assert!(!capacity(0, 0, 0, 1, 8));
