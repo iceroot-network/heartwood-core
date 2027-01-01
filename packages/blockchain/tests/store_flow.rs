@@ -266,7 +266,11 @@ fn start_lines(net: &Net, scratch: &Scratch) -> Vec<String> {
         tracing::callsite::rebuild_interest_cache();
     });
     let thread = std::thread::current().id();
-    LINES.lock().expect("the lines").clear();
+    // Other starts can be capturing their own messages at the same time.
+    LINES
+        .lock()
+        .expect("the lines")
+        .retain(|(by, _)| *by != thread);
     drop(start(net, scratch));
     let lines = LINES.lock().expect("the lines").clone();
     (lines.into_iter())
