@@ -26,9 +26,9 @@
 
 ## Quickstart
 
-Running `heartwood-crypto` differential tests with `--all-features` (`genesis_distribution`) also requires `python3` on `PATH`.
-
 Requires Rust `1.98` (edition `2024`, pinned in `Cargo.toml`).
+
+Running `heartwood-crypto` differential tests with `--all-features` (`genesis_distribution`) also requires `python3` on `PATH`.
 
 ```sh
 cargo build --locked
