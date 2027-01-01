@@ -43,16 +43,29 @@ fn fixture() -> Vec<Vec<u8>> {
 
 fn replay(scratch: &Scratch, blocks: &[Vec<u8>]) -> Arc<Net> {
     assert_eq!(SEALING_HEIGHT, None);
-    let mut net = network_keys();
+    heartwood_primitives::mldsa::selftest::run().unwrap();
     let (genesis, rest) = blocks.split_first().unwrap();
     let block = decode_block(genesis, |_, _| true, true).unwrap();
-    net.genesis = BuiltBlock {
-        header: block.header,
-        id: block.id,
-        bytes: genesis.clone(),
+    let genesis_hash = *block.id.as_bytes();
+    let milestones = lifted::milestones_enforced(24);
+    let net = Net {
+        genesis: BuiltBlock {
+            header: block.header,
+            id: block.id,
+            bytes: genesis.clone(),
+        },
+        pinned: heartwood_blockchain::PinnedGenesis {
+            genesis_hash,
+            ceremony_id: common::CEREMONY,
+        },
+        genesis_scope: common::scope(SigningContext::Ceremony(common::CEREMONY), [0; 32]),
+        chain_scope: common::scope(SigningContext::Chain, genesis_hash),
+        tx_rules: heartwood_transactions::pool_query::tx_rules(milestones.at(1)),
+        milestones,
+        validators: vec![],
+        others: vec![],
+        taken: common::Taken::default(),
     };
-    net.pinned.genesis_hash = *block.id.as_bytes();
-    net.chain_scope = common::scope(SigningContext::Chain, net.pinned.genesis_hash);
     let mut store = scratch.open();
     let mut state = restore(&mut store, &net, &net.pinned, genesis)
         .unwrap()
@@ -76,6 +89,47 @@ fn replay(scratch: &Scratch, blocks: &[Vec<u8>]) -> Arc<Net> {
         assert_eq!(block_bytes(&stored).unwrap(), *bytes);
     }
     Arc::new(net)
+}
+
+// Clone an empty base index, including its randomly generated stream epoch.
+// Never normalize or mask any byte of either populated file.
+fn indexed(scratch: &Scratch, net: &Net, blocks: &[Vec<u8>], seed: &std::path::Path) -> Vec<u8> {
+    use heartwood_blockchain::CommitObserver;
+    use heartwood_indexer::{ChainPin, Health, Index, IndexerObserver, Ingest};
+    use std::sync::Mutex;
+    if !seed.exists() {
+        drop(Index::open(seed).unwrap());
+    }
+    let path = scratch.dir.join("indexer/index.sqlite");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::copy(seed, &path).unwrap();
+    let mut index = Index::open(&path).unwrap();
+    index
+        .pin(&ChainPin {
+            chain_id: common::CHAIN_ID,
+            genesis_hash: net.pinned.genesis_hash,
+            ceremony_id: net.pinned.ceremony_id,
+        })
+        .unwrap();
+    let index = Arc::new(Mutex::new(index));
+    let mut observer = IndexerObserver::new(
+        Arc::clone(&index),
+        Ingest::new(Arc::new(net.milestones.clone())),
+        net.genesis.bytes.clone(),
+        Health::new(),
+    );
+    let mut state = net.genesis_state();
+    observer.restarted(&state);
+    for row in blocks.iter().skip(1) {
+        let step = net.process(&mut state, row.clone(), common::LATE).unwrap();
+        observer.applied(&state, row, &step.applied);
+    }
+    drop(observer);
+    let tip = index.lock().unwrap().tip().unwrap().unwrap();
+    assert_eq!(tip.height, state.height());
+    assert_eq!(&tip.id, state.tip().id.as_bytes());
+    drop(index);
+    fs::read(path).unwrap()
 }
 
 async fn answers(scratch: &Scratch, net: &Arc<Net>) -> Vec<Vec<u8>> {
@@ -156,6 +210,8 @@ async fn disabled_history_preserves_store_bytes_peer_blocks_and_answers() {
     let a = replay(&first, &blocks);
     let b = replay(&second, &blocks);
     assert!(fs::read(first.settings().path).unwrap() == fs::read(second.settings().path).unwrap());
+    let seed = first.dir.join("empty.sqlite");
+    assert!(indexed(&first, &a, &blocks, &seed) == indexed(&second, &b, &blocks, &seed));
     let expected = answers(&first, &a).await;
     assert!(answers(&second, &b).await == expected);
     assert!(answers(&first, &a).await == expected);
