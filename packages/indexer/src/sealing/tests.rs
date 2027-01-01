@@ -174,6 +174,19 @@ fn pair_for(name: &str, legacy: bool, first: BlockSpec, second: BlockSpec) -> Pa
     assert!(Index::open(&path).is_err());
     assert!(Reader::open(&path, 1).is_err());
     assert!(Index::open_for(&path, Some(HEIGHT + 1)).is_err());
+    assert_eq!(
+        line(index.connection(), HEIGHT).unwrap().last,
+        genesis.previous
+    );
+    index
+        .connection()
+        .execute("UPDATE seal_line SET last_id=randomblob(32)", [])
+        .unwrap();
+    assert!(line(index.connection(), HEIGHT).is_err());
+    index
+        .connection()
+        .execute("UPDATE seal_line SET last_id=?1", [genesis.previous])
+        .unwrap();
     db.execute("UPDATE seal_line SET through=1,last_id=?", [genesis.id])
         .unwrap();
     let cursor = Candidate::prepare(

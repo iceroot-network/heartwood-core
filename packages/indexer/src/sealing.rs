@@ -88,7 +88,7 @@ pub(crate) fn install(db: &Connection, activation: u32) -> Result<(), IndexError
     db.execute_batch(sealing::INDEX_SCHEMA_STEP)?;
     db.execute(
         "INSERT INTO seal_line (singleton, activation, through, last_id)
-                VALUES (1, ?1, 0, zeroblob(32))",
+                VALUES (1, ?1, 0, coalesce((SELECT value FROM meta WHERE key='ceremony_id'),zeroblob(32)))",
         [activation],
     )?;
     db.pragma_update(None, "user_version", VERSION)?;
@@ -113,7 +113,7 @@ fn line(db: &Connection, activation: u32) -> Result<Line, IndexError> {
         },
     )?;
     let expected = if result.through == 0 {
-        Some([0; 32])
+        Some(pinned_of(db)?.map_or([0; 32], |pin| pin.ceremony_id))
     } else {
         id_of(db, result.through)?
     };
@@ -163,7 +163,7 @@ pub(crate) fn matched(
     let found: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM chain.blocks WHERE height=?1 AND id=?2)
           AND EXISTS(SELECT 1 FROM chain.blocks WHERE height=1 AND id=?3 AND previous_block=?4)
-          AND ((?5=0 AND ?6=zeroblob(32)) OR EXISTS(SELECT 1 FROM chain.blocks WHERE height=?5 AND id=?6))
+          AND ((?5=0 AND ?6=?4) OR EXISTS(SELECT 1 FROM chain.blocks WHERE height=?5 AND id=?6))
           AND EXISTS(SELECT 1 FROM chain.meta WHERE key='chain_id' AND value=?7)",
         params![
             tip.height,
@@ -297,7 +297,7 @@ impl Candidate {
         ensure(
             frame.id == block.id
                 && frame.parent == block.previous_block
-                && (height == 1 || frame.parent == before.last)
+                && frame.parent == before.last
                 && frame.payload == block.payload_length
                 && frame.root == block.payload_root
                 && frame.witness == block.witness_root,

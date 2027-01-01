@@ -135,7 +135,7 @@ impl Database {
             let previous = guard(c, activation, proof)?;
             let h = previous.0.saturating_add(1);
             let raw = read::block_at(c, h)?.ok_or_else(|| bad("missing height"))?;
-            if h > 1 && raw.block.previous_block != previous.1 {
+            if raw.block.previous_block != previous.1 {
                 return Err(bad("cursor ancestry"));
             }
             let tag: u32 =
@@ -176,6 +176,11 @@ impl Database {
             let hold = now();
             let h = p.raw.block.height;
             if guard(&tx, activation, p.proof)? != p.previous
+                || tx.query_row(
+                    "SELECT storage_tag FROM blocks WHERE height=?1",
+                    [h],
+                    |row| row.get::<_, u32>(0),
+                )? != p.tag
                 || read::block_at(&tx, h)?.as_ref() != Some(&p.raw)
                 || vector(&tx, h)? != p.vector
             {

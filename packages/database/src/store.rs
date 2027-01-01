@@ -569,7 +569,15 @@ impl ChainWrite for Chunk<'_> {
         if self.activation.is_some() && block.block.height > 1 {
             return crate::sealing::put(connection_of(self), block);
         }
-        write::put_block(connection_of(self), block)
+        write::put_block(connection_of(self), block)?;
+        if self.activation.is_some() && block.block.height == 1 {
+            // An unpublished import has no line until its final commit.
+            connection_of(self).execute(
+                "UPDATE seal_line SET last_id=?1 WHERE singleton=1 AND through=0",
+                [block.block.previous_block],
+            )?;
+        }
+        Ok(())
     }
     fn put_state(&mut self, state: &StateWrite) -> Result<(), DatabaseError> {
         write::put_state(connection_of(self), state)

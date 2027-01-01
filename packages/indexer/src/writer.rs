@@ -545,6 +545,14 @@ impl Index {
                         params![key, value],
                     )?;
                 }
+                if self.history.is_some()
+                    && transaction.execute(
+                        "UPDATE seal_line SET last_id=?1 WHERE singleton=1 AND through=0 AND last_id=zeroblob(32)",
+                        [pin.ceremony_id],
+                    )? != 1
+                {
+                    return Err(IndexError::Corrupt("invalid initial index cursor".into()));
+                }
                 transaction.commit()?;
                 Ok(())
             }

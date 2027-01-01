@@ -74,7 +74,7 @@ fn versions(data: &Path, activation: u32) -> Result<(u32, u32)> {
             |r| r.get(0),
         )?;
         let primary = primary.as_ref().ok_or_else(|| bad("missing primary"))?;
-        let line:u32=c.query_row("SELECT through FROM seal_line WHERE singleton=1 AND ((through=0 AND last_id=zeroblob(32)) OR
+        let line:u32=c.query_row("SELECT through FROM seal_line WHERE singleton=1 AND ((through=0 AND last_id=coalesce((SELECT value FROM meta WHERE key='ceremony_id'),zeroblob(32))) OR
             (through>0 AND EXISTS(SELECT 1 FROM blocks WHERE height=through AND id=last_id)))",[],|r|r.get(0))?;
         if line > schema::cursor(primary)? {
             return Err(bad("index cursor ahead of primary"));
@@ -130,7 +130,7 @@ fn step(path: &Path, from: u32, activation: u32) -> Result<()> {
         PLAIN => {
             tx.execute_batch(INDEX_SCHEMA_STEP)?;
             tx.execute(
-                "INSERT INTO seal_line VALUES(1,?1,0,zeroblob(32))",
+                "INSERT INTO seal_line VALUES(1,?1,0,coalesce((SELECT value FROM meta WHERE key='ceremony_id'),zeroblob(32)))",
                 [activation],
             )?;
             tx.pragma_update(None, "user_version", SEALED)?;

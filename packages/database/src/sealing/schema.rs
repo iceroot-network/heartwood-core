@@ -17,7 +17,7 @@ pub(super) fn install(c: &Connection, activation: u32) -> Result<(), DatabaseErr
     ) STRICT;
     INSERT INTO seal_proof VALUES(1,0,zeroblob(32),0,zeroblob(32),zeroblob(32));")?;
     c.execute(
-        "INSERT INTO seal_line VALUES(1,?1,0,zeroblob(32))",
+        "INSERT INTO seal_line VALUES(1,?1,0,coalesce((SELECT previous_block FROM blocks WHERE height=1),zeroblob(32)))",
         [activation],
     )?;
     c.execute(
@@ -79,7 +79,7 @@ pub(crate) fn guard_rollback(c: &Connection, height: u32) -> Result<(), Database
 
 pub(super) fn check_line(c: &Connection, height: u32) -> Result<(), DatabaseError> {
     let valid:bool=c.query_row("SELECT
-        (through=0 AND last_id=zeroblob(32) AND coverage=0 AND finalized=0)
+        (through=0 AND last_id=coalesce((SELECT previous_block FROM blocks WHERE height=1),zeroblob(32)) AND coverage=0 AND finalized=0)
         OR (through>0 AND through<=finalized-?1 AND finalized>=?2 AND through<=coverage AND coverage<=finalized
         AND EXISTS (SELECT 1 FROM blocks WHERE height=through AND id=last_id)
         AND EXISTS (SELECT 1 FROM blocks WHERE height=finalized AND id=anchor)
