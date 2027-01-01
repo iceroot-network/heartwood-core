@@ -576,9 +576,9 @@ fn bundle(inputs: &GenesisInputs, plan: &DistributionPlan) -> Value {
 
 fn format_idref_error(err: &std::io::Error) -> String {
     match err.kind() {
-        std::io::ErrorKind::NotFound => {
-            "python3 is required to run idref differential tests; install python3 and ensure it is on PATH".to_string()
-        }
+        std::io::ErrorKind::NotFound => format!(
+            "python3 is required to run idref differential tests in heartwood-crypto (--all-features); install python3 and ensure it is on PATH ({err})"
+        ),
         _ => format!("failed to execute python3: {err}"),
     }
 }
@@ -589,17 +589,6 @@ fn missing_python3_reports_actionable_error() {
     let msg = format_idref_error(&err);
     assert!(msg.contains("install python3"), "unexpected error: {msg}");
 }
-
-/// idref's answer for `bundle`: run as the reference runs, from its own directory.
-fn idref(bundle: &Value, name: &str) -> Value {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("heartwood-idref-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let path = dir.join("bundle.json");
-    std::fs::write(&path, bundle.to_string()).expect("the bundle");
-    let output = Command::new("python3")
-        .args(["-B", "-m", "idref.genesis", "distribution"])
-        .arg(&path)
         .current_dir(format!("{ROOT}/tools/idref"))
         .output()
         .unwrap_or_else(|err| panic!("{}", format_idref_error(&err)));
