@@ -34,9 +34,10 @@ use heartwood_cli::doneln;
 use heartwood_cli::instance::{InstanceFlags, resolve};
 use heartwood_cli::recovery::Confirm;
 use heartwood_cli::supervisor::{run_dir, signals::take_lock};
-use heartwood_crypto::Milestones;
+use heartwood_crypto::{Milestones, managers::config::SEALING_HEIGHT};
 use heartwood_database::ChainRead;
 use heartwood_database::{Reader, Settings};
+use heartwood_kernel::config::CryptoFiles;
 use heartwood_kernel::config::Role;
 use heartwood_kernel::log::Level;
 use serde_json::json;
@@ -89,7 +90,7 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
     // A core or an indexer of the instance holds the relay's lock while it runs: it is named.
     super::core::refuse_running(&instance, &role.held_by()).map_err(text)?;
     let settings = Settings::in_data_dir(&instance.paths.data);
-    if !settings.path.is_file() {
+    if SEALING_HEIGHT.is_none() && !settings.path.is_file() {
         return Err(format!("there is no store in {}", settings.path.display()));
     }
     doneln!("instance: {}-{}", instance.token, instance.network);
@@ -119,6 +120,19 @@ fn roll_back(flags: &RollbackFlags, offer: Option<&mut dyn Confirm>) -> Result<b
     let _logs = heartwood_logger::init(&logger, &base.paths.log, &stem).map_err(text)?;
     let data = &instance.paths.data;
     let chain = (files.network.chain_id, files.network.genesis_hash);
+    if let Some(height) = SEALING_HEIGHT {
+        crate::selftest::at_start("snapshot rollback").map_err(text)?;
+        let stores = crate::app::generation::selected(data)?;
+        return roll_back_at(
+            (data, &stores),
+            chain,
+            &files.milestones,
+            request,
+            Some((height, &files, &instance.token)),
+            &mut log,
+            offer,
+        );
+    }
     guarded(data, chain, &files.milestones, request, &mut log, offer)
 }
 
@@ -158,9 +172,39 @@ pub fn guarded(
     log: &mut dyn FnMut(Level, String),
     offer: Option<&mut dyn Confirm>,
 ) -> Result<bool, String> {
-    let settings = Settings::in_data_dir(data);
-    // Keep the instance lock throughout. Refusals must leave even a version 3 store untouched.
-    let mut reader = Reader::for_recovery(&settings).map_err(text)?;
+    if SEALING_HEIGHT.is_some() {
+        return Err("a configured rollback requires the selected profile".into());
+    }
+    roll_back_at(
+        (data, data),
+        (chain_id, genesis_hash),
+        milestones,
+        (request, rewind),
+        None,
+        log,
+        offer,
+    )
+}
+
+fn roll_back_at(
+    roots: (&Path, &Path),
+    (chain_id, genesis_hash): (u64, Option<[u8; 32]>),
+    milestones: &Milestones,
+    (request, rewind): ((Option<i64>, Option<i64>), u32),
+    history: Option<(u32, &CryptoFiles, &str)>,
+    log: &mut dyn FnMut(Level, String),
+    offer: Option<&mut dyn Confirm>,
+) -> Result<bool, String> {
+    let (data, stores) = roots;
+    let settings = Settings::in_data_dir(stores);
+    if history.is_some() && !settings.path.is_file() {
+        return Err(format!("there is no store in {}", settings.path.display()));
+    }
+    let mut reader = match history {
+        Some((height, _, _)) => Reader::open_sealing(&settings, height),
+        None => Reader::for_recovery(&settings),
+    }
+    .map_err(text)?;
     let snapshot = reader.snapshot().map_err(text)?;
     let meta = snapshot.meta().map_err(text)?;
     let Some(genesis) = genesis_hash
@@ -193,7 +237,7 @@ pub fn guarded(
     } else {
         request
     };
-    let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain);
+    let guarded = rollback::plan_judged_in(&snapshot, request, current, milestones, roots, chain);
     let guarded = guarded.and_then(|plan| rollback::within_bound(plan, rewind));
     let refused = match guarded {
         Ok(plan) => {
@@ -208,10 +252,26 @@ pub fn guarded(
             }
             drop(snapshot);
             drop(reader);
-            let mut store = ChainStore::open(&settings).map_err(text)?;
+            let mut store = match history {
+                Some((height, _, _)) => ChainStore::open_sealing(&settings, height),
+                None => ChainStore::open(&settings),
+            }
+            .map_err(text)?;
             let last = store.database().last_block().map_err(text)?;
             if last.map(|b| b.block) != Some(tip) {
                 return Err("the store changed while planning the rollback".to_owned());
+            }
+            if let Some((_, files, token)) = history {
+                use crate::app::network::{NetworkRules, pinned_genesis};
+                let (pin, bytes) = pinned_genesis(files)?;
+                let rules = NetworkRules::for_profile(files, &pin, token)?;
+                let db = store.database();
+                heartwood_blockchain::restore::check_before_clear(db, &rules, &pin, &bytes)
+                    .map_err(text)?;
+                // Recheck debt and the stable anchor after the potentially long replay.
+                crate::app::generation::no_debt(data, stores)?;
+                let floor = db.history_floor().map_err(text)?;
+                crate::app::generation::check_anchor(data, chain_id, &pin.genesis_hash, db, floor)?;
             }
             // The first lines are logged before anything is deleted, the last after.
             for line in plan.opening() {
@@ -248,3 +308,6 @@ fn log(level: Level, line: String) {
         _ => heartwood_kernel::info!("{line}"),
     }
 }
+
+#[cfg(test)]
+mod tests;

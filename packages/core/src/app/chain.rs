@@ -282,7 +282,7 @@ const READER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// One read transaction binds every representation to the same published endpoint.
 /// A later request may find a newer cursor, at which point a client checks the new
 /// boundary and continues after the last header it already verified.
-fn history_page(
+pub(super) fn history_page(
     snapshot: &impl ChainRead,
     from: u32,
     limit: u32,

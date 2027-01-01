@@ -592,6 +592,23 @@ async fn note_relay(
 mod tests {
     use super::*;
 
+    use crate::{
+        app::{
+            generation::{self, Candidate},
+            network::{NetworkRules, pinned_genesis},
+            relay::prepare,
+            testing::Tree,
+        },
+        commands::{
+            relay::RelayRun,
+            sealing::{refresh::integration::signed_into, tests::fixture},
+        },
+    };
+    use heartwood_blockchain::{ChainStore, StartError, restore};
+    use heartwood_database::{ChainRead, Settings};
+    use heartwood_indexer::{Index, Tip};
+    use std::sync::Mutex;
+
     #[test]
     fn the_relay_noted_stands_while_its_answer_is_checked_again() {
         use heartwood_p2p::peer::Peer;
@@ -709,5 +726,137 @@ mod tests {
         assert_eq!(finalized_above(13, Some(12)), None);
         // A network that does not enforce finality has no finalized height to go below.
         assert_eq!(finalized_above(11, None), None);
+    }
+    fn profile(name: &str) -> (Tree, RelayConfig) {
+        let tree = Tree::new(name);
+        let mut config = tree.load();
+        let (chain, _) = fixture(&format!("{name}-chain"));
+        config.crypto =
+            crate::config::load_node_crypto("devnet", &chain.path().join("node1/config")).unwrap();
+        (tree, config)
+    }
+
+    fn observer(config: &RelayConfig, index: &Shared, genesis: Vec<u8>) -> IndexerObserver {
+        IndexerObserver::new(
+            Arc::clone(index),
+            Ingest::new(Arc::new(config.crypto.milestones.clone())),
+            genesis,
+            Health::new(),
+        )
+    }
+
+    // Start both paths with the same signed chain and an index missing its last 40 blocks.
+    fn lagging(config: &RelayConfig, mut store: ChainStore, mut index: Index) -> Tip {
+        let (pin, genesis) = pinned_genesis(&config.crypto).unwrap();
+        index.pin(&chain_pin(config, &pin)).unwrap();
+        let index = Arc::new(Mutex::new(index));
+        let mut follower = observer(config, &index, genesis);
+        let (_, state, _) = signed_into(&config.crypto, &mut store, 160, &mut follower);
+        let mut index = index.lock().unwrap();
+        let tip = index.tip().unwrap().unwrap();
+        assert_eq!((tip.height, tip.id), (160, *state.tip().id.as_bytes()));
+        assert_eq!(index.revert_to(120).unwrap(), 40);
+        tip
+    }
+
+    #[test]
+    fn the_legacy_indexer_only_rolls_back_a_primary_that_passed_the_first_entry_check() {
+        let (tree, config) = profile("indexer-fixed");
+        heartwood_cli::node_key::generate(&tree.config(), false).unwrap();
+        let stores = generation::configured(&config.paths.data).unwrap();
+        assert_eq!(stores, config.paths.data);
+        let settings = Settings::in_data_dir(&stores);
+        let path = index_path(&stores);
+        let tip = lagging(
+            &config,
+            ChainStore::open(&settings).unwrap(),
+            Index::open(&path).unwrap(),
+        );
+        heartwood_indexer::reader::check_existing(&path).unwrap();
+        let mut wrong = config.clone();
+        wrong.crypto.milestones = tree.genesis.milestones.clone();
+        assert_eq!(
+            prepare(&wrong, &RelayRun::default()).err(),
+            Some(RelayError::Component(
+                StartError::Milestones { height: 1 }.to_string()
+            ))
+        );
+        let mut prepared = prepare(&config, &RelayRun::default()).unwrap();
+        assert_eq!(prepared.stores, stores);
+        assert_eq!(prepared.restored.state.height(), tip.height);
+        assert_eq!(*prepared.restored.state.tip().id.as_bytes(), tip.id);
+        let pin = chain_pin(&config, &prepared.genesis.0);
+        let index = heartwood_indexer::follower::open(&index_path(&prepared.stores), &pin).unwrap();
+        let lag = index.lock().unwrap().tip().unwrap().unwrap();
+        assert_eq!(lag.height, 120);
+        let target = rollback::plan_on(
+            prepared.store.database(),
+            (Some(i64::from(lag.height)), None),
+            tip.height,
+            &config.crypto.milestones,
+        )
+        .unwrap()
+        .target;
+        assert!(target < lag.height);
+        catch_up_store(&config, &index, &mut prepared).unwrap();
+        assert_eq!(
+            prepared.store.database().tip_height().unwrap(),
+            Some(target)
+        );
+        assert_eq!(index.lock().unwrap().tip().unwrap(), Some(lag));
+    }
+
+    #[test]
+    fn a_selected_index_replays_the_missing_suffix_without_rewinding_either_primary() {
+        let (tree, config) = profile("indexer-selected");
+        let data = &config.paths.data;
+        let fixed = Settings::in_data_dir(data);
+        drop(ChainStore::open(&fixed).unwrap());
+        drop(Index::open(&index_path(data)).unwrap());
+        let original = || {
+            [
+                fs::read(&fixed.path).unwrap(),
+                fs::read(index_path(data)).unwrap(),
+            ]
+        };
+        let before = original();
+
+        let candidate = Candidate::new(data).unwrap();
+        let settings = Settings::in_data_dir(candidate.path());
+        let store = ChainStore::open_sealing(&settings, 1).unwrap();
+        let index = Index::open_sealing(&index_path(candidate.path()), store.database()).unwrap();
+        let tip = lagging(&config, store, index);
+        candidate.select().unwrap();
+        let stores = generation::selected(data).unwrap();
+        assert_ne!(stores, *data);
+        let mut store = ChainStore::open_sealing(&Settings::in_data_dir(&stores), 1).unwrap();
+        let (pin, genesis) = pinned_genesis(&config.crypto).unwrap();
+        let mut wrong = config.crypto.clone();
+        wrong.milestones = tree.genesis.milestones.clone();
+        let changed = NetworkRules::new(&wrong, &pin);
+        assert_eq!(
+            restore::restore(&mut store, &changed, &pin, &genesis).unwrap_err(),
+            StartError::Milestones { height: 1 }
+        );
+        let rules = NetworkRules::new(&config.crypto, &pin);
+        let restored = restore::restore(&mut store, &rules, &pin, &genesis).unwrap();
+        let db = store.database();
+        assert!(Index::open_sealing(&index_path(data), db).is_err());
+        let index = Index::open_sealing(&index_path(&stores), db).unwrap();
+        let index = Arc::new(Mutex::new(index));
+        let follower = observer(&config, &index, genesis);
+        let lag = index.lock().unwrap().tip().unwrap().unwrap();
+        assert_eq!(lag.height, 120);
+        // Refuse a stale primary height before discarding or appending any derived rows.
+        assert!(follower.recover(db, &rules, &pin, lag.height).is_err());
+        assert_eq!(index.lock().unwrap().tip().unwrap(), Some(lag));
+        assert_eq!(db.tip_height().unwrap(), Some(tip.height));
+        follower
+            .recover(db, &rules, &pin, restored.state.height())
+            .unwrap();
+        assert_eq!(index.lock().unwrap().tip().unwrap(), Some(tip));
+        assert_eq!(db.tip_height().unwrap(), Some(tip.height));
+        assert_eq!(db.block_id_at(tip.height).unwrap(), Some(tip.id));
+        assert_eq!(original(), before);
     }
 }

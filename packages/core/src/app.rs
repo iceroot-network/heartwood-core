@@ -22,7 +22,9 @@ pub mod follow;
 pub mod forger;
 pub(crate) mod generation;
 pub mod hardening;
+mod history_peer;
 mod identifying;
+pub(crate) mod import;
 pub mod indexer;
 #[cfg(test)]
 mod loopback;

@@ -297,6 +297,9 @@ fn isolate(pins: &Value) -> Result<()> {
 pub fn history_upgrade(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
     let height = SEALING_HEIGHT?;
     let command = args.get(1)?.as_os_str();
+    if command == "history-import" {
+        return Some(crate::exit(import(height, args.get(2..)?)));
+    }
     if command == "history-refresh" || command == "history-propose" {
         return Some(crate::exit(refresh::run(
             height,
@@ -308,6 +311,32 @@ pub fn history_upgrade(args: &[std::ffi::OsString]) -> Option<std::process::Exit
         return None;
     }
     Some(crate::exit(upgrade(height, args.get(2..)?)))
+}
+
+fn import(activation: u32, args: &[std::ffi::OsString]) -> Result<()> {
+    let [yes, name, peer, height, id, finalized, anchor] = args else {
+        return Err(
+            "expected history-import --yes TOKEN PEER_INDEX TIP TIP_ID FINALIZED FINALIZED_ID"
+                .into(),
+        );
+    };
+    if yes != "--yes" {
+        return Err("history-import requires --yes".into());
+    }
+    let token = name.to_str().ok_or("invalid profile")?;
+    let (_, profile) = stopped_profile(activation, token)?;
+    let number = |n: &std::ffi::OsString| -> Result<u32> {
+        Ok(n.to_str().ok_or("invalid number")?.parse()?)
+    };
+    let digest = |id: &std::ffi::OsString| -> Result<[u8; 32]> {
+        Ok(hex::decode_array(id.to_str().ok_or("invalid id")?)?)
+    };
+    let end = crate::app::import::Endpoint {
+        tip: (number(height)?, digest(id)?),
+        finalized: (number(finalized)?, digest(anchor)?),
+    };
+    crate::selftest::at_start("history import")?;
+    crate::app::import::stopped(&profile, activation, usize::try_from(number(peer)?)?, end)
 }
 
 fn stopped_profile(activation: u32, token: &str) -> Result<(Value, Instance)> {
