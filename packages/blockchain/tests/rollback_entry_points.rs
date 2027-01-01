@@ -307,7 +307,7 @@ fn every_call_that_lowers_the_stored_chain_is_named_with_its_guard() {
 /// value matched, and the store's rollback is reached only on its `Ok`. Both the operator's request
 /// and the offer from the verified release enter `guarded` with the instance's data directory, chain id and genesis hash. The store must match
 /// both identifiers. An offer also requires confirmation after judgement and before writing.
-const JUDGED: &str = "let guarded = rollback::plan_judged(&snapshot, request, current, milestones, data, chain); \
+const JUDGED: &str = "let guarded = rollback::plan_judged_in(&snapshot, request, current, milestones, roots, chain); \
     let guarded = guarded.and_then(|plan| rollback::within_bound(plan, rewind)); \
     let refused = match guarded { Ok(plan) => {";
 
@@ -318,7 +318,7 @@ const ORDER: &str = "let stored = database.milestone_entries().map_err(StoreErro
     first_entry(&stored, &entry_rows(milestones))?; \
     let plan = plan_on(database, request, current, milestones)?; \
     let plan = unless_anchor_owed(plan, data)?; \
-    judge(plan, milestones, data, chain) }";
+    if data != stores { unless_anchor_owed(plan, stores)?; } judge(plan, milestones, data, chain) }";
 
 /// The code of the release's file `path` on one line, its comments left out.
 fn code_of(path: &str) -> String {
@@ -338,7 +338,14 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     let code = code_of("packages/core/src/commands/snapshot.rs");
     let judged: Vec<_> = code.match_indices(JUDGED).map(|(at, _)| at).collect();
     assert_eq!(judged.len(), 1, "the judgement as written: {code}");
-    assert_eq!(code.matches("rollback::plan_judged(").count(), 1);
+    assert_eq!(code.matches("rollback::plan_judged_in(").count(), 1);
+    assert!(!code.contains("rollback::plan_judged("));
+    assert_eq!(code.matches("roll_back_at(").count(), 3);
+    assert!(code.contains("let stores = crate::app::generation::selected(data)?; return roll_back_at( (data, &stores), chain, &files.milestones, request, Some((height, &files, &instance.token)), &mut log, offer, );"));
+    assert!(code.contains("roll_back_at( (data, data), (chain_id, genesis_hash), milestones, (request, rewind), None, log, offer, )"));
+    assert!(
+        code.contains("let (data, stores) = roots; let settings = Settings::in_data_dir(stores);")
+    );
     assert!(code.contains("let data = &instance.paths.data;"));
     assert!(code.contains("let chain = (files.network.chain_id, files.network.genesis_hash);"));
     assert!(code.contains("guarded(data, chain, &files.milestones, request, &mut log, offer)"));
@@ -369,8 +376,28 @@ fn the_operator_rollback_compares_the_first_entry_and_judges_the_anchor_before_i
     assert!(code.contains("if let Some(input) = offer {"));
     assert!(read < judged[0] && judged[0] + JUDGED.len() <= consent);
     assert!(consent < writer && writer < deleted[0].0);
+    let selected_read = code
+        .find("Reader::open_sealing(&settings, height)")
+        .unwrap();
+    let selected_write = code
+        .find("ChainStore::open_sealing(&settings, height)")
+        .unwrap();
+    let checked = code
+        .find("restore::check_before_clear(db, &rules, &pin, &bytes)")
+        .unwrap();
+    let debt = code.find("generation::no_debt(data, stores)?").unwrap();
+    let anchor = code
+        .find("generation::check_anchor(data, chain_id, &pin.genesis_hash, db, floor)?")
+        .unwrap();
+    assert!(selected_read < judged[0] && consent < selected_write && selected_write < checked);
+    assert!(checked < debt && debt < anchor && anchor < deleted[0].0);
     // The judgement itself, and the start, which makes the same check by the same function.
     let judgement = code_of("packages/blockchain/src/rollback.rs");
+    assert!(
+        judgement.contains(
+            "plan_judged_in(database, request, current, milestones, (data, data), chain)"
+        )
+    );
     assert_eq!(judgement.matches(ORDER).count(), 1, "{judgement}");
     let start = code_of("packages/blockchain/src/restore.rs");
     assert_eq!(start.matches("first_entry(stored, configured)").count(), 1);

@@ -3226,7 +3226,8 @@ fn the_operator_command_judges_the_marker_before_it_deletes() {
         source.find(call).expect("the call")
     };
     let command = read("../core/src/commands/snapshot.rs");
-    let judged = at(&command, "rollback::plan_judged(");
+    let judged = at(&command, "rollback::plan_judged_in(");
+    assert!(!command.contains("rollback::plan_judged("));
     let deleted = at(&command, "rollback::roll_back(");
     assert!(judged < deleted);
     for apart in [
@@ -3237,12 +3238,19 @@ fn the_operator_command_judges_the_marker_before_it_deletes() {
         assert!(!command.contains(apart), "{apart}");
     }
     let module = read("src/rollback.rs");
-    let body = &module[at(&module, "pub fn plan_judged(")..];
+    let entry = &module[at(&module, "pub fn plan_judged(")..];
+    let entry = &entry[..entry.find("\n}\n").unwrap()];
+    at(
+        entry,
+        "plan_judged_in(database, request, current, milestones, (data, data), chain)",
+    );
+    let body = &module[at(&module, "pub fn plan_judged_in(")..];
     let body = &body[..body.find("\n}\n").expect("the end of the function")];
     let planned = at(body, "plan_on(database, request, current, milestones)?");
     let marked = at(body, "unless_anchor_owed(plan, data)?");
     let anchored = at(body, "judge(plan, milestones, data, chain)");
-    assert!(planned < marked && marked < anchored);
+    let selected = at(body, "unless_anchor_owed(plan, stores)?");
+    assert!(planned < marked && marked < selected && selected < anchored);
 }
 
 /// The indexer's catch-up rollback runs only after a `restore` that compared the first entry:
@@ -3260,11 +3268,31 @@ fn the_indexer_catch_up_rolls_back_only_a_store_a_comparing_restore_has_read() {
         source.find(call).expect("the call")
     };
     let relay = read("../core/src/app/relay.rs");
-    // `prepare` is `prepare_with` over a fresh unlocker; the one `restore` and the one `Prepared` are
-    // in `prepare_with`, which no other function of the file calls but `prepare` and `launch`.
+    // Follow the writer through verification, the read-only view and
+    // the only mutable accessor used for legacy index reconciliation.
     let body = &relay[at(&relay, "pub fn prepare_with(")..];
     let body = &body[..body.find("\n}\n").expect("the end of the function")];
-    let restored = at(body, "restore(&mut store, &rules, &pinned, &genesis_bytes)");
+    let restored = at(body, "let chain = CheckedStart::verify(");
+    let compact = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    at(
+        &compact(body),
+        "CheckedStart::verify( store, NodeConfig { rules, pinned, genesis_bytes, settings,",
+    );
+    let handoff = read("src/node/prepared.rs");
+    let handoff = compact(&handoff);
+    let verified = at(
+        &handoff,
+        "let restored = restore( &mut store, &config.rules, &config.pinned, &config.genesis_bytes, )?;",
+    );
+    let kept = at(&handoff, "view: CheckedView { store, restored, config, }");
+    assert!(verified < kept);
+    at(
+        &handoff,
+        "self.version.is_none().then_some(&mut self.view.store)",
+    );
+    at(&handoff, "let before = if let Some(height) = activation {");
+    at(&handoff, "Some(version(&store, &config)?) } else { None }");
+    at(&handoff, "version: before,");
     let built = at(body, "Ok(Prepared {");
     assert!(restored < built);
     assert_eq!(relay.matches("Ok(Prepared {").count(), 1);
@@ -3275,22 +3303,44 @@ fn the_indexer_catch_up_rolls_back_only_a_store_a_comparing_restore_has_read() {
     assert!(!code.contains("restore("));
     assert!(!code.contains("ChainStore::open"));
     assert!(!code.contains("plan_judged("));
-    let checked = at(code, "reader::check_existing(&index_path(&paths.data))?");
+    assert!(!code.contains("plan_judged_in("));
+    let selected = at(code, "generation::configured(&paths.data)");
+    let checked = at(code, "reader::check_existing(&index_path(&stores))?");
+    assert!(selected < checked);
     let prepared = at(code, "prepare_with(&config, &unlock, &stop)?");
     assert!(checked < prepared);
     let started = at(code, "Indexing::start(&config, prepared)");
     assert!(prepared < started);
     let start = at(code, "pub async fn start(");
     let caught = at(code, "catch_up_store(config, &index, &mut prepared)?;");
-    assert!(start < caught);
+    let gate = at(
+        code,
+        "let sealed = prepared.store.database().activation().is_some();",
+    );
+    at(
+        &compact(code),
+        "if !sealed { catch_up_store(config, &index, &mut prepared)?; }",
+    );
+    at(
+        &compact(code),
+        "if sealed { observer.recover_checked(&prepared.chain)?; }",
+    );
+    assert!(start < gate && gate < caught);
     let catch_up = &code[at(code, "fn catch_up_store(")..];
     let catch_up = &catch_up[..catch_up.find("\n}\n").expect("the end of the function")];
     let planned = at(
         catch_up,
         "rollback::plan_on(prepared.store.database(), request, node,",
     );
-    let deleted = at(catch_up, "rollback::roll_back(&mut prepared.store, &plan)");
-    assert!(planned < deleted);
+    at(
+        &compact(catch_up),
+        "let plain = prepared .chain .plain_store_mut() .ok_or_else(",
+    );
+    let access = at(catch_up, ".plain_store_mut()");
+    let deleted = at(catch_up, "rollback::roll_back(plain, &plan)");
+    assert!(planned < access && access < deleted);
+    assert_eq!(code.matches(".plain_store_mut()").count(), 1);
+    assert_eq!(code.matches("rollback::roll_back(").count(), 1);
 }
 
 /// A write that failed (it leaves the marker), then a branch switch whose two writes fail too and
