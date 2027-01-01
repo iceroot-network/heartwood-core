@@ -29,6 +29,7 @@ pub mod indexer;
 pub mod key;
 pub mod network;
 pub mod relay;
+pub(crate) mod sealing;
 pub mod service;
 pub mod snapshot;
 pub mod supervise;
@@ -782,6 +783,9 @@ pub fn run(command: Command) -> ExitCode {
 }
 
 fn run_command(command: Command) -> ExitCode {
+    if let Err(error) = sealing::check(&command) {
+        return crate::exit(Err(error));
+    }
     match command {
         Command::Relay(command) => relay::run(command),
         Command::All(command) => all::run(command),
