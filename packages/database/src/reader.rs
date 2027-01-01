@@ -141,16 +141,20 @@ impl Reader {
             false => DatabaseError::from(error),
         };
         let connection = Connection::open_with_flags(&settings.path, flags).map_err(named)?;
+        Self::configure(&connection)?;
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(named)?;
+        Ok((connection, version))
+    }
+
+    fn configure(connection: &Connection) -> rusqlite::Result<()> {
         connection.busy_timeout(Duration::from_millis(5000))?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
         connection.pragma_update(None, "query_only", true)?;
         connection.pragma_update(None, "mmap_size", 0)?;
-        connection.pragma_update(None, "cache_size", READER_CACHE_KIB)?;
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(named)?;
-        Ok((connection, version))
+        connection.pragma_update(None, "cache_size", READER_CACHE_KIB)
     }
 
     /// [`Reader::open`] whose snapshots follow `policy`.
@@ -185,7 +189,33 @@ impl Reader {
         recovery: bool,
         activation: Option<u32>,
     ) -> Result<Reader, DatabaseError> {
-        let (mut connection, version) = Self::read_only(settings)?;
+        let (connection, version) = Self::read_only(settings)?;
+        Self::from_connection(connection, version, policy, recovery, activation)
+    }
+
+    // Preserve the read-only, no-follow handle inspected with the index.
+    pub(crate) fn inspected(
+        connection: Connection,
+        activation: Option<u32>,
+    ) -> Result<Self, DatabaseError> {
+        Self::configure(&connection)?;
+        let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        Self::from_connection(
+            connection,
+            version,
+            SnapshotPolicy::default(),
+            false,
+            activation,
+        )
+    }
+
+    fn from_connection(
+        mut connection: Connection,
+        version: i64,
+        policy: SnapshotPolicy,
+        recovery: bool,
+        activation: Option<u32>,
+    ) -> Result<Self, DatabaseError> {
         let expected = if let Some(height) = activation {
             crate::sealing::check_schema(&connection, height)?;
             crate::sealing::PRIMARY_VERSION

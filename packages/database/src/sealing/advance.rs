@@ -49,6 +49,16 @@ fn floor(c: &Connection) -> Result<u32, DatabaseError> {
         ((height=0 AND id=zeroblob(32)) OR EXISTS(SELECT 1 FROM blocks b WHERE b.height=f.height AND b.id=f.id))",[],|r|r.get(0))?)
 }
 
+impl crate::Reader {
+    /// The committed finality floor and its canonical-id check, without a writer.
+    pub fn history_floor(&self) -> Result<u32, DatabaseError> {
+        if self.activation.is_none() {
+            return Ok(0);
+        }
+        floor(self.connection())
+    }
+}
+
 impl Chunk<'_> {
     /// Record execution finality with the block. Never take this height from a peer,
     /// an anchor waiting to be reached, or the fork-choice floor.
@@ -96,6 +106,18 @@ fn guard(c: &Connection, activation: u32, proof: Coverage) -> Result<Point, Data
 }
 
 impl Database {
+    /// Coverage recorded by the latest seal. A fresh projection must reach it
+    /// before preparing another seal. The transaction checks this again.
+    pub fn history_coverage(&self) -> Result<u32, DatabaseError> {
+        if self.activation.is_none() {
+            return Ok(0);
+        }
+        Ok(self
+            .connection
+            .prepare_cached("SELECT coverage FROM seal_proof WHERE singleton=1")?
+            .query_row([], |r| r.get(0))?)
+    }
+
     /// Highest execution finality committed to this chain. This can exceed the
     /// current tally after removal of unfinalized votes, never after an id change.
     pub fn history_floor(&self) -> Result<u32, DatabaseError> {

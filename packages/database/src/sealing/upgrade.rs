@@ -2,7 +2,7 @@
 //! The caller holds all process locks from inspection through binary replacement.
 use super::{INDEX_SCHEMA_STEP, rows::bad, schema};
 use super::{INDEX_VERSION as PLAIN, SEALED_INDEX_VERSION as SEALED};
-use crate::{DatabaseError, Settings, connection, read};
+use crate::{ChainRead, DatabaseError, Reader, Settings, connection, read};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     fs,
@@ -245,7 +245,45 @@ fn revisions(
     ))
 }
 
+fn checked_pair(
+    data: &Path,
+    ceremony: &[u8; 32],
+    selected: bool,
+) -> Result<(Connection, Option<Connection>)> {
+    let primary =
+        inspect(&Settings::in_data_dir(data).path)?.ok_or_else(|| bad("missing primary"))?;
+    if selected && index(data).is_symlink() {
+        return Err(bad("index path is a symbolic link"));
+    }
+    let derived = inspect(&index(data))?;
+    integrity(&primary)?;
+    if let Some(c) = &derived {
+        integrity(c)?;
+        match_pair(&primary, c, ceremony)?;
+        if selected
+            && c.prepare("SELECT 1 FROM meta WHERE key='history_rebuild'")?
+                .exists([])?
+        {
+            return Err(bad("pending index rebuild"));
+        }
+    }
+    Ok((primary, derived))
+}
+
 impl Upgrade {
+    /// Inspect one stopped profile before checkpointing any selected store. Keep
+    /// the role locks held while checking the returned reader against local trust.
+    pub fn inspect_selected(data: &Path, activation: u32, ceremony: &[u8; 32]) -> Result<Reader> {
+        let (p, _) = versions(data, activation)?;
+        let (primary, _derived) = checked_pair(data, ceremony, true)?;
+        let configured = (p == super::PRIMARY_VERSION).then_some(activation);
+        let reader = Reader::inspected(primary, configured)?;
+        if !reader.integrity()?.is_ok() {
+            return Err(bad("primary integrity check failed"));
+        }
+        Ok(reader)
+    }
+
     /// Preflight both files, back up together and rehearse the actual migration and
     /// start on disposable images. The supplied callback verifies the local network,
     /// recovery records, applied fingerprints and external anchor on that restored copy.
@@ -255,18 +293,34 @@ impl Upgrade {
         ceremony: &[u8; 32],
         verify: impl FnOnce(&Settings) -> std::result::Result<(), String>,
     ) -> Result<Option<Self>> {
+        Self::prepare_pair(data, activation, ceremony, false, |s, _| verify(s))
+    }
+
+    /// Rehearse even an already upgraded profile on a disposable copy. A retry
+    /// must recheck current trust and keep the ready pair in the revision checks
+    /// until selection. No schema step runs twice.
+    pub fn prepare_selected(
+        data: &Path,
+        activation: u32,
+        ceremony: &[u8; 32],
+        verify: impl FnOnce(&Settings, Option<&Path>) -> std::result::Result<(), String>,
+    ) -> Result<Option<Self>> {
+        Self::prepare_pair(data, activation, ceremony, true, verify)
+    }
+
+    fn prepare_pair(
+        data: &Path,
+        activation: u32,
+        ceremony: &[u8; 32],
+        selected: bool,
+        verify: impl FnOnce(&Settings, Option<&Path>) -> std::result::Result<(), String>,
+    ) -> Result<Option<Self>> {
         let prior = versions(data, activation)?;
-        if matches!(prior, (0, 0) | (5, 0 | SEALED)) {
+        if !selected && matches!(prior, (0, 0) | (5, 0 | SEALED)) {
             return Ok(None);
         }
         let path = Settings::in_data_dir(data).path;
-        let primary = inspect(&path)?.ok_or_else(|| bad("missing primary"))?;
-        let derived = inspect(&index(data))?;
-        integrity(&primary)?;
-        if let Some(c) = &derived {
-            integrity(c)?;
-            match_pair(&primary, c, ceremony)?;
-        }
+        let (primary, derived) = checked_pair(data, ceremony, selected)?;
         let dir = (0..1000)
             .map(|n| data.join(format!("before-history-{n}")))
             .find(|p| !p.exists())
@@ -285,26 +339,47 @@ impl Upgrade {
         }
         // A WAL reset can itself change data_version. Observe the closed backup point.
         let revisions = revisions(data, &primary, derived.as_ref())?;
-        let trial = Settings {
-            path: dir.join("restore.db"),
+        // A selected index opens its sibling primary on start. Exercise that
+        // exact layout, leaving both checkpointed images outside the trial.
+        let scratch = dir.join("restore");
+        let trial = if selected {
+            fs::create_dir_all(scratch.join("database")).map_err(io)?;
+            Settings::in_data_dir(&scratch)
+        } else {
+            Settings {
+                path: dir.join("restore.db"),
+            }
         };
         fs::copy(&saved, &trial.path).map_err(io)?;
         if prior.0 == 4 {
             step(&trial.path, 4, activation)?;
         }
-        verify(&trial).map_err(bad)?;
-        if derived.is_some() {
-            let test = dir.join("restore.sqlite");
-            fs::copy(dir.join("index.sqlite"), &test).map_err(io)?;
-            step(&test, PLAIN, activation)?;
-            {
-                let c = writer(&test)?;
-                integrity(&c)?;
-                match_pair(&writer(&trial.path)?, &c, ceremony)?;
+        let rehearse_index = |test: &Path| -> Result<()> {
+            fs::copy(dir.join("index.sqlite"), test).map_err(io)?;
+            if prior.1 == PLAIN {
+                step(test, PLAIN, activation)?;
             }
-            fs::remove_file(test).map_err(io)?;
+            let c = writer(test)?;
+            integrity(&c)?;
+            match_pair(&writer(&trial.path)?, &c, ceremony)
+        };
+        if selected {
+            let paired = derived.as_ref().map(|_| index(&scratch));
+            if let Some(test) = &paired {
+                fs::create_dir(scratch.join("indexer")).map_err(io)?;
+                rehearse_index(test)?;
+            }
+            verify(&trial, paired.as_deref()).map_err(bad)?;
+            fs::remove_dir_all(scratch).map_err(io)?;
+        } else {
+            verify(&trial, None).map_err(bad)?;
+            if derived.is_some() {
+                let test = dir.join("restore.sqlite");
+                rehearse_index(&test)?;
+                fs::remove_file(test).map_err(io)?;
+            }
+            fs::remove_file(trial.path).map_err(io)?;
         }
-        fs::remove_file(trial.path).map_err(io)?;
         Ok(Some(Self {
             data: data.to_owned(),
             activation,
@@ -455,6 +530,106 @@ mod tests {
         let dir = fixture("refusal");
         assert!(Upgrade::prepare(&dir, 23, &[0; 32], |_| Err("wrong network".into())).is_err());
         assert_eq!(versions(&dir, 23).unwrap(), (4, PLAIN));
+        fs::remove_dir_all(dir).unwrap();
+    }
+    fn images(dir: &Path) -> [Vec<u8>; 2] {
+        [Settings::in_data_dir(dir).path, index(dir)].map(|p| fs::read(p).unwrap())
+    }
+
+    #[test]
+    fn selected_inspection_checks_each_layout_without_upgrading() {
+        let dir = fixture("inspect");
+        let primary = Settings::in_data_dir(&dir).path;
+        for (p, i) in [(4, PLAIN), (5, PLAIN), (5, SEALED)] {
+            let before = images(&dir);
+            let reader = Upgrade::inspect_selected(&dir, 23, &[0; 32]).unwrap();
+            assert!(reader.connection().is_readonly("main").unwrap());
+            assert_eq!(reader.seal_cursor().unwrap(), (p == 5).then_some(0));
+            drop(reader);
+            assert_eq!(versions(&dir, 23).unwrap(), (p, i));
+            assert_eq!(images(&dir), before);
+            assert!(!dir.join("before-history-0").exists());
+            if p == 4 {
+                step(&primary, 4, 23).unwrap();
+            } else if i == PLAIN {
+                step(&index(&dir), PLAIN, 23).unwrap();
+            }
+        }
+        assert!(Upgrade::inspect_selected(&dir, 24, &[0; 32]).is_err());
+        writer(&index(&dir))
+            .unwrap()
+            .execute_batch("INSERT INTO meta VALUES('history_rebuild',x'01')")
+            .unwrap();
+        assert!(Upgrade::inspect_selected(&dir, 23, &[0; 32]).is_err());
+        assert!(Upgrade::prepare_selected(&dir, 23, &[0; 32], |_, _| Ok(())).is_err());
+        assert!(!dir.join("before-history-0").exists());
+        fs::remove_file(index(&dir)).unwrap();
+        assert!(Upgrade::inspect_selected(&dir, 23, &[0; 32]).is_ok());
+        fs::remove_file(primary).unwrap();
+        assert!(Upgrade::inspect_selected(&dir, 23, &[0; 32]).is_err());
+        assert!(Upgrade::prepare_selected(&dir, 23, &[0; 32], |_, _| Ok(())).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn selected_inspection_refuses_an_unmatched_index_before_backup() {
+        let dir = fixture("inspect-index");
+        writer(&index(&dir))
+            .unwrap()
+            .execute_batch("INSERT INTO blocks(height,id) VALUES(1,zeroblob(32))")
+            .unwrap();
+        let before = images(&dir);
+        let refusal = Upgrade::inspect_selected(&dir, 23, &[0; 32]).unwrap_err();
+        assert!(refusal.to_string().contains("index tip differs"));
+        assert_eq!(images(&dir), before);
+        assert!(!dir.join("before-history-0").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn selected_retry_rechecks_trust_and_revisions_without_stepping_ready_files() {
+        let dir = fixture("retry-selected");
+        let prepare = || {
+            Upgrade::prepare_selected(&dir, 23, &[0; 32], |s, idx| {
+                assert_eq!(
+                    version(&inspect(idx.unwrap()).unwrap().unwrap()).unwrap(),
+                    SEALED
+                );
+                assert_ne!(s.path, Settings::in_data_dir(&dir).path);
+                Database::open_sealing(s, 23)
+                    .map(drop)
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap()
+            .unwrap()
+        };
+        Upgrade::apply(&[prepare()]).unwrap();
+        assert_eq!(versions(&dir, 23).unwrap(), (5, SEALED));
+        // The first upgrade may still be in the WAL. Compare closed images
+        // after the same checkpoint the next backup requires.
+        for path in [Settings::in_data_dir(&dir).path, index(&dir)] {
+            let blocked: i64 = writer(&path)
+                .unwrap()
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(blocked, 0);
+        }
+        let ready = images(&dir);
+        assert!(plan(&dir).unwrap().is_none());
+        let mut checked = false;
+        let refusal = Upgrade::prepare_selected(&dir, 23, &[0; 32], |_, _| {
+            checked = true;
+            Err("anchor changed".into())
+        });
+        assert!(checked && refusal.is_err());
+        Upgrade::apply(&[prepare()]).unwrap();
+        assert!(images(&dir) == ready);
+        let stale = prepare();
+        writer(&index(&dir))
+            .unwrap()
+            .execute_batch("UPDATE meta SET value=randomblob(8) WHERE key='stream_epoch'")
+            .unwrap();
+        assert!(Upgrade::apply(&[stale]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }
