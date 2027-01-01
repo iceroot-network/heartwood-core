@@ -51,7 +51,11 @@ pub const MAX_EXCLUSIONS: usize = 15_000;
 /// has at most [`MAX_TRANSACTIONS`] ids and a getCommonBlocks request [`MAX_COMMON_BLOCK_IDS`]).
 /// A list the schema refuses by its count, up to this many, still reaches the schema; one with more
 /// is refused by the reader, before a message of the 20 MiB limit can hold an element for every two
-/// of its bytes. No reply or request within the schemas' counts comes near it.
+/// of its bytes. No protobuf repeated field within the schemas' counts comes near it.
+///
+/// `getUnconfirmedTransactions`'s `exclude` list is not a protobuf repeated field: it is a packed
+/// list of 32-byte ids bounded by [`MAX_EXCLUSIONS`] (15,000) through the packed-list decoder, not
+/// by this constant.
 pub const MAX_REPEATED_ELEMENTS: usize = 2 * MAX_PEERS;
 
 /// The request payload limit of postBlock and postTransactions: the message limit, which the

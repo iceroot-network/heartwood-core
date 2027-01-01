@@ -16,23 +16,54 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
+use heartwood_kernel::Clock;
+
 mod hidepid_support;
 
 const BIN: &str = env!("CARGO_BIN_EXE_heartwood");
 
 /// The fake `systemctl` and `journalctl`: each call is logged; `show` gives the main pid 4242, a
-/// `stop` ends the process named in `stop.pid` (the stub node the test runs as the unit's), the
-/// journal is one line, a unit is `active` unless an `inactive` file says it is `activating` (a
-/// node that died at its start), and a `fail` file makes every call fail.
+/// `stop` ends the process named in `stop.pid` or in `<unit>.pid` (the stub node the test runs as
+/// the unit's), the journal is one line, a unit is `inactive` until it is started (or restarted)
+/// and again once it is stopped, and a started unit is `active` unless an `inactive` file says it is `activating` (a node that died at its
+/// start, which the manager starts again) or a `<unit>.failed` file says it is `failed` (the
+/// manager gave up on it), and a `fail` file makes every call fail. The unit's state, count of
+/// restarts and result (`show --property=ActiveState,NRestarts,Result`) are `active`, 0 and
+/// `success`, but with a `<unit>.restarts` file, whose count each look raises by one (a node that
+/// ends after its first second and that the manager starts again and again), or a `<unit>.gave-up`
+/// file (`failed`, `start-limit-hit`). How the service a command runs in ends (`show
+/// --property=KillMode,...`) is the text of `caller.show`, `MainPID=self` naming the command that
+/// asks.
 const FAKE_SYSTEMD: &str = r#"#!/bin/sh
 dir="$FAKE_SYSTEMD"
 echo "${0##*/} $*" >> "$dir/calls.log"
 [ -f "$dir/fail" ] && exit 1
+for unit; do :; done
 case "${0##*/} $*" in
   journalctl*) echo "a line of the journal" ;;
+  *" show --property=ActiveState,NRestarts,Result "*)
+    if [ -f "$dir/$unit.restarts" ]; then
+      n=$(($(cat "$dir/$unit.restarts") + 1))
+      echo "$n" > "$dir/$unit.restarts"
+      printf 'ActiveState=activating\nNRestarts=%s\nResult=exit-code\n' "$n"
+    elif [ -f "$dir/$unit.gave-up" ]; then
+      printf 'ActiveState=failed\nNRestarts=4\nResult=start-limit-hit\n'
+    else
+      printf 'ActiveState=active\nNRestarts=0\nResult=success\n'
+    fi ;;
+  *" show --property=KillMode,"*) sed "s/^MainPID=self$/MainPID=$PPID/" "$dir/caller.show" ;;
   *" show "*) echo 4242 ;;
-  *" is-active "*) if [ -f "$dir/inactive" ]; then echo activating; exit 3; fi; echo active ;;
-  *" stop "*) if [ -f "$dir/stop.pid" ]; then kill "$(cat "$dir/stop.pid")"; rm -f "$dir/stop.pid"; fi ;;
+  *" is-active "*)
+    if [ -f "$dir/$unit.failed" ]; then echo failed; exit 3; fi
+    if [ ! -f "$dir/$unit.started" ]; then echo inactive; exit 3; fi
+    if [ -f "$dir/inactive" ]; then echo activating; exit 3; fi
+    echo active ;;
+  *" stop "*)
+    for file in "$dir/stop.pid" "$dir/$unit.pid"; do
+      if [ -f "$file" ]; then kill "$(cat "$file")"; rm -f "$file"; fi
+    done
+    rm -f "$dir/$unit.started" ;;
+  *" start "*|*" restart "*) touch "$dir/$unit.started" ;;
 esac
 exit 0
 "#;
@@ -246,6 +277,9 @@ impl Home {
         let mut on_path = bin.into_os_string();
         on_path.push(":");
         on_path.push(path);
+        // In a login session, also when the tests themselves run in a service (a build server's).
+        let session = fake.join("session.cgroup");
+        fs::write(&session, "0::/user.slice/user-1000.slice/session-1.scope\n").unwrap();
         self.env = vec![
             ("PATH", on_path),
             ("FAKE_SYSTEMD", fake.clone().into()),
@@ -254,6 +288,7 @@ impl Home {
                 "DBUS_SESSION_BUS_ADDRESS",
                 "unix:path=/nonexistent/bus".into(),
             ),
+            ("HEARTWOOD_TEST_CGROUP", session.into()),
         ];
         fake
     }
@@ -1601,6 +1636,114 @@ fn restart_all_names_a_relay_its_supervisor_still_starts_apart_from_the_roles_le
     ok(&home.run(&["relay", "stop", "-q"]));
 }
 
+/// A relay under its unit whose start `restart all` gives up on while the manager starts it again
+/// (the unit is `activating`) is not stopped: it is named as still being started by systemd, with
+/// the command that ends it, and only the forger after it is named as left stopped. A relay whose
+/// unit the manager has given up on (`failed`) is left stopped, and named so.
+#[test]
+fn restart_all_names_a_relay_its_unit_still_starts_apart_from_the_roles_left_stopped() {
+    let mut home = Home::new("unit-still-starting", "u14");
+    let fake = home.fake_systemd();
+    home.crypto();
+    home.wide_record(false);
+    let (relay, forger) = (home.name("relay"), home.name("forger"));
+    let run_as_units = |home: &mut Home| {
+        for role in ["relay", "forger"] {
+            home.install_unit(role);
+            // The record an earlier run left would name the node a unit's before it runs.
+            let _ = fs::remove_file(home.run_dir().join(format!("{role}.manager.json")));
+            home.run_unsupervised(role);
+            home.record(role, &home.unit(role), Some("user"));
+            let pid = home.pid(role).to_string();
+            fs::write(fake.join(format!("{}.pid", home.unit(role))), pid).unwrap();
+        }
+    };
+    run_as_units(&mut home);
+    fs::write(fake.join("inactive"), "").unwrap();
+    let out = home.run(&["restart", "all"]);
+    refused(&out, 1, "is activating after the start, not active");
+    let stop = "`heartwood relay stop --token u14 --network devnet` ends it";
+    refused(
+        &out,
+        1,
+        &format!("\nstill being started by systemd: {relay} ({stop})"),
+    );
+    let stderr = text(&out.stderr);
+    let left = stderr
+        .lines()
+        .find(|line| line.starts_with("left stopped:"));
+    assert_eq!(left, Some(&*format!("left stopped: {forger}")), "{stderr}");
+    // The manager has given up on the relay's unit: it is left stopped with its forger.
+    fs::remove_file(fake.join("inactive")).unwrap();
+    run_as_units(&mut home);
+    fs::write(fake.join(format!("{}.failed", home.unit("relay"))), "").unwrap();
+    let out = home.run(&["restart", "all"]);
+    refused(&out, 1, "is failed after the start, not active");
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("still being started"), "{stderr}");
+    let left = stderr
+        .lines()
+        .find(|line| line.starts_with("left stopped:"));
+    let both = [
+        format!("left stopped: {forger}, {relay}"),
+        format!("left stopped: {relay}, {forger}"),
+    ];
+    assert!(
+        left.is_some_and(|left| both.iter().any(|b| b == left)),
+        "{stderr}"
+    );
+}
+
+/// A relay under its unit whose node ends after its first second, which the manager starts again
+/// and again (as when another program holds its P2P port): the wait for its sync ends once the
+/// manager has started it again three times since this command started it, not at
+/// `--sync-timeout`, and names the unit and its journal; a unit the manager has given up on
+/// (`failed`) ends it at the first look. A unit that stays up is waited for until `--sync-timeout`.
+#[test]
+fn the_sync_wait_ends_for_a_relay_its_unit_keeps_starting_again_but_not_for_one_that_stays_up() {
+    let mut home = Home::new("unit-keeps-failing", "u15");
+    let fake = home.fake_systemd();
+    home.crypto();
+    home.wide_record(false);
+    home.install_unit("relay");
+    home.install_unit("forger");
+    let relay = home.unit("relay");
+    let journal = format!("journalctl --user -u {relay} -n 50");
+    let start = ["start", "all", "--forger", "--sync-timeout", "60s"];
+    fs::write(fake.join(format!("{relay}.restarts")), "0").unwrap();
+    let began = heartwood_kernel::SystemClock.now_ms();
+    let out = home.run(&start);
+    refused(
+        &out,
+        1,
+        &format!(
+            "its unit {relay} has started its node again 3 times since this command started it"
+        ),
+    );
+    refused(&out, 1, &journal);
+    refused(&out, 1, "no forger was started");
+    let took = heartwood_kernel::SystemClock.now_ms() - began;
+    assert!(took < 30_000, "{took} ms");
+    fs::remove_file(fake.join(format!("{relay}.restarts"))).unwrap();
+    fs::write(fake.join(format!("{relay}.gave-up")), "").unwrap();
+    let began = heartwood_kernel::SystemClock.now_ms();
+    let out = home.run(&start);
+    refused(
+        &out,
+        1,
+        &format!("its unit {relay} is failed (start-limit-hit): see `{journal}`"),
+    );
+    let took = heartwood_kernel::SystemClock.now_ms() - began;
+    assert!(took < 30_000, "{took} ms");
+    fs::remove_file(fake.join(format!("{relay}.gave-up"))).unwrap();
+    let out = home.run(&["start", "all", "--forger", "--sync-timeout", "2s"]);
+    refused(
+        &out,
+        1,
+        &format!("{} not synced after 2s", home.name("relay")),
+    );
+}
+
 /// `command` run through a Perl program that first sets SIGCHLD to be ignored, as a job runner
 /// that never waits for its children does (an ignored signal stays ignored across `exec`); `None`
 /// where there is no Perl.
@@ -1662,6 +1805,66 @@ fn a_role_started_by_a_program_that_ignores_sigchld_is_started_again_after_a_cra
     assert_eq!(again["restarts"], 1, "{again}");
 }
 
+/// `start --no-daemon` from a program that ignores SIGCHLD (a job runner that keeps the role in the
+/// foreground): the supervisor starts with the signal at its default, so a node killed as a crash
+/// kills it is started again, and a clean `stop` ends the command with exit status 0 and leaves the
+/// role `stopped`. The command, which inherits the ignored signal, cannot learn its supervisor's end
+/// from the kernel (ECHILD); the supervisor's record says how it ended. A role whose supervisor
+/// gives up on it ends the command with exit status 1, the role `errored`.
+#[test]
+fn start_no_daemon_from_a_program_that_ignores_sigchld_restarts_after_a_crash_and_ends_well() {
+    let home = Home::new("no-daemon-sigchld", "m32");
+    let foreground = home.command(&["relay", "start", "--no-daemon"]);
+    let Some(mut start) = ignoring_sigchld(&foreground) else {
+        eprintln!("skipped, SIGCHLD ignored by the caller: perl is not installed");
+        return;
+    };
+    let mut child = start
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    home.online("relay");
+    let pid = home.pid("relay");
+    let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    assert!(killed.unwrap().success());
+    let mut again = None;
+    for _ in 0..200 {
+        let state = home.state("relay").unwrap();
+        assert_ne!(
+            state["status"], "errored",
+            "the supervisor gave up: {state}"
+        );
+        if state["status"] == "online" && state["pid"].as_u64().is_some_and(|p| p != pid) {
+            again = Some(state);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let again = again.expect("the node was not started again");
+    assert_eq!(again["restarts"], 1, "{again}");
+    ok(&home.run(&["relay", "stop", "-q"]));
+    let mut exit = None;
+    for _ in 0..800 {
+        exit = child.try_wait().unwrap();
+        if exit.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let exit = exit.expect("the command did not end after the stop");
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert!(exit.success(), "{exit}: {stderr}");
+    assert_eq!(home.status("relay"), "stopped");
+    // A node that ends at every start: the supervisor gives up, and the command fails.
+    let mut dies = home.command(&["relay", "start", "--no-daemon"]);
+    dies.env("HEARTWOOD_TEST_STUB_NODE", "die");
+    let out = ignoring_sigchld(&dies).unwrap().output().unwrap();
+    refused(&out, 1, "errored");
+    assert_eq!(home.status("relay"), "errored");
+}
+
 /// `start --no-daemon` under another manager (supervisord, runit, a script, a container): a
 /// SIGTERM or SIGINT sent to the command alone is passed on to its supervisor, which stops the
 /// node, and the command returns, with exit status 0, only once both have ended. Before, the
@@ -1691,4 +1894,123 @@ fn start_no_daemon_passes_a_signal_on_to_its_supervisor_and_waits_for_it() {
         assert!(exit.success(), "SIG{signal}: {exit}");
         assert_eq!(home.status("relay"), "stopped", "SIG{signal}");
     }
+}
+
+impl Home {
+    /// The commands of this home run in the systemd service `unit` of the user manager (their
+    /// control group, `HEARTWOOD_TEST_CGROUP`), which the fake systemd says ends as `show` says.
+    fn in_service(&mut self, unit: &str, show: &str) {
+        let fake = self.dir.join("fake-systemd");
+        let cgroup = self.dir.join("cgroup");
+        let path = format!("/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}");
+        fs::write(&cgroup, format!("0::{path}\n")).unwrap();
+        fs::write(fake.join("caller.show"), show).unwrap();
+        self.env
+            .retain(|(name, _)| *name != "HEARTWOOD_TEST_CGROUP");
+        self.env.push(("HEARTWOOD_TEST_CGROUP", cgroup.into()));
+    }
+}
+
+/// How a service that ends with the command it runs says so: `Type=oneshot` (`KillMode=mixed`
+/// too), the command as its main process, or a timer that starts it.
+const ENDS_WITH_THE_COMMAND: [&str; 3] = [
+    "KillMode=mixed\nType=oneshot\nRemainAfterExit=no\nMainPID=0\nTriggeredBy=\n",
+    "KillMode=control-group\nType=exec\nRemainAfterExit=no\nMainPID=self\nTriggeredBy=\n",
+    "KillMode=control-group\nType=simple\nRemainAfterExit=no\nMainPID=1\nTriggeredBy=hw.timer\n",
+];
+
+/// A role started under the built-in supervisor from a systemd service that ends with the command
+/// (a timer's oneshot service, or the command as the service's main process) would be stopped by
+/// systemd a moment after the command said it started, with every process left in the service:
+/// `restart all`, `start all`, `restart` and `start` are refused before anything is stopped, and
+/// the refusal names the cure.
+#[test]
+fn a_supervisor_start_from_a_service_that_ends_with_the_command_is_refused_before_any_change() {
+    let mut home = Home::new("timer-service", "m33");
+    home.fake_systemd();
+    ok(&home.run(&["relay", "start", "-q"]));
+    let relay = home.pid("relay");
+    let cure = "set KillMode=process in hw.service, or run the roles under units of their own";
+    for show in ENDS_WITH_THE_COMMAND {
+        home.in_service("hw.service", show);
+        for verb in [&["restart", "all"][..], &["relay", "restart"]] {
+            let out = home.run(verb);
+            refused(&out, 1, cure);
+            refused(&out, 1, "systemd service hw.service");
+            assert_eq!(
+                (home.status("relay"), home.pid("relay")),
+                ("online".into(), relay)
+            );
+        }
+    }
+    home.env
+        .retain(|(name, _)| *name != "HEARTWOOD_TEST_CGROUP");
+    ok(&home.run(&["relay", "stop", "-q"]));
+    for show in ENDS_WITH_THE_COMMAND {
+        home.in_service("hw.service", show);
+        for verb in [&["start", "all"][..], &["relay", "start"]] {
+            refused(&home.run(verb), 1, cure);
+            assert_eq!(home.status("relay"), "stopped");
+        }
+    }
+}
+
+/// The other side: a service that leaves its processes when it stops (`KillMode=process`) is let
+/// through without a word; any other service (a web terminal's, or one that stays active after its
+/// command, `RemainAfterExit=yes`), and one whose manager does not answer, is let through with one
+/// warning that names the cure; a command outside any service (in a scope) asks nothing.
+#[test]
+fn a_supervisor_start_from_another_service_warns_once_and_one_that_keeps_its_processes_says_nothing()
+ {
+    let mut home = Home::new("other-service", "m34");
+    let fake = home.fake_systemd();
+    let kept =
+        "KillMode=process\nType=oneshot\nRemainAfterExit=no\nMainPID=self\nTriggeredBy=hw.timer\n";
+    home.in_service("hw.service", kept);
+    for verb in [&["relay", "start"][..], &["restart", "all"]] {
+        let out = home.run(verb);
+        ok(&out);
+        assert!(
+            !text(&out.stderr).contains("warning"),
+            "{}",
+            text(&out.stderr)
+        );
+        home.online("relay");
+    }
+    let warning = "warning: this command runs in the systemd service hw.service";
+    let shows = [
+        "KillMode=control-group\nType=simple\nRemainAfterExit=no\nMainPID=1\nTriggeredBy=\n",
+        "KillMode=control-group\nType=oneshot\nRemainAfterExit=yes\nMainPID=0\nTriggeredBy=hw.timer\n",
+        "",
+    ];
+    for show in shows {
+        home.in_service("hw.service", show);
+        let before = home.pid("relay");
+        let out = home.run(&["restart", "all"]);
+        ok(&out);
+        let stderr = text(&out.stderr);
+        assert_eq!(stderr.matches(warning).count(), 1, "{show:?}: {stderr}");
+        assert!(
+            stderr.contains("set KillMode=process in hw.service"),
+            "{stderr}"
+        );
+        home.online("relay");
+        assert_ne!(home.pid("relay"), before);
+    }
+    let cgroup = home.dir.join("cgroup");
+    let scope = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope\n";
+    fs::write(&cgroup, scope).unwrap();
+    let _ = fs::remove_file(fake.join("calls.log"));
+    let out = home.run(&["restart", "all"]);
+    ok(&out);
+    assert!(
+        !text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        home.calls().iter().all(|c| !c.contains("KillMode")),
+        "{:?}",
+        home.calls()
+    );
 }

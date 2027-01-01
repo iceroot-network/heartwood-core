@@ -5,9 +5,10 @@
 //! the forger, a pinged block answered at once and a block that does not chain to the last
 //! downloaded block refused, and kept as the peer's claim when the node holds its parent, and
 //! handed to the node as well when it is another block for the slot and producer of one of the
-//! node's newest blocks; the producer's validator named and ranked, then the node's incoming
-//! block). A frozen devnet relay (`devnet.frozen`, devnet builds only) answers every posted block
-//! that reads `false` and hands none to the node.
+//! node's newest blocks; the producer's validator named and ranked, and a block of the node's own
+//! forger whose producer has no rank logged as not taken; then the node's incoming block). A frozen
+//! devnet relay (`devnet.frozen`, devnet builds only) answers every posted block that reads `false`
+//! and hands none to the node.
 //!
 //! A posted block whose header and block witness cannot be read, or that has more transactions
 //! than the milestone allows (the specification's 150 where no milestone sets
@@ -26,8 +27,8 @@
 //! monitor and leaves the socket open. The
 //! genesis block is never sent: a request below the first block after it starts at that block.
 
-use heartwood_crypto::blocks::{BlockError, BlockHeader, GENESIS_HEIGHT};
-use heartwood_kernel::{ChainLink, debug, info, is_block_chained};
+use heartwood_crypto::blocks::{BlockError, BlockHeader, BlockWitness, GENESIS_HEIGHT};
+use heartwood_kernel::{ChainLink, debug, info, is_block_chained, warning};
 use heartwood_p2p_wire::codecs::blocks::{
     cut_to_limit, get_blocks_decode_request, get_blocks_encode_response, post_block_decode_request,
     post_block_encode_response,
@@ -35,12 +36,14 @@ use heartwood_p2p_wire::codecs::blocks::{
 use heartwood_p2p_wire::limits::BlockParams;
 use heartwood_p2p_wire::messages::blocks::PostBlockResponse;
 use heartwood_primitives::Address;
+use heartwood_primitives::mldsa::VerifyOutcome;
 
 use super::{ControllerParts, internal, invalid};
 use crate::broadcaster::{grouped, plural};
 use crate::chain::ChainBlock;
 use crate::scoring::Source;
 use crate::server::seams::{ServerRefusal, ServerRequest};
+use crate::verifier::verify_witness;
 
 /// The blocks a getBlocks answers when it names no limit, and the most it ever answers
 /// ([`heartwood_p2p_wire::limits::MAX_BLOCKS`]).
@@ -152,16 +155,18 @@ pub async fn post_block(
         let downloaded = parts.node.last_downloaded_block();
         if is_block_chained(&downloaded, &next, milestones).is_err() {
             // A block of another branch whose parent the node holds names a tip the fork choice
-            // may fetch (docs/finality.md section 7, Candidates).
+            // may fetch (docs/finality.md section 7, Candidates), when it can be that parent's
+            // child: any other names nothing, and is answered as a claim is.
             let held = chain.last_blocks();
             let Some(parent) =
                 (held.iter()).find(|held| held.id.as_bytes() == &header.previous_block)
             else {
                 return Ok(answer(false, last_height()));
             };
-            let common = parent.height();
-            let now = parts.clock.now_ms();
-            (parts.peers).posted_claim(request.ip, (&header, block.id), common, now);
+            if follows_signed(parts, &block, &parent.header) {
+                let now = parts.clock.now_ms();
+                (parts.peers).posted_claim(request.ip, (&header, block.id), parent.height(), now);
+            }
             // A second block for the slot and producer of one the node holds is also the node's to
             // take in (docs/finality.md section 7, Demotion): it refuses it with no offence (the
             // block does not follow its tip) and holds it once it validates it on its branch.
@@ -179,13 +184,18 @@ pub async fn post_block(
             }
         }
     }
-    let Some(name) = chain
-        .validator_by_address(&Address::from_bytes(header.producer))
-        .map(|validator| validator.name)
-    else {
-        return Ok(answer(false, last_height()));
-    };
-    let Some(rank) = parts.node.validator_rank(&name) else {
+    let producer = chain.validator_by_address(&Address::from_bytes(header.producer));
+    let ranked = producer.and_then(|validator| {
+        let rank = parts.node.validator_rank(&validator.name)?;
+        Some((validator.name, rank))
+    });
+    let Some((name, rank)) = ranked else {
+        if request.from_forger {
+            let height = grouped(header.height.into());
+            warning!(
+                "Not taken: the forger's block at height {height} has a producer without a seat"
+            );
+        }
         return Ok(answer(false, last_height()));
     };
     info!(
@@ -214,6 +224,27 @@ pub async fn post_block(
         request.session,
     );
     Ok(answer(true, last_height()))
+}
+
+/// Whether `block` can be the child of `parent`, as far as its header and its signature tell: at
+/// the next height, later than it, and signed by a validator with a seat in its round. The
+/// schedule of the slot is not asked for: on another branch the round may be in another order. The
+/// signature is checked last; a caller posts within the route's limit, so that is what it costs.
+fn follows_signed(parts: &ControllerParts, block: &ChainBlock, parent: &BlockHeader) -> bool {
+    let header = &block.header;
+    let BlockWitness::Signature(signature) = &block.witness else {
+        return false;
+    };
+    if parent.height.checked_add(1) != Some(header.height) || header.timestamp <= parent.timestamp {
+        return false;
+    }
+    let (Some(key), Some(identity)) = (
+        parts.node.producer_key(header),
+        parts.node.chain().chain_identity(),
+    ) else {
+        return false;
+    };
+    verify_witness(&identity, block.id, &key, signature) == VerifyOutcome::Accepted
 }
 
 #[cfg(test)]

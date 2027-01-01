@@ -23,18 +23,17 @@ fn record(
     connection: &rusqlite::Connection,
     validator: &Registered,
     at: Tip,
-    rounds: &[source::Round],
+    latest: Option<u32>,
     history: source::SeatHistory,
     delay: Option<u32>,
 ) -> Result<Value, ApiError> {
     let as_of = i64::from(at.timestamp);
-    let places = source::places(connection, &validator.address, at.height)?;
     let periods = &history.periods;
     let figure = reliability_of(connection, &validator.address, at, WINDOW_DAYS, periods)?;
-    let latest = rounds
-        .last()
-        .and_then(|round| places.get(&round.round))
-        .copied();
+    let latest = match latest {
+        Some(round) => source::place(connection, &validator.address, round, at.height)?,
+        None => None,
+    };
     let details = source::status_details(connection, &validator.address, at.height)?;
     let status = match details.code {
         0 => "active",
@@ -75,18 +74,15 @@ fn record(
     if let Some(place) = latest {
         out.insert("rank".into(), Value::from(place.rank));
     }
-    let candidates = source::candidates(connection, validator, at.height)?;
-    if let Some(declared) = candidates
-        .iter()
-        .rev()
-        .find_map(|item| item.declared.as_ref())
-    {
+    let between = source::declaring(connection, validator, at.height)?;
+    let (current, _) = source::candidates(connection, validator, between, 0, 0)?;
+    if let Some(declared) = current.and_then(|item| item.declared) {
         let mut shown = Map::new();
-        declared_into(&mut shown, declared);
+        declared_into(&mut shown, &declared);
         out.insert("declarations".into(), Value::Object(shown));
     }
-    let measured = measure_at(connection, validator, at, rounds)?;
-    let closed = measure::closed_in_window(&measured, as_of, WINDOW_DAYS);
+    let settled = measure_at(context, connection, validator, at)?;
+    let closed = measure::closed_in_window(settled.measured(), as_of, WINDOW_DAYS);
     if let Some(payouts) = measure::payouts(&closed)? {
         let mut shown = Map::from_iter([
             ("intervals".into(), Value::from(payouts.intervals)),
@@ -122,7 +118,7 @@ pub fn snapshot(context: &Context, fields: &Fields) -> Answer {
 /// The page of the snapshot at the block `at`.
 fn page_at(context: &Context, connection: &rusqlite::Connection, at: Tip, page: &Paging) -> Answer {
     let all = source::all_registered(connection, at.height)?;
-    let rounds = source::rounds(connection, at.height, &context.milestones)?;
+    let latest = source::latest_round(connection, at.height)?;
     let (first, last) = page.window(all.len());
     let mut histories = source::seat_history(
         connection,
@@ -140,7 +136,7 @@ fn page_at(context: &Context, connection: &rusqlite::Connection, at: Tip, page: 
             connection,
             validator,
             at,
-            &rounds,
+            latest,
             history,
             params.revoke_delay,
         )?);

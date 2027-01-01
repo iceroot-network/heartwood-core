@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::{Map, Value};
 
+use crate::measure::Settled;
 use crate::schema::SCHEMA_VERSION;
 use crate::sealing::{self, SEALING_HEIGHT};
 use crate::writer::{IndexError, Status, Tip, status_of, tip_of};
@@ -52,6 +53,19 @@ const ANSWER_ENTRIES: usize = 16;
 /// lock is held meanwhile, so a second request for the same answer waits for it.
 type Cell = Arc<Mutex<Option<Map<String, Value>>>>;
 
+/// The most voter lines the kept measurements hold together ([`Reader::keep_settled`]): a
+/// measurement that would pass it is not kept, and the next request measures it again from the
+/// start.
+const SETTLED_LINES: usize = 1_000_000;
+
+/// The measurement of each validator at the newest block it was asked at, and the voter lines
+/// they hold together.
+#[derive(Debug, Default)]
+struct Kept {
+    by_validator: HashMap<[u8; 32], (Tip, Arc<Settled>)>,
+    lines: usize,
+}
+
 /// The connections of a reader: the idle ones and how many are open in all.
 #[derive(Debug, Default)]
 struct Pool {
@@ -76,6 +90,8 @@ pub struct Reader {
     counts: Mutex<Counts>,
     /// The answers of routes that measure, by the block they were read at and the request.
     answers: Mutex<HashMap<String, Cell>>,
+    /// The measurements of reward sharing, by validator.
+    settled: Mutex<Kept>,
 }
 
 /// What a request reads: one read transaction on the index, at the indexed tip it started at.
@@ -84,6 +100,10 @@ pub struct Snapshot<'a> {
     pub connection: &'a Connection,
     /// The indexed tip the transaction sees, none for an empty index.
     pub tip: Option<Tip>,
+    /// When the read's time ends ([`READ_BUDGET`]), none when it lies beyond the clock. SQLite's
+    /// guard counts the steps of one statement at a time, so a walk of many short statements looks
+    /// at this between them.
+    pub deadline: Option<Instant>,
 }
 
 /// Refuse an incompatible history before opening the node's writable chain store.
@@ -174,6 +194,7 @@ impl Reader {
             names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
+            settled: Mutex::default(),
         };
         // One connection now, so a file that is not an index of this version is refused at the
         // start and not at the first request.
@@ -266,6 +287,37 @@ impl Reader {
         Ok(answer)
     }
 
+    /// The measurement of `validator` kept at the newest block it was asked at, with that block.
+    /// The caller checks that the block is still in the chain it reads.
+    pub(crate) fn settled(&self, validator: &[u8; 32]) -> Option<(Tip, Arc<Settled>)> {
+        let kept = self.settled.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.by_validator.get(validator).cloned()
+    }
+
+    /// Keep the measurement of `validator` at the block `at`, in place of one at an older block or
+    /// one the caller found taken back (`stale`), within [`SETTLED_LINES`].
+    pub(crate) fn keep_settled(
+        &self,
+        validator: [u8; 32],
+        at: Tip,
+        settled: Arc<Settled>,
+        stale: bool,
+    ) {
+        let mut kept = self.settled.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = kept.by_validator.get(&validator);
+        if before.is_some_and(|(tip, _)| tip.height > at.height) && !stale {
+            return;
+        }
+        if let Some((_, old)) = kept.by_validator.remove(&validator) {
+            kept.lines = kept.lines.saturating_sub(old.lines());
+        }
+        let lines = settled.lines();
+        if kept.lines.saturating_add(lines) <= SETTLED_LINES {
+            kept.lines = kept.lines.saturating_add(lines);
+            kept.by_validator.insert(validator, (at, settled));
+        }
+    }
+
     /// The same reader with another time for one read (the default is [`READ_BUDGET`]).
     #[must_use]
     pub fn with_budget(mut self, budget: Duration) -> Reader {
@@ -349,6 +401,7 @@ impl Reader {
         let snapshot = Snapshot {
             connection: &transaction,
             tip,
+            deadline: started.checked_add(budget),
         };
         read(&snapshot).map(Some)
     }
@@ -459,6 +512,7 @@ pub(crate) mod tests {
             names: Mutex::default(),
             counts: Mutex::new(Counts::default()),
             answers: Mutex::new(HashMap::new()),
+            settled: Mutex::default(),
         }
     }
 

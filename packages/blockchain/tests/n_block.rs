@@ -8,7 +8,9 @@
 mod common;
 
 use common::{Knobs, LATE, Limits, Net};
-use heartwood_blockchain::{ProcessError, Verdict};
+use heartwood_blockchain::{
+    BlockProcess, BlockProcessor, IncomingBlock, ProcessContext, ProcessError, Verdict,
+};
 use heartwood_crypto::blocks::{BLOCK_WITNESS_LEN, HEADER_V1_LEN};
 use heartwood_crypto::transactions::MemberKey;
 use heartwood_crypto::transactions::builders::Builder;
@@ -303,19 +305,84 @@ fn a_block_that_names_a_parent_other_than_the_tip_is_refused() {
         .expect("the honest block");
 }
 
+/// The refusal of `bytes` as the next block with the clock at `now`, by a node that holds a block
+/// whose slot starts at most `held_ahead` seconds ahead (`None`: a context that holds none).
+fn early(
+    net: &Net,
+    state: &mut State,
+    bytes: Vec<u8>,
+    now: u32,
+    held_ahead: Option<u32>,
+) -> ProcessError {
+    let ctx = ProcessContext::new(net, state.height() + 1, now);
+    let ctx = match held_ahead {
+        Some(ahead) => ctx.with_held_ahead(ahead),
+        None => ctx,
+    };
+    match BlockProcessor.process(state, &ctx, &IncomingBlock { bytes }) {
+        Ok(_) => panic!("taken before its slot"),
+        Err(error) => error,
+    }
+}
+
 #[test]
 fn a_block_whose_slot_has_not_started_by_the_clock_is_kept_for_later_not_refused() {
     let (net, mut state) = three_seats();
     let bytes = net.forge(&state, &[], &Knobs::default());
     let slot_start = u32::from(net.block_time());
     let before = state.clone();
-    let early = net
-        .process(&mut state, bytes.clone(), slot_start - 1)
-        .expect_err("not yet");
-    assert_eq!(early, ProcessError::Later { slot_start });
-    assert_eq!(early.verdict(), Verdict::Later);
-    assert_eq!(early.code(), None);
+    let early_by = |state: &mut State, bytes: &[u8], held_ahead| {
+        early(&net, state, bytes.to_vec(), slot_start - 1, held_ahead)
+    };
+    let first = early_by(&mut state, &bytes, Some(120));
+    let judged = true;
+    assert_eq!(
+        first,
+        ProcessError::Later { slot_start, judged },
+        "rows 1 to 7 pass"
+    );
+    assert_eq!(first.verdict(), Verdict::Later);
+    assert_eq!(first.code(), None);
     assert_eq!(state, before);
+    // A context that holds no block, or a slot further ahead than the node holds a block, costs
+    // no judgement: kept for later all the same.
+    let judged = false;
+    for held_ahead in [None, Some(0)] {
+        let error = early_by(&mut state, &bytes, held_ahead);
+        assert_eq!(
+            error,
+            ProcessError::Later { slot_start, judged },
+            "{held_ahead:?}"
+        );
+    }
+    assert_eq!(
+        net.process(&mut state, bytes.clone(), slot_start - 1).err(),
+        Some(ProcessError::Later { slot_start, judged })
+    );
+    // A block of the same slot that a key other than the producer's signed, or that a validator
+    // the slot does not schedule made, is kept for later as well: not judged, not refused before
+    // its slot.
+    let stranger = &net.others[0].secret;
+    let scheduled = *state.round().scheduled(1).expect("a forging order");
+    let other = (net.validators.iter().map(|v| v.account.address))
+        .find(|address| *address != scheduled)
+        .expect("another validator");
+    for knobs in [
+        Knobs {
+            signer: Some(stranger),
+            ..Knobs::default()
+        },
+        Knobs {
+            producer: Some(other),
+            ..Knobs::default()
+        },
+    ] {
+        let other = net.forge(&state, &[], &knobs);
+        let error = early_by(&mut state, &other, Some(120));
+        assert_eq!(error, ProcessError::Later { slot_start, judged });
+        assert_eq!(error.verdict(), Verdict::Later);
+        assert_eq!(state, before);
+    }
     net.process(&mut state, bytes, slot_start)
         .expect("on the slot's first second");
 }

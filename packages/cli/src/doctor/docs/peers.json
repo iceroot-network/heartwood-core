@@ -38,8 +38,8 @@
         "the relay's log"
       ],
       "rules": {
-        "pass": "The relay is within 2 blocks of the median height of its peers.",
-        "warn": "The relay is 3 to 52 blocks behind, or more than 2 ahead of, its peers, or it is far behind and has not yet finished its first sync, or the log cannot say whether it has.",
+        "pass": "The relay is within 2 blocks of the median height of its peers, or ahead of it by no more than 2 blocks and the blocks of a minute at the block time in force: the peers' heights are those of their last answers, up to a minute old.",
+        "warn": "The relay is 3 to 52 blocks behind, or more ahead of its peers than a pass allows, or it is far behind and has not yet finished its first sync, or the log cannot say whether it has.",
         "fail": "The relay is 53 blocks or more behind its peers' median height, and it had caught up since its last start.",
         "unknown": "No peer reported a height, or the relay's own height could not be read.",
         "skipped": "This host does not run a relay."

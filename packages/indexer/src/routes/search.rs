@@ -528,8 +528,12 @@ impl TxQuery {
     }
 
     /// Whether no transaction can match, so the search has nothing to count: under `and`, one
-    /// condition no transaction satisfies; under `or`, only such conditions.
+    /// condition no transaction satisfies, or two accounts for one operation; under `or`, only
+    /// such conditions.
     fn matches_nothing(&self) -> bool {
+        if !self.or && self.account.first() != self.account.last() {
+            return true;
+        }
         let unmatched = self.never || self.long_memo;
         let other = self.id.is_some()
             || self.sender.is_some()
@@ -549,41 +553,77 @@ impl TxQuery {
     }
 
     /// A condition that the conditions of [`TxQuery::condition`] imply and that an address index
-    /// answers, so the leg is read from the account's own rows and not the whole range: none
-    /// under `or`, or where a transaction key (id, sender, memo) already narrows the leg.
+    /// answers, so the leg is read from the recipient's own rows and not the whole range: none
+    /// under `or`, or where a transaction key (id, sender, memo) already narrows the leg. A search
+    /// by account without such a key reads no leg at all ([`TxQuery::account_rows`]).
     fn driving(&self, block_level: bool, range: (u32, u32)) -> Option<(String, Vec<Sql>)> {
         if self.or || self.id.is_some() || self.sender.is_some() || self.memo.is_some() {
             return None;
         }
-        // An operation of the account at the transaction's position (one operation satisfies
-        // the account conditions), or a received row of a transaction kind for the recipient.
-        let (table, position, address, kinds) = match (self.account.first(), &self.recipient) {
-            (Some(account), _) => ("operations", "position", account, String::new()),
-            (None, Some(recipient)) => (
-                "received",
-                "idx",
-                recipient,
-                format!(
-                    " AND a.kind IN ({})",
-                    crate::received::TRANSACTION_KINDS_SQL
-                ),
-            ),
-            (None, None) => return None,
-        };
+        let recipient = self.recipient.as_ref()?;
         // A block-level transaction is its block's row: the height finds it.
         let (key, rows) = match block_level {
-            false => ("(t.height, t.position)", format!("a.height, a.{position}")),
-            true => ("t.height", "a.height".to_owned()),
+            false => ("(t.height, t.position)", "a.height, a.idx"),
+            true => ("t.height", "a.height"),
         };
         let clause = format!(
-            "{key} IN (SELECT {rows} FROM {table} a
-                       WHERE a.address = ? AND a.height >= ? AND a.height <= ?{kinds})"
+            "{key} IN (SELECT {rows} FROM received a INDEXED BY received_by_address
+                       WHERE a.address = ? AND a.height >= ? AND a.height <= ?
+                       AND a.kind IN ({}))",
+            crate::received::TRANSACTION_KINDS_SQL
         );
-        Some((clause, vec![blob(address), int(range.0), int(range.1)]))
+        Some((clause, vec![blob(recipient), int(range.0), int(range.1)]))
+    }
+
+    /// The conditions on an operation `o`, each with its values.
+    fn operation(&self) -> Vec<(String, Vec<Sql>)> {
+        let mut operation: Vec<(String, Vec<Sql>)> = Vec::new();
+        for account in &self.account {
+            operation.push(("o.address = ?".into(), vec![blob(account)]));
+        }
+        if let Some(asset) = &self.asset {
+            operation.push(("o.asset = ?".into(), vec![blob(asset)]));
+        }
+        if let Some(kind) = &self.kind {
+            operation.push(("o.type = ?".into(), vec![Sql::Text(kind.clone())]));
+        }
+        if self.success {
+            // Every indexed operation was applied.
+            operation.push(("1 = 1".into(), Vec::new()));
+        }
+        if self.never {
+            operation.push(("0 = 1".into(), Vec::new()));
+        }
+        operation
+    }
+
+    /// The conditions on the rows of [`ACCOUNT_ROWS`] that answer this search between the heights
+    /// `range`: none unless an account is asked for, alone or with an asset or a type of the same
+    /// operation or a recipient, and no key of the transaction itself (id, sender, memo).
+    fn account_rows(&self, range: (u32, u32)) -> Option<Where> {
+        let keyed = self.id.is_some() || self.sender.is_some() || self.memo.is_some();
+        if self.or || keyed || self.long_memo || self.account.is_empty() {
+            return None;
+        }
+        let mut rows = Where::default();
+        rows.and(
+            "o.height >= ? AND o.height <= ?",
+            [int(range.0), int(range.1)],
+        );
+        for (condition, values) in self.operation() {
+            rows.and(&condition, values);
+        }
+        if let Some(recipient) = &self.recipient {
+            rows.and(&credited("o"), [blob(recipient)]);
+        }
+        Some(rows)
     }
 
     /// The conditions as SQL over a leg of the transactions `t` (see [`TRANSACTION_LEG`]), and
-    /// their values.
+    /// their values. The key of `t` stands behind a plus sign in the tests on operations and
+    /// received rows ([`credited`]): without it SQLite carries the bounds of the search and the
+    /// list of [`TxQuery::driving`] over to the tested rows, and walks the account's rows again
+    /// for each transaction.
     fn condition(&self) -> (Option<String>, Vec<Sql>) {
         let mut parts: Vec<String> = Vec::new();
         let mut args: Vec<Sql> = Vec::new();
@@ -603,37 +643,16 @@ impl TxQuery {
             parts.push("0 = 1".into());
         }
         if let Some(recipient) = &self.recipient {
-            parts.push(format!(
-                "EXISTS (SELECT 1 FROM received r WHERE r.height = t.height
-                         AND r.idx = t.position AND r.address = ?
-                         AND r.kind IN ({}))",
-                crate::received::TRANSACTION_KINDS_SQL
-            ));
+            parts.push(credited("t"));
             args.push(blob(recipient));
         }
         // Operation conditions: with `and`, one single operation satisfies all of them; with
         // `or`, each is tested on any operation on its own.
-        let mut operation: Vec<(String, Vec<Sql>)> = Vec::new();
-        for account in &self.account {
-            operation.push(("o.address = ?".into(), vec![blob(account)]));
-        }
-        if let Some(asset) = &self.asset {
-            operation.push(("o.asset = ?".into(), vec![blob(asset)]));
-        }
-        if let Some(kind) = &self.kind {
-            operation.push(("o.type = ?".into(), vec![Sql::Text(kind.clone())]));
-        }
-        if self.success {
-            // Every indexed operation was applied.
-            operation.push(("1 = 1".into(), Vec::new()));
-        }
-        if self.never {
-            operation.push(("0 = 1".into(), Vec::new()));
-        }
+        let operation = self.operation();
         let exists = |condition: &str| {
             format!(
-                "EXISTS (SELECT 1 FROM operations o WHERE o.height = t.height
-                         AND o.position = t.position AND {condition})"
+                "EXISTS (SELECT 1 FROM operations o WHERE o.height = +t.height
+                         AND o.position = +t.position AND {condition})"
             )
         };
         if self.or {
@@ -652,6 +671,16 @@ impl TxQuery {
         let joined = parts.join(if self.or { " OR " } else { " AND " });
         (Some(format!("({joined})")), args)
     }
+}
+
+/// The condition that the transaction at the key of the relation `of` credits an address (its `?`).
+fn credited(of: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM received r INDEXED BY received_by_address
+                 WHERE r.height = +{of}.height AND r.idx = +{of}.position AND r.address = ?
+                 AND r.kind IN ({}))",
+        crate::received::TRANSACTION_KINDS_SQL
+    )
 }
 
 /// Whether `name` is an operation type the index holds: a type of the registry (the asset group's
@@ -673,6 +702,13 @@ const BLOCK_LEG: &str = "(
                   AND o.position = b.transactions)
 ) t";
 
+/// The transactions with an operation of one account, each once, from the account's own rows. The
+/// index holds them in the order of a search, so a page is read from its first row on, and it is
+/// named here because SQLite would take the index by type for a search with a type, and read the
+/// rows of that type of every account.
+const ACCOUNT_ROWS: &str = "SELECT DISTINCT o.height, o.position
+    FROM operations o INDEXED BY operations_by_address";
+
 /// `/search/transactions` (section 2.1).
 pub fn transactions(context: &Context, fields: &Fields) -> Answer {
     let query = TxQuery::read(context, fields)?;
@@ -693,35 +729,23 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
         if let Some(condition) = condition {
             filter.and(&condition, values);
         }
-        // The newest `offset + limit` of each leg are enough to find the page in their merge.
-        let wanted = page.offset.saturating_add(page.limit);
-        let (total, mut found) = if query.matches_nothing() {
-            (0, Vec::new())
-        } else {
-            legs(connection, &query, &filter, (min, max), wanted, |leg, f| {
-                counted(context, indexed, connection, leg, f)
-            })?
-        };
-        // Newest block first, and in a block the later position first: the block-level
-        // transaction is after the block's transactions, so it comes first.
-        found.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
+        let (total, found) = page_of(connection, &query, &filter, (min, max), &page, |rows, f| {
+            counted(context, indexed, connection, rows, f)
+        })?;
         // As the confirmations: the figure of the block the search is read at.
         let finalized = render::finalized_at(connection, tip.height)?;
         let mut list = Vec::new();
         let mut transactions =
             render::Transactions::new(context, connection, tip.height, finalized, false, fields);
-        for (height, position, block_level) in found
-            .into_iter()
-            .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
-            .take(usize::try_from(page.limit).unwrap_or(usize::MAX))
-        {
+        for (height, position) in found {
             let (block, count): (Vec<u8>, i64) = connection.query_row(
                 "SELECT id, transactions FROM blocks WHERE height = ?1",
                 [i64::from(height)],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let block = id32(block)?;
-            let transaction = if block_level {
+            // The block-level transaction has the position after the block's last transaction.
+            let transaction = if position == count {
                 block_level_transaction(context, connection, height, &block, count)?
             } else {
                 stored_transaction(&mut transactions, connection, height, position)?
@@ -735,6 +759,52 @@ pub fn transactions(context: &Context, fields: &Fields) -> Answer {
         finish_list(&mut answer, "transactions", list, &page, total);
         Ok(answer)
     })
+}
+
+/// The total of the transaction search `query` under `filter`, between the heights `range`, and
+/// the rows (height, position) of its page, newest block first and in a block the later position
+/// first. `count` counts a relation under a filter.
+fn page_of(
+    connection: &Connection,
+    query: &TxQuery,
+    filter: &Where,
+    range: (u32, u32),
+    page: &Paging,
+    mut count: impl FnMut(&str, &Where) -> Result<u64, ApiError>,
+) -> Result<(u64, Vec<(u32, i64)>), ApiError> {
+    if query.matches_nothing() {
+        return Ok((0, Vec::new()));
+    }
+    if let Some(rows) = query.account_rows(range) {
+        let own = format!("{ACCOUNT_ROWS} {}", rows.sql());
+        let values = Where {
+            clauses: Vec::new(),
+            args: rows.values(),
+        };
+        let total = count(&format!("({own})"), &values)?;
+        if total <= page.offset {
+            // Finding that there is no row to show would read all rows of the account again.
+            return Ok((total, Vec::new()));
+        }
+        let sql = format!("{own} ORDER BY o.height DESC, o.position DESC LIMIT ? OFFSET ?");
+        let found = page_rows(connection, &sql, &rows, page, |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let found = (found.into_iter())
+            .map(|(height, position)| Ok((height_of(height)?, position)))
+            .collect::<Result<_, ApiError>>()?;
+        return Ok((total, found));
+    }
+    // The newest `offset + limit` of each leg are enough to find the page in their merge.
+    let wanted = page.offset.saturating_add(page.limit);
+    let (total, mut found) = legs(connection, query, filter, range, wanted, count)?;
+    // The block-level transaction is after the block's transactions, so it comes first.
+    found.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
+    let page = (found.into_iter())
+        .map(|(height, position, _)| (height, position))
+        .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
+        .take(usize::try_from(page.limit).unwrap_or(usize::MAX));
+    Ok((total, page.collect()))
 }
 
 /// Rows of a transaction search: height, position and whether the row is block-level.
@@ -841,9 +911,12 @@ pub(super) fn block_level_transaction(
 }
 
 #[cfg(test)]
+mod account_tests;
+
+#[cfg(test)]
 mod address_tests {
     //! The transaction search by account or recipient: the same rows and totals as the search
-    //! tested on every transaction of the range, and a plan that reads the address indexes.
+    //! tested on every transaction of the range, and a plan that reads the recipient's index.
 
     use super::*;
     use crate::sealing::tests::support::{BlockSpec, Fixture, actor, genesis_transaction, sign};
@@ -886,7 +959,7 @@ mod address_tests {
         (fixture, addresses)
     }
 
-    fn query(or: bool) -> TxQuery {
+    pub(super) fn query(or: bool) -> TxQuery {
         TxQuery {
             or,
             id: None,
@@ -903,7 +976,7 @@ mod address_tests {
         }
     }
 
-    fn filter_of(query: &TxQuery, (min, max): (u32, u32)) -> Where {
+    pub(super) fn filter_of(query: &TxQuery, (min, max): (u32, u32)) -> Where {
         let mut filter = Where::default();
         filter.and("t.height >= ? AND t.height <= ?", [int(min), int(max)]);
         if let (Some(condition), values) = query.condition() {
@@ -914,7 +987,7 @@ mod address_tests {
 
     /// The search as it was before the address indexes drove it: every leg read with the
     /// conditions alone.
-    fn reference(
+    pub(super) fn reference(
         connection: &Connection,
         query: &TxQuery,
         filter: &Where,
@@ -1013,19 +1086,27 @@ mod address_tests {
             for range in [(1, 4), (2, 2), (3, 4), (0, 1)] {
                 let filter = filter_of(&query, range);
                 for wanted in [1, 2, 100] {
-                    let expected = reference(&connection, &query, &filter, wanted);
-                    let found = legs(&connection, &query, &filter, range, wanted, |leg, f| {
-                        count(&connection, leg, f)
+                    let (total, mut rows) = reference(&connection, &query, &filter, wanted);
+                    // The page is the newest `wanted` rows of the merged legs.
+                    rows.sort_by_key(|row| std::cmp::Reverse((row.0, row.1)));
+                    rows.truncate(usize::try_from(wanted).unwrap());
+                    let expected = rows.iter().map(|row| (row.0, row.1)).collect();
+                    let page = Paging {
+                        offset: 0,
+                        limit: wanted,
+                    };
+                    let found = page_of(&connection, &query, &filter, range, &page, |rows, f| {
+                        count(&connection, rows, f)
                     })
                     .unwrap();
                     assert_eq!(
                         found,
-                        expected,
+                        (total, expected),
                         "{:?} {range:?} {wanted}",
                         query.condition()
                     );
                     compared = compared.saturating_add(1);
-                    let rows = found.1.iter().filter(|row| row.2).count();
+                    let rows = rows.iter().filter(|row| row.2).count();
                     block_level = block_level.saturating_add(rows);
                 }
             }
@@ -1036,7 +1117,7 @@ mod address_tests {
     }
 
     /// The plan of `sql`, one line per step.
-    fn plan(connection: &Connection, sql: &str, args: Vec<Sql>) -> Vec<String> {
+    pub(super) fn plan(connection: &Connection, sql: &str, args: Vec<Sql>) -> Vec<String> {
         let mut statement = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
@@ -1048,43 +1129,36 @@ mod address_tests {
     }
 
     #[test]
-    fn an_account_or_a_recipient_alone_is_read_from_an_address_index() {
+    fn a_recipient_alone_is_read_from_an_address_index() {
         let (fixture, addresses) = fixture("address-plans");
         let connection = Connection::open(&fixture.path).unwrap();
-        let mut account = query(false);
-        account.account = vec![addresses[0]];
-        let mut recipient = query(false);
-        recipient.recipient = Some(addresses[1]);
-        for (query, index) in [
-            (&account, "operations_by_address"),
-            (&recipient, "received_by_address"),
-        ] {
-            let range = (1, 4);
-            for (relation, block_level) in [(TRANSACTION_LEG, false), (BLOCK_LEG, true)] {
-                let mut filter = filter_of(query, range);
-                if let Some((clause, values)) = query.driving(block_level, range) {
-                    filter.and(&clause, values);
-                }
-                let count = format!("SELECT COUNT(*) FROM {relation} {}", filter.sql());
-                let page = format!(
-                    "SELECT t.height, t.position FROM {relation} {}
-                     ORDER BY t.height DESC, t.position DESC LIMIT 10",
-                    filter.sql()
-                );
-                for sql in [count, page] {
-                    let steps = plan(&connection, &sql, filter.values());
-                    let all = steps.join(" | ");
-                    assert!(all.contains(index), "{all}");
-                    for step in &steps {
-                        // Neither the transactions nor the blocks are scanned, also not as a
-                        // range of heights: each row is looked up by its key.
-                        assert!(
-                            !step.starts_with("SCAN t") && !step.starts_with("SCAN b"),
-                            "{all}"
-                        );
-                        let read = step.starts_with("SEARCH t ") || step.starts_with("SEARCH b ");
-                        assert!(!read || !step.contains('>') && !step.contains('<'), "{all}");
-                    }
+        let mut query = query(false);
+        query.recipient = Some(addresses[1]);
+        let range = (1, 4);
+        for (relation, block_level) in [(TRANSACTION_LEG, false), (BLOCK_LEG, true)] {
+            let mut filter = filter_of(&query, range);
+            if let Some((clause, values)) = query.driving(block_level, range) {
+                filter.and(&clause, values);
+            }
+            let count = format!("SELECT COUNT(*) FROM {relation} {}", filter.sql());
+            let page = format!(
+                "SELECT t.height, t.position FROM {relation} {}
+                 ORDER BY t.height DESC, t.position DESC LIMIT 10",
+                filter.sql()
+            );
+            for sql in [count, page] {
+                let steps = plan(&connection, &sql, filter.values());
+                let all = steps.join(" | ");
+                assert!(all.contains("received_by_address"), "{all}");
+                for step in &steps {
+                    // Neither the transactions nor the blocks are scanned, also not as a range of
+                    // heights: each row is looked up by its key.
+                    assert!(
+                        !step.starts_with("SCAN t") && !step.starts_with("SCAN b"),
+                        "{all}"
+                    );
+                    let read = step.starts_with("SEARCH t ") || step.starts_with("SEARCH b ");
+                    assert!(!read || !step.contains('>') && !step.contains('<'), "{all}");
                 }
             }
         }

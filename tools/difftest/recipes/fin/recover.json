@@ -23,7 +23,7 @@
       "record": {
         "round": 3,
         "setId": 2,
-        "anchor": "H, the height of the last block forged by a validator of node B or E"
+        "anchor": "H, the tip at the release step, read on every counted relay (A, C and D), which all hold the same block there"
       },
       "counted": {
         "survivors": [
@@ -108,13 +108,18 @@
     },
     {
       "at": {
-        "round": 1,
-        "slot": 52
+        "round": 2,
+        "slot": 7
       },
       "do": {
         "action": "note-anchor",
         "name": "H",
-        "rule": "the stored tip's height at the stop (round 1's last block, at or above every block of node B or E); if the stop came late, the height of the last block by a validator of B or E"
+        "nodes": [
+          "A",
+          "C",
+          "D"
+        ],
+        "rule": "the tip at the release step (docs/finality.md 14.2, Anchor bound), read from /finality/status and the tip on every counted relay: A, C and D must hold the same block at that height, else the run stops; H is that height, the facts' tip of the release step and the anchor of the record"
       }
     },
     {

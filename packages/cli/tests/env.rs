@@ -229,6 +229,9 @@ fn the_flags_read_as_the_reference_argument_parser_reads_them() {
         ("42", "42"),
         ("-5", "-5"),
         ("007", "007"),
+        ("-007", "-007"),
+        ("-08.5", "-08.5"),
+        ("-0.5", "-0.5"),
         ("0x10", "16"),
         ("0X1f", "31"),
         ("0x", "0x"),
@@ -295,6 +298,26 @@ fn the_texts_of_the_commands() {
     );
     assert_eq!(set_text(&instance, "N", "0x10").unwrap(), "");
     assert_eq!(get(&instance, "N").unwrap().as_deref(), Some("16"));
+    // `env set` refuses the keys `env get` refuses, and never writes a key as a number's text.
+    for (key, message) in [
+        ("0x10", "\"key\" must be a string"),
+        ("1e3", "\"key\" must be a string"),
+        ("", "\"key\" is not allowed to be empty"),
+    ] {
+        let refused = set_text(&instance, key, "hello").unwrap_err();
+        assert_eq!(refused.to_string(), message, "{key}");
+    }
+    assert_eq!(get(&instance, "16").unwrap(), None);
+    assert_eq!(get(&instance, "1000").unwrap(), None);
+    // A value with a leading zero is not read as a number, with a sign or without: `007` is
+    // refused (the node reads its digits as 7) and `-007` is set as it is given.
+    let refused = set_text(&instance, "Z", "007").unwrap_err();
+    assert!(
+        matches!(refused, EnvError::Unwritable("value")),
+        "{refused}"
+    );
+    assert_eq!(set_text(&instance, "Z", "-007").unwrap(), "");
+    assert_eq!(get(&instance, "Z").unwrap().as_deref(), Some("-007"));
     let table = paths_text(&instance).unwrap();
     let rows: Vec<&str> = table.lines().collect();
     assert_eq!(rows.len(), 6);

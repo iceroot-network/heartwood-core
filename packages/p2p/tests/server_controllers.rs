@@ -88,6 +88,8 @@ fn bench_with(blocks: Vec<Arc<ChainBlock>>, rules: ScoreRules, hidden: HiddenPee
 }
 
 fn bench_of(node: ServedNode, rules: ScoreRules, hidden: HiddenPeers) -> Bench {
+    // A posted block of another branch is a claim only when its signature verifies.
+    heartwood_primitives::mldsa::assume_self_test_passed();
     let node = Arc::new(node);
     let peers = Arc::new(ListedPeers::default());
     let scoring = Arc::new(Scoring::new(rules));
@@ -570,6 +572,54 @@ async fn a_peers_block_on_another_branch_whose_parent_the_node_holds_is_kept_as_
     assert_eq!(post_answer(&answer), (false, 9));
     assert_eq!(bench.peers.posted.lock().unwrap().len(), 1);
     assert!(bench.node.incoming().is_empty());
+}
+
+/// A posted block whose parent the node holds names a tip only when it can be that parent's child:
+/// at the next height, later than it, by a producer with a seat, signed with that producer's key.
+/// Any other is answered `false` as a claim is, and names nothing.
+#[tokio::test]
+async fn a_posted_block_that_cannot_follow_its_parent_names_no_tip() {
+    let blocks = chain(9, 8);
+    let bench = bench(blocks.clone());
+    let parent = &blocks[7];
+    let on_parent = |height: u32, producer: u8, signer: u8, tweak: u32| {
+        let key = seed(signer, 0);
+        signed_block(
+            &identity(),
+            height,
+            *parent.id.as_bytes(),
+            producer,
+            key,
+            tweak,
+        )
+    };
+    let seated = producer_of(10);
+    let higher = on_parent(20, producer_of(20), producer_of(20), 9);
+    let same = on_parent(8, seated, seated, 17);
+    // At height 9 with the parent's own time.
+    let not_later = on_parent(9, seated, seated, 0);
+    assert_eq!(not_later.header.timestamp, parent.header.timestamp);
+    let no_seat = on_parent(9, 9, 9, 9);
+    let by_another_key = on_parent(9, seated, producer_of(11), 9);
+    for block in [&higher, &same, &not_later, &no_seat, &by_another_key] {
+        let answer = bench
+            .ask(RouteId::PostBlock, post_block_request(block))
+            .await
+            .unwrap();
+        assert_eq!(post_answer(&answer), (false, 9));
+    }
+    assert!(bench.peers.posted.lock().unwrap().is_empty());
+    assert!(bench.node.incoming().is_empty());
+    // The sibling of the tip by the same producer, with its own key, does.
+    let answer = bench
+        .ask(
+            RouteId::PostBlock,
+            post_block_request(&on_parent(9, seated, seated, 9)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(post_answer(&answer), (false, 9));
+    assert_eq!(bench.peers.posted.lock().unwrap().len(), 1);
 }
 
 /// A second block for the slot of the tip by the tip's producer, on the tip's parent (signed with

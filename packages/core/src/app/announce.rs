@@ -20,6 +20,13 @@
 //!   live ([`ANNOUNCE_LIFETIME_MS`]), at most [`PEER_MEMORY`] peers: a peer that comes back is not
 //!   offered the same items again, and does not start a new request window by leaving.
 //!
+//! A peer here is a source as the pool's per-peer budgets and the p2p limits count it
+//! ([`source_of`]): an IPv4 address by itself, an IPv6 address by its /64, since an address of a
+//! /64 costs its holder nothing. The addresses of one /64 share one cursor, one request window and
+//! one place in the memory, and none of them is offered what one of them posted: an address taken
+//! anew inside a /64 starts nothing again. Two nodes of one /64 are offered each item once between
+//! them, and pull the rest as a node that arrives late does.
+//!
 //! Transactions the follower pulled from the peers are not announced here. An `EVIDENCE` the node's
 //! own evidence observer offered and its pool took (the committed view's `evidence_news`) is
 //! queued as a transaction submitted through the API is.
@@ -61,6 +68,15 @@ pub const PEER_MEMORY: usize = 1_024;
 /// A transaction the pool accepted: its id and its wire bytes.
 pub type Accepted = ([u8; 32], Vec<u8>);
 
+/// The source a peer's address is counted as: an IPv4 address by itself (an IPv4-mapped IPv6
+/// address as its IPv4 address), an IPv6 address by its /64, as the pool's per-peer budgets count it.
+pub fn source_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => std::net::Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64)).into(),
+        v4 => v4,
+    }
+}
+
 /// The transactions of `entries` that `result` says the pool accepted and passes the broadcast rule,
 /// with their bytes. The result's lists are in the order of the entries that were not refused; if
 /// they do not line up with `entries` nothing is announced.
@@ -93,12 +109,12 @@ struct Queue {
     items: VecDeque<Item>,
     /// The ids of `items`, so that a duplicate is found without a scan.
     ids: HashSet<[u8; 32]>,
-    /// When each peer was last in the list, in milliseconds.
+    /// When each peer (by its source) was last in the list, in milliseconds.
     seen: HashMap<IpAddr, i64>,
     next: u64,
-    /// The sequence number of the next item each peer has not been offered.
+    /// The sequence number of the next item each peer (by its source) has not been offered.
     cursors: HashMap<IpAddr, u64>,
-    /// When each peer was last given a request, newest last.
+    /// When each peer (by its source) was last given a request, newest last.
     posts: HashMap<IpAddr, VecDeque<i64>>,
 }
 
@@ -177,6 +193,7 @@ impl Announcements {
         if accepted.is_empty() {
             return;
         }
+        let from = from.map(source_of);
         let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         for (id, bytes) in accepted {
@@ -202,8 +219,10 @@ impl Announcements {
     /// The next batch for the peer at `ip`, if it is due: items it has not been offered, not its
     /// own, within the count and byte limits, and only if it has been given fewer than
     /// [`POSTS_PER_WINDOW`] requests in the last [`ANNOUNCE_WINDOW_MS`]. The peer's cursor moves
-    /// over everything looked at, so no item is offered to a peer twice.
+    /// over everything looked at, so no item is offered to a peer twice. The peer is its source
+    /// ([`source_of`]).
     pub fn next_for(&self, ip: IpAddr) -> Option<Vec<Vec<u8>>> {
+        let ip = source_of(ip);
         let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         while (queue.items.front())
@@ -256,7 +275,7 @@ impl Announcements {
         let now = self.clock.monotonic_ms();
         let mut queue = self.queue();
         for ip in live {
-            queue.seen.insert(*ip, now);
+            queue.seen.insert(source_of(*ip), now);
         }
         queue
             .seen
@@ -504,6 +523,43 @@ mod tests {
         assert_eq!(queue.next_for(ip(1)).map(|batch| batch.len()), Some(2));
         // Another peer has a window of its own.
         assert_eq!(queue.next_for(ip(2)).map(|batch| batch.len()), Some(2));
+    }
+
+    /// The address `host` of the IPv6 /64 `net`.
+    fn ip6(net: u16, host: u16) -> IpAddr {
+        IpAddr::from([0x2001, 0xdb8, net, 0, 0, 0, 0, host])
+    }
+
+    #[test]
+    fn the_addresses_of_one_ipv6_64_share_one_cursor_one_window_and_one_origin() {
+        let (queue, clock) = queue(20);
+        queue.push(None, (1..=6).map(item).collect());
+        assert_eq!(queue.next_for(ip6(1, 1)).map(|b| b.len()), Some(2));
+        // Another address of the /64 goes on from where the first left, in the same window.
+        assert_eq!(
+            queue.next_for(ip6(1, 2)),
+            Some(vec![vec![3; 10], vec![4; 10]])
+        );
+        assert_eq!(
+            queue.next_for(ip6(1, 3)),
+            None,
+            "two requests in the window"
+        );
+        // Another /64 has a cursor and a window of its own; an IPv4 address is its own source.
+        assert_eq!(queue.next_for(ip6(2, 1)).map(|b| b.len()), Some(2));
+        assert_eq!(queue.next_for(ip(1)).map(|b| b.len()), Some(2));
+        clock.set(clock.now_ms() + ANNOUNCE_WINDOW_MS);
+        assert_eq!(
+            queue.next_for(ip6(1, 4)),
+            Some(vec![vec![5; 10], vec![6; 10]])
+        );
+        // What one address of a /64 posted is offered to no address of it.
+        queue.push(Some(ip6(1, 5)), vec![item(7)]);
+        assert_eq!(queue.next_for(ip6(1, 6)), None);
+        assert_eq!(queue.next_for(ip6(3, 1)).map(|b| b.len()), Some(2));
+        // The memory of peers that left counts a /64 once.
+        queue.keep_only(&[ip6(4, 1), ip6(4, 2), ip6(4, 3)]);
+        assert_eq!(queue.queue().seen.len(), 1);
     }
 
     #[test]

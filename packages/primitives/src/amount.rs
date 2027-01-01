@@ -66,10 +66,16 @@ impl Amount {
         if denominator == 0 {
             return Err(AmountError::Overflow);
         }
-        let (high, low) = widening_mul(self.0, numerator);
-        div_wide(high, low, denominator)
-            .map(Amount)
-            .ok_or(AmountError::Overflow)
+        // The amounts and shares of a real chain have a product of 128 bits, which the processor
+        // divides; only a larger one takes the long division, bit by bit.
+        let quotient = match self.0.checked_mul(numerator) {
+            Some(product) => product.checked_div(denominator),
+            None => {
+                let (high, low) = widening_mul(self.0, numerator);
+                div_wide(high, low, denominator)
+            }
+        };
+        quotient.map(Amount).ok_or(AmountError::Overflow)
     }
 
     /// `floor(self * basis_points / 10_000)`: the share of `self` that `basis_points` names.
@@ -232,6 +238,55 @@ mod tests {
         assert_eq!(Amount::new(1).mul_div(1, 0), Err(AmountError::Overflow));
     }
 
+    /// The scaled division through the long division for every product, small ones included: what
+    /// [`Amount::mul_div`] must equal.
+    fn by_long_division(
+        a: u128,
+        numerator: u128,
+        denominator: u128,
+    ) -> Result<Amount, AmountError> {
+        if denominator == 0 {
+            return Err(AmountError::Overflow);
+        }
+        let (high, low) = widening_mul(a, numerator);
+        div_wide(high, low, denominator)
+            .map(Amount)
+            .ok_or(AmountError::Overflow)
+    }
+
+    /// The values around which a factor, a half of their product or the divisor changes its shape.
+    fn edges() -> Vec<u128> {
+        let powers = [0, 1, 13, 14, 63, 64, 65, 126, 127].map(|bit| 1u128 << bit);
+        (powers
+            .into_iter()
+            .chain([10_000, 10u128.pow(26), u128::MAX]))
+        .flat_map(|at| [at.wrapping_sub(1), at, at.wrapping_add(1)])
+        .collect()
+    }
+
+    #[test]
+    fn the_division_equals_the_long_one_at_the_edges_of_both_halves() {
+        let edges = edges();
+        let mut upper = [0_usize; 2];
+        for &a in &edges {
+            for &b in &edges {
+                let (high, low) = widening_mul(a, b);
+                upper[usize::from(high != 0)] += 1;
+                // The divisors around the upper half decide whether the quotient fits.
+                let near =
+                    [high, low].map(|half| [half.wrapping_sub(1), half, half.wrapping_add(1)]);
+                for &divisor in edges.iter().chain(near.as_flattened()) {
+                    assert_eq!(
+                        Amount(a).mul_div(b, divisor),
+                        by_long_division(a, b, divisor),
+                        "{a} times {b} by {divisor}"
+                    );
+                }
+            }
+        }
+        assert!(upper.iter().all(|&count| count > 100), "{upper:?}");
+    }
+
     #[test]
     fn the_le_bytes_round_trip() {
         for value in [0u128, 1, 255, 256, u128::MAX, 10u128.pow(26)] {
@@ -250,6 +305,21 @@ mod tests {
                 prop_assert_eq!(got.map(|x| big(x.units())), Ok(expected));
             } else {
                 prop_assert_eq!(got, Err(AmountError::Overflow));
+            }
+        }
+
+        #[test]
+        fn the_division_equals_the_long_one(
+            a: u128,
+            b: u128,
+            shifts in (0..128u32, 0..128u32),
+            divisor in prop_oneof![Just(0u128), 1..20_000u128, 1..(1u128 << 64), any::<u128>()],
+        ) {
+            for (a, b) in [(a, b), (a >> shifts.0, b >> shifts.1), (a >> 38, b % 10_001)] {
+                let (high, _) = widening_mul(a, b);
+                for divisor in [divisor, high.saturating_add(1), high] {
+                    prop_assert_eq!(Amount(a).mul_div(b, divisor), by_long_division(a, b, divisor));
+                }
             }
         }
 

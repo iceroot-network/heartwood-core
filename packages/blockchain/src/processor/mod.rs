@@ -38,7 +38,7 @@ pub mod finality_rules;
 pub mod header_fields;
 mod twin;
 
-pub use twin::Twin;
+pub use twin::{Signer, Twin};
 
 use heartwood_crypto::blocks::{
     BLOCK_WITNESS_LEN, Block, BlockError, BlockHead, BlockHeader, BlockId, BlockWitness,
@@ -83,6 +83,12 @@ pub struct ProcessContext<'a> {
     /// enforces finality ([`finality_rules::ChainReader`]). Without it such a network's blocks
     /// are not judged: the processor answers the node's error.
     pub chain: Option<finality_rules::ChainReader<'a>>,
+    /// How far ahead of the clock, in seconds, the slot of a block may start for the node to hold
+    /// it ([`crate::QueueLimits::held_ahead`]): a block whose slot has not started and starts no
+    /// further ahead is judged for its place among the held blocks
+    /// ([`ProcessError::Later`]'s `judged`). `None` (a context that holds no block): no such
+    /// judgement, and `judged` is false.
+    pub held_ahead: Option<u32>,
 }
 
 impl<'a> ProcessContext<'a> {
@@ -93,6 +99,17 @@ impl<'a> ProcessContext<'a> {
             milestones: rules.milestones(),
             now,
             chain: None,
+            held_ahead: None,
+        }
+    }
+
+    /// This context for a node that holds a block whose slot starts at most `held_ahead`
+    /// seconds ahead of the clock.
+    #[must_use]
+    pub fn with_held_ahead(self, held_ahead: u32) -> ProcessContext<'a> {
+        ProcessContext {
+            held_ahead: Some(held_ahead),
+            ..self
         }
     }
 
@@ -203,6 +220,11 @@ pub enum ProcessError {
     Later {
         /// The first second of the block's slot, since the network epoch.
         slot_start: u32,
+        /// Whether the block follows the tip and its header, body and block witness pass on the
+        /// tip's state (rows 1 to 7): such a block keeps its place among the held
+        /// blocks before any that does not ([`crate::BlockQueue::hold`]). Nothing else follows
+        /// from it: the block is judged in full when its slot starts.
+        judged: bool,
     },
     /// This node could not judge `what`.
     #[error("not judged: {0}")]
@@ -320,6 +342,11 @@ pub(crate) trait HeadJudge {
     /// Rows 1 to 5 for `header` as the block after the parent.
     fn header(&self, header: &BlockHeader) -> Result<(), StateError>;
 
+    /// [`HeadJudge::header`] without a log line, for a block only placed among the held blocks.
+    fn header_quiet(&self, header: &BlockHeader) -> Result<(), StateError> {
+        self.header(header)
+    }
+
     /// The rules of the lifted finality fields; call it after [`HeadJudge::header`] passed.
     fn fields(&self, header: &BlockHeader) -> Result<(), ProcessError>;
 
@@ -409,6 +436,25 @@ impl Judge<'_> {
         })
     }
 
+    /// [`HeadJudge::header`], with the log line of a refusal `recovery_not_applicable` only when
+    /// `log`.
+    fn header_logged(&self, header: &BlockHeader, log: bool) -> Result<(), StateError> {
+        let crossing = self.crossing(header)?;
+        let judged = (self.state).judge_header_planned(
+            self.rules,
+            &crossing,
+            self.params,
+            header,
+            &self.plans,
+        );
+        if let Err(StateError::Refused(Refusal::RecoveryNotApplicable)) = judged
+            && log
+        {
+            self.log_not_applicable(header, &crossing);
+        }
+        judged
+    }
+
     /// The node's log line of a block refused `recovery_not_applicable`: the record and the reason
     /// (`docs/finality.md` section 14.2).
     fn log_not_applicable(&self, header: &BlockHeader, crossing: &Crossing) {
@@ -437,18 +483,11 @@ impl HeadJudge for Judge<'_> {
     /// Rows 1, 2, 4 and 5 for `header` as the block after the tip; at a round start with a due
     /// recovery record that is not applicable, `recovery_not_applicable` before the producer.
     fn header(&self, header: &BlockHeader) -> Result<(), StateError> {
-        let crossing = self.crossing(header)?;
-        let judged = (self.state).judge_header_planned(
-            self.rules,
-            &crossing,
-            self.params,
-            header,
-            &self.plans,
-        );
-        if let Err(StateError::Refused(Refusal::RecoveryNotApplicable)) = judged {
-            self.log_not_applicable(header, &crossing);
-        }
-        judged
+        self.header_logged(header, true)
+    }
+
+    fn header_quiet(&self, header: &BlockHeader) -> Result<(), StateError> {
+        self.header_logged(header, false)
     }
 
     /// Rules 1 and 4 of the finality fields once they are lifted ([`header_fields`]), then rules
@@ -534,7 +573,10 @@ fn bad_copy_error(code: &'static str, head: HeadVerdict) -> ProcessError {
     match head {
         HeadVerdict::Passes => ProcessError::BadBody(code),
         HeadVerdict::Fails => ProcessError::Block(code),
-        HeadVerdict::Later(slot_start) => ProcessError::Later { slot_start },
+        HeadVerdict::Later(slot_start) => ProcessError::Later {
+            slot_start,
+            judged: false,
+        },
         HeadVerdict::NotJudged(why) => ProcessError::NotJudged(why),
         HeadVerdict::Node(error) => error,
     }
@@ -693,6 +735,9 @@ pub(crate) struct RowValues<'a> {
     /// The refusal of a slot that has no values, with the height and the id of the parent the
     /// block is judged after: given after rows 1 and 2.
     pub(crate) slot_refusal: Option<(Refusal, u32, BlockId)>,
+    /// How far ahead of the clock a block's slot may start for the node to hold the block
+    /// ([`ProcessContext::held_ahead`]).
+    pub(crate) held_ahead: Option<u32>,
 }
 
 /// A block that passed rows 0 to 7: its header, the decoded block and its transactions.
@@ -716,6 +761,7 @@ pub(crate) fn judge_rows<'b>(
         lifted,
         now,
         slot_refusal,
+        held_ahead,
     } = *values;
     let limits = BodyLimits::of(params);
     let limits_unset =
@@ -773,9 +819,23 @@ pub(crate) fn judge_rows<'b>(
     )?;
 
     // Local behaviour, not a rule: a block whose slot has not started is judged when it has.
+    // Only its place among the held blocks is decided now, for a block the node will hold: one
+    // that follows the tip and passes rows 1 to 7 on the tip's state is not pushed out by
+    // blocks nobody could judge yet. Nothing is refused here and nobody is blamed, whatever
+    // the rows say; a block too far ahead to be held costs no judgement.
     let slot_start = slot_start(params, &header)?;
     if slot_start > now {
-        return Err(ProcessError::Later { slot_start });
+        let held = held_ahead.is_some_and(|ahead| slot_start <= now.saturating_add(ahead));
+        let judged = held
+            && slot_refusal.is_none()
+            && judge.header_quiet(&header).is_ok()
+            && judge.fields(&header).is_ok()
+            && limits.is_some_and(|l| check_body(&header, &transactions, Some(l)).is_ok())
+            && matches!(
+                judge.witness_checked(&header, &decoded.id, &decoded.witness),
+                Ok(WitnessVerdict::Accepted)
+            );
+        return Err(ProcessError::Later { slot_start, judged });
     }
 
     // A slot with no values is refused after the height and the parent (rows 1 and 2), which
@@ -850,6 +910,19 @@ pub trait BlockProcess {
     ) -> Option<ProcessError> {
         None
     }
+
+    /// The refusal of `block`, taken in where [`BlockProcess::refusal_before_copy`] finds none,
+    /// when its witness verifies under no key the state at its parent could verify it under, as
+    /// `signer` tells them: the copy would not take it. `None` where the copy must judge it.
+    /// The fakes find nothing.
+    fn unsigned_before_copy(
+        &self,
+        _ctx: &ProcessContext<'_>,
+        _block: &IncomingBlock,
+        _signer: &Signer<'_>,
+    ) -> Option<ProcessError> {
+        None
+    }
 }
 
 /// The block processor.
@@ -864,6 +937,15 @@ impl BlockProcess for BlockProcessor {
         twin: &Twin<'_>,
     ) -> Option<ProcessError> {
         twin::refusal_before_copy(ctx, block, twin)
+    }
+
+    fn unsigned_before_copy(
+        &self,
+        ctx: &ProcessContext<'_>,
+        block: &IncomingBlock,
+        signer: &Signer<'_>,
+    ) -> Option<ProcessError> {
+        twin::unsigned_before_copy(ctx, block, signer)
     }
 
     fn process(
@@ -930,6 +1012,7 @@ impl BlockProcess for BlockProcessor {
             lifted,
             now: ctx.now,
             slot_refusal: slot_refusal.map(|refusal| (refusal, tip.height, tip.id)),
+            held_ahead: ctx.held_ahead,
         };
         let Judged {
             header,

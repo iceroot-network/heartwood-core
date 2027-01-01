@@ -10,60 +10,22 @@
 
 mod common;
 
-use std::sync::OnceLock;
-
+use common::assets::*;
 use common::*;
 use heartwood_crypto::assets::{EscrowId, SwapOffer, hash_lock};
 use heartwood_crypto::transactions::builders::Builder;
 use heartwood_crypto::transactions::public_key_of;
-use heartwood_crypto::transactions::types::Operation;
-use heartwood_crypto::transactions::{MemberKey, Transaction, TransactionId};
-use heartwood_crypto::{Milestones, Params};
+use heartwood_crypto::transactions::types::{Operation, RotateTarget};
+use heartwood_crypto::transactions::{MemberKey, Transaction};
 use heartwood_pool::revalidate::finality::htlcs_dropped;
 use heartwood_pool::revalidate::slot::time_locks_dropped;
 use heartwood_pool::revalidate::swap::swaps_dropped;
-use heartwood_pool::{Entry, Pool, PoolContext};
+use heartwood_pool::{Entry, PoolCode, REFUSAL_BUDGET};
 use heartwood_primitives::mldsa::MlDsaSeed;
-use heartwood_primitives::{Address, Amount, AnySecretKey, AssetId, Hrp};
+use heartwood_primitives::{Address, Amount, AnySecretKey, AssetId, KeyRole};
 use heartwood_state::ApplyContext;
 use heartwood_state::finality::stall::Pause;
-use heartwood_transactions::pool_query::{SlotBounds, judge_unsigned, tx_rules};
-
-const FULL: &str = r#"{"milestones": [
-    {"height": 1, "activeValidators": 1, "blockTime": 8, "block.headerVersions": [1],
-     "transaction.formats": [1], "feeBasisPoints": 9000, "block.maxTransactions": 150,
-     "block.maxPayload": 4194304, "block.maxTransactionBytes": 32768,
-     "validator.revokeDelay": 5, "names.listVersion": 1, "burn.minimumAmount": "20000000000000000",
-     "dynamicFees.minFee": "31250000000000", "dynamicFees.witnessAllowance": {"ml-dsa-65": 3000},
-     "dynamicFees.addonBytes": {"transfer": 85, "assetCreate": 2400000, "assetMetadataUpdate": 32000,
-       "authorityPropose": 32000, "authorityAccept": 32000, "authorityCancel": 32000,
-       "authorityRenounce": 32000, "assetExit": 0, "timeLockTransfer": 32000, "timeLockClaim": 0,
-       "htlcLock": 32000, "htlcClaim": 0, "htlcRefund": 0, "swap": 0},
-     "seedbed.assets": true, "seedbed.timeLocks": true, "seedbed.htlc": true, "seedbed.swaps": true,
-     "timeLocks.maxEntries": 256, "timeLocks.minEntryWholeUnits": 1, "htlc.minLockBlocks": 10}
-]}"#;
-
-const UNIT: u128 = 1_000_000;
-/// The slot of the tip, and the pool's clock.
-const TIP_SLOT: u32 = 100;
-const CLOCK: u32 = 102;
-
-fn full() -> &'static Milestones {
-    static M: OnceLock<Milestones> = OnceLock::new();
-    M.get_or_init(|| Milestones::load(FULL, Hrp::Tice).expect("milestones"))
-}
-
-/// A world on the chain with every switch on, whose ledger holds the asset layer and the escrow.
-fn world() -> World {
-    let mut world = World {
-        milestones: full(),
-        rules: tx_rules(full().at(2)),
-        ..World::new()
-    };
-    world.ledger.activate_assets(1).expect("the asset layer");
-    world.ledger.activate_escrow(1).expect("the escrow");
-    world
-}
+use heartwood_transactions::pool_query::judge_unsigned;
 
 /// The creation of an asset by `creator` (funded here) with the supply credited to the creator and
 /// `1,000 units` to each of `holders`; confirmed on the ledger. The asset's id.
@@ -93,50 +55,6 @@ fn create_asset(world: &mut World, creator: &Actor, holders: &[&Actor]) -> Asset
         .next()
         .expect("one asset")
         .0
-}
-
-/// The pool context for the block after the tip: the slots of admission (the pool's clock at
-/// `clock`), or those of the collation when `collation` names the highest slot a forger can sign
-/// for.
-fn context<'a>(
-    world: &'a mut World,
-    clock: u32,
-    collation: Option<u32>,
-    finalized: Option<u32>,
-    pause: Pause,
-) -> PoolContext<'a> {
-    let params: &Params = world.milestones.at(world.tip + 1);
-    let slots = match collation {
-        Some(bound) => SlotBounds::for_collation(TIP_SLOT, bound),
-        None => SlotBounds::for_admission(TIP_SLOT, clock),
-    };
-    PoolContext {
-        apply: ApplyContext {
-            height: world.tip + 1,
-            params,
-            scope: &world.scope,
-            policy: &POLICY,
-            slot: slots.claim,
-            finalized_height: finalized,
-        },
-        slots,
-        ledger: &mut world.ledger,
-        online: &world.online,
-        pause,
-        finality: None,
-    }
-}
-
-fn post_in(
-    pool: &mut Pool,
-    ctx: &mut PoolContext<'_>,
-    transaction: &Transaction<Operation>,
-) -> Result<TransactionId, heartwood_pool::Refused> {
-    let result = pool.add_batch(&[entry(transaction)], ctx).expect("a batch");
-    match result.accepted.first() {
-        Some(id) => Ok(*id),
-        None => Err(result.refused.into_iter().next().expect("a refusal")),
-    }
 }
 
 /// A time-locked transfer of `asset` by `who`, one entry of two units to `to`, unlocking at `slot`.
@@ -371,29 +289,40 @@ fn swap_by(
     offer: &SwapOffer,
     extra_fee: u128,
 ) -> Transaction<Operation> {
-    let builder = Builder::new(taker.address, 1, Amount::new(0), &world.scope, &world.rules);
+    swap_signed(world, taker, &maker.secret, offer, extra_fee)
+}
+
+/// The next transaction of `taker`: a swap on `offer`, whose witness `signer` gives.
+fn swap_signed(
+    world: &World,
+    taker: &Actor,
+    signer: &AnySecretKey,
+    offer: &SwapOffer,
+    extra_fee: u128,
+) -> Transaction<Operation> {
+    let nonce = world.nonce(taker.address) + 1;
+    let builder = Builder::new(
+        taker.address,
+        nonce,
+        Amount::new(0),
+        &world.scope,
+        &world.rules,
+    );
+    let signers = [MemberKey {
+        member: 0,
+        secret: signer,
+    }];
     let witness = builder
-        .sign_offer(
-            offer,
-            &[MemberKey {
-                member: 0,
-                secret: &maker.secret,
-            }],
-            false,
-        )
+        .sign_offer(offer, &signers, false)
         .expect("the offer's witness");
-    let floor = world
-        .make(taker.address, 1, &[(0, &taker.secret)], None, &|b| {
-            b.swap(*offer, witness.clone()).expect("a swap")
-        })
-        .unsigned()
-        .fee;
+    let swap = |b: &Builder<'_>| b.swap(*offer, witness.clone()).expect("a swap");
+    let floor = world.tx(taker, nonce, &swap).unsigned().fee;
     world.make(
         taker.address,
-        1,
+        nonce,
         &[(0, &taker.secret)],
         Some(floor + extra_fee),
-        &|b| b.swap(*offer, witness.clone()).expect("a swap"),
+        &swap,
     )
 }
 
@@ -445,6 +374,130 @@ fn a_pending_swap_reserves_its_makers_next_nonce_and_the_makers_own_transaction_
     // With the maker's transaction pending, no swap on the maker is taken.
     let refused = post_in(&mut pool, &mut ctx, &s2).expect_err("the maker has a transaction");
     assert_eq!(refused.refusal.reason, "nonce_reserved");
+}
+
+/// Funded takers, a maker with an asset and its key on record, and the maker's offer.
+fn offered(takers: &[&Actor]) -> (World, Actor, AssetId, SwapOffer) {
+    let mut world = world();
+    let maker = Actor::new();
+    let asset = create_asset(&mut world, &maker, &[]);
+    for taker in takers {
+        world.fund(taker.address, 100 * ONE_ROOT);
+    }
+    let offer = offer(&maker, asset, ONE_ROOT, world.nonce(maker.address));
+    (world, maker, asset, offer)
+}
+
+fn rotation(world: &World, actor: &Actor, fresh: &AnySecretKey) -> Transaction<Operation> {
+    world.tx(actor, world.nonce(actor.address) + 1, &|b| {
+        b.key_rotate(
+            RotateTarget::Account,
+            b.prove(KeyRole::Account, fresh).expect("a proof"),
+        )
+        .expect("a rotation")
+    })
+}
+
+/// The maker's nonce matches and nothing of the maker is pending: the maker's keys are certain, so
+/// an offer signed by another key is the failure of whoever sent the swap. So it is
+/// whether the taker's own key is on record or not.
+#[test]
+fn an_offer_signed_by_a_key_the_maker_lacks_is_the_senders_failure() {
+    let (fresh, recorded) = (Actor::new(), Actor::new());
+    let (mut world, maker, _, offer) = offered(&[&fresh]);
+    world.activate(&recorded, 100 * ONE_ROOT);
+    let stranger = key();
+    let dir = TempDir::new("ac-pool-offer-key");
+    let mut pool = pool_in(&dir, |_| {});
+    for taker in [&fresh, &recorded] {
+        let swap = swap_signed(&world, taker, &stranger, &offer, 0);
+        let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+        let refused = post_in(&mut pool, &mut ctx, &swap).expect_err("not the maker's key");
+        assert_eq!(refused.refusal.reason, "offer_invalid_signature");
+        assert_eq!(refused.refusal.code, PoolCode::BadProof);
+        assert!(refused.refusal.attributable);
+    }
+    // The offer the maker signed is taken from the same taker.
+    let honest = swap_by(&world, &recorded, &maker, &offer, 0);
+    let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+    assert!(post_in(&mut pool, &mut ctx, &honest).is_ok());
+}
+
+/// Failed offers count against the budget of a taker whose own witness was verified first: beyond it
+/// the pool judges none of the taker's transactions at this tip.
+#[test]
+fn failed_offers_use_up_the_budget_of_the_taker_who_signed_the_swaps() {
+    let taker = Actor::new();
+    let (mut world, _, _, offer) = offered(&[]);
+    world.activate(&taker, 100 * ONE_ROOT);
+    let stranger = key();
+    let dir = TempDir::new("ac-pool-offer-budget");
+    let mut pool = pool_in(&dir, |_| {});
+    for attempt in 0..=REFUSAL_BUDGET {
+        let extra = u128::try_from(attempt).expect("a small number");
+        let swap = swap_signed(&world, &taker, &stranger, &offer, extra);
+        let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+        let refused = post_in(&mut pool, &mut ctx, &swap).expect_err("a failed offer");
+        let expected = if attempt < REFUSAL_BUDGET {
+            "offer_invalid_signature"
+        } else {
+            "view_unavailable"
+        };
+        assert_eq!(refused.refusal.reason, expected);
+    }
+}
+
+/// A node a block ahead of the peer that sent the swap: the block changed the maker's key and so
+/// its nonce. A node a block behind: the offer names the nonce and is signed by the key of a block
+/// this node lacks. Both are refused on the nonce, with no signature verified and nobody blamed.
+#[test]
+fn an_offer_from_before_or_after_the_makers_key_change_is_held_against_nobody() {
+    let taker = Actor::new();
+    let (mut world, maker, asset, before) = offered(&[&taker]);
+    let fresh = key();
+    let after = offer(&maker, asset, ONE_ROOT, before.maker_nonce() + 1);
+    let from_ahead = swap_signed(&world, &taker, &fresh, &after, 0);
+    let from_behind = swap_by(&world, &taker, &maker, &before, 0);
+    let rotation = rotation(&world, &maker, &fresh);
+    let dir = TempDir::new("ac-pool-offer-tips");
+    let mut pool = pool_in(&dir, |_| {});
+    for rotated in [false, true] {
+        let swap = if rotated {
+            world.confirm(&rotation).expect("the rotation in a block");
+            &from_behind
+        } else {
+            &from_ahead
+        };
+        let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+        let refused = post_in(&mut pool, &mut ctx, swap).expect_err("another tip");
+        assert_eq!(refused.refusal.reason, "offer_nonce_mismatch");
+        assert_eq!(refused.refusal.code, PoolCode::Apply);
+        assert!(!refused.refusal.attributable);
+    }
+    // Once the rotation is on this node's chain too, the peer's swap is taken.
+    let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+    assert!(post_in(&mut pool, &mut ctx, &from_ahead).is_ok());
+}
+
+/// While a key change of the maker is pending no offer of the maker is judged, whichever key signed
+/// it: the swap is refused on the reserved nonce and nobody is blamed.
+#[test]
+fn an_offer_beside_the_makers_pending_key_change_is_held_against_nobody() {
+    let taker = Actor::new();
+    let (mut world, maker, _, offer) = offered(&[&taker]);
+    let fresh = key();
+    let rotation = rotation(&world, &maker, &fresh);
+    let dir = TempDir::new("ac-pool-offer-pending");
+    let mut pool = pool_in(&dir, |_| {});
+    let swaps = [&maker.secret, &fresh, &key()]
+        .map(|signer| swap_signed(&world, &taker, signer, &offer, 0));
+    let mut ctx = context(&mut world, CLOCK, None, Some(10), Pause::Free);
+    assert!(post_in(&mut pool, &mut ctx, &rotation).is_ok());
+    for swap in &swaps {
+        let refused = post_in(&mut pool, &mut ctx, swap).expect_err("the maker's key moves");
+        assert_eq!(refused.refusal.reason, "nonce_reserved");
+        assert!(!refused.refusal.attributable);
+    }
 }
 
 #[test]

@@ -489,7 +489,8 @@ fn a_validator_that_leaves_its_seat_is_let_go() {
     let fewer: Vec<SeatKeys> = seated[1..].to_vec();
     assert!(record.note_attested((validator(2), ROUND), None, &fewer, OWN, &nothing_known));
     assert_eq!(record.attested(&validator(0)), None);
-    assert_eq!(record.contents().attested.len(), 1);
+    // Validator 1's word and validator 2's round (it names nothing).
+    assert_eq!(record.contents().attested.len(), 2);
     assert_eq!(count(&record, &seated)[0].seats, 1);
 }
 
@@ -506,7 +507,12 @@ fn an_attested_activation_the_node_knows_or_at_or_below_its_own_protocol_is_not_
         next: Some(A),
     };
     assert!(!record.note_attested(at, Some(A), &seated, announcing, &nothing_known));
-    assert!(record.contents().attested.is_empty());
+    // Each is kept as an attestation that names nothing.
+    let kept = record.contents().attested;
+    assert!(
+        kept.iter().all(|(_, word)| word.activation.is_none()),
+        "{kept:?}"
+    );
     assert!(count(&record, &unmatched(53)).is_empty());
 }
 
@@ -519,11 +525,14 @@ fn the_attested_words_come_back_as_they_were_kept() {
     }
     attest(&record, 0, ROUND, None);
     let kept = record.contents();
-    assert_eq!(
-        kept.attested.len(),
-        39,
-        "a word that names nothing is not kept"
-    );
+    let words = |kept: &Kept| {
+        (kept.attested.iter())
+            .filter(|(_, word)| word.activation.is_some())
+            .count()
+    };
+    assert_eq!(words(&kept), 39);
+    // The word that names nothing is kept as such: it withdrew seat 0's.
+    assert_eq!(kept.attested.len(), 40);
     let again = ActivationRecord::holding(supermajority);
     again.restore(kept.clone());
     assert_eq!(again.contents(), kept);
@@ -748,4 +757,85 @@ fn the_rollback_hint_of_a_hold_below_the_tip_names_the_network() {
         line.contains("`heartwood snapshot rollback --network <network> --height 36000`"),
         "{line}"
     );
+}
+
+#[test]
+fn a_withdrawal_is_kept_across_a_restart_and_an_older_tagged_attestation_does_not_count_again() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::holding(supermajority);
+    // 36 seats attest A in round ROUND - 1: the node holds.
+    for n in 0..36 {
+        assert!(attest(&record, n, ROUND - 1, Some(A)));
+    }
+    assert!(holding(&count(&record, &seated), supermajority).is_some());
+    // All 36 withdraw in round ROUND (their newer attestation names nothing): the hold lifts.
+    for n in 0..36 {
+        assert!(attest(&record, n, ROUND, None));
+    }
+    assert_eq!(holding(&count(&record, &seated), supermajority), None);
+    // The node restarts: the record reads back what its keeper wrote.
+    let again = ActivationRecord::holding(supermajority);
+    again.restore(record.contents());
+    // A peer serves the older tagged attestations again; after the restart the attestation store
+    // is empty, so each reaches the record, and none may count.
+    for n in 0..36 {
+        assert!(!attest(&again, n, ROUND - 1, Some(A)));
+    }
+    assert_eq!(
+        again.attested(&validator(0)),
+        Some(Attested {
+            round: ROUND,
+            activation: None
+        })
+    );
+    assert_eq!(holding(&count(&again, &seated), supermajority), None);
+}
+
+#[test]
+fn an_older_tagged_attestation_after_a_newer_untagged_one_does_not_count_on_a_fresh_record() {
+    let seated = unmatched(53);
+    let record = ActivationRecord::new();
+    attest(&record, 0, ROUND, None);
+    attest(&record, 0, ROUND - 1, Some(A));
+    assert!(
+        count(&record, &seated).is_empty(),
+        "{:?}",
+        record.attested(&validator(0))
+    );
+}
+
+#[test]
+fn a_word_that_names_nothing_has_the_bound_of_one_that_names_an_activation() {
+    let many = u16::try_from(MOST + 10).unwrap();
+    let seated = unmatched(many);
+    let word = |n: u16, activation| {
+        (
+            validator(n),
+            Attested {
+                round: ROUND,
+                activation,
+            },
+        )
+    };
+    // A record read back from more than MOST words keeps MOST, whatever they name.
+    for activation in [None, Some(A)] {
+        let record = ActivationRecord::new();
+        let kept: Vec<_> = (0..many).map(|n| word(n, activation)).collect();
+        record.restore(Kept {
+            stated: Vec::new(),
+            attested: kept,
+        });
+        assert_eq!(record.contents().attested.len(), MOST, "{activation:?}");
+        // A full record takes no word of another validator, of either kind.
+        for named in [None, Some(A)] {
+            let other = (validator(many - 1), ROUND + 1);
+            record.note_attested(other, named, &seated, OWN, &nothing_known);
+            assert_eq!(
+                record.attested(&validator(many - 1)),
+                None,
+                "{activation:?} {named:?}"
+            );
+            assert_eq!(record.contents().attested.len(), MOST);
+        }
+    }
 }

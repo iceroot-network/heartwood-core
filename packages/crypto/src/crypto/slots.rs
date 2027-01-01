@@ -19,7 +19,9 @@ pub struct SlotInfo {
     pub block_time: u64,
     /// The slot number.
     pub slot_number: i64,
-    /// Whether the timestamp is in the first half of the slot, where forging is allowed.
+    /// Whether the timestamp is in the first half of the slot, where forging is allowed:
+    /// `timestamp < start + floor(block_time / 2)`, as the reference's `calculateForgingInfo`
+    /// gives it. A block time of 1 has an empty first half.
     pub forging_status: bool,
 }
 
@@ -300,6 +302,11 @@ mod tests {
         // floor(9 / 2) = 4 seconds of forging per 9-second slot.
         assert!(slot_info(3, 9).forging_status);
         assert!(!slot_info(4, 9).forging_status);
+
+        // block_time = 1: floor(1 / 2) = 0, so no second is in the first half.
+        assert!(!slot_info(0, 1).forging_status);
+        assert!(!slot_info(5, 1).forging_status);
+
         assert_eq!(slot_info(5, 0), slot_info(5, 1));
         assert_eq!(slot_time(i64::MAX, u64::MAX), i64::MAX);
         assert_eq!(slot_info(i64::MIN, u64::MAX).slot_number, -1);

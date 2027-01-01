@@ -12,7 +12,8 @@
 //! - **Before anything stops.** Each chosen role's restart must run the file being replaced: the
 //!   program its supervisor recorded, or its unit's `ExecStart` program as systemd runs it, its
 //!   drop-ins included ([`check_program`], [`unit_exec_start`]).
-//!   Otherwise the restart would start the old file, and the update is refused.
+//!   Otherwise the restart would start the old file, and the update is refused. So is a unit whose
+//!   files changed since systemd read them (`NeedDaemonReload=yes`, [`restart_argv`]).
 //! - **Order** ([`execute`]): stop the forgers, the indexers, then the relays and cores, each
 //!   confirmed by its locks; replace the binary; start the relays and cores, each checked to run the
 //!   new file ([`runs_new_file`], which never reads a node's `/proc/<pid>/exe`); wait for their sync when a forger follows; start the indexers and the
@@ -422,6 +423,8 @@ pub fn execute(
 }
 
 /// The actual command of a unit, or the supervisor command with the requested passphrase file.
+/// Refused for a unit whose files changed since its manager read them
+/// ([`crate::systemctl::UnitNode::needs_reload`]): they do not say what it runs.
 pub fn restart_argv(
     instance: &Instance,
     file: Option<&Path>,
@@ -435,6 +438,16 @@ pub fn restart_argv(
             .file
             .as_ref()
             .ok_or_else(|| refused(format!("the file of its unit {} is not found", unit.unit)))?;
+        if unit.needs_reload() {
+            let reload = match unit.scope {
+                crate::supervisor::manager::Scope::User => "systemctl --user daemon-reload",
+                crate::supervisor::manager::Scope::System => "sudo systemctl daemon-reload",
+            };
+            return Err(refused(format!(
+                "the files of its unit {} changed since systemd read them (NeedDaemonReload=yes): run `{reload}` and try again",
+                unit.unit
+            )));
+        }
         let argv = unit_exec_start(file, &unit.drop_in_paths()).map_err(refused)?;
         return Ok(argv.into_iter().map(Into::into).collect());
     }
@@ -557,6 +570,43 @@ impl Mark {
     pub fn now() -> Mark {
         Mark(Instant::now())
     }
+
+    /// The mark on the monotonic clock, in microseconds (the clock `Instant` reads, and systemd's
+    /// `…TimestampMonotonic` too).
+    fn monotonic_micros(self) -> Option<u64> {
+        let now = Duration::from(nix::time::ClockId::CLOCK_MONOTONIC.now().ok()?);
+        let at = now.checked_sub(self.0.elapsed())?;
+        u64::try_from(at.as_micros()).ok()
+    }
+}
+
+/// Whether the node `pid` that the unit `unit` runs started after `mark`, judged by the manager's
+/// `answer` ([`crate::systemctl::UnitNode::main_start`]): the unit's main process is `pid`, and it
+/// started after `mark`. Without an answer the check fails.
+pub fn unit_started_after(
+    answer: Option<(u32, u64)>,
+    unit: &str,
+    pid: u32,
+    mark: Mark,
+) -> Result<(), String> {
+    let none = || {
+        format!(
+            "its process {pid} cannot be read, and its unit {unit} does not say when its main process started"
+        )
+    };
+    let (main, started) = answer.ok_or_else(none)?;
+    if main != pid {
+        return Err(format!(
+            "its process {pid} cannot be read, and its unit {unit} names another main process ({main})"
+        ));
+    }
+    match mark.monotonic_micros() {
+        Some(at) if started > at => Ok(()),
+        Some(_) => Err(format!(
+            "its process {pid} started before the binary was replaced, as its unit {unit} says"
+        )),
+        None => Err(none()),
+    }
 }
 
 /// Whether the process `pid` started after `mark`, from its start time in `/proc/<pid>/stat`,
@@ -582,7 +632,8 @@ pub fn started_after(pid: u32, mark: Mark) -> Result<(), String> {
 /// command line its supervisor recorded), which is the file at `target`. Where `/proc` is mounted
 /// with `hidepid`, such a node shows none of its `/proc` files to its user: a node that exists but
 /// cannot be read is judged by its supervisor, its parent, which holds no keys and so is not
-/// hidden: a supervisor that started after `mark` started its node after it too.
+/// hidden: a supervisor that started after `mark` started its node after it too. A hidden node that
+/// its unit runs, without a supervisor, is judged by the unit's manager ([`unit_started_after`]).
 pub fn runs_new_file(
     instance: &Instance,
     pid: u32,
@@ -591,11 +642,47 @@ pub fn runs_new_file(
 ) -> Result<(), String> {
     check_program(instance, target).map_err(|e| e.to_string())?;
     let supervisor = process::supervisor_pid(instance).ok().flatten();
-    let hidden =
-        supervisor.is_some() && process_table::from_proc(pid).is_err() && process::exists(pid);
+    let hidden = process_table::from_proc(pid).is_err() && process::exists(pid);
+    if hidden
+        && supervisor.is_none()
+        && let Ok(Some(unit)) = crate::systemctl::unit_of(instance)
+    {
+        return unit_started_after(unit.main_start(), &unit.unit, pid, mark);
+    }
+    let hidden = hidden && supervisor.is_some();
     let node = (!hidden).then_some(pid);
     for pid in node.into_iter().chain(supervisor) {
         started_after(pid, mark)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit's main process that started after the mark is the started node; one that started
+    /// before it, another main process and no answer are each refused.
+    #[test]
+    fn a_hidden_node_under_its_unit_is_judged_by_its_managers_answer() {
+        let mark = Mark::now();
+        let at = mark.monotonic_micros().unwrap();
+        let unit = "heartwood-testnet-relay.service";
+        assert_eq!(
+            unit_started_after(Some((53, at + 1_000)), unit, 53, mark),
+            Ok(())
+        );
+        let early = unit_started_after(Some((53, at - 1_000)), unit, 53, mark).unwrap_err();
+        assert!(
+            early.contains("started before the binary was replaced"),
+            "{early}"
+        );
+        let other = unit_started_after(Some((54, at + 1_000)), unit, 53, mark).unwrap_err();
+        assert!(other.contains("names another main process (54)"), "{other}");
+        let none = unit_started_after(None, unit, 53, mark).unwrap_err();
+        assert!(
+            none.contains("does not say when its main process started"),
+            "{none}"
+        );
+    }
 }

@@ -5,7 +5,8 @@
 //! collating); queued blocks run as jobs between them, and after a job the pool's waiting work
 //! gets its turn, so a stream of blocks cannot starve a poster. The pool's lane is bounded
 //! ([`POOL_WAITING`]); past it a call answers `Busy`. A validated collation (the forger's, which has
-//! a slot to meet) goes ahead of the posts waiting in the pool's lane.
+//! a slot to meet) goes ahead of the posts waiting in the pool's lane, and a full lane still takes
+//! a few of them ([`FORGER_WAITING`]).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -30,6 +31,10 @@ pub const POOL_WAITING: usize = 256;
 /// Of those, the reads of the pool that wait at most: a flood of reads cannot fill the lane and
 /// turn away a post or the forger's collation.
 pub const POOL_READS_WAITING: usize = 64;
+
+/// The validated collations that wait at most when the lane is full: its other calls cannot turn
+/// away the forger's.
+pub const FORGER_WAITING: usize = 8;
 
 /// The longest the thread sleeps without looking at the clock.
 const LONGEST_SLEEP: Duration = Duration::from_millis(500);
@@ -278,13 +283,23 @@ impl Shared {
         Ok(())
     }
 
-    /// Queue a pool call; `Busy` past [`POOL_WAITING`].
+    /// Queue a pool call; `Busy` past [`POOL_WAITING`], for a validated collation only when
+    /// [`FORGER_WAITING`] of them wait too.
     pub(crate) fn push_pool(&self, work: PoolWork) -> Result<(), NodeError> {
         let mut inbox = self.lock();
         if inbox.stopped || inbox.stop {
             return Err(crate::errors::NodeStopped.into());
         }
-        if inbox.pool.len() >= POOL_WAITING {
+        // The forger's validated collation has a slot to meet: it goes ahead of the posts
+        // (after the collations that asked before it), and a full lane does not turn it away.
+        let ahead = matches!(work, PoolWork::Collate { validate: true, .. }).then(|| {
+            inbox
+                .pool
+                .iter()
+                .take_while(|waiting| matches!(waiting, PoolWork::Collate { validate: true, .. }))
+                .count()
+        });
+        if inbox.pool.len() >= POOL_WAITING && ahead.is_none_or(|ahead| ahead >= FORGER_WAITING) {
             return Err(NodeError::Busy(
                 "the pool's calls are waiting for the node thread",
             ));
@@ -301,17 +316,9 @@ impl Shared {
                 "the pool's reads are waiting for the node thread",
             ));
         }
-        // The forger's validated collation has a slot to meet: it goes ahead of the posts
-        // (after the collations that asked before it).
-        if matches!(work, PoolWork::Collate { validate: true, .. }) {
-            let at = inbox
-                .pool
-                .iter()
-                .take_while(|waiting| matches!(waiting, PoolWork::Collate { validate: true, .. }))
-                .count();
-            inbox.pool.insert(at, work);
-        } else {
-            inbox.pool.push_back(work);
+        match ahead {
+            Some(at) => inbox.pool.insert(at, work),
+            None => inbox.pool.push_back(work),
         }
         drop(inbox);
         self.notify();
@@ -531,6 +538,76 @@ mod tests {
                 panic!("a pool call");
             };
             assert_eq!(matches!(work, PoolWork::Post { .. }), want_post);
+        }
+    }
+
+    #[test]
+    fn a_full_lane_still_takes_a_validated_collation_and_gives_it_the_next_turn() {
+        let (shared, _status) = Shared::new(QueueLimits::default());
+        for _ in 0..POOL_WAITING {
+            shared.push_pool(post()).expect("room");
+        }
+        assert!(matches!(shared.push_pool(post()), Err(NodeError::Busy(_))));
+        shared
+            .push_pool(validated())
+            .expect("a full lane takes the forger's collation");
+        assert!(matches!(
+            shared.next(&|| 0),
+            Next::Pool(PoolWork::Collate { validate: true, .. })
+        ));
+    }
+
+    #[test]
+    fn a_full_lane_takes_a_bounded_number_of_validated_collations_and_nothing_else() {
+        let (shared, _status) = Shared::new(QueueLimits::default());
+        let read = || PoolWork::Read {
+            query: PoolQuery::Get([1; 32]),
+            reply: oneshot::channel().0,
+        };
+        for _ in 0..POOL_WAITING {
+            shared.push_pool(post()).expect("room");
+        }
+        for _ in 0..FORGER_WAITING {
+            shared.push_pool(validated()).expect("the forger's room");
+            for other in [post(), collect(), read()] {
+                assert!(matches!(shared.push_pool(other), Err(NodeError::Busy(_))));
+            }
+        }
+        assert!(matches!(
+            shared.push_pool(validated()),
+            Err(NodeError::Busy(_))
+        ));
+        // One taken, one more finds room; the posts have none before the lane is under its bound.
+        assert!(matches!(shared.next(&|| 0), Next::Pool(_)));
+        shared.push_pool(validated()).expect("the forger's room");
+        assert!(matches!(shared.push_pool(post()), Err(NodeError::Busy(_))));
+    }
+
+    fn block(byte: u8) -> QueuedBlock {
+        QueuedBlock::new(crate::IncomingBlock { bytes: vec![byte] }, false)
+    }
+
+    /// Between two jobs of blocks the pool's lane has one turn, however many collations of the
+    /// forger wait: a block waits for one pool call, as before.
+    #[test]
+    fn a_block_waits_for_one_pool_call_however_many_validated_collations_wait() {
+        let (shared, _status) = Shared::new(QueueLimits::default());
+        for _ in 0..POOL_WAITING {
+            shared.push_pool(post()).expect("room");
+        }
+        for _ in 0..FORGER_WAITING {
+            shared.push_pool(validated()).expect("the forger's room");
+        }
+        for turn in 0..3 {
+            shared.push_block(block(turn)).expect("room for a block");
+            assert!(matches!(shared.next(&|| 0), Next::Job(_)));
+            shared.push_block(block(turn + 10)).expect("room");
+            // The job ends: one pool call, then the block.
+            shared.set_running(false);
+            assert!(matches!(shared.next(&|| 0), Next::Pool(_)));
+            assert!(matches!(shared.next(&|| 0), Next::Job(_)));
+            shared.set_running(false);
+            assert!(matches!(shared.next(&|| 0), Next::Pool(_)));
         }
     }
 

@@ -6,7 +6,8 @@
 //! profiles a process does not run. A fourth profile, `indexer` (the indexer role's), follows the
 //! same schema when the file has it; it is required only by a process of the indexer role. A component's package is
 //! `heartwood-<crate>` (see [`crate::config::names::COMPONENTS`]); a package of the earlier scope
-//! (`@solar-network/<crate>`) refuses the file with the new name. Each component of the role's
+//! (`@solar-network/<crate>`) refuses the file with the new name, and so does a package listed
+//! twice in one profile, by its name ([`AppConfigError::Twice`]). Each component of the role's
 //! profile names its package
 //! and gives options, which are merged over the component's defaults (arrays replaced, see
 //! [`crate::config::merge`]) and read as the reference's option schemas read them (numbers as
@@ -97,6 +98,15 @@ pub enum AppConfigError {
     /// A component is named as the earlier node named it.
     #[error("app.json: {0}")]
     OldName(OldName),
+    /// A profile lists a component twice: the relay's reader would take the last entry and the
+    /// forger's the first, so the file says two things.
+    #[error("app.json lists {package} twice in its {profile} profile: keep one of the two entries")]
+    Twice {
+        /// The profile's key.
+        profile: &'static str,
+        /// The component's package.
+        package: String,
+    },
 }
 
 /// A component's options could not be read as the reference's schema reads them.
@@ -157,6 +167,7 @@ pub fn parse(text: &str, role: Role) -> Result<AppConfig, AppConfigError> {
         let plugins = profile_plugins(entries?);
         let plugins = plugins.ok_or_else(|| shape(format!("its {profile} profile")))?;
         refuse_old_packages(&plugins)?;
+        refuse_twice(profile, &plugins)?;
         if profile == role.profile() {
             chosen = plugins;
         }
@@ -166,6 +177,7 @@ pub fn parse(text: &str, role: Role) -> Result<AppConfig, AppConfigError> {
             let plugins = profile_plugins(entries);
             let plugins = plugins.ok_or_else(|| shape(format!("its {INDEXER_PROFILE} profile")))?;
             refuse_old_packages(&plugins)?;
+            refuse_twice(INDEXER_PROFILE, &plugins)?;
             if role == Role::Indexer {
                 chosen = plugins;
             }
@@ -190,6 +202,23 @@ pub fn parse(text: &str, role: Role) -> Result<AppConfig, AppConfigError> {
 fn refuse_old_packages(plugins: &[PluginEntry]) -> Result<(), AppConfigError> {
     let packages = plugins.iter().map(|plugin| plugin.package.as_str());
     names::check_names(packages).map_err(AppConfigError::OldName)
+}
+
+/// Refuse a profile that lists a component twice (an entry without a package is refused by the
+/// role that reads it, as an unknown package).
+fn refuse_twice(profile: &'static str, plugins: &[PluginEntry]) -> Result<(), AppConfigError> {
+    let mut seen = std::collections::BTreeSet::new();
+    let named = plugins
+        .iter()
+        .map(|p| p.package.as_str())
+        .filter(|p| !p.is_empty());
+    match named.into_iter().find(|package| !seen.insert(*package)) {
+        Some(package) => Err(AppConfigError::Twice {
+            profile,
+            package: package.to_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The components of a profile, when the schema takes it.
@@ -330,6 +359,44 @@ mod tests {
         let gone = with_relay(json!({"plugins": [{"package": "@solar-network/webhooks"}]}));
         let error = parse(&gone, Role::Relay).unwrap_err();
         assert!(error.to_string().contains("is no longer read"), "{error}");
+    }
+
+    #[test]
+    fn a_package_listed_twice_in_a_profile_refuses_the_file_with_its_name() {
+        let twice = json!({"plugins": [
+            {"package": "heartwood-p2p", "options": {"dns": []}},
+            {"package": "heartwood-state"},
+            {"package": "heartwood-p2p"}
+        ]});
+        let text = with_relay(twice.clone());
+        let error = parse(&text, Role::Relay).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "app.json lists heartwood-p2p twice in its relay profile: keep one of the two entries"
+        );
+        // A profile the process does not run is judged too, as for an old name.
+        for role in [Role::Core, Role::Forger] {
+            assert!(matches!(
+                parse(&text, role),
+                Err(AppConfigError::Twice { profile: "relay", ref package }) if package == "heartwood-p2p"
+            ));
+        }
+        let mut file: Value = serde_json::from_str(&with_relay(json!({"plugins": []}))).unwrap();
+        file[INDEXER_PROFILE] = twice;
+        assert!(matches!(
+            parse(&file.to_string(), Role::Relay),
+            Err(AppConfigError::Twice {
+                profile: "indexer",
+                ..
+            })
+        ));
+        // The same package in two profiles is no repeat.
+        let mut file: Value = serde_json::from_str(&with_relay(json!({"plugins": [
+            {"package": "heartwood-logger"}
+        ]})))
+        .unwrap();
+        file["forger"] = json!({"plugins": [{"package": "heartwood-logger"}]});
+        assert!(parse(&file.to_string(), Role::Relay).is_ok());
     }
 
     #[test]

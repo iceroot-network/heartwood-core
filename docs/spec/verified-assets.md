@@ -63,7 +63,7 @@ A wallet shows the verified badge for an asset exactly when some trusted list ha
 `assetId`. The name and the symbol of the entry are the list's statement of what the asset is called: when they
 differ from the chain's, the wallet still shows the badge for the AssetID, and shows the difference as a warning.
 The reader's answer for an asset that a list names is `verified`, `name_matches` and `symbol_matches` (the entry's
-name and symbol equal to the chain's, compared as exact strings with no normalisation) and the entry's `reason` (empty
+name and symbol equal to the chain's, compared as exact strings with no normalisation) and the entry's `reason` (`null`
 when the entry has none); for an asset that no list names it is `verified` false. The input of the badge is a list that
 passed the checks above; a list that failed is ignored whole. An asset that is not on any trusted list has no badge. Another asset with the same name and symbol under another
 AssetID has no badge either, however alike it looks, and the wallet always shows the AssetID beside a symbol.

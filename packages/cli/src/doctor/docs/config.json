@@ -22,7 +22,7 @@
       },
       "advice": {
         "loads": "The {role}'s configuration loads with no warning.",
-        "warnings": "The {role}'s start warns about {count} settings it does not read or honour (listed as untrusted text). Remove them, or make sure the {role} does what you expect without them.",
+        "warnings": "The {role}'s start warns about {count} settings it does not read or honour (listed as untrusted text). Correct or remove them, or make sure the {role} does what you expect without them.",
         "refused": "The {role}'s configuration is refused, so the {role} will not start. Run `heartwood {role} run` in a terminal to read the loader's message, fix the file it names, then start the {role}."
       },
       "docs": "https://docs.iceroot.com/validators/doctor/#config-load"

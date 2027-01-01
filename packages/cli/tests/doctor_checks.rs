@@ -134,8 +134,8 @@ fn the_registry_walk_finds_a_case_for_every_status_of_every_built_check() {
 }
 
 #[test]
-fn the_registry_holds_48_checks_with_unique_ids_and_declared_statuses() {
-    assert_eq!(ENTRIES.len(), 48);
+fn the_registry_holds_49_checks_with_unique_ids_and_declared_statuses() {
+    assert_eq!(ENTRIES.len(), 49);
     let ids: BTreeSet<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
     assert_eq!(ids.len(), ENTRIES.len());
     for entry in &ENTRIES {
@@ -1215,6 +1215,70 @@ fn validator_lookup_checks_the_local_chain_and_the_name_record() {
             .iter()
             .any(|(_, path)| path == "/api/name")
     );
+}
+
+/// `/validator` is asked by address (or by name) and read for the status and the details of an
+/// automatic resignation; an answer that is not the API's shape, or an error, is unknown.
+#[test]
+fn a_validator_s_status_is_read_from_the_local_relay_s_validator_route() {
+    use heartwood_cli::doctor::sources::api::{ApiValidator, ApiValidatorStatus};
+    use heartwood_cli::doctor::view::{Gathered, View};
+    let address = doctor_cases::slots::ADDRESS;
+    let resigned = serde_json::json!({"validator": {
+        "name": "exampleval", "address": address, "status": "resigned_temporary",
+        "resignation": {"reason": "inactivity", "height": 9000, "last_inactive_round": 160,
+            "earliest_revoke_height": 9107},
+        "registration_height": 1,
+    }});
+    let active = serde_json::json!({"validator": {"name": "exampleval", "status": "active"}});
+    let unrevokable = serde_json::json!({"validator": {"status": "resigned_temporary",
+        "resignation": {"reason": "inactivity", "height": 9000, "earliest_revoke_height": null}}});
+    let odd = serde_json::json!({"validator": {"status": "jailed"}});
+    let inactive = ApiValidator {
+        status: ApiValidatorStatus::ResignedTemporary,
+        inactivity: true,
+        resigned_at: Some(9_000),
+        earliest_revoke: Some(9_107),
+    };
+    for (who, document, expected) in [
+        (address, resigned, Some(inactive)),
+        (
+            "exampleval",
+            active,
+            Some(ApiValidator {
+                status: ApiValidatorStatus::Active,
+                inactivity: false,
+                resigned_at: None,
+                earliest_revoke: None,
+            }),
+        ),
+        (
+            address,
+            unrevokable,
+            Some(ApiValidator {
+                earliest_revoke: None,
+                ..inactive
+            }),
+        ),
+        (address, odd, None),
+    ] {
+        let mut world = api_world(plain(API_STATUS));
+        world
+            .api
+            .answers
+            .insert("/api/validator".into(), plain(&document.to_string()));
+        let scope = scope("/nodes/node1");
+        let view = Gathered::new(&world, &scope, &DoctorOptions::default());
+        assert_eq!(view.validator_status(who).ok(), expected, "{who}");
+        let bodies = world.api.bodies.borrow();
+        let request: serde_json::Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+        let key = if who == address { "address" } else { "name" };
+        assert_eq!(
+            request["validator_identifier"],
+            serde_json::json!({ key: who })
+        );
+        assert_eq!(request["network_identifier"]["blockchain"], "iceroot");
+    }
 }
 
 /// A role that keeps restarting writes its start error just before each start and is started

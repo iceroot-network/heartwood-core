@@ -18,7 +18,8 @@ use super::{
 };
 use crate::errors::NodeError;
 use crate::fork_choice::{
-    ABANDON_FOR, ABANDONED_KEPT, BranchOffer, RETRY_FIRST, RETRY_STEPS, SwitchOutcome, TipClaim,
+    ABANDON_FOR, ABANDONED_KEPT, ASIDE_KEPT, ASIDE_MOST, ASIDE_TIMES, BranchOffer, RETRY_FIRST,
+    RETRY_STEPS, SwitchOutcome, TipClaim,
 };
 use crate::node::ChainStatus;
 use crate::processor::{BAD_BLOCK_SIGNATURE, IncomingBlock, Verdict};
@@ -406,17 +407,30 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     }
 
     /// Ask the node to choose among the tips the peers name, without the candidates that failed
-    /// lately; true when it chose one ([`Follower::candidate`]). Unless `always`, only when the
-    /// claims or the tip changed since the last look. The peers whose branch conflicts with local
-    /// finality are told to the network side.
+    /// lately and the peers left alone; true when it chose one ([`Follower::candidate`]). Unless
+    /// `always`, only when the claims or the tip changed since the last look. The peers whose
+    /// branch conflicts with local finality are told to the network side. A parked branch goes on
+    /// when its wait is over, and no other is chosen before: the node keeps one copy at a time.
     async fn look_for_candidate(&mut self, always: bool) -> Result<bool, FollowerError> {
         let now = Instant::now();
+        if let Some((claim, spent, until)) = self.parked {
+            if now < until {
+                return Ok(false);
+            }
+            self.parked = None;
+            self.candidate = Some((claim, spent));
+            return Ok(true);
+        }
+        (self.aside).retain(|(_, until)| now < *until);
         // A candidate that waited is remembered a while longer, to count its waits in a row.
         self.abandoned.retain(|(_, _, until, waits)| {
             now < *until || (*waits > 0 && now.saturating_duration_since(*until) < ABANDON_FOR)
         });
         let tip = self.tip()?.id;
         let claims: Vec<TipClaim> = (self.p.network.claims().into_iter())
+            .filter(|claim| {
+                (self.aside.iter()).all(|(peer, until)| *peer != claim.peer || now >= *until)
+            })
             .filter(|claim| {
                 (self.abandoned.iter()).all(|(id, peer, until, _)| {
                     *id != claim.id || peer.is_some_and(|peer| peer != claim.peer) || now >= *until
@@ -440,7 +454,7 @@ impl<N: Network, H: Handoff> Follower<N, H> {
         for (peer, claimed) in &choice.conflicting {
             self.p.network.conflicting(*peer, *claimed);
         }
-        self.candidate = choice.chosen;
+        self.candidate = choice.chosen.map(|claim| (claim, Duration::ZERO));
         Ok(self.candidate.is_some())
     }
 
@@ -479,6 +493,51 @@ impl<N: Network, H: Handoff> Follower<N, H> {
         }
     }
 
+    /// Choose no claim of `peer` before `wait` has passed.
+    fn leave_alone(&mut self, peer: IpAddr, wait: Duration) {
+        self.last_look = None;
+        self.aside.retain(|(of, ..)| *of != peer);
+        self.aside.push((peer, after(wait)));
+        if self.aside.len() > ASIDE_KEPT {
+            self.aside.sort_unstable_by_key(|(_, until)| *until);
+            self.aside.remove(0);
+        }
+    }
+
+    /// The page of the branch of `peer` after `common`. The blocks the node commits while the page
+    /// is awaited are announced as when the follower is idle, unless the node is catching up. A
+    /// stop ends the wait; a nudge is kept for after it.
+    async fn page(&mut self, peer: IpAddr, common: u32, limit: u32) -> Result<Page, FollowerError> {
+        let (network, control) = (Arc::clone(&self.p.network), Arc::clone(&self.control));
+        let asked = network.fetch_page(peer, common, limit);
+        tokio::pin!(asked);
+        let mut committed = self.p.node.subscribe();
+        let mut nudged = false;
+        let page = loop {
+            if !self.tip_is_old(&self.tip()?) {
+                let view = Arc::clone(&committed.borrow_and_update());
+                self.broadcast_new(&view).await;
+            }
+            if self.stopped() {
+                break Page::Unavailable;
+            }
+            tokio::select! {
+                page = &mut asked => break page,
+                () = control.stop.notified() => {}
+                () = control.wake.notified() => nudged = true,
+                changed = committed.changed() => {
+                    if changed.is_err() {
+                        return Err(FollowerError::NodeStopped);
+                    }
+                }
+            }
+        };
+        if nudged {
+            control.wake.notify_one();
+        }
+        Ok(page)
+    }
+
     /// Fetch the chosen candidate's branch from its peer, page by page after the common block, and
     /// offer each page to the node, which replays it on an isolated copy of its state and switches
     /// only to a validated prefix that wins; until the branch reaches the claimed height, wins or
@@ -491,26 +550,35 @@ impl<N: Network, H: Handoff> Follower<N, H> {
     /// candidate whose peer served no page, or refused for a bad object, is not abandoned: its
     /// supplier is no source of it any more,
     /// and another peer's copy of the same tip is fetched at the next look.
+    ///
+    /// A peer whose branch did not hold the tip it named is left alone for a while
+    /// ([`Follower::leave_alone`]). A peer that has no page left is not waited for: a branch with
+    /// no page yet is given up until then, and one with pages is parked and goes on then.
     pub(super) async fn branch(&mut self) -> Result<Event, FollowerError> {
-        let Some(claim) = self.candidate.take() else {
+        let Some((claim, spent_before)) = self.candidate.take() else {
             return Ok(Event::Quiet);
         };
+        let began = Instant::now();
         info!(
             "Fetching the branch to height {} that {} names, after height {}",
             claim.height, claim.peer, claim.common
         );
         let mut common = claim.common;
         let (mut changed, mut object, mut not_yet, mut unserved) = (false, false, None, false);
+        // Whether the peer served the tip it named and the node judged it valid, or the node's own
+        // trouble ended the branch.
+        let (mut served, mut own_trouble, mut wait_for) = (false, false, None);
         let reached = loop {
             if self.stopped() {
                 break true;
             }
             let limit = self.p.options.chunk_blocks;
-            let blocks = match self.p.network.fetch_page(claim.peer, common, limit).await {
-                Page::Blocks(blocks) => blocks,
+            let (blocks, more) = match self.page(claim.peer, common, limit).await? {
+                Page::Blocks(blocks) => (blocks, true),
+                Page::Last(blocks) => (blocks, false),
                 Page::Wait(wait) => {
-                    self.pause(wait).await;
-                    continue;
+                    wait_for = Some(wait);
+                    break true;
                 }
                 Page::Unavailable => {
                     unserved = true;
@@ -529,6 +597,9 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                 break false;
             }
             let last = last.link();
+            let holds_tip = blocks.iter().any(|block| block.id == claim.id);
+            // Below the claimed height the branch goes on, unless the peer serves no more.
+            let goes_on = last.height < claim.height && more;
             let offer = BranchOffer {
                 common,
                 parent: first.previous,
@@ -546,21 +617,19 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                     holds_last,
                 }) => {
                     changed = true;
+                    served = holds_last && holds_tip;
                     if removed > 0 {
                         info!(
                             "Took the branch of {} after height {}: {removed} block(s) removed",
                             claim.peer, claim.common
                         );
                     }
-                    if !holds_last {
-                        break false;
-                    }
-                    if last.height >= claim.height {
-                        break true;
+                    if !holds_last || !goes_on {
+                        break served;
                     }
                     common = last.height;
                 }
-                Ok(SwitchOutcome::Validated { .. }) if last.height < claim.height => {
+                Ok(SwitchOutcome::Validated { .. }) if goes_on => {
                     common = last.height;
                 }
                 Ok(SwitchOutcome::Refused { verdict, code }) => {
@@ -599,17 +668,35 @@ impl<N: Network, H: Handoff> Follower<N, H> {
                 // The copy judged the same blocks valid a moment before: what refused them on the
                 // live state is the node's own trouble, not the branch's.
                 Ok(SwitchOutcome::Restored { .. }) => {
+                    own_trouble = true;
                     not_yet = Some(None);
                     break false;
                 }
-                Ok(_) => break false,
+                Ok(outcome) => {
+                    served = holds_tip && matches!(outcome, SwitchOutcome::Validated { .. });
+                    break false;
+                }
                 Err(NodeError::Stopped(_)) => return Err(FollowerError::NodeStopped),
                 Err(error) => {
+                    own_trouble = true;
                     warning!("The branch of {} was not taken: {error}", claim.peer);
                     break false;
                 }
             }
         };
+        let spent = spent_before.saturating_add(began.elapsed());
+        if let Some(wait) = wait_for {
+            if common > claim.common || !spent_before.is_zero() {
+                // No other branch is fetched meanwhile, so the wait is time the branch takes.
+                let spent = spent.saturating_add(wait);
+                self.parked = Some((TipClaim { common, ..claim }, spent, after(wait)));
+            } else {
+                self.leave_alone(claim.peer, wait);
+            }
+        } else if !served && !own_trouble && !self.stopped() {
+            let wait = spent.saturating_mul(ASIDE_TIMES).min(ASIDE_MOST);
+            self.leave_alone(claim.peer, wait);
+        }
         if let Some(slot_start) = not_yet {
             self.postpone(claim.id, slot_start);
         } else if unserved {

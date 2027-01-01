@@ -2,7 +2,8 @@
 //!
 //! - [`errors`]: [`TxError`], the typed refusal of a transaction, with the stable code of the
 //!   refusal when there is one.
-//! - [`handlers`]: the thirteen operations. [`handlers::transaction`] is the staged judgement
+//! - [`handlers`]: the operations, fourteen base ones and thirteen asset ones (group 3).
+//!   [`handlers::transaction`] is the staged judgement
 //!   (`docs/spec/operations.md`, section 3: decode, witness, operation, base, embedded signatures,
 //!   then the effects of section 4); one module per operation holds that operation's rule
 //!   ([`handlers::OperationRule`]); [`handlers::registry`] sends a decoded operation to its rule.
@@ -12,7 +13,7 @@
 //! clock, no async. Amounts are `u128` with checked arithmetic. A transaction is judged in the
 //! stages of the specification and the first failing check names the refusal.
 //!
-//! Every rule of the thirteen operations is built; none returns the state crate's typed
+//! Every rule of the twenty-seven operations is built; none returns the state crate's typed
 //! `NotYetBuilt` error.
 
 #![forbid(unsafe_code)]

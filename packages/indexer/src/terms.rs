@@ -86,8 +86,15 @@ impl Interval {
 
 /// The intervals produced for the as-of time `as_of`, oldest first.
 pub fn intervals(declarations: &[Declaration], as_of: i64) -> Vec<Interval> {
+    intervals_from(declarations, 0, as_of)
+}
+
+/// The intervals produced for the as-of time `as_of` from `cursor` on, the end of an interval
+/// produced for an earlier as-of time (0 for all of them). A declaration of a later block takes
+/// effect a day after it at the earliest, so the intervals of an earlier time stay the first ones.
+pub fn intervals_from(declarations: &[Declaration], cursor: i64, as_of: i64) -> Vec<Interval> {
     let mut out = Vec::new();
-    let mut cursor: i64 = 0;
+    let mut cursor = cursor;
     loop {
         let Some(terms) = in_force(declarations, cursor) else {
             // no terms yet: jump to the next effective time, if there is one

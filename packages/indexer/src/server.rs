@@ -14,12 +14,12 @@
 //! once are capped, and a `POST` to the same path is `method_not_allowed`.
 //!
 //! The server has the body limit, the content type and the work cap of the relay's edge, and the
-//! connection cap, idle time, request time and connection life of [`crate::edge`], and the body
-//! budget of [`crate::budget`]. It has the per-client share of
+//! connection cap, idle time, request time, answer pace and connection life of [`crate::edge`], and
+//! the budgets of bodies and of large answers of [`crate::budget`]. It has the per-client share of
 //! [`crate::clients`] for connections, event streams and requests in flight (the relay's
 //! per-client connection cap, with the same client key), so one address cannot take the places of
 //! all the others; heavy reads ([`crate::routes::is_heavy`]: measurements, searches not narrowed by
-//! a key, deep pages and the holders of an asset) have a share of their own, half of the
+//! a key, deep pages, the holders of an asset, the key history of an account) have a share of their own, half of the
 //! index's read connections and one per client; a heavy read waits a short bounded time for a
 //! place ([`ServerConfig::heavy_wait`]). Behind a trusted proxy a request counts against the
 //! client the proxy reports, read as the relay's API reads it. It has not the relay's request rate
@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -42,7 +42,9 @@ use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::budget::{BodyBudget, INITIAL_RESERVATION, Reservation};
+use crate::budget::{
+    ANSWER_BUDGET, ANSWER_SHARE, BodyBudget, INITIAL_RESERVATION, Reservation, SMALL_ANSWER,
+};
 use crate::clients::{ClientLimits, Clients, Kind, Slot};
 use crate::edge::{Busy, Edge};
 use crate::routes::errors::{ApiCode, ApiError};
@@ -169,6 +171,8 @@ struct Shared {
     clients: Arc<Clients>,
     /// The bytes of request bodies buffered at once, and each client's share.
     budget: Arc<BodyBudget>,
+    /// The bytes of large answers held for the clients that are taking them.
+    answers: Arc<BodyBudget>,
     base: String,
     work: Arc<Semaphore>,
     /// The places for heavy reads ([`is_heavy`]): half of the index's read connections.
@@ -212,6 +216,7 @@ fn build(
     let shared = Arc::new(Shared {
         context,
         budget: BodyBudget::standard(Arc::clone(&clients)),
+        answers: BodyBudget::of_answers(ANSWER_BUDGET, ANSWER_SHARE, Arc::clone(&clients)),
         clients,
         base: base_of(&config.base_path),
         work: Arc::new(Semaphore::new(config.max_in_flight.max(1))),
@@ -229,9 +234,45 @@ fn build(
     })
 }
 
+/// The most bytes of a large answer the connection takes at a time.
+const PIECE: usize = 64 * 1024;
+
+/// The answer `reply` to the client at `peer`. A large one takes its bytes out of the budget of the
+/// answers, or is answered `unavailable`, and is handed to the connection in pieces: the bytes are
+/// held once, and given back with the last piece.
+fn respond(shared: &Shared, peer: Option<std::net::IpAddr>, reply: Reply) -> Response {
+    let mut bytes = serde_json::to_vec(&reply.body).unwrap_or_default();
+    if bytes.len() <= SMALL_ANSWER {
+        return write(reply.status, bytes.into(), None);
+    }
+    drop(reply.body);
+    bytes.shrink_to_fit();
+    let length = bytes.len();
+    let Ok(held) = shared.answers.reserve(peer, length) else {
+        return refuse(&ApiError::unavailable());
+    };
+    let whole = (Bytes::from(bytes), Some(held));
+    let pieces = futures_util::stream::unfold(whole, |(mut rest, held)| async move {
+        let piece = rest.split_to(rest.len().min(PIECE));
+        let held = held.filter(|_| !rest.is_empty());
+        (!piece.is_empty()).then_some((Ok::<_, std::convert::Infallible>(piece), (rest, held)))
+    });
+    let mut response = write(reply.status, Body::from_stream(pieces), None);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    response
+}
+
 fn response(status: u16, body: &Value, allow: Option<&str>) -> Response {
-    let bytes = serde_json::to_vec(body).unwrap_or_default();
-    let mut response = Response::new(Body::from(bytes));
+    write(
+        status,
+        serde_json::to_vec(body).unwrap_or_default().into(),
+        allow,
+    )
+}
+
+fn write(status: u16, body: Body, allow: Option<&str>) -> Response {
+    let mut response = Response::new(body);
     *response.status_mut() =
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let headers = response.headers_mut();
@@ -277,7 +318,7 @@ async fn handle(shared: &Shared, request: Request) -> Response {
         };
     }
     match answer(shared, peer, busy, request).await {
-        Ok(reply) => response(reply.status, &reply.body, None),
+        Ok(reply) => respond(shared, peer, reply),
         Err(error) => refuse(&error),
     }
 }
@@ -388,7 +429,7 @@ async fn events(
         };
         match next {
             Ok(Some(frames)) => Some((
-                Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(frames.concat())),
+                Ok::<_, std::convert::Infallible>(Bytes::from(frames.concat())),
                 open,
             )),
             // The index closed: the stream ends and the client reconnects.

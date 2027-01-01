@@ -1122,7 +1122,14 @@ fn a_framing_fault_for_a_slot_not_yet_started_is_later() {
         let error = net
             .process(&mut state, cut.clone(), BEFORE)
             .expect_err("a block that waits");
-        assert_eq!(error, ProcessError::Later { slot_start }, "{name}");
+        assert_eq!(
+            error,
+            ProcessError::Later {
+                slot_start,
+                judged: false
+            },
+            "{name}"
+        );
         assert_eq!(state, chain.state, "{name}");
         // The same bytes once the slot has started.
         let error = net
@@ -1153,7 +1160,14 @@ fn an_undecodable_transaction_for_a_slot_not_yet_started_is_later() {
         let error = net
             .process(&mut state, swapped.clone(), BEFORE)
             .expect_err("a block that waits");
-        assert_eq!(error, ProcessError::Later { slot_start }, "{name}");
+        assert_eq!(
+            error,
+            ProcessError::Later {
+                slot_start,
+                judged: false
+            },
+            "{name}"
+        );
         assert_eq!(state, chain.state, "{name}");
         // The same bytes once the slot has started.
         let error = net

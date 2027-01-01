@@ -56,7 +56,7 @@ impl<N: Network, H: Handoff> Follower<N, H> {
         while after < release.height && !self.stopped() {
             let limit = (self.p.options.chunk_blocks).min(release.height.saturating_sub(after));
             let page = match self.p.network.fetch_page(first.ip, after, limit).await {
-                Page::Blocks(page) => page,
+                Page::Blocks(page) | Page::Last(page) => page,
                 Page::Wait(wait) => {
                     self.pause(wait).await;
                     continue;

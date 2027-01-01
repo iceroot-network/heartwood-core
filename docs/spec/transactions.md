@@ -229,13 +229,14 @@ floor(T) = ( addonBytes[type] × units + ⌈ max( len(T) − witnessAllowance ×
 
 - `len(T)` is the length in bytes of the whole transaction, witness included, as it is sent.
 - `w` is the number of ML-DSA-65 signatures in `T`, each counted once: the entries of `W`, the
-  proofs of possession in the body, and the entries of the authorization witness that a name claim
-  embeds. It is counted from the decoded structure, never by looking at byte patterns.
+  proofs of possession in the body, the entries of the authorization witness that a name claim
+  embeds, and the entries of the offer witness that a `SWAP` embeds (`assets.md` sections 4.9
+  and 8). It is counted from the decoded structure, never by looking at byte patterns.
 - `witnessAllowance` is 3,000 bytes per signature, a parameter of the milestone. A transaction
   that is shorter than `3,000 × w` pays only its operation's surcharge. The fee formula is the
   one above.
-- `units` is 1 for every type of this release (a later release's time-locked transfer has one unit per
-  entry, so its surcharge is paid per entry).
+- `units` is 1 for every type but `TIME_LOCK_TRANSFER`, which has one unit per entry, so its
+  surcharge is paid per entry (`assets.md` sections 2 and 8).
 - `addonBytes[type]` is the operation's surcharge expressed in bytes, and `minFee` is the base
   rate in ROOT base units per fee unit, a positive integer. Both are milestone parameters
   (`config.md`, `fees.md`). The values used in the examples are
@@ -250,10 +251,11 @@ Signatures counted by operation (`w` is that number plus the entries of `W`):
 
 | Operation | Signatures in the body |
 |---|---:|
-| `TRANSFER`, `BURN`, `VOTE`, `VALIDATOR_RESIGN`, `MULTISIG_REGISTER`, `NAME_REGISTER`, `SHARE_DECLARE` | 0 |
+| `TRANSFER`, `BURN`, `VOTE`, `VALIDATOR_RESIGN`, `MULTISIG_REGISTER`, `NAME_REGISTER`, `SHARE_DECLARE`, `ASSET_CREATE`, `ASSET_METADATA_UPDATE`, `AUTHORITY_PROPOSE`, `AUTHORITY_ACCEPT`, `AUTHORITY_CANCEL`, `AUTHORITY_RENOUNCE`, `TIME_LOCK_TRANSFER`, `TIME_LOCK_CLAIM`, `HTLC_LOCK`, `HTLC_CLAIM`, `HTLC_REFUND`, `ASSET_EXIT` | 0 |
 | `SECOND_KEY_REGISTER`, `KEY_ROTATE`, `VALIDATOR_UPDATE` | 1 (the proof of possession) |
 | `VALIDATOR_REGISTER` | 2 (the proofs of the consensus key and the node key) |
 | `NAME_CLAIM` | The entries of the embedded authorization witness |
+| `SWAP` | The entries of the embedded offer witness |
 
 The fee examples below use the values just stated. The edge cases of the formula:
 

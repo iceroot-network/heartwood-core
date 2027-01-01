@@ -66,7 +66,7 @@ async fn the_list_and_the_options_name_the_network_and_what_it_allows() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body["version"],
-        json!({ "api_version": "2", "node_version": "0.2.2" })
+        json!({ "api_version": "2", "node_version": "0.2.3" })
     );
     let allow = &body["allow"];
     let types: Vec<&str> = allow["operation_types"]
@@ -120,7 +120,7 @@ async fn the_status_names_the_tip_the_genesis_block_and_the_sync_state() {
     assert_eq!(
         body["metadata"],
         json!({
-            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.2",
+            "chain_id": 27_668, "protocol_version": 1, "software_version": "0.2.3",
             "round": 4, "seats": 1,
         })
     );
@@ -1101,6 +1101,55 @@ async fn a_fee_below_the_floor_and_a_transaction_already_on_the_chain_are_refuse
     assert_eq!(
         body["invalid"][0]["transaction_identifier"]["hash"],
         hex::encode(&confirmed.id().0)
+    );
+    served.node.stop().expect("a clean stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transaction_over_the_row_limit_is_told_in_words_to_be_split_and_no_other_refusal_changes()
+ {
+    let mut setup = Setup::new(1);
+    setup.pool = |options| options.max_touched_balance_rows = 1;
+    let served = Served::start("submit-rows", setup).await;
+    // Two credits of an account that holds one balance, under a limit of one.
+    let line = (
+        served.net.others[1].address,
+        heartwood_primitives::Amount::new(5),
+    );
+    let sender = &served.net.others[0];
+    let twice = (served.net).signed_with_nonce(&served.mirror, sender, 1, &|b| {
+        b.transfer(&[line, line]).expect("a transfer")
+    });
+    let gap = (served.net).signed_with_nonce(&served.mirror, sender, 3, &|b| {
+        b.transfer(&[line]).expect("a transfer")
+    });
+    let (status, body) = served
+        .ask(
+            "/transaction/submit",
+            json!({ "transactions": [
+                { "signed_transaction": hex::encode(twice.bytes()) },
+                { "signed_transaction": hex::encode(gap.bytes()) },
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["invalid"][0]["error"],
+        json!({
+            "code": 3000,
+            "message": "transaction_refused",
+            "description": "too_many_balance_rows: the transaction has to be split into several with fewer credits each: every credit counts all the balances of the account it pays, and together they pass the limit of 1",
+            "retriable": false,
+            "details": { "refusal": "too_many_balance_rows" },
+        })
+    );
+    // Any other refusal keeps its answer to the byte.
+    assert_eq!(
+        body["invalid"][1].to_string(),
+        format!(
+            r#"{{"index":1,"transaction_identifier":{{"hash":"{}"}},"error":{{"code":3000,"message":"transaction_refused","retriable":false,"details":{{"refusal":"bad_nonce"}}}}}}"#,
+            hex::encode(&gap.id().0)
+        )
     );
     served.node.stop().expect("a clean stop");
 }

@@ -1,4 +1,5 @@
-//! The bytes of request bodies the server buffers at once.
+//! The bytes of request bodies the server buffers at once, and the bytes of finished answers it
+//! holds for the clients that are taking them.
 //!
 //! A request reserves a small part of the budget before its body is read ([`INITIAL_RESERVATION`],
 //! or the declared length when that is smaller) and takes more as bytes arrive, so a client that
@@ -8,6 +9,12 @@
 //! `unavailable`. The reservation is shrunk to the length the body had once it was read and held
 //! until the request is answered. A peer that is not counted per client (a trusted proxy) is
 //! bound by the whole budget only.
+//!
+//! The answers have a budget of the same kind ([`BodyBudget::of_answers`]): an answer over
+//! [`SMALL_ANSWER`] reserves its bytes until the client has taken it, so a client that asks for large
+//! answers and reads them slowly holds [`ANSWER_SHARE`] and not the memory of the server. An answer
+//! at or below it is not counted: the connections a client may hold bound those. One answer is
+//! served whatever its size when nothing else is held, so no answer is too large to be read.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -24,6 +31,15 @@ pub const CLIENT_SHARE: usize = BODY_BUDGET / 8;
 /// What a request reserves before its body starts to arrive.
 pub const INITIAL_RESERVATION: usize = 64 * 1024;
 
+/// The bytes of large answers held at once, over all connections.
+pub const ANSWER_BUDGET: usize = 256 * 1024 * 1024;
+
+/// The most one client holds of it, one larger answer apart: an eighth of it.
+pub const ANSWER_SHARE: usize = ANSWER_BUDGET / 8;
+
+/// The largest answer that is not counted.
+pub const SMALL_ANSWER: usize = 256 * 1024;
+
 /// The budget has no room for the reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exhausted;
@@ -39,6 +55,8 @@ struct State {
 pub struct BodyBudget {
     total: usize,
     share: usize,
+    /// Whether a reservation may pass a bound of which nothing is held.
+    one: bool,
     clients: Arc<Clients>,
     state: Mutex<State>,
 }
@@ -50,6 +68,19 @@ impl BodyBudget {
         Arc::new(BodyBudget {
             total,
             share,
+            one: false,
+            clients,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    /// A budget of answers of `total` bytes with `share` bytes for each client: one answer of any
+    /// size goes through where nothing is held yet.
+    pub fn of_answers(total: usize, share: usize, clients: Arc<Clients>) -> Arc<BodyBudget> {
+        Arc::new(BodyBudget {
+            total,
+            share,
+            one: true,
             clients,
             state: Mutex::new(State::default()),
         })
@@ -102,13 +133,15 @@ impl Reservation {
         if more == 0 {
             return Ok(());
         }
+        let one = self.budget.one;
+        let over = |held: usize, bound| held.saturating_add(more) > bound && !(one && held == 0);
         let mut state = self.budget.lock();
-        if state.used.saturating_add(more) > self.budget.total {
+        if over(state.used, self.budget.total) {
             return Err(Exhausted);
         }
         if let Some(key) = self.key {
             let held = state.clients.entry(key).or_insert(0);
-            if held.saturating_add(more) > self.budget.share {
+            if over(*held, self.budget.share) {
                 if *held == 0 {
                     state.clients.remove(&key);
                 }
@@ -197,6 +230,24 @@ mod tests {
         assert!(budget.reserve(ip(3), 50).is_ok());
         drop((a, b));
         assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn one_answer_of_any_size_goes_through_where_nothing_is_held() {
+        let limits = ClientLimits::default();
+        let answers = BodyBudget::of_answers(100, 30, Clients::new(limits));
+        // Over the client's share, and over all of the budget: served, and the only one.
+        let large = answers.reserve(ip(1), 500).unwrap();
+        assert_eq!(answers.reserve(ip(1), 1).unwrap_err(), Exhausted);
+        assert_eq!(answers.reserve(ip(2), 1).unwrap_err(), Exhausted);
+        drop(large);
+        let over = answers.reserve(ip(1), 40).unwrap();
+        assert_eq!(answers.reserve(ip(1), 1).unwrap_err(), Exhausted);
+        let other = answers.reserve(ip(2), 30).unwrap();
+        assert_eq!(answers.reserve(ip(2), 1).unwrap_err(), Exhausted);
+        assert_eq!(answers.used(), 70);
+        drop((over, other));
+        assert_eq!(answers.used(), 0);
     }
 
     #[test]

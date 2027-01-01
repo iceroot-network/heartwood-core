@@ -114,7 +114,7 @@ pub struct Account {
     balances: BTreeMap<AssetId, Amount>,
     auth: Arc<AuthRecord>,
     name: Option<Name>,
-    vote: Option<Vec<VoteEntry>>,
+    vote: Option<Arc<[VoteEntry]>>,
     ever_validator: bool,
 }
 
@@ -215,7 +215,7 @@ impl Account {
     /// Replace the vote; `None` removes it. A list with no entry is a withdrawal too: the
     /// reference model stores `None` for it, and an account has a vote or it has not.
     pub fn set_vote(&mut self, vote: Option<Vec<VoteEntry>>) {
-        self.vote = vote.filter(|entries| !entries.is_empty());
+        self.vote = vote.filter(|entries| !entries.is_empty()).map(Arc::from);
     }
 
     /// Whether the account is, or ever was, a validator.

@@ -173,6 +173,13 @@ impl Lifecycle for Fake {
     fn still_starting(&self, instance: &Instance) -> bool {
         self.is(self.still_starting, instance)
     }
+
+    fn how(&self, _: &Instance) -> &'static str {
+        match self.unit_scope {
+            Some(_) => "systemd",
+            None => "supervisor",
+        }
+    }
 }
 
 impl UpdateOps for Fake {
@@ -1263,6 +1270,33 @@ fn a_relay_its_supervisor_still_starts_after_the_rollback_is_not_named_as_left_s
     );
     assert!(
         why.contains("heartwood forger start --token heartwood"),
+        "{why}"
+    );
+}
+
+/// The same relay under its unit, which the manager still starts again and again: it is named as
+/// still being started by systemd, not by its supervisor, and only its forger is left stopped.
+#[test]
+fn a_relay_its_unit_still_starts_after_the_rollback_is_named_as_started_by_systemd() {
+    let roles = relay_and_forger();
+    let fake = Fake {
+        start_fails: Some("relay"),
+        restore_fails: Some("relay"),
+        still_starting: Some("relay"),
+        synced: true,
+        unit_scope: Some(Scope::User),
+        ..Fake::default()
+    };
+    let why = run(&plan(&roles, &roles), &fake).0.unwrap_err();
+    assert!(
+        why.contains(
+            "\nstill being started by systemd: heartwood-devnet-relay (`heartwood relay stop --token heartwood --network devnet` ends it)"
+        ),
+        "{why}"
+    );
+    assert!(!why.contains("by its supervisor"), "{why}");
+    assert!(
+        why.contains("\nleft stopped: heartwood-devnet-forger\n"),
         "{why}"
     );
 }

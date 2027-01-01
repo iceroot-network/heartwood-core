@@ -12,6 +12,7 @@ use heartwood_cli::doctor::seams::{
     AccessEntry, ChainFacts, ForgerFacts, MissedSlot, RelayFacts, RoleState, StoreWindow,
     StoredBlock, Subject, SupervisorFacts, WindowStart,
 };
+use heartwood_cli::doctor::sources::api::{ApiValidator, ApiValidatorStatus};
 use heartwood_cli::doctor::sources::logs::{Covered, LineKind, LogEvent, LogWindow};
 use heartwood_cli::doctor::view::{ProcessFacts, Reason, RolePresence, Source, Unknown};
 use heartwood_cli::{Role, StatusRow, SupervisedStatus};
@@ -287,6 +288,31 @@ pub fn unknown(source: Source, reason: Reason) -> Unknown {
 
 const F: Subject = Subject::Forger;
 
+/// An active validator, as `/validator` gives it.
+pub const ACTIVE: ApiValidator = ApiValidator {
+    status: ApiValidatorStatus::Active,
+    inactivity: false,
+    resigned_at: None,
+    earliest_revoke: None,
+};
+/// A validator the chain resigned for inactivity at height 9,000; a revoke from 9,107.
+pub const INACTIVE: ApiValidator = ApiValidator {
+    status: ApiValidatorStatus::ResignedTemporary,
+    inactivity: true,
+    resigned_at: Some(9_000),
+    earliest_revoke: Some(9_107),
+};
+/// A validator that resigned for a while by its own transaction.
+pub const RESIGNED: ApiValidator = ApiValidator {
+    status: ApiValidatorStatus::ResignedTemporary,
+    ..ACTIVE
+};
+/// A validator that resigned for good.
+pub const PERMANENT: ApiValidator = ApiValidator {
+    status: ApiValidatorStatus::ResignedPermanent,
+    ..ACTIVE
+};
+
 /// A store window of our missed slots `missed` and our blocks `forged`, both by slots back.
 fn store(missed: &[i64], forged: &[i64]) -> StoreWindow {
     let height = |back: &i64| TIP - u32::try_from(*back).unwrap() + 1;
@@ -388,6 +414,48 @@ pub fn cases() -> Vec<Case> {
         hidden,
         &[(F, Status::Unknown, "unknown")],
     ));
+
+    // slots.status
+    cases.push(absent("status: no forger on this host", "slots.status"));
+    let mut nobody = view();
+    nobody
+        .logs
+        .insert(Role::Forger, Ok(log(Role::Forger, Vec::new())));
+    cases.push(case(
+        "status: no validator known",
+        "slots.status",
+        nobody,
+        &[(F, Status::Skipped, "no-validators")],
+    ));
+    cases.push(case(
+        "status: the relay's API cannot be read",
+        "slots.status",
+        view(),
+        &[(F, Status::Unknown, "unknown")],
+    ));
+    for (name, status, key) in [
+        ("status: our validator is active", ACTIVE, "active"),
+        (
+            "status: resigned for inactivity",
+            INACTIVE,
+            "resigned-inactivity",
+        ),
+        (
+            "status: resigned for a while",
+            RESIGNED,
+            "resigned-temporary",
+        ),
+        ("status: resigned for good", PERMANENT, "resigned-permanent"),
+    ] {
+        let mut on_chain = view();
+        on_chain.validator_statuses.insert(OURS.into(), Ok(status));
+        let status = if key == "active" {
+            Status::Pass
+        } else {
+            Status::Fail
+        };
+        cases.push(case(name, "slots.status", on_chain, &[(F, status, key)]));
+    }
 
     // slots.missed: the rules.
     cases.push(case(
@@ -847,4 +915,108 @@ fn an_explicit_validator_name_needs_a_matching_registration_for_address_logs() {
         "tice17x0z0jclrp5znws7xhsf032pxxqg00r8dgqamx6jnex38kgd4p3q4tq3v5".into(),
     );
     assert_eq!(check(&node, &["example"]).advice.key, "no-evidence");
+}
+
+#[test]
+fn our_validators_come_from_the_forger_s_forged_lines_when_no_loaded_line_is_read() {
+    // The forger's "Loaded" line is gone (a rotated log, a forger that runs for weeks), but its
+    // "forged a new block" lines in the window name the validator by its address.
+    let event = LineKind::Forged {
+        name: name_id(ADDRESS),
+        block_id: hex_id(9),
+        height: 9_000,
+    };
+    let mut view = missing(&[], &[7], vec![]);
+    view.logs
+        .insert(Role::Forger, Ok(log(Role::Forger, vec![(at(1), event)])));
+    let active = run("slots.active", &view, &DoctorOptions::default());
+    assert_eq!(
+        (active.len(), active[0].status, active[0].advice.key),
+        (1, Status::Pass, "active")
+    );
+    let _ = run("slots.missed", &view, &DoctorOptions::default());
+    let calls = view.store_calls.borrow();
+    let names: Vec<&Vec<String>> = calls.iter().map(|(names, _)| names).collect();
+    assert_eq!(names, [&vec![ADDRESS.to_owned()]]);
+}
+
+#[test]
+fn a_resigned_validator_of_ours_fails_with_the_revoke_and_the_height_it_is_accepted_from() {
+    use heartwood_cli::doctor::report::Fact;
+    use heartwood_cli::doctor::sources::logs::LineKind as K;
+    // Two validators loaded: one active, one resigned for inactivity. Only the resigned one is
+    // named, with the height of the resignation and the first height a revoke is accepted at.
+    let mut view = view();
+    let names = vec![name_id(OURS), name_id(ADDRESS)];
+    let loaded = K::ValidatorsLoaded { count: 2, names };
+    view.logs
+        .insert(Role::Forger, Ok(log(Role::Forger, vec![(at(400), loaded)])));
+    view.validator_statuses.insert(OURS.into(), Ok(ACTIVE));
+    view.validator_statuses.insert(ADDRESS.into(), Ok(INACTIVE));
+    let findings = run("slots.status", &view, &DoctorOptions::default());
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    let finding = &findings[0];
+    assert_eq!(
+        (finding.status, finding.advice.key),
+        (Status::Fail, "resigned-inactivity")
+    );
+    for fact in [
+        ("validator", Fact::Id(name_id(ADDRESS))),
+        ("height", Fact::Int(9_000)),
+        ("earliest_revoke_height", Fact::Int(9_107)),
+    ] {
+        assert!(finding.facts.contains(&fact), "{fact:?}: {finding:#?}");
+    }
+    // A relay that gives no height for the revoke says so with a word, not a number.
+    let unknown_height = ApiValidator {
+        earliest_revoke: None,
+        ..INACTIVE
+    };
+    view.validator_statuses
+        .insert(ADDRESS.into(), Ok(unknown_height));
+    let findings = run("slots.status", &view, &DoctorOptions::default());
+    let word = ("earliest_revoke_height", Fact::Word("unknown-height"));
+    assert!(findings[0].facts.contains(&word), "{findings:#?}");
+    // Both active: one pass with the count.
+    view.validator_statuses.insert(ADDRESS.into(), Ok(ACTIVE));
+    let findings = run("slots.status", &view, &DoctorOptions::default());
+    assert_eq!(
+        (
+            findings.len(),
+            findings[0].status,
+            findings[0].facts.clone()
+        ),
+        (1, Status::Pass, vec![("count", Fact::Int(2))])
+    );
+}
+
+/// A resignation ends a validator's right to a new seat, not the seat it holds (`operations.md`,
+/// `VALIDATOR_RESIGN`), and `/validator` gives the status without the seat: no text of the check
+/// may say that a resigned validator is without a seat now, and each names the seat it may keep.
+#[test]
+fn no_text_about_a_resigned_validator_says_that_it_has_lost_its_seat_already() {
+    let docs = heartwood_cli::doctor::docs::docs().unwrap();
+    let entry = docs
+        .checks
+        .iter()
+        .find(|doc| doc.id == "slots.status")
+        .unwrap();
+    let mut texts = vec![("fail", &entry.rules["fail"])];
+    for key in [
+        "resigned-inactivity",
+        "resigned-temporary",
+        "resigned-permanent",
+    ] {
+        texts.push((key, &entry.advice[key]));
+    }
+    for (key, text) in texts {
+        for denied in [
+            "holds no seat and",
+            "it holds no seat",
+            "forges nothing, though",
+        ] {
+            assert!(!text.contains(denied), "{key} says {denied:?}: {text}");
+        }
+        assert!(text.contains("a seat it still holds"), "{key}: {text}");
+    }
 }

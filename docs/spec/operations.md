@@ -21,7 +21,7 @@ PROVISIONAL (banned-words) marks draft list text.
 | `proof` | `u16 proof_len ‖ [proof_len] signature` | 3,311 | `proof_len` is 3,309 (`bad_signature_length`) |
 | `proven_key` | `public_key ‖ proof` | 5,266 | the proof is checked in stage 5 (section 3) |
 | `name` | `u8 len ‖ [len] bytes` | 1 + len | 1 to 20 bytes, each `a` to `z` (`bad_name`); further rules in `names.md` |
-| `asset_id` | `[32]` | 32 | ROOT is 32 zero bytes; before the asset release any other value is `asset_not_accepted` |
+| `asset_id` | `[32]` | 32 | ROOT is 32 zero bytes; where `seedbed.assets` is not in force any other value is `asset_not_accepted` |
 
 A proof of possession, its body and its signing message are defined in `transactions.md`. A proof's
 body names the role the key is proven for and the sender's address and nonce, so a proof is valid
@@ -120,9 +120,11 @@ code is reported, so it is fixed here.
   an earlier stage. A proof, once verified, is not a valid proof for any other role, account or nonce.
 - **Pool admission, witness first.** A pool checks the witness of stage 2 against the sender's
   confirmed record before it builds the sender's view of pending transactions, whenever the sender
-  has a record and no key-changing transaction pending: the block's order, so a transaction with a
-  witness that does not hold is refused `bad_signature` (or `witness_members`) whatever else is wrong with
-  it, and costs one verification and no view; the refusal is held against whoever sent it where the nonce is
+  has a record and no key-changing transaction pending. Only checks that need no signature and no such view come
+  before it (a transaction that does not decode or is in the pool already, the pause list, the fee floor, the
+  balance rows it touches, a claim or a reservation that conflicts with one in the pool). A transaction that passes
+  them with a witness that does not hold is refused `bad_signature` (or `witness_members`) whatever a later check
+  would say, and costs one verification and no view; the refusal is held against whoever sent it where the nonce is
   the sender's next (a transaction of an older nonce may have been valid under keys that have since changed). Where the check does not apply (a
   sender without a record, whose key the transaction carries, or one with a key change pending) the
   witness is verified last, on the view, as before. A pool also bounds the refusals no one is blamed
@@ -130,7 +132,10 @@ code is reported, so it is fixed here.
   has a budget of them at each tip, and beyond it the pool answers `view_unavailable` (the retry code)
   without building the view, whatever the transaction. A refusal of a transaction whose witness was not
   verified before the view (a sender without a record, one with a key change pending) is not counted
-  against the sender it names. A pool also bounds the signature checks it runs to refuse an entry: at
+  against the sender it names. A stage 5 refusal of a proof, a claim's authorization or a swap's offer witness
+  is held against whoever sent the transaction: a proof depends on its own bytes only, and the other two are judged only
+  where the holder's or maker's nonce matches and nothing of that account is pending. A refusal for the offer
+  witness counts against the sender's budget too. A pool also bounds the signature checks it runs to refuse an entry: at
   each tip it verifies only a bounded number of witnesses of transactions whose nonce is not their
   sender's next (a limit for all sources and a smaller one for each peer; beyond it such a transaction
   is refused `bad_nonce` unverified, the answer a used or skipped nonce has in any case), and for each

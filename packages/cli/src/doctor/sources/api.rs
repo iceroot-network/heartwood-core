@@ -5,7 +5,8 @@
 //! other request names), `/network/status` (the tip, the sync status, the chain's identity and,
 //! when the operator discloses them, the peers), `/network/options` (the node's version),
 //! `/network/configuration` (the chain's identity and the block time in force), `/block` (one
-//! block by height) and `/name` (a validator address for an explicit selector).
+//! block by height), `/name` (a validator address for an explicit selector) and `/validator` (a
+//! validator's status on the chain).
 //!
 //! The address rule: the configured API host when it is a loopback address (a devnet node's API
 //! listens on its own `127.0.0.x`), `127.0.0.1` or `::1` when the API binds a wildcard address,
@@ -312,6 +313,67 @@ pub(crate) fn validator_address(
     let holder = text(record, "holder")?;
     let registered = record.get("name")? == name && record.get("validator")?.as_bool()?;
     (registered && Id::new(IdKind::Address, &holder).is_some()).then_some(holder)
+}
+
+/// A validator's status on the chain, as `/validator` gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiValidatorStatus {
+    /// `active`.
+    Active,
+    /// `resigned_temporary`: no new seat until a revoke of the resignation.
+    ResignedTemporary,
+    /// `resigned_permanent`: for good.
+    ResignedPermanent,
+}
+
+/// What `/validator` says of one validator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiValidator {
+    /// `status`.
+    pub status: ApiValidatorStatus,
+    /// Whether `resignation.reason` is `inactivity` with its height: an automatic temporary
+    /// resignation.
+    pub inactivity: bool,
+    /// `resignation.height`, the block that applied the automatic resignation.
+    pub resigned_at: Option<u32>,
+    /// `resignation.earliest_revoke_height`, when the relay gives one.
+    pub earliest_revoke: Option<u32>,
+}
+
+/// `POST /api/validator`: the status of the validator `id`, an address or a registered name.
+pub fn read_validator(
+    context: &ApiContext<'_>,
+    network: &ApiNetwork,
+    id: &str,
+) -> Result<ApiValidator, Unknown> {
+    let key = if Id::new(IdKind::Address, id).is_some() {
+        "address"
+    } else {
+        "name"
+    };
+    let mut request = common(network);
+    if let Some(object) = request.as_object_mut() {
+        object.insert("validator_identifier".into(), json!({ key: id }));
+    }
+    let answer = document(context, "/validator", &request)?;
+    shaped(&answer, |answer| {
+        let record = answer.get("validator")?;
+        let status = match record.get("status")?.as_str()? {
+            "active" => ApiValidatorStatus::Active,
+            "resigned_temporary" => ApiValidatorStatus::ResignedTemporary,
+            "resigned_permanent" => ApiValidatorStatus::ResignedPermanent,
+            _ => return None,
+        };
+        let resignation = record.get("resignation");
+        let reason = resignation.and_then(|r| r.get("reason")?.as_str());
+        let resigned_at = resignation.and_then(|r| number(r, "height"));
+        Some(ApiValidator {
+            status,
+            inactivity: reason == Some("inactivity") && resigned_at.is_some(),
+            resigned_at,
+            earliest_revoke: resignation.and_then(|r| number(r, "earliest_revoke_height")),
+        })
+    })
 }
 
 /// A missing field is allowed. A present field must parse, including an explicit null.

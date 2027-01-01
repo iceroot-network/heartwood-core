@@ -265,6 +265,10 @@ network files is published with the
 
 - A component in `app.json` is named `heartwood-<crate>` (`heartwood-p2p`, `heartwood-api`, and so on).
   A package under the earlier scope (`@solar-network/...`) stops the start and names the new name.
+  A package listed twice in one profile stops the start of every role with `app.json lists
+  <package> twice in its <profile> profile: keep one of the two entries`, and the doctor's
+  `config.load` fails for it (`refused`). Before 0.2.3 the relay read the last of the two entries
+  and the forger the first.
 - Only the first entry of `sources` in `peers.json` is read: a plain HTTP URL. An HTTPS entry in the
   list stops the relay at start. A path is not accepted as a source. What a source serves is an
   unauthenticated hint list: it travels over plain HTTP, so anyone on the path to it (or who controls
@@ -368,6 +372,7 @@ symbolic link where the file should be. It refuses a key with a line break, `=`,
 with a line break, a carriage return or a Unicode line separator, and anything the node would read
 differently from what you gave (a value with white space at its ends, one inside double quotes, or
 digits the node reads as a number that prints otherwise, such as `007`), so that what `env get` shows is what you set.
+A `--value` that is a number in another form is the exception: `0x10` is stored and shown as `16`, `1e3` as `1000`.
 It also refuses a key that the node's start refuses or skips (a key with a dot, or with a part named
 `__proto__`, `prototype` or `constructor`), a variable the node sets itself before it reads the file
 (`HEARTWOOD_PATH_*`, `HEARTWOOD_TOKEN`, `HEARTWOOD_NETWORK_NAME`, `HEARTWOOD_ENV`; the message says where
@@ -1368,10 +1373,16 @@ exempt the clients that a listed proxy reports: those are counted whether `trust
 off. Set it to `true` only where outside clients cannot reach the indexer through an exempt proxy.
 IPv4-mapped addresses are treated as their IPv4 addresses.
 
-At most two heavy reads (unnarrowed searches, measurements, deep pages, asset holders) run at once,
-one per client. A third client's heavy read waits up to 2 seconds for a place before it is answered
+At most two heavy reads (unnarrowed searches, measurements, declarations, key histories, deep pages,
+asset holders) run at once, one per client. A third client's heavy read waits up to 2 seconds for a
+place before it is answered
 `unavailable` (503); a client's second heavy read while its first runs is answered `unavailable` at
 once.
+
+The indexer holds at most 256 MiB of large answers (more than 256 KiB each) that clients have not
+taken yet, 32 MiB of them for one client, and closes the connection of a client that takes an answer
+at less than 4 KiB a second for longer than a minute. An edge that takes an answer whole and passes it
+on at the pace of its own client does not meet the second bound.
 
 The edge in front of an indexer should limit the number of requests each client address has in
 flight, and how long a request may take, as well as the rate of requests. A rate limit alone does
@@ -1692,10 +1703,12 @@ attestation. On an earlier release a relay with no list refuses the
 link of a validator that no round seats: put `validators.json` in that relay's configuration directory
 until the relay is upgraded. The refusal is logged once a request as "A forger link from ... was
 refused: the key is not the consensus key of a registered validator that has not resigned for good".
-A relay that refuses the forger's hello itself (a key of no registered validator,
-`validator_key_mismatch`; another network, `chain_id_mismatch` or `genesis_mismatch`) logs it at
-debug level only, as "Refused the hello of ...: <code>". The forger names it: "The relay at ... refused
-the link of validator ...: <code>", a warning at most once in five minutes for each relay and key.
+A relay that refuses the forger's hello itself (a key of no registered validator, or a forger whose
+address is not in `remoteAccess`, `validator_key_mismatch`; another network, `chain_id_mismatch` or
+`genesis_mismatch`) logs it at debug level only, as "Refused the hello of ...: <code>". The forger names
+it: "The relay at ... refused the link of validator ...: <code>", a warning at most once in five minutes
+for each relay and key. For `validator_key_mismatch`, look at `remoteAccess` before the keys: the relay
+takes a forger from any other address for an ordinary peer.
 
 ### Bans, scores and limits by address, by node id and by block of addresses
 
@@ -1739,7 +1752,7 @@ default devnet block does) should raise `maxSubnetHandshakes` to the node count 
 once. These limits are provisional defaults and will be tuned using public testnet flood telemetry (see
 [hardening.md](hardening.md)).
 
-A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate whose peer served no page of its branch (gone, or answering nothing) is remembered for that peer only: another peer that names the same tip is asked for the branch at once. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. A branch that the relay's copy of the state took but its live state then refused (the old chain is restored) is fetched again in the same way. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
+A relay that a peer asks to judge a fork block that opens a later round (the peer verifier, [finality.md](finality.md) section 7) works within local limits that are set in the code and are not rules of the chain: it rewinds its own copy of the state by at most 5,000 blocks, and never below its finalized height on a network that enforces finality: a question about a block below that height is answered at once as a conflict with local finality ([finality.md](finality.md) section 7, Conflicting peers), with no copy; it makes at most one such copy at a time, and after a copy that took a time `t` it makes no further copy for the longer of one second and ten times `t`, at most sixty seconds; and it turns away the subnet that caused the last copy while another subnet's question is waiting. The fork choice's replay of a candidate branch ([finality.md](finality.md) section 7) has its own bound: one branch at a time, the best claim first; it does not take the verifier's turn, and the verifier's copies do not take its turn. A candidate that ends without the relay reaching its tip is remembered by the id of that tip, in memory only, and is not chosen again for 600 seconds after it ended, whichever peer names it; at most 64 such tips are remembered, the oldest forgotten first, and another tip that the same peer names is judged afresh. A candidate whose peer served no page of its branch (gone, or answering nothing) is remembered for that peer only: another peer that names the same tip is asked for the branch at once. A peer whose branch did not bring the tip it named, or brought one the relay did not judge valid, is left alone: none of the tips it names is chosen for ten times the time its branch took, at most an hour. Peers behind one address are one peer here. A relay that has used a peer's 12 pages of the last minute does not wait for it: it chooses none of its tips, or parks a branch it has pages of, until there is a page again. The relay's own new blocks are announced while a page is awaited. A candidate that ends because one of its blocks could not be judged yet is not a failed one: a block whose slot has not started by the relay's clock is fetched again once the slot has started (at most 600 seconds on), and a block the relay could not judge (its signature verifier unavailable) or holds for an activation it does not know is fetched again after one second, a wait that doubles with each such end in a row for the same tip, up to 64 seconds. A branch that the relay's copy of the state took but its live state then refused (the old chain is restored) is fetched again in the same way. Ending a candidate blames no peer: a peer is held to account only for what it served ([finality.md](finality.md) section 7, Bad objects and bad branches), never for a branch that grew too deep, did not link or did not win. Another implementation may choose other limits.
 
 ### The other peer-to-peer options
 
@@ -1747,7 +1760,7 @@ These options are also in the `heartwood-p2p` entry of `app.json`; none has an e
 
 | What | Default | Option |
 | --- | --- | --- |
-| The addresses a candidate peer must match to be taken as a peer, as the kernel's address globs (`203.0.113.*`) or addresses in any spelling (`2001:DB8::7`, `::ffff:203.0.113.7`); any other entry (a CIDR block such as `203.0.113.0/24`, a range, a name) matches no one and stops the start | every address (`["*"]`) | `whitelist` |
+| The addresses a candidate peer must match to be taken as a peer, as the kernel's address globs (`203.0.113.*`) or addresses in any spelling (`2001:DB8::7`, `::ffff:203.0.113.7`); any other entry (a CIDR block such as `203.0.113.0/24`, a range, a name) matches no one and stops the start. An IPv6 glob is written as the address is written (`2001:db8::*`): one with zeros written out before the first `::` (`2001:db8:0:0:*`), a group with a leading zero (`2001:0db8:*`) or a dotted part (`::ffff:203.0.113.*`, written `203.0.113.*`) matches no one; the node starts with it, and the start's log and the doctor's `config.load` name it in a warning. A `whitelist` that holds only such entries takes no candidate peer; correct them rather than remove them, as an empty list (`[]`) matches every address | every address (`["*"]`) | `whitelist` |
 | The addresses never taken as a peer, read as `whitelist`. Both lists judge the candidate peers the node would take into its peer list; they do not refuse an incoming connection, which the connection limits and bans govern | none | `blacklist` |
 | How long a new peer's ping may take, and the ping of a full check of the peer list, in milliseconds | 60,000 (60 s) | `verifyTimeout` |
 | How long a `getBlocks` request that names no timeout of its own may take, in milliseconds | 30,000 (30 s) | `getBlocksTimeout` |
@@ -1773,8 +1786,8 @@ port cannot be reached from outside (a closed port, NAT without a forward, a for
 port, a second relay behind an address that already has one) can follow the chain, and its forgers forge
 normally, but its validators' attestations reach no other node. Its own API shows them attested; every
 other relay shows no attestation for them, does not count them toward its forging gate, and refuses
-a revoke they send as `validator_offline` (a resigned validator makes no blocks, so others have to admit
-its revoke).
+a revoke they send as `validator_offline` (a block that the validator made does not count for a
+revoke, only its attestation does).
 
 The relay says so in its log. When forgers are linked to it and it holds peers of its own, but no peer
 has asked it for its status for 20 minutes, it warns "No peer has asked this relay for its status for N
@@ -1950,7 +1963,9 @@ unless `config.json` names them. `start` refuses a role that already runs for th
 ("... is already running"): a lock file in the instance's data directory prevents a second copy that
 uses the same data directory, as a unit's node does (section 14). The relay and the forger refuse to
 start while the core role of the same instance runs, and the core role refuses while either does. To
-keep a started role in the foreground use `--daemon=false` (or `--no-daemon`), or use `run`. `--quiet`
+keep a started role in the foreground use `--daemon=false` (or `--no-daemon`), or use `run`; the
+command then ends when its supervisor does, with exit status 0 after a clean stop (also when the
+program that runs it ignores SIGCHLD, as some job runners do). `--quiet`
 (`-q`) on `start`, `stop` and `restart` prints nothing but errors. An unknown flag is an error, with a
 usage line and exit status 2. Errors go to standard error and begin with the instance's name.
 
@@ -2065,7 +2080,17 @@ start the forger.
   `<role> start` and `restart` say `not confirmed yet: ...; look with heartwood <role> status` and
   exit with status 3: the supervisor runs on, and `status` shows what became of the node. In
   `start all`, `restart all` and `update` that start is a failed step, as any other (status 1). A
-  node that a systemd unit runs is watched through `systemctl is-active` instead, as before.
+  node that a systemd unit runs is watched through `systemctl is-active` instead, as before. During
+  the wait for its sync, a relay or core under its unit is also asked how its unit fares
+  (`systemctl show --property=ActiveState,NRestarts,Result`): the wait ends at once when the unit is
+  `failed` or `inactive`, or when the manager has started the node again three times since the
+  command started it (a node that ends after its first second, as when another program holds its
+  P2P port), with `its unit <unit> has started its node again 3 times since this command started
+  it: see journalctl ...`; `heartwood update` then undoes the update, as after a failed start.
+  When `restart all` or `heartwood update` gives up on a start while the supervisor (or the unit's
+  manager: the unit is `active`, `activating` or `reloading`) still starts the node again, the role
+  is named under `still being started by its supervisor:` (or `by systemd:`) with the command that
+  ends it, not under `left stopped:`.
 - **Several tokens.** Stop order: all forgers, then indexers, then relays and cores. Start order:
   relays and cores, the wait for their sync, indexers, then forgers (only with `--forger`).
 - **A halted network.** A relay reports `synced: true` only while its own tip is current: its
@@ -2098,6 +2123,15 @@ start the forger.
   forgers host, restart those relays, and take the option out again, with another restart, once
   the chain moves: set so, a relay lets its forgers produce without the attestations of other
   hosts. Set it only while the network stands still.
+  After a standstill of 24 rounds or more (on the testnet about 2 hours 50 minutes: a round is
+  53 slots of 8 seconds, `activeValidators` and `blockTime` in the testnet's milestones), it is
+  recommended that each operator, once the chain moves and finalizes again, looks at the status
+  of their validator and sends the revoke as soon as the chain takes it. The first of two
+  commands, `heartwood doctor --check slots.status --validator <name>`, says whether the validator
+  is resigned for inactivity, with the height of the resignation and `earliest_revoke_height`;
+  the second, `heartwood doctor --check sync.state`, gives the relay's height, and a revoke is
+  taken in a block at or above `earliest_revoke_height`. Once the revoke is in a block, the first
+  command reports the validator active.
 - A bare `start`, `stop` or `restart` is a usage error (exit status 2), because a command that
   changes what runs must name what it changes; a bare `status` is `status all`. The error shows the
   verb's own usage line, and the role must come right after the verb, before any flag
@@ -2118,6 +2152,14 @@ the command started a moment before: the command reports them started, then each
 | `KillMode=process` | Run on: systemd ends only the command when the service ends or is stopped. This is the setting for a timer |
 | `RemainAfterExit=yes` | Run on while the service stays active, and are stopped with it. A timer does not start a service that is still active, so a second run never comes: not for a timer |
 | The roles under units of their own (`heartwood service install`, section 14) | Run on: the commands stop and start them through `systemctl`, in their own units, whatever the service that runs the command |
+
+Before anything is stopped, these commands look at the service they run in (their control group in
+`/proc/self/cgroup`, and `systemctl show` of that service). A role they would start under the built-in
+supervisor is refused, with the cure, in a service that ends with the command (`Type=oneshot`, the
+command as its main process, or a service a timer starts) unless it has `KillMode=process` or
+`RemainAfterExit=yes`: `this command runs in the systemd service <unit> (KillMode=control-group): ...:
+set KillMode=process in <unit>, or run the roles under units of their own`. In any other service
+without `KillMode=process`, such as a web terminal's, the role is started with that line as a warning.
 
 ```sh expect="heartwood-testnet-relay" expect="stopped"
 heartwood status --network testnet
@@ -2161,6 +2203,10 @@ with 1 when no instance runs.
   start's failure is told to the `start` command instead. Each start reads the version of the program
   it runs, so after an update without a restart `status` shows the new version once the node has been
   started again.
+- The supervisor writes its state to `<data>/run/<role>.state.json`, which `status` reads. One that it
+  cannot write (a full disk) refuses the start with the reason (`... relay.state.json.tmp cannot be
+  read or written: No space left on device ...`); later, it is tried again every second while the node
+  runs. Until then, `status` shows a role whose recorded node has ended as `launching`, with no pid.
 - `stop` asks the node to shut down cleanly (SIGINT to the node). If it has not gone after 30 seconds it
   is killed.
 - A hangup signal is ignored, so closing your terminal does not stop a started node.
@@ -2454,7 +2500,13 @@ heartwood update --network testnet --reinstall             download, check and i
 4. **The download.** The files come from
    `https://github.com/iceroot-network/heartwood-core/releases/download/<tag>/` over HTTPS (TLS 1.3),
    with at most 3 redirects and only to `github.com` or `release-assets.githubusercontent.com`. The
-   archive may be at most 64 MiB and its files together at most 128 MiB. They are written to
+   archive may be at most 64 MiB and its files together at most 128 MiB. Each request ends within a
+   total time: 60 seconds up to the end of the answer's headers, then 60 seconds and one second for
+   each 32 KiB of the file's announced length (a line of 32 KiB/s, about 256 kbit/s, meets it; a
+   64 MiB archive gets 34 minutes and 8 seconds), with at most 30 seconds of silence between two
+   reads. A site that sends slower ends the update with `... did not come within N s, the time a
+   line of 32 KiB/s needs: nothing was changed; ...`, before anything is stopped and with the lock
+   released; `--release-dir` takes files you downloaded another way. They are written to
    `<binary>.d/update/<tag>/`, each as `<name>.part` renamed only once its size and
    hash are checked; any failure, a full disk included, removes that directory before anything is
    stopped.
@@ -2476,15 +2528,28 @@ heartwood update --network testnet --reinstall             download, check and i
    empty `ExecStart=` clears the lines before it, and more than one line left is refused). Otherwise
    the update is refused:
    `<name>: runs <path>, not <file>: restart would start the old file` (install the unit again from the
-   binary at its permanent place, section 14). Its start checks, the keys included, must pass, and
-   the new binary must accept its command line (a flag a release removed or renamed is refused here).
-   A forger or a relay with sealed keys needs a passphrase file in its recorded command line, a
-   `--passphrase-file` or `--relay-passphrase-file` given to `update`, or a terminal. A node run with
+   binary at its permanent place, section 14). A unit whose files changed since systemd read them
+   (`NeedDaemonReload=yes`, a drop-in written by hand) is refused too, with the `daemon-reload` command
+   to run first. Its start checks, the keys included, must pass, and the new binary must accept its
+   command line as systemd runs it, drop-ins included (a flag a release removed or renamed is refused
+   here), and the `app.json` that command line reads: a package listed twice in one profile, which a
+   node started before 0.2.3 runs with and 0.2.3 refuses (section 4), stops the update here with
+   `<name>: the new binary refuses its command line: <config>/app.json: app.json lists <package> twice
+   in its <profile> profile: keep one of the two entries, then run the update again: ... nothing was
+   stopped`, and the role runs on. The `heartwood-p2p` options of a relay's or core's profile that
+   stop its start end the update here in the same way (`... app.json: the heartwood-p2p option
+   whitelist is not valid: ...: correct it, then run the update again: ...`), such as an address range
+   in `whitelist` or `blacklist`, which 0.2.1 ran with (section 15).
+   An update that restarts nothing (`--yes` alone, or `--no-restart`) asks none of this: correct
+   `app.json` first, or the role stays stopped at its next restart or crash.
+   A forger or a relay with sealed keys needs a passphrase file in its recorded command line, or a
+   `--passphrase-file` or `--relay-passphrase-file` given to `update`: a role that the update starts has no
+   terminal to ask at. A node run with
    `run` in a terminal, or under a system unit when you are not root, is refused, as its own `restart`
    would refuse it.
 8. **The version floor.** The version floor in force on the network at the relay's tip must accept the
    new version: `the version floor in force on <network> refuses version <v>: not installed`.
-   The tip is read from the relay's API, else from its store. Without a relay instance to read the
+   The tip is the higher of the relay's API tip and its store tip. Without a relay instance to read the
    floor from, or when the floor cannot be read, the update needs `--yes`. When no tip can be read,
    an install must pass every floor the milestones schedule; a rollback is refused only by the floor
    in force from the first height, and needs `--yes` when a floor scheduled later refuses the
@@ -2611,10 +2676,14 @@ never reads the node's own `/proc/<pid>/exe`: a node that holds keys is not dump
 (`PR_SET_DUMPABLE 0`), so its own user cannot read that link. A role runs the new file when its node
 (and its supervisor) started after the binary was replaced, from its start time in `/proc/<pid>/stat`,
 and the program its restart runs (its unit's `ExecStart`, or the command line its supervisor
-recorded) is the file replaced. A stop that fails ends the update before the binary is replaced. A role
+recorded) is the file replaced. Where `/proc` is mounted with `hidepid=2`, a node that holds keys
+shows none of its `/proc` files to its user: it is judged by its supervisor, or, under its systemd
+unit, by the unit's manager (`systemctl show --property=MainPID,ExecMainStartTimestampMonotonic`:
+the unit's main process is the started node, and it started after the replacement). A stop that fails ends the update before the binary is replaced. A role
 that another hand stopped meanwhile is not started. A relay that is not in sync within
 `--sync-timeout` leaves its forger stopped, and the exit status is 1. A relay that the update
-started and that its supervisor gives up on during that wait is a failed start: the update is
+started and that its supervisor gives up on during that wait (or whose unit fails, or keeps
+starting its node again) is a failed start: the update is
 undone (the earlier binary is put back and the roles are started on it), as for a relay that does
 not come up on the new binary. Under `left stopped:` the updater prints the command to start each
 affected forger once its relay is synced. From the first stop to the last start the updater of this
@@ -2627,17 +2696,22 @@ that does not run (`<name> is not running: update leaves it stopped`), also when
 `up to date`.
 
 **The replacement** is atomic: the new file is written beside the old one (`.heartwood.new.<pid>`,
-mode 0755) and synced; the old file is kept as `heartwood.prev` in the same directory (a hard link,
+mode 0755) and synced before anything is stopped, so that a disk without room for it refuses the
+update with the roles running on (`the binary was not replaced: ...: nothing was stopped`). The
+downloaded files in `<binary>.d/update/<tag>/` are removed just before the swap, so their room is
+free for it and for the starts. The old file is kept as `heartwood.prev` in the same directory (a hard link,
 so a process still running from it is untouched, or a copy). All profiles using this binary share
 `<binary>.d/update/installed.json`, which records the installed tag, the previous tag, the SHA-256
 of both files and the time. The updater then renames the new file over the path. If preparation
 fails before that rename, the earlier rollback file and record stay available; after it, they are
-kept aside (`.heartwood.saved.<pid>`) until the run ends, and a failed restart that puts
-`heartwood.prev` back puts them back too, so `heartwood update --rollback` then still brings back
-the release before. Unit files that
+kept aside (`.heartwood.saved.<pid>`, and `.installed.json.saved.<pid>` beside the record, both
+second names of the same files) until the run ends, and a failed restart that puts
+`heartwood.prev` back puts them back too, by renames that need no room on the disk, so
+`heartwood update --rollback` then still brings back the release before. Unit files that
 name the path need no change. An update stopped before its end (a kill, a power loss) can leave
 temporary files named after its process beside the binary (`.heartwood.new.<pid>`,
-`.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like). The next `heartwood update`
+`.heartwood.prev.<pid>`, `.heartwood.saved.<pid>` and the like, and `.installed.json.saved.<pid>`
+beside the record). The next `heartwood update`
 removes them under its lock before it writes anything. A `.heartwood.saved.<pid>` is the
 `heartwood.prev` that the stopped update had set aside: when it, and not `heartwood.prev`, is the
 previous binary that `installed.json` names, it is put back as `heartwood.prev`.
@@ -2772,8 +2846,9 @@ These are for recovery only, and act on the relay. None of them touches the forg
   makes the command refuse too, naming the file. While a marker of an owed anchor write is there
   (`<data>/finality-anchor.owed` or `<data>/database/finality-anchor.owed`, below), or a marker's place cannot be
   looked at or a marker cannot be read, the command refuses, whatever the target, before it reads the anchor
-  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the relay's
-  `heartwood-blockchain` entry in `app.json` allows (10,000 by default) is refused before anything is deleted:
+  file. Last, a rollback that removes more blocks than `databaseRollback.maxBlockRewind` of the
+  `heartwood-blockchain` entry in the `relay` profile of `app.json` allows (10,000 by default; that profile counts on
+  a host that runs a core too) is refused before anything is deleted:
   `The rollback is refused: it removes <n> blocks, more than databaseRollback.maxBlockRewind (<max>) ...`;
   raise the bound there for a longer rollback. The same bound holds for a rollback that `heartwood update` offers.
   A rollback is one transaction, so one that is refused or fails leaves the store untouched; by default it removes
@@ -3086,15 +3161,17 @@ the round or pending for the next, of a validator that has not resigned for good
   has signed slot ...": the signing record holds a block by this key, or by another key of the
   validator, for that slot or a later one. Right after the forger restarts or fails over inside a
   slot it had already signed, it sends the recorded block again ("sends block ... again"), which is
-  expected. At any other time another forger may be using the same key: stop and find the other
-  copy before you do anything else.
+  expected. After "Forging failed: the signing record ... cannot be written or read" it names that slot,
+  and no block was sent for it: look at the disk. At any other time another forger may be using the
+  same key: stop and find the other copy before you do anything else.
 - A message that the signing record refuses a slot the key has passed: never delete the record to make
   the message go away.
 - A message about more than one slot away from this forger's slot: check the clock first, then the
   link to the relay and the relay's load.
 - The forging gate (a local liveness rule, not a consensus rule): a forger forges only when its relay
   counts at least 27 of the 53 seated validators online through valid attestations. The forger
-  writes "The relay's quorum does not allow forging" at debug level, one line a slot, and one warning
+  writes "The relay's quorum does not allow forging" at debug level, one line an attempt and so several
+  in a slot, and one warning
   "The relay ... does not allow forging now" for each run of such attempts. After two such attempts
   in a row it takes the next relay in its `relays` that is ready, as for a relay out of sync; with no
   other relay ready it stays. With more than one relay it also reads the relay's network state
@@ -3108,6 +3185,35 @@ the round or pending for the next, of a validator that has not resigned for good
   relay that does not sync, above) and that your own validators' attestations are made (a validator
   that waits for a seat attests through any relay that admits its link, section 8):
   `heartwood doctor` has the `quorum.*` checks.
+
+**The validator forges no block although its relay and forger run.** A seated validator that makes no
+block for 24 whole rounds in a row (about 2 hours 50 minutes with 53 seats and 8-second slots), as when
+its host was down, is temporarily resigned by the network once those rounds are final
+([finality.md](finality.md) section 11). It keeps its seat, and forges when its host is back, until an
+election replaces it; after that it cannot be elected again until the resignation is revoked. The forger
+warns "Validator ... holds no seat in round N", once at its start and again whenever the validator loses a
+seat. The same warning comes for a validator that is not resigned but ranks below the seats.
+
+`heartwood doctor --check slots.status` says whether the validator is resigned and from which height a
+revoke is accepted. Or ask a relay for the validator:
+
+```text
+curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"network_identifier": {"blockchain": "iceroot", "network": "testnet"}, "validator_identifier": {"name": "<name>"}}' \
+    http://127.0.0.1:17669/api/validator
+```
+
+`status` is then `resigned_temporary`, and `resignation` holds `"reason": "inactivity"`, the last round without a
+block and `earliest_revoke_height`. A resignation that the validator sent itself has no `resignation`
+record. A relay that applies the block with the resignation logs the warning "Validator <name>
+automatically resigned for inactivity through round N".
+
+To come back, let the relay and the forger run, because a revoke is taken only while the validator is
+attested (otherwise `validator_offline`, see the next entry). From block `earliest_revoke_height` on, send the
+revoke from the validator's account: in the Desktop Wallet it is "Revoke the resignation" on the
+Validator page. A revoke in an earlier block is refused as `revoke_too_early`. The validator can be elected again from
+the next election check, if its rank allows it; a replacement that was recorded before the revoke still
+takes its seat.
 
 **The validator is attested on its own relay but not on others.** Its relay's API shows an attestation,
 while a public relay's `/validator` answer shows none, and votes or revokes naming it are refused as

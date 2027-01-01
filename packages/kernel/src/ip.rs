@@ -28,8 +28,8 @@
 //!   The reference compiles such entries with its full glob syntax; this is the one place where
 //!   the two differ.
 //!
-//! A blacklist is checked with [`is_supported_entry`] when it is loaded, and one that holds an
-//! entry the matcher does not support is refused.
+//! A whitelist and a blacklist are checked with [`is_supported_entry`] when the peer options are
+//! loaded, and one that holds an entry the matcher does not support is refused.
 //!
 //! An empty whitelist allows everyone and an empty blacklist bans no one. Remote access lists
 //! instead match exact addresses, compared after [`normalise_address`], and an empty one allows no

@@ -177,13 +177,13 @@ For every asset the state keeps four counters, and for ROOT three more:
 |---|---|
 | `issued` | Units that exist because of issuance. ROOT: the genesis issuance and each block's full `reward` |
 | `burned` | Units destroyed. ROOT: each block's `burned_fees`, each withheld share and every ROOT `BURN` amount |
-| `migrated_out` | Units that left for another chain by an exit; 0 for ROOT, which never exits; raised only by asset operations (a later stage) |
-| `hosted` | Units held on this chain now: the sum of all balances plus the units in open locks (a later stage) |
+| `migrated_out` | Units that left for another chain by an exit; 0 for ROOT, which never exits; raised only by asset operations (where the asset layer is in force) |
+| `hosted` | Units held on this chain now: the sum of all balances plus the units in open locks (open locks exist only where the asset layer is in force) |
 | `block_rewards` (ROOT) | The sum of all blocks' `reward`; a part of `issued` |
 | `burned_fees` (ROOT) | The sum of all blocks' `burned_fees`; a part of `burned` |
 | `donations` (ROOT) | The sum of all donation payouts; a part of `block_rewards` |
 
-Only ROOT exists when the network starts, so `migrated_out` is 0 and open locks do not exist yet. The
+Only ROOT exists when the network starts, so `migrated_out` is 0 and no lock is open; they stay so on a network where no feature of the asset layer is in force. The
 three subtotals are informational: no rule reads them.
 
 - `issued(ROOT)` increases by the genesis issuance at height 1 and by each block's full `reward`,

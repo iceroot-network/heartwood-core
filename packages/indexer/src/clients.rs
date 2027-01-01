@@ -67,7 +67,8 @@ pub enum Kind {
     /// A request in flight.
     Request,
     /// A heavy read in flight (a search that is not narrowed by a key, a list that starts deep,
-    /// the holders of an asset, and the routes that measure the history of a validator): a
+    /// the holders of an asset, the key history of an account, and the routes that read or measure
+    /// the history of a validator): a
     /// request that is also counted under [`Kind::Request`]. The share is [`HEAVY_PER_CLIENT`].
     Heavy,
 }

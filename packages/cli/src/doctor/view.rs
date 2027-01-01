@@ -41,7 +41,7 @@ use crate::doctor::seams::{
 };
 use crate::doctor::sources::api::{
     self, ApiBlock, ApiConfiguration, ApiContext, ApiNetwork, ApiNetworkStatus, ApiPeers,
-    ApiStatus, ApiSyncing,
+    ApiStatus, ApiSyncing, ApiValidator,
 };
 use crate::doctor::sources::fs::{ReadableRoots, SigningRecordFacts};
 use crate::doctor::sources::logs::{self, CaptureWindow, LogContext, LogFiles, LogWindow};
@@ -553,6 +553,9 @@ pub trait View {
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown>;
     /// A registered validator's address from the local relay, when available.
     fn validator_address(&self, name: &str) -> Option<String>;
+    /// The status on the chain of the validator `validator` (an address or a registered name),
+    /// from `POST /validator`.
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown>;
 
     /// A role's log in the window.
     fn log(&self, role: Role) -> Result<&LogWindow, Unknown>;
@@ -1256,6 +1259,11 @@ impl View for Gathered<'_> {
     fn validator_address(&self, name: &str) -> Option<String> {
         self.api_network_status().ok()?;
         api::validator_address(&self.api_context().ok()?, self.api_network().ok()?, name)
+    }
+
+    fn validator_status(&self, validator: &str) -> Result<ApiValidator, Unknown> {
+        self.api_network_status()?;
+        api::read_validator(&self.api_context()?, self.api_network()?, validator)
     }
 
     fn api_block(&self, height: u32) -> Result<Option<ApiBlock>, Unknown> {

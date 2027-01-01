@@ -15,7 +15,8 @@
 //!   directory, held without following a link, with the mode the file had. A link in the file's
 //!   place is refused on a read and replaced, never written through, on a write.
 //! - The reference's argument parser reads a flag's value that looks like a number as a number,
-//!   and its text is then the number's ([`flag_text`]): `--value 0x10` sets `16`.
+//!   and its text is then the number's ([`flag_text`]): `--value 0x10` sets `16`. A `--key` that
+//!   reads as a number is refused, by `set` as by `get`.
 
 use std::fs::{self, Permissions};
 use std::io::{ErrorKind, Read, Write};
@@ -141,8 +142,8 @@ fn assign(vars: &mut Vec<(String, String)>, key: &str, value: &str) {
 }
 
 /// The text of a flag's value as the reference's argument parser hands it on: a value that looks
-/// like a number (`-5`, `.5`, `1e3`, `0x10`, but not `007`) whose integer part is at most 2^53 - 1
-/// is that number, written as JavaScript writes it; any other value is as it is.
+/// like a number (`-5`, `.5`, `1e3`, `0x10`, but not `007` or `-007`) whose integer part is at most
+/// 2^53 - 1 is that number, written as JavaScript writes it; any other value is as it is.
 pub fn flag_text(text: &str) -> String {
     flag_number(text).map_or_else(|| text.to_owned(), js::number_to_string)
 }
@@ -166,8 +167,9 @@ fn flag_number(text: &str) -> Option<f64> {
         },
         None => digits(mantissa),
     };
-    // A leading zero and then no point reads as octal, which the parser leaves as text.
-    let octal = text.starts_with('0') && text.chars().nth(1).is_some_and(|c| c != '.');
+    // A leading zero and then no point reads as octal, which is left as text, with a sign too (the
+    // reference's parser read `-007` as -7, which `env set` then wrote as a value never given).
+    let octal = body.starts_with('0') && body.chars().nth(1).is_some_and(|c| c != '.');
     let number = text.parse::<f64>().ok();
     number.filter(|n| mantissa && exponent && !octal && n.floor().abs() <= MAX_SAFE)
 }
@@ -313,10 +315,14 @@ pub fn list_text(instance: &Instance) -> Result<String, EnvError> {
     Ok(table(["Key", "Value"], &list(instance)?))
 }
 
-/// What `env set` prints (nothing) after setting `key` to `value`, both as the argument parser
-/// reads them ([`flag_text`]).
+/// What `env set` prints (nothing) after setting `key` to `value` as the argument parser reads it
+/// ([`flag_text`]). A key that the parser reads as a number is refused, as `env get` refuses it,
+/// rather than written as the number's text (`--key 0x10` would set `16`).
 pub fn set_text(instance: &Instance, key: &str, value: &str) -> Result<String, EnvError> {
-    set(instance, &flag_text(key), &flag_text(value)).map(|()| String::new())
+    if flag_number(key).is_some() {
+        return Err(EnvError::NotText("key"));
+    }
+    set(instance, key, &flag_text(value)).map(|()| String::new())
 }
 
 /// What `env paths` prints: the instance's directories in a table, in the reference's order

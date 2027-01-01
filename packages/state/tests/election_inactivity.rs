@@ -265,3 +265,65 @@ fn a_success_resets_twenty_three_misses_and_a_revoke_restarts_observation() {
     round(&mut w, next, &silent, vec![]);
     assert_eq!(record(&w).activity, Activity::Tracking(0));
 }
+
+// A standstill: every seat forges through round 4, no block at all is made
+// for `empty` rounds, then every seat forges again for eight rounds. This
+// pins the current rule: a round without any block counts toward every
+// seat's silent run like a round the seat missed. Returns the rounds whose
+// opening block resigned validators for inactivity, with those resignations.
+type Resigned = Vec<(u32, Vec<(Address, u32)>)>;
+
+fn standstill(empty: u32) -> (World, Resigned) {
+    let mut w = world();
+    let all = BTreeSet::new();
+    for r in 2..=4 {
+        assert!(round(&mut w, r, &all, vec![]).inactive.is_empty());
+    }
+    let restart = 5 + empty;
+    let mut inactive = Vec::new();
+    for r in restart..restart + 8 {
+        let change = round(&mut w, r, &all, vec![]);
+        if !change.inactive.is_empty() {
+            inactive.push((r, change.inactive));
+        }
+    }
+    assert!(w.state.finalized_height().unwrap() > w.blocks.len() as u32 / 2);
+    (w, inactive)
+}
+
+#[test]
+fn a_standstill_of_twenty_three_empty_rounds_resigns_no_validator() {
+    let (w, inactive) = standstill(23);
+    assert!(inactive.is_empty());
+    let validators = w.state.ledger().validators();
+    assert_eq!(validators.count_with_status(ValidatorStatus::Active), 53);
+    for v in &w.validators {
+        let record = validators.get(&v.address).unwrap();
+        assert!(
+            matches!(record.activity, Activity::Tracking(n) if n < 2),
+            "{:?}",
+            record.activity
+        );
+    }
+}
+
+#[test]
+fn a_standstill_of_twenty_four_empty_rounds_resigns_every_validator_for_inactivity() {
+    let (w, inactive) = standstill(24);
+    // Rounds 5 through 28 hold no block; each seat's run ends in round 28.
+    // All 53 are resigned by one opening block, once finality covers the
+    // first block after the standstill.
+    let mut all: Vec<_> = w.validators.iter().map(|v| (v.address, 28)).collect();
+    all.sort_unstable();
+    assert_eq!(inactive.len(), 1);
+    assert!(inactive[0].0 > 29);
+    assert_eq!(inactive[0].1, all);
+    let validators = w.state.ledger().validators();
+    assert_eq!(validators.count_with_status(ValidatorStatus::Active), 0);
+    for v in &w.validators {
+        let record = validators.get(&v.address).unwrap();
+        assert_eq!(record.status, ValidatorStatus::ResignedTemporarily);
+        assert_eq!(record.inactivity_round(), Some(28));
+        assert!(w.state.round().seated().contains(&v.address));
+    }
+}

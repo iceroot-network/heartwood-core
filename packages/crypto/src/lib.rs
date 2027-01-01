@@ -21,7 +21,8 @@
 //! - No type of a signature library appears in the public API.
 //!
 //! Features, all test seams that a release build never has: `difftest` and `mldsa-deterministic`
-//! turn on the feature of the same name of `heartwood-primitives`.
+//! turn on the feature of the same name of `heartwood-primitives`; `migration-drill` and
+//! `list-override` are crate-local test seams.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

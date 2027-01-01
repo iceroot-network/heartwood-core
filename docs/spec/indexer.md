@@ -94,9 +94,9 @@ same requests and responses: `/network/list`, `/network/status`, `/network/optio
 |---|---|
 | `/network/status` | The tip is the indexed tip. `metadata.software_version` and optional `metadata.release` describe the indexer itself (section 2.16). `sync_status.target_index` is the relay's recently verified tip in this run. `metadata` gains `indexed_lag` (the relay's tip minus the indexed tip, a number). `sync_status.synced` is `true` only in the state `following` of `/indexer/status` (the follower calls itself synced and the indexed tip is not below the relay's); `stage` is `syncing` only while the indexer is catching up and `idle` otherwise (halted, wrong chain); `target_index` and `indexed_lag` are absent whenever section 2.16 omits `relay` |
 | `/network/options` | `historical_balance_lookup` is `true`; `version.middleware_version` is the indexer's own version. Where a feature of the asset release is in force at the indexed tip, `allow.errors` lists `lock_not_found` after `round_not_found`, as the relay's does |
-| `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there (judged from the values for the next block, as the relay judges them), the answer has the `seedbed` member of `api.md` section 4.4 |
+| `/network/configuration` | Read at the indexed tip. Where a feature of the asset release is in force there for the next block, the answer has the `seedbed` member of `api.md` section 4.4. On a network that counts its rounds by height the relay judges it the same way. The indexer has no clock: on a network that counts them by slot it takes the values of the indexed tip's round, so an entry shows with the block that opens the round, while the relay judges by the slot of its clock |
 | `/account/balance`, `/account/all-balances` | A `block_identifier` names any block from the genesis block to the indexed tip; the balance is the sum of the account's operations in currency `x` in blocks 1 to that block (check C3 of `api.md`). The lock entries of `/account/all-balances` (`api.md` 4.11) are the locks open after that block, from the index's lock tables, with `claimable_now` judged for the block after it, as if it were the tip. The nonce at that block is the newest of the nonce of the last transaction the account sent and the nonce a swap of its offer (the offer's nonce plus one, for the maker) or a claim of its name (the authorization's nonce plus one, for the holder) set, in block order; the account exists when it holds a balance above zero or its nonce is above zero. A block above the indexed tip is `indexer_behind` |
-| `/network/fees` | Read at the indexed tip |
+| `/network/fees` | Read at the indexed tip, with the same values for the next block as `/network/configuration` |
 | `/network/status`, `/block` | `finalized_height` and `finalized` are those of the indexer's own tally at the indexed tip; in a search read at an earlier block (`max_block`), `finalized` is that of the tally after that block, as its confirmations are |
 
 The routes of `api.md` that read the pool or the live state (`/mempool`, `/mempool/transaction`,
@@ -127,12 +127,14 @@ protocol value under the plain name with the suffix `_seconds`.
 ### Heavy reads
 
 Every request to `/name/list`, `/validator/snapshot`, `/validator/sharing`, `/validator/funding`,
-`/validator/reliability` or `/asset/holders` is a heavy read. The last is heavy whatever page it asks
-for, because a block below the indexed tip is read by scanning the whole history of the asset. A
-request to `/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`,
-`/validator/penalties`, `/validator/rounds` or `/account/received` is heavy if its `offset` is at
-least 1,000, because the rows before the page are read and dropped. Each search below is heavy if it
-names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
+`/validator/reliability`, `/validator/declarations`, `/account/keys` or `/asset/holders` is a heavy
+read. The last is heavy whatever page it asks for, because a block below the indexed tip is read by
+scanning the whole history of the asset; `/account/keys` replays every key event of the account, and
+`/validator/declarations` looks through the transactions the validator sent. A request to
+`/asset/transactions`, `/lock/list`, `/swap/list`, `/finality/rounds`, `/validator/penalties`,
+`/validator/rounds`, `/validator/terms` or `/account/received` is heavy if its `offset` is at least
+1,000, because the rows before the page are read and dropped. Each search below
+is heavy if it names none of its key fields, its `offset` is at least 1,000, or it uses `operator: or`.
 
 | Search | Key fields |
 |---|---|
@@ -150,11 +152,13 @@ read permits of the server. A client that already holds its heavy read permit is
 permit. It remembers up to 256 totals of searches and lists
 (and of holders) at the newest indexed tip: the same request at the same tip is counted once.
 
-Three routes read every row of one subject and page the answer in memory: `/validator/terms` and
-`/validator/declarations` (the terms and the memos one validator sent) and `/account/keys` (the key
-events of one account, which a replay needs whole). Their cost is bounded by the number of
-transactions that validator or account paid fees for, so it grows with that subject's own use and not
-with the history of the chain; they are not heavy reads.
+The indexer holds a finished answer in memory until the client has taken it. Answers of more than
+256 KiB are counted while they are held: 256 MiB over all clients and 32 MiB for one counted client. An
+answer that finds no room is answered `unavailable` (503); it may be asked again when the client has
+taken its earlier answers. A bound of which nothing is held lets one answer of any size through, so a
+client that holds no other large answer gets the longest one too. A client must take an answer at 4 KiB a
+second on average, counted from the start of the answer and judged from 60 seconds after it on; the
+connection of a slower one is closed. The event stream (section 4) is not judged by this.
 
 ## 2. Routes
 
@@ -420,8 +424,9 @@ Order: the reverse of the table order of section 3 (newest block first). Errors:
 ### 2.8 `/account/keys`
 
 The account's key history. Request: `account_identifier`, `include_keys` (optional, default
-`false`), `min_block`, `max_block`. Response: the stamp, `authentication` (the account's record at
-the stamp, as in `/account/details` of `api.md`) and `events`, in chronological order:
+`false`), `min_block`, `max_block`, `offset`, `limit`. Response: the stamp, `authentication` (the
+account's record at the stamp, as in `/account/details` of `api.md`), `events`, in chronological
+order, and, as below, `total_count` and `next_offset`:
 
 | Field | Value |
 |---|---|
@@ -431,6 +436,12 @@ the stamp, as in `/account/details` of `api.md`) and `events`, in chronological 
 | `replaced_key_id` | Optional: the key a rotation replaced |
 | `threshold`, `members` | For `multisig_registered`: the threshold and the member key ids |
 | `public_key` | Optional hexadecimal key (`include_keys`), for the events that have `key_id` |
+
+With `offset` or `limit` the answer is a page of the events, as in the other lists, with
+`total_count` and, when more events follow, `next_offset`. With neither, it holds the first 1,000
+events of the range; `total_count` and `next_offset` are present only when it leaves events out, and
+the rest is read with `offset` from `next_offset` on. `authentication` is the current record in
+either case.
 
 Errors: `indexer_behind`. The validators portal checks a signed account link against this list after a key rotation: the
 link's key must be one of the account's keys at the time of the link.
@@ -839,7 +850,7 @@ Errors: none beyond the common ones.
   "state": "following",
   "relay": { "tip_index": 2, "synced": true },
   "events": { "oldest_id": 1, "newest_id": 3 },
-  "software_version": "0.2.2"
+  "software_version": "0.2.3"
 }
 ```
 
@@ -896,6 +907,10 @@ Served where a time-lock or hash-lock feature is in force. Request: optional `as
 (each the `lock` object of `/lock` in `api.md` 4.29, newest creation first, then by `lock_id`), `total_count`
 and `next_offset`. This is where closed locks are listed by filter. Errors: `asset_not_found` for an `asset_id`
 that is not registered, `indexer_behind`.
+
+`state` is that of the indexed tip, so `max_block` does not hold a list filtered by `state` still: a lock that closes
+between two pages leaves the list of open locks, and the next page starts one row too late. To read all open locks over
+several pages, send `max_block` and no `state`, and keep the rows whose `state` is `open`.
 
 ### 2.22 `/swap/list`
 
@@ -1066,7 +1081,9 @@ the first, then `block.reverted`. In a reorganisation the reverted blocks, newes
 followed by the replacing blocks, oldest first. The block-level transaction of `api.md` has no
 event. `block.finalized`, with the data `{ "network_identifier", "block_identifier" }`, is sent on a network that enforces
 finality, once for each block that becomes final, in height order, after the applied events of the block whose
-application made it final; it is never reverted (no block at or below the finalized height is reverted). The genesis
+application made it final. While an indexer runs, no block at or below the finalized height is reverted. An indexer that
+starts with an index ahead of its node's store (the process was killed while it took in blocks, or the store was deleted or
+put back from an older copy) reverts the blocks above the store, finalized ones too, and applies them again. The genesis
 block's follows its own applied events; a height is announced once per index file, even when a switch makes the tally
 reach it again. A network that only lifts the finality fields sends none.
 
