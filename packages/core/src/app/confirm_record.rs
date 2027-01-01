@@ -83,6 +83,8 @@ pub fn run(args: &ForgerConfirmRecord) -> Result<(), ForgerError> {
     // signatures: the self-test runs first, as at a forger's start, or every check is refused.
     crate::selftest::at_start(Role::Forger.name())
         .map_err(|error| ForgerError::SelfTest(error.to_string()))?;
+    super::generation::check_signing(&base.paths.data, &forger.crypto, &base.token)
+        .map_err(config)?;
     let chain = ChainIdentity {
         chain_id: forger.crypto.network.chain_id,
         genesis_hash: forger.crypto.network.genesis_hash.ok_or_else(|| {

@@ -814,6 +814,12 @@ impl IndexerObserver {
         pin: &heartwood_blockchain::PinnedGenesis,
         tip: u32,
     ) -> Result<(), IndexError> {
+        // A common tip does not authenticate the receipt chain. Check it
+        // before inspecting or removing any divergent suffix.
+        if !rules.history_refresh().is_empty() {
+            heartwood_blockchain::restore::check_before_clear(database, rules, pin, &self.genesis)
+                .map_err(|e| IndexError::Corrupt(e.to_string()))?;
+        }
         let common = self
             .index
             .lock()

@@ -857,6 +857,15 @@ mod tests {
         assert_eq!(index.lock().unwrap().tip().unwrap(), Some(tip));
         assert_eq!(db.tip_height().unwrap(), Some(tip.height));
         assert_eq!(db.block_id_at(tip.height).unwrap(), Some(tip.id));
+        // A matching id cannot authenticate a conflicting receipt. Leave
+        // the caught-up index and both primaries as they were.
+        let mut conflict = rules.clone();
+        let mut point = heartwood_blockchain::sealing::Refresh::at(&restored.state).unwrap();
+        point.context[0] ^= 1;
+        conflict.refresh.push(point);
+        assert!(follower.recover(db, &conflict, &pin, tip.height).is_err());
+        assert_eq!(index.lock().unwrap().tip().unwrap(), Some(tip));
+        assert_eq!(db.block_id_at(tip.height).unwrap(), Some(tip.id));
         assert_eq!(original(), before);
     }
 }
