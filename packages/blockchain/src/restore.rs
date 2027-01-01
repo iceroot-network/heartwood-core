@@ -406,6 +406,15 @@ fn checked_entries(
     Ok((stored, configured))
 }
 
+fn check_empty_history(rules: &impl ChainRules) -> Result<(), StartError> {
+    if !rules.history_refresh().is_empty() {
+        return Err(StartError::Identity(
+            "empty history cannot reach an installed refresh".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Before consuming a state-clear marker, verify the history we would have to
 /// rebuild from. Do not rely on the very saved records that need repair.
 pub fn check_before_clear(
@@ -424,7 +433,9 @@ pub fn check_before_clear(
         pinned,
         crate::sealing::version(Some(height)),
     )?;
-    let Some(tip) = tip else { return Ok(()) };
+    let Some(tip) = tip else {
+        return check_empty_history(rules);
+    };
     let (stored, configured) = checked_entries(database, entry_rows(rules.milestones()))?;
     if let Some(height) = first_changed(&stored, &configured, tip) {
         return Err(StartError::Milestones { height });
@@ -493,6 +504,9 @@ fn restore_state(
         crate::sealing::version(store.database().activation()),
     )?;
     let Some(tip) = tip else {
+        if store.database().activation().is_some() {
+            check_empty_history(rules)?;
+        }
         return first_start(store, rules, pinned, genesis_bytes, &meta);
     };
     let (stored, configured) = checked_entries(store.database(), configured)?;
@@ -521,7 +535,9 @@ fn restore_state(
     // entries are.
     recovery_start::check_restart(store.database(), rules, tip)?;
     steps.at(Some("verifying the sealed history"));
-    let checked = if db(store.database().seal_cursor())?.is_some_and(|c| c > 0) {
+    let checked = if db(store.database().seal_cursor())?
+        .is_some_and(|c| c > 0 || !rules.history_refresh().is_empty())
+    {
         Some(verified_digest(
             store.database(),
             rules,
@@ -789,7 +805,9 @@ fn replay(
     let fail = |height: u32, detail: String| StartError::Replay { height, detail };
     let cursor = db(store.database().seal_cursor())?.unwrap_or(0);
     let floor = db(store.database().history_floor())?;
-    let mut mixed = if cursor > 1 {
+    let mut mixed = if cursor > 1
+        || (store.database().activation().is_some() && !rules.history_refresh().is_empty())
+    {
         Some(crate::sealing::Stage::new(rules, pinned, genesis_bytes).map_err(|e| fail(1, e))?)
     } else {
         None

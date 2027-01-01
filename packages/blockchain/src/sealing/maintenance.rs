@@ -64,7 +64,7 @@ impl Maintenance {
             return Ok(true);
         }
         let cursor = db.seal_cursor().map_err(text)?.ok_or("history disabled")?;
-        if cursor >= target || finalized < db.history_floor().map_err(text)? {
+        if cursor >= target || finalized != db.history_floor().map_err(text)? {
             self.prepared = None;
             return Ok(false);
         }
@@ -85,7 +85,13 @@ impl Maintenance {
             return Err("proof branch changed".into());
         }
         let covered = self.covered();
-        if covered > cursor {
+        // Wait for projected replay to match every installed receipt. A
+        // restarted projection can also trail the previous commit's proof
+        // even after it covers the next height (for example after a jump).
+        if !self.stage.awaiting_refresh()
+            && covered > cursor
+            && covered >= db.history_coverage().map_err(text)?
+        {
             let milestone = rules
                 .milestones()
                 .entries()
@@ -101,7 +107,7 @@ impl Maintenance {
             self.prepared = Some((db.prepare_seal(proof).map_err(text)?, finalized));
             return Ok(true);
         }
-        if height >= finalized || self.stage.at_boundary() {
+        if height >= finalized || self.stage.stalled() {
             return Ok(false);
         }
         let next = height.saturating_add(1);

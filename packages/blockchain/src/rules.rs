@@ -16,6 +16,12 @@ pub trait ChainRules {
         heartwood_crypto::managers::config::SEALING_HEIGHT
     }
 
+    /// Ordered, locally authenticated successors for this history. A peer cannot
+    /// supply any of these points. Each still needs a matching finalized replay.
+    fn history_refresh(&self) -> &[crate::sealing::Refresh] {
+        &[]
+    }
+
     /// Capacity and available bytes on the chain volume. An unknown result defers
     /// optional work. Only a configured store ever asks.
     fn history_volume(&self, _path: &std::path::Path) -> Option<(u64, u64)> {

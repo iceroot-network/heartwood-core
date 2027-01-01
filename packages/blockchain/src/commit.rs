@@ -116,10 +116,25 @@ pub fn stored_block(
     witness: &BlockWitness,
     transactions: &[Transaction<Operation>],
 ) -> Result<StoredBlock, StoreError> {
+    Ok(stored_rows(
+        header,
+        id,
+        witness,
+        transactions.iter().map(|tx| (tx, tx.bytes())),
+    ))
+}
+
+// A decoded projection supplies the columns, never the bytes to persist.
+pub(crate) fn stored_rows<'a>(
+    header: &BlockHeader,
+    id: BlockId,
+    witness: &BlockWitness,
+    transactions: impl Iterator<Item = (&'a Transaction<Operation>, &'a [u8])>,
+) -> StoredBlock {
     let witness = encode_block_witness(witness);
     let rows = (0_u32..)
         .zip(transactions)
-        .map(|(sequence, transaction)| {
+        .map(|(sequence, (transaction, bytes))| {
             let (type_group, type_id) = transaction.unsigned().operation.type_pair();
             TransactionRow {
                 id: transaction.id().0,
@@ -129,11 +144,11 @@ pub fn stored_block(
                 type_group,
                 type_id,
                 fee: transaction.unsigned().fee,
-                bytes: transaction.bytes().to_vec(),
+                bytes: bytes.to_vec(),
             }
         })
         .collect();
-    Ok(StoredBlock {
+    StoredBlock {
         block: heartwood_database::BlockRow {
             height: header.height,
             id: *id.as_bytes(),
@@ -154,7 +169,7 @@ pub fn stored_block(
             witness,
         },
         transactions: rows,
-    })
+    }
 }
 
 /// One chunk of blocks being written.
@@ -184,6 +199,26 @@ impl ChunkWriter<'_> {
         self.within(|chunk, entries, by_slot| {
             chunk.put_block(block)?;
             write_genesis_effects(chunk, entries, state, by_slot)
+        })
+    }
+
+    pub(crate) fn begin_import(&mut self) -> Result<(), StoreError> {
+        Ok(self.chunk.begin_import()?)
+    }
+
+    pub(crate) fn write_imported(
+        &mut self,
+        block: &StoredBlock,
+        state: &State,
+        applied: &Applied,
+        transactions: &[Transaction<Operation>],
+        sealed: bool,
+    ) -> Result<(), StoreError> {
+        self.within(|chunk, entries, by_slot| {
+            chunk.put_imported(block, sealed)?;
+            chunk.record_finality(state.finalized_height().unwrap_or(0))?;
+            let rows = Transactions::Decoded(transactions);
+            write_effects(chunk, entries, state, applied, rows, by_slot, false)
         })
     }
 

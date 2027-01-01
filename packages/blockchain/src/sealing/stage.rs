@@ -23,7 +23,7 @@ use heartwood_state::block_witness::WitnessVerdict;
 use heartwood_state::machine::{Applied, BlockInput};
 use heartwood_state::slot_rounds::slot_of;
 use heartwood_transactions::pool_query::tx_rules;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 fn body(block: &Block<'_>, rules: &TxRules) -> Result<Vec<Tx>, String> {
     let mut seen = BTreeSet::new();
@@ -49,10 +49,40 @@ fn body(block: &Block<'_>, rules: &TxRules) -> Result<Vec<Tx>, String> {
     Ok(txs)
 }
 
+/// Replay context of one externally authenticated finalized successor.
+/// The caller binds the chain, settings, predecessor and signatures before
+/// supplying this value through [`ChainRules::history_refresh`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refresh {
+    /// Height in the contiguous replay.
+    pub height: u32,
+    /// Canonical block id, committing to its ancestry.
+    pub id: [u8; 32],
+    /// Validator set sequence after execution.
+    pub sequence: u32,
+    /// CSD-2 height digest, including the roster, keys and pending changes.
+    pub context: [u8; 32],
+}
+
+impl Refresh {
+    /// Derive the fields to compare at this height. This grants no trust.
+    pub fn at(state: &State) -> Result<Self, String> {
+        Ok(Self {
+            height: state.height(),
+            id: *state.tip().id.as_bytes(),
+            sequence: state.set_sequence(),
+            context: heartwood_state::digest::csd2(state)
+                .map_err(|e| e.to_string())?
+                .height_digest,
+        })
+    }
+}
+
 /// A provisional state. Any failure permanently invalidates this stage.
 pub struct Stage {
     state: State,
     proof: Proof,
+    pending: VecDeque<Refresh>,
     failed: bool,
     live: bool,
     boundary: bool,
@@ -70,24 +100,47 @@ impl Stage {
         pin: &PinnedGenesis,
         genesis: &[u8],
     ) -> Result<Self, String> {
-        let state = state_from_genesis(rules, pin, genesis)
-            .map_err(|e| e.to_string())?
-            .state;
-        let proof = Proof::start(&state)?;
-        Ok(Self {
-            state,
-            proof,
-            failed: false,
-            live: false,
-            boundary: false,
-            through: 0,
-            genesis: pin.genesis_hash,
-            chain: rules.block_context(2).scope.chain.chain_id,
-        })
+        Self::initialized(rules, pin, genesis).map(|(stage, _)| stage)
     }
 
-    pub(super) fn at_boundary(&self) -> bool {
-        self.boundary
+    pub(super) fn initialized(
+        rules: &impl ChainRules,
+        pin: &PinnedGenesis,
+        genesis: &[u8],
+    ) -> Result<(Self, super::StoredBlock), String> {
+        let crate::Genesis { state, block, .. } =
+            state_from_genesis(rules, pin, genesis).map_err(|e| e.to_string())?;
+        let proof = Proof::start(&state)?;
+        let refresh = rules.history_refresh();
+        let mut prior = (state.height(), state.set_sequence());
+        for point in refresh {
+            if point.height <= prior.0 || point.sequence < prior.1 {
+                return Err("nonmonotonic history refresh".into());
+            }
+            prior = (point.height, point.sequence);
+        }
+        Ok((
+            Self {
+                state,
+                proof,
+                pending: refresh.iter().cloned().collect(),
+                failed: false,
+                live: false,
+                boundary: false,
+                through: 0,
+                genesis: pin.genesis_hash,
+                chain: rules.block_context(2).scope.chain.chain_id,
+            },
+            block,
+        ))
+    }
+
+    pub(super) fn awaiting_refresh(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(super) fn stalled(&self) -> bool {
+        self.boundary && !self.awaiting_refresh()
     }
 
     pub(crate) fn into_state(self) -> State {
@@ -113,6 +166,18 @@ impl Stage {
         sealed: bool,
         lookup: ChainReader<'_>,
     ) -> Result<(Applied, Vec<Tx>), String> {
+        self.push_block(rules, bytes, sealed, lookup)
+            .map(|(applied, txs, _)| (applied, txs))
+    }
+
+    // Keep the exact checked body slices for provisional persistence.
+    pub(super) fn push_block<'a>(
+        &mut self,
+        rules: &impl ChainRules,
+        bytes: &'a [u8],
+        sealed: bool,
+        lookup: ChainReader<'_>,
+    ) -> Result<(Applied, Vec<Tx>, Block<'a>), String> {
         if self.failed || (sealed && self.live) {
             self.failed = true;
             return Err("discard invalid stage".into());
@@ -129,13 +194,13 @@ impl Stage {
         Ok(outcome)
     }
 
-    fn step(
+    fn step<'a>(
         &mut self,
         preset: &impl ChainRules,
-        bytes: &[u8],
+        bytes: &'a [u8],
         sealed: bool,
         lookup: ChainReader<'_>,
-    ) -> Checked<(Applied, Vec<Tx>)> {
+    ) -> Checked<(Applied, Vec<Tx>, Block<'a>)> {
         let height = self
             .state
             .height()
@@ -247,21 +312,37 @@ impl Stage {
         if changed || applied.recovery.iter().any(|r| r.applied) {
             self.boundary = true;
         }
-        if !self.boundary {
+        if let Some(point) = self.pending.front().filter(|p| p.height == height) {
+            if point != &Refresh::at(&self.state)? {
+                return Err("history refresh conflicts with replay".into());
+            }
+            // Anchor after execution. The opener and all earlier votes contribute
+            // no weight. Only later headers may advance this independent tally.
+            self.proof = Proof::start(&self.state)?;
+            self.pending.pop_front();
+            self.boundary = false;
+        } else if !self.boundary {
             self.proof
                 .count(&self.state, h, applied.round_started.is_some())?;
         }
-        Ok((applied, txs))
+        Ok((applied, txs, block))
     }
 
-    /// Require all sealed heights to have independent coverage and the full margin.
+    /// Cold adoption needs every cut resolved and every successor finalized
+    /// by the supplied tail, without credit from a local store.
     pub fn verify(&self, cursor: u32) -> Result<(), String> {
-        self.verify_local(cursor, 0)
+        if self.boundary {
+            return Err("missing history refresh after proof boundary".into());
+        }
+        self.verify_local(cursor, self.state.finalized_height().unwrap_or(0))
     }
 
     // Only the local database may supply a previously verified finality point.
     // Removing a suffix can remove votes without undoing the finalized block.
     pub(crate) fn verify_local(&self, cursor: u32, local: u32) -> Result<(), String> {
+        if self.awaiting_refresh() || self.proof.tally.anchor() > local.max(1) {
+            return Err("history refresh outside finalized ancestry".into());
+        }
         if self.failed
             || local > self.state.height()
             || self.through != if cursor > 1 { cursor } else { 0 }

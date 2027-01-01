@@ -87,7 +87,7 @@ pub(crate) fn materialize(
     Ok(HistoryBlock { stored, sealed })
 }
 
-fn check_rows(stored: &StoredBlock, sealed: bool) -> Result<(), DatabaseError> {
+pub(super) fn check_rows(stored: &StoredBlock, sealed: bool) -> Result<(), DatabaseError> {
     let b = &stored.block;
     if b.version != 1
         || b.number_of_transactions > 150

@@ -13,9 +13,11 @@ pub fn header(stored: &StoredBlock) -> Result<heartwood_crypto::blocks::BlockHea
 }
 
 mod execution;
+mod import;
+pub use import::Import;
 mod proof;
 mod stage;
-pub use stage::{Stage, replay_history};
+pub use stage::{Refresh, Stage, replay_history};
 mod maintenance;
 pub use maintenance::Maintenance;
 mod idle;

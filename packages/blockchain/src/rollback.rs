@@ -323,10 +323,26 @@ pub fn plan_judged(
     data: &Path,
     chain: (u64, [u8; 32]),
 ) -> Result<RollbackPlan, RollbackRefusal> {
+    plan_judged_in(database, request, current, milestones, (data, data), chain)
+}
+
+/// Judge a rollback on a selected store. Check both roots for debt before
+/// trusting the anchor, which always belongs to the stable data directory.
+pub fn plan_judged_in(
+    database: &impl ChainRead,
+    request: (Option<i64>, Option<i64>),
+    current: u32,
+    milestones: &Milestones,
+    (data, stores): (&Path, &Path),
+    chain: (u64, [u8; 32]),
+) -> Result<RollbackPlan, RollbackRefusal> {
     let stored = database.milestone_entries().map_err(StoreError::from)?;
     first_entry(&stored, &entry_rows(milestones))?;
     let plan = plan_on(database, request, current, milestones)?;
     let plan = unless_anchor_owed(plan, data)?;
+    if data != stores {
+        unless_anchor_owed(plan, stores)?;
+    }
     judge(plan, milestones, data, chain)
 }
 
