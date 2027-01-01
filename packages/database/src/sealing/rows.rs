@@ -50,9 +50,41 @@ pub(crate) fn history(
     read::in_snapshot(c, || load()?.map(|b| materialize(c, b)).transpose())
 }
 
-pub(super) fn vector(c: &Connection, h: u32) -> Result<Option<Vec<u8>>, DatabaseError> {
-    Ok(c.prepare_cached("SELECT CASE WHEN length(bytes) BETWEEN 14 AND 4195509 THEN bytes ELSE NULL END FROM block_witnesses WHERE height=?1")?
-        .query_row([h],|r|r.get(0)).optional()?)
+/// Bound both stores' disposable BLOBs against the signed header before
+/// SQLite returns their bytes. An out-of-range row yields a type error,
+/// distinct from the absence of a row.
+pub fn read_vector(
+    c: &Connection,
+    height: u32,
+    count: u32,
+    payload: u32,
+) -> Result<Option<Vec<u8>>, DatabaseError> {
+    let bound = if height <= 1 || count == 0 {
+        0
+    } else {
+        if count > 150 || payload > 4_194_304 {
+            return Err(bad("unsupported history block"));
+        }
+        count
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(5))
+            .and_then(|n| n.checked_add(payload))
+            .ok_or_else(|| bad("vector bound"))?
+    };
+    Ok(c.prepare_cached(
+        "SELECT CASE WHEN typeof(bytes)='blob' AND length(bytes) BETWEEN 14 AND ?2
+           THEN bytes ELSE NULL END FROM block_witnesses WHERE height=?1",
+    )?
+    .query_row([height, bound], |r| r.get(0))
+    .optional()?)
+}
+
+pub(super) fn vector(
+    c: &Connection,
+    stored: &StoredBlock,
+) -> Result<Option<Vec<u8>>, DatabaseError> {
+    let b = &stored.block;
+    read_vector(c, b.height, b.number_of_transactions, b.payload_length)
 }
 
 pub(crate) fn materialize(
@@ -67,7 +99,7 @@ pub(crate) fn materialize(
     if tag > 2 || h == 0 || (h == 1 && tag != 0) || sealed != (h > 1 && h <= cursor(c)?) {
         return Err(bad("tag conflicts with cursor"));
     }
-    let vector = vector(c, h)?;
+    let vector = vector(c, &stored)?;
     if tag == 1 {
         let rows: Vec<_> = stored
             .transactions

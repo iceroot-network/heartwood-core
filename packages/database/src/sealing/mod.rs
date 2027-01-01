@@ -32,8 +32,8 @@ pub const INDEX_SCHEMA_STEP: &str = concat!(
 
 mod rows;
 mod schema;
-pub use rows::storage_rules;
 pub(crate) use rows::{history, materialize, put, transaction, transactions};
+pub use rows::{read_vector, storage_rules};
 pub(crate) use schema::{check_schema, cursor, guard_rollback, open, validate};
 
 /// Schema selected by the network build.

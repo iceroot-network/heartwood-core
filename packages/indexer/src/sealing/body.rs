@@ -5,7 +5,7 @@ use heartwood_crypto::blocks::merkle::{payload_root, root, witness_leaf};
 use heartwood_crypto::transactions::TxRules;
 use heartwood_state::milestone_values::params_of_block;
 use heartwood_transactions::pool_query::tx_rules;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use super::{corrupt, ensure};
 use crate::writer::IndexError;
@@ -95,6 +95,8 @@ impl Frame {
             height == 1 || (count <= 150 && frame.payload <= 4_194_304),
             "history exceeds block limits",
         )?;
+        frame.vector = heartwood_blockchain::sealing::read_vector(db, height, count, frame.payload)
+            .map_err(corrupt)?;
         let count = usize::try_from(count).map_err(corrupt)?;
         let mut query = db.prepare(
             "SELECT position,id,bytes,size,size_known,type_group,type_id,type_name,sender,nonce,fee,memo
@@ -132,13 +134,6 @@ impl Frame {
             frame.sizes.push((size > 0).then_some(size));
         }
         ensure(frame.ids.len() == count, "missing index transaction")?;
-        frame.vector = db
-            .query_row(
-                "SELECT bytes FROM block_witnesses WHERE height=?1",
-                [height],
-                |r| r.get(0),
-            )
-            .optional()?;
         ensure(
             frame.tag == 1 || frame.vector.is_none(),
             "unexpected witness vector",

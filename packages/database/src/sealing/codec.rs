@@ -256,4 +256,40 @@ mod tests {
             .collect();
         assert_eq!(kept, [(1, 1), (1, 2), (1, 7), (2, 3), (2, 4), (2, 5)]);
     }
+    #[test]
+    fn evidence_frame() {
+        use heartwood_crypto::blocks::merkle::root;
+        use heartwood_primitives::hex;
+        let bytes = hex::decode("0101000000010000000100000000").unwrap();
+        let (mut reader, count) = start(Some(&bytes), 2, 22).unwrap();
+        assert_eq!(count, 1);
+        let w = entry(&mut reader, 1, 1).unwrap();
+        assert_eq!(w, [0]);
+        assert!(reader.is_empty());
+        let d = witness_leaf(w);
+        assert_eq!(
+            hex::encode(&d),
+            "e5bcb2527c7a7ab7a0d09d5aaa85567da16d53c39ce86eeea2666602fa8b8005"
+        );
+        assert_eq!(
+            hex::encode(&root(&[d])),
+            "db920c1a1c9e99fc4d1e51a6cd040f30cd2f3d57a104290f25d0f44c0f51468a"
+        );
+    }
+
+    #[test]
+    fn blob_length_is_bounded_by_the_header_before_copying() {
+        use crate::sealing::read_vector;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE block_witnesses(height INTEGER PRIMARY KEY, bytes BLOB);
+        INSERT INTO block_witnesses VALUES(2,zeroblob(22));",
+        )
+        .unwrap();
+        assert!(read_vector(&db, 3, 1, 1).unwrap().is_none());
+        assert!(read_vector(&db, 2, 2, 1).unwrap().is_some());
+        for (n, length) in [(0, 100), (1, 8), (2, 0), (151, 1), (1, 4_194_305)] {
+            assert!(read_vector(&db, 2, n, length).is_err());
+        }
+    }
 }

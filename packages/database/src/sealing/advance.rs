@@ -150,8 +150,8 @@ impl Database {
                 None
             };
             Ok(Prepared {
+                vector: vector(c, &raw)?,
                 raw,
-                vector: vector(c, h)?,
                 legacy,
                 tag,
                 proof,
@@ -182,7 +182,7 @@ impl Database {
                     |row| row.get::<_, u32>(0),
                 )? != p.tag
                 || read::block_at(&tx, h)?.as_ref() != Some(&p.raw)
-                || vector(&tx, h)? != p.vector
+                || vector(&tx, &p.raw)? != p.vector
             {
                 return Err(bad("stale prepared history"));
             }
