@@ -30,7 +30,13 @@ name = "update_cmd"
 path = "tests/update_cmd.rs"
 required-features = ["test-program"]
 
+[[test]]
+name = "history"
+path = "tests/history/main.rs"
+
 [features]
+# Adds the 33,000 and 69,000 block tests to the history integration target only.
+history-soak = []
 default = []
 # The local devnet's commands and a devnet node's addressing. Off by default: release artefacts are
 # built without it; the devnet tooling builds with `--features devnet`.
