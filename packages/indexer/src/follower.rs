@@ -820,6 +820,41 @@ impl IndexerObserver {
             heartwood_blockchain::restore::check_before_clear(database, rules, pin, &self.genesis)
                 .map_err(|e| IndexError::Corrupt(e.to_string()))?;
         }
+        self.reconcile_history(database, rules, pin, tip)
+    }
+
+    /// Reuse the primary verification performed under the same role locks.
+    /// An actual suffix rebuild still executes the chain for derived facts.
+    pub fn recover_checked(
+        &self,
+        checked: &heartwood_blockchain::node::CheckedStart<impl heartwood_blockchain::ChainRules>,
+    ) -> Result<(), IndexError> {
+        checked
+            .check_current()
+            .map_err(|e| IndexError::Corrupt(e.to_string()))?;
+        let config = &checked.config;
+        if config.genesis_bytes != self.genesis
+            || config.rules.milestones() != self.ingest.milestones.as_ref()
+        {
+            return Err(IndexError::Corrupt(
+                "index recovery configuration changed".into(),
+            ));
+        }
+        self.reconcile_history(
+            checked.store.database(),
+            &config.rules,
+            &config.pinned,
+            checked.restored.state.height(),
+        )
+    }
+
+    fn reconcile_history(
+        &self,
+        database: &Database,
+        rules: &impl heartwood_blockchain::ChainRules,
+        pin: &heartwood_blockchain::PinnedGenesis,
+        tip: u32,
+    ) -> Result<(), IndexError> {
         let common = self
             .index
             .lock()

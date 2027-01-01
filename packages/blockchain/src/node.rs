@@ -65,6 +65,9 @@ pub struct ChainStatus {
     pub timestamp: u32,
 }
 
+mod prepared;
+pub use prepared::{CheckedStart, CheckedView, Launch};
+
 /// What a node starts from.
 pub struct NodeConfig<R> {
     /// The network's rules.
@@ -653,6 +656,20 @@ impl Node {
             &config.pinned,
             &config.genesis_bytes,
         )?;
+        Self::from_restored(config, parts, processor, store, restored)
+    }
+
+    fn from_restored<R, P>(
+        config: NodeConfig<R>,
+        parts: NodeParts,
+        processor: P,
+        store: ChainStore,
+        restored: crate::Restored,
+    ) -> Result<Node, StartError>
+    where
+        R: ChainRules + Send + 'static,
+        P: BlockProcess + Send + 'static,
+    {
         let path = restored.path;
         let mut state = restored.state;
         state.set_journal_budget(config.journal_budget);

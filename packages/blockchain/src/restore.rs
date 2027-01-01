@@ -107,6 +107,21 @@ pub struct Restored {
     pub reason: Option<ReplayReason>,
 }
 
+pub(crate) fn check_history_rules(rules: &impl ChainRules, height: u32) -> Result<(), StartError> {
+    if !rules.milestones().enforces_finality_rules_at(2)
+        || !rules
+            .milestones()
+            .entries()
+            .iter()
+            .any(|e| e.height == height)
+    {
+        return Err(StartError::Identity(
+            "history requires an explicit milestone and finality".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Check the identity before a writer can upgrade a version 3 store. The normal restore
 /// repeats these checks on the opened writer, including the store's integrity checks. Before the
 /// store is touched, every name list the milestones name must load from this build.
@@ -118,17 +133,7 @@ pub fn open_for_restore(
 ) -> Result<ChainStore, StartError> {
     crate::milestones::check_name_lists(rules.milestones())?;
     if let Some(height) = rules.sealing_height() {
-        if !rules.milestones().enforces_finality_rules_at(2)
-            || !rules
-                .milestones()
-                .entries()
-                .iter()
-                .any(|e| e.height == height)
-        {
-            return Err(StartError::Identity(
-                "history requires an explicit milestone and finality".into(),
-            ));
-        }
+        check_history_rules(rules, height)?;
         return Ok(ChainStore::open_sealing(settings, height)?);
     }
     if settings.path.is_file() && db(Reader::store_version(settings))? == 3 {

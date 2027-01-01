@@ -70,6 +70,14 @@ impl crate::Database {
         self.activation
     }
 
+    /// Connection-local change counter. Compare only on the same open
+    /// writer. SQLite advances it on commits from other connections.
+    pub fn data_version(&self) -> Result<i64, crate::DatabaseError> {
+        Ok(self
+            .connection
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     /// File path for volume accounting.
     pub fn store_path(&self) -> Option<&std::path::Path> {
         self.connection.path().map(std::path::Path::new)

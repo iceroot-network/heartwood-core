@@ -28,7 +28,7 @@ use std::time::Duration;
 use heartwood_blockchain::follower::{Follower, FollowerError, FollowerOptions, FollowerParts};
 use heartwood_blockchain::{
     BlockProcessor, ChainStore, Node, NodeConfig, NodeFatal, NodeHandle, NodeParts, QueueLimits,
-    Restored, restore,
+    node::{CheckedStart, CheckedView},
 };
 use heartwood_cli::Role;
 use heartwood_cli::config_forger::{plaintext_allowed, plaintext_refusal};
@@ -319,24 +319,24 @@ pub struct Prepared {
     pub p2p: P2pOptions,
     /// The node key as the TLS identity.
     pub identity: NodeIdentity,
-    /// The store.
-    pub store: ChainStore,
+    pub(super) chain: CheckedStart<NetworkRules>,
     /// Primary and derived database root resolved under the profile lock.
     pub(crate) stores: PathBuf,
-    /// The state at the store's tip and how it was obtained.
-    pub restored: Restored,
     /// The validators the relay hosts, when `validators.json` lists them.
     pub hosted: Option<Vec<Address>>,
     /// The ids the node's own lists give for addresses.
     pub known: Arc<KnownIds>,
-    /// The rules blocks are judged by.
-    pub rules: NetworkRules,
     /// The pool's options.
     pub pool: heartwood_pool::Options,
-    /// The genesis block the network pins, and its bytes.
-    pub genesis: (heartwood_blockchain::PinnedGenesis, Vec<u8>),
     /// The node API's options; none when the profile leaves the API out or turns it off.
     pub api: Option<heartwood_api::ApiConfig>,
+}
+
+impl std::ops::Deref for Prepared {
+    type Target = CheckedView<NetworkRules>;
+    fn deref(&self) -> &Self::Target {
+        &self.chain
+    }
 }
 
 /// Read and check what a start needs before the node thread: milestones that turn on no feature of
@@ -416,14 +416,10 @@ pub fn prepare_with(
     // The pinned genesis block and the stored chain.
     let (pinned, genesis_bytes) = pinned_genesis(&relay.crypto).map_err(config)?;
     let rules = NetworkRules::for_profile(&relay.crypto, &pinned, &relay.token).map_err(config)?;
-    let genesis = (pinned.clone(), genesis_bytes.clone());
-    let mut store = heartwood_blockchain::restore::open_for_restore(
-        &Settings::in_data_dir(&stores),
-        &rules,
-        &pinned,
-        &genesis_bytes,
-    )
-    .map_err(component)?;
+    let settings = Settings::in_data_dir(&stores);
+    let mut store =
+        heartwood_blockchain::restore::open_for_restore(&settings, &rules, &pinned, &genesis_bytes)
+            .map_err(component)?;
     check_stop(stop)?;
     if stores != relay.paths.data {
         let db = store.database();
@@ -449,7 +445,20 @@ pub fn prepare_with(
     }
     clear_saved_states(relay, &mut store)?;
     check_stop(stop)?;
-    let restored = restore(&mut store, &rules, &pinned, &genesis_bytes).map_err(component)?;
+    let chain = CheckedStart::verify(
+        store,
+        NodeConfig {
+            rules,
+            pinned,
+            genesis_bytes,
+            settings,
+            epoch_seconds: i64::from(relay.crypto.network.epoch_seconds),
+            limits: QueueLimits::default(),
+            journal_budget: JOURNAL_BYTES,
+        },
+    )
+    .map_err(component)?;
+    let restored = &chain.restored;
     check_stop(stop)?;
     version_floor(relay, &restored.state, &p2p.minimum_versions)?;
     let hosted = hosted_validators(&relay.paths.config, hrp).map_err(config)?;
@@ -470,14 +479,11 @@ pub fn prepare_with(
     Ok(Prepared {
         p2p,
         identity,
-        store,
+        chain,
         stores,
-        restored,
         hosted,
         known,
-        rules,
         pool: pool_options,
-        genesis,
         api,
     })
 }
@@ -1255,27 +1261,24 @@ impl Serving {
         let Prepared {
             p2p,
             identity,
-            store,
-            stores,
-            restored,
+            chain,
+            stores: _,
             hosted,
             known,
-            rules,
             pool,
-            genesis: (pinned, genesis_bytes),
             api,
         } = prepared;
         // The hello announces the API's port when the API is served.
         let api_port = api.as_ref().map_or(api_port, |api| api.address.port());
         let max_per_request = p2p.max_transactions_per_request;
-        // The store and the state `prepare` opened were checked; the node thread restores them
-        // again from the same files (the checks are the same, the cost is one more read).
-        drop((store, restored));
+        let settings = chain.config.settings.clone();
+        let genesis_hash = chain.config.pinned.genesis_hash;
+        let limits = chain.config.limits;
+        let launch = chain.into_launch();
         // A relay may start with no seed to meet only where a chain begins: a development network,
         // or a node told to start a new network. Anywhere else an empty list is a mistake.
         let may_start_alone = heartwood_p2p::devnet::is_devnet_network(&config.crypto.network.name)
             || p2p.network_start;
-        let settings = Settings::in_data_dir(&stores);
         let milestones = Arc::new(config.crypto.milestones.clone());
         let network = Arc::new(config.crypto.network.clone());
         let clock: Arc<dyn Clock> = Arc::new(heartwood_kernel::SystemClock);
@@ -1285,7 +1288,6 @@ impl Serving {
         let mut parts = NodeParts::new(Arc::clone(&clock));
         parts.anchor_path = extras.anchor_path(&config.paths.data);
         parts.checkpoint = config.checkpoint;
-        let genesis_hash = pinned.genesis_hash;
         let activations = Arc::new(activation_record(
             &config.paths.data,
             network.chain_id,
@@ -1305,19 +1307,7 @@ impl Serving {
             None => late.clone(),
         };
         parts.online = Arc::clone(&online);
-        // One value for the node and the follower: both judge the same bound on how far ahead of
-        // the clock a held block's slot may start.
-        let limits = QueueLimits::default();
-        let node_config = NodeConfig {
-            rules,
-            pinned,
-            genesis_bytes,
-            settings: settings.clone(),
-            epoch_seconds: i64::from(network.epoch_seconds),
-            limits,
-            journal_budget: JOURNAL_BYTES,
-        };
-        let node = Node::spawn(node_config, parts, BlockProcessor).map_err(component)?;
+        let node = launch.spawn(parts, BlockProcessor).map_err(component)?;
         let handle = node.handle();
         let fatal = node.fatal();
 

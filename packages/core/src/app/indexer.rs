@@ -236,7 +236,11 @@ fn catch_up_store(
     let finalized = (milestones.enforces_finality_rules_at(2))
         .then(|| prepared.restored.state.tally().map(Tally::finalized_height))
         .flatten();
-    match plan.map(|plan| rollback::roll_back(&mut prepared.store, &plan)) {
+    let plain = prepared
+        .chain
+        .plain_store_mut()
+        .ok_or_else(|| unusable("cannot rewind a history primary for index repair"))?;
+    match plan.map(|plan| rollback::roll_back(plain, &plan)) {
         Ok(Ok(rolled)) => {
             heartwood_kernel::info!(
                 "The index holds {} blocks and the node's store {node}, alike up to block {common}: the store goes back to block {}",
@@ -326,7 +330,7 @@ impl Indexing {
             ports.map(|ports| ports.indexer),
         )
         .map_err(|error| IndexerError::Config(error.to_string()))?;
-        let pin = chain_pin(config, &prepared.genesis.0);
+        let pin = chain_pin(config, &prepared.config.pinned);
         let path = index_path(&prepared.stores);
         let index = heartwood_indexer::follower::open(&path, &pin)?;
         // A start is the operator's retry: a halt of an earlier run is forgotten and found again
@@ -347,16 +351,11 @@ impl Indexing {
         let observer = IndexerObserver::new(
             Arc::clone(&index),
             Ingest::new(Arc::clone(&milestones)),
-            prepared.genesis.1.clone(),
+            prepared.config.genesis_bytes.clone(),
             health.clone(),
         );
         if sealed {
-            observer.recover(
-                prepared.store.database(),
-                &prepared.rules,
-                &prepared.genesis.0,
-                prepared.restored.state.height(),
-            )?;
+            observer.recover_checked(&prepared.chain)?;
         }
         let from_relay: Arc<OnceLock<FromRelay>> = Arc::default();
         let (for_sink, health_for_sink, check) =
@@ -785,7 +784,7 @@ mod tests {
         assert_eq!(prepared.stores, stores);
         assert_eq!(prepared.restored.state.height(), tip.height);
         assert_eq!(*prepared.restored.state.tip().id.as_bytes(), tip.id);
-        let pin = chain_pin(&config, &prepared.genesis.0);
+        let pin = chain_pin(&config, &prepared.config.pinned);
         let index = heartwood_indexer::follower::open(&index_path(&prepared.stores), &pin).unwrap();
         let lag = index.lock().unwrap().tip().unwrap().unwrap();
         assert_eq!(lag.height, 120);

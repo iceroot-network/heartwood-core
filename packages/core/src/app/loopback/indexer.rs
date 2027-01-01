@@ -686,7 +686,8 @@ async fn a_start_that_cannot_read_or_write_a_store_ends_and_takes_no_block_back(
             &chain.config.crypto.milestones,
         )
         .expect("a rollback of two blocks");
-        rollback::roll_back(&mut prepared.store, &plan).expect("two blocks back");
+        rollback::roll_back(prepared.chain.plain_store_mut().unwrap(), &plan)
+            .expect("two blocks back");
         plan.target
     };
     let file = index_path(&chain.config.paths.data);
