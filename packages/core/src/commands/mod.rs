@@ -30,6 +30,7 @@ pub mod key;
 pub mod network;
 pub mod relay;
 pub(crate) mod sealing;
+pub use sealing::history_upgrade;
 pub mod service;
 pub mod snapshot;
 pub mod supervise;

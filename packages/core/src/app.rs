@@ -20,6 +20,7 @@ pub mod core;
 pub mod faults;
 pub mod follow;
 pub mod forger;
+pub(crate) mod generation;
 pub mod hardening;
 mod identifying;
 pub mod indexer;

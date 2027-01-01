@@ -13,6 +13,10 @@ use std::{fs, io::Read, os::unix::fs::MetadataExt, path::Path};
 // No runtime input can select a network or supply its pins.
 const PROFILE_PINS: Option<&str> = None;
 
+pub(crate) mod refresh;
+mod register;
+const BODY: usize = 1 + 8 + 8 + 32 + 4 + 32 + 3 * 32 + 36 + 32 + 36 + 4 + 32;
+const RECEIPT: usize = BODY + 2 * heartwood_primitives::mldsa::SIGNATURE_LEN;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DIRS: [&str; 5] = ["config", "data", "cache", "log", "temp"];
 const FILES: [&str; 9] = [
@@ -288,6 +292,120 @@ fn isolate(pins: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Recognize the stopped operation only in an activated development build.
+/// Leave the ordinary command tree, error suggestions and help unchanged.
+pub fn history_upgrade(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
+    let height = SEALING_HEIGHT?;
+    let command = args.get(1)?.as_os_str();
+    if command == "history-refresh" || command == "history-propose" {
+        return Some(crate::exit(refresh::run(
+            height,
+            command == "history-propose",
+            args.get(2..)?,
+        )));
+    }
+    if command != "history-upgrade" {
+        return None;
+    }
+    Some(crate::exit(upgrade(height, args.get(2..)?)))
+}
+
+fn stopped_profile(activation: u32, token: &str) -> Result<(Value, Instance)> {
+    let pins = build()?;
+    if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("HEARTWOOD_")) {
+        return Err("no profile overrides during a stopped operation".into());
+    }
+    isolate(&pins)?;
+    let instance = profile(&pins, activation, token, Role::Relay)?;
+    let selected = pins
+        .get("profiles")
+        .and_then(|p| p.get(token))
+        .ok_or("unlisted profile")?;
+    keys(&instance.paths.config, selected, Role::Relay)?;
+    Ok((pins, instance))
+}
+
+fn upgrade(height: u32, args: &[std::ffi::OsString]) -> Result<()> {
+    let pins = build()?;
+    let mut names = args.iter();
+    if names.next().is_none_or(|yes| yes != "--yes") || names.len() == 0 {
+        return Err("expected history-upgrade --yes TOKEN [TOKEN ...]".into());
+    }
+    if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("HEARTWOOD_")) {
+        return Err("no profile overrides during a stopped upgrade".into());
+    }
+    isolate(&pins)?;
+    let mut profiles = Vec::new();
+    for name in names {
+        let token = name.to_str().ok_or("invalid token")?;
+        let instance = profile(&pins, height, token, Role::Relay)?;
+        keys(
+            &instance.paths.config,
+            pins.get("profiles")
+                .and_then(|p| p.get(token))
+                .ok_or("unlisted profile")?,
+            Role::Relay,
+        )?;
+        profiles.push(instance);
+    }
+    crate::selftest::at_start("history upgrade")?;
+    let _locks = crate::app::store_upgrade::stopped(&profiles)?;
+    let images = profiles.iter().map(stage).collect::<Result<Vec<_>>>()?;
+    for image in images {
+        image.install()?;
+    }
+    Ok(())
+}
+
+struct Image {
+    temp: std::path::PathBuf,
+    directory: fs::File,
+}
+
+impl Image {
+    fn install(self) -> Result<()> {
+        fs::rename(&self.temp, self.temp.with_file_name("heartwood"))?;
+        self.directory.sync_all()?;
+        Ok(())
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temp);
+    }
+}
+
+// Copy this running image, never a replacement supplied by a path argument.
+fn stage(instance: &Instance) -> Result<Image> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let dir = instance.paths.data.parent().ok_or("missing profile")?;
+    let directory = fs::File::open(dir)?;
+    let mut source = fs::File::open("/proc/self/exe")?;
+    let len = source.metadata()?.len();
+    // A crash may leave a partial image. Never reopen or overwrite it.
+    for slot in 0..1000 {
+        let temp = dir.join(format!(".heartwood-{slot}"));
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            opened => opened?,
+        };
+        let image = Image { temp, directory };
+        if std::io::copy(&mut source, &mut file)? != len {
+            return Err("short copy of history executable".into());
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o700))?;
+        file.sync_all()?;
+        return Ok(image);
+    }
+    Err("no free slot for history executable".into())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -405,6 +523,175 @@ pub(crate) mod tests {
         assert!(keys(dir.path(), &selected, Role::Forger).is_err());
         fs::write(&node, b"different").unwrap();
         assert!(keys(dir.path(), &selected, Role::Indexer).is_err());
+    }
+
+    fn legacy(pins: &Value) -> Instance {
+        use crate::app::network::{NetworkRules, pinned_genesis};
+        use heartwood_blockchain::{ChainStore, restore};
+        let node = profile(pins, 1, "node1", Role::Relay).unwrap();
+        let files = crate::config::load_node_crypto("devnet", &node.paths.config).unwrap();
+        let (pin, genesis) = pinned_genesis(&files).unwrap();
+        let rules = NetworkRules::new(&files, &pin);
+        let settings = heartwood_database::Settings::in_data_dir(&node.paths.data);
+        let mut store = ChainStore::open(&settings).unwrap();
+        use heartwood_blockchain::CommitObserver;
+        use heartwood_indexer::{ChainPin, Health, IndexerObserver, Ingest, follower};
+        let restored = restore::restore(&mut store, &rules, &pin, &genesis).unwrap();
+        let identity = ChainPin {
+            chain_id: files.network.chain_id,
+            genesis_hash: pin.genesis_hash,
+            ceremony_id: pin.ceremony_id,
+        };
+        let index = follower::open(
+            &crate::app::indexer::index_path(&node.paths.data),
+            &identity,
+        )
+        .unwrap();
+        let health = Health::new();
+        let mut observer = IndexerObserver::new(
+            index.clone(),
+            Ingest::new(std::sync::Arc::new(files.milestones)),
+            genesis,
+            health.clone(),
+        );
+        observer.restarted(&restored.state);
+        assert_eq!(health.failure(), None);
+        assert_eq!(index.lock().unwrap().tip().unwrap().unwrap().height, 1);
+        node
+    }
+
+    #[test]
+    fn a_matching_tip_does_not_hide_a_damaged_index_body() {
+        use crate::app::{indexer::index_path, store_upgrade::stopped_at};
+        use heartwood_database::{Reader, Settings};
+        let (_root, pins) = fixture("damaged-index");
+        let node = legacy(&pins);
+        let path = index_path(&node.paths.data);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        assert!(
+            db.execute("UPDATE transactions SET bytes=zeroblob(length(bytes))", [])
+                .unwrap()
+                > 0
+        );
+        drop(db);
+        let primary = Settings::in_data_dir(&node.paths.data);
+        let refused = stopped_at(&[node], 1).unwrap_err();
+        assert!(
+            refused.contains("index") || refused.contains("transaction"),
+            "{refused}"
+        );
+        assert_eq!(Reader::store_version(&primary).unwrap(), 4);
+        assert_eq!(
+            Reader::store_version(&Settings { path }).unwrap(),
+            i64::from(heartwood_database::sealing::INDEX_VERSION)
+        );
+    }
+
+    #[test]
+    fn stopped_selection_checks_the_last_profile_before_backing_up_the_first() {
+        use crate::app::store_upgrade::{stopped, stopped_at};
+        use heartwood_blockchain::finality_anchor as anchor;
+        use heartwood_cli::supervisor::{self, signals};
+        use heartwood_database::{Reader, Settings, sealing::require_ready};
+        let (_first, pins) = fixture("first-stopped");
+        let (_second, other) = fixture("second-stopped");
+        let one = legacy(&pins);
+        let two = legacy(&other);
+        let data = &one.paths.data;
+        let backup = data.join("before-history-0");
+        let profiles = [one.clone(), two.clone()];
+        let try_all = || stopped_at(&profiles, 1);
+        assert!(stopped(&profiles).unwrap().is_empty());
+        assert!(history_upgrade(&["heartwood".into(), "history-upgrade".into()]).is_none());
+        assert!(require_ready(data, 1).is_err());
+        assert!(stopped_at(&[one.clone(), one.clone()], 1).is_err());
+        supervisor::RunDir::open(&two).unwrap();
+        for role in [Role::Relay, Role::Indexer, Role::Forger, Role::Core] {
+            let node = Instance {
+                role,
+                ..two.clone()
+            };
+            for lock in [node.lock_path(), node.supervisor_lock_path()] {
+                let held = signals::take_lock(&lock).unwrap().unwrap();
+                assert!(try_all().unwrap_err().contains("stop "));
+                drop(held);
+            }
+        }
+        for marker in anchor::markers_in(&two.paths.data).into_iter().chain(
+            ["clear-saved-states.lock", "clear-pool.lock"].map(|name| two.paths.temp.join(name)),
+        ) {
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            symlink("absent", &marker).unwrap();
+            let reason = try_all().unwrap_err();
+            assert!(reason.contains("pending recovery"), "{reason}");
+            fs::remove_file(marker).unwrap();
+        }
+        let trust = anchor::path_in(&two.paths.data);
+        fs::write(&trust, b"invalid").unwrap();
+        assert!(try_all().is_err());
+        fs::remove_file(&trust).unwrap();
+        let files = crate::config::load_node_crypto("devnet", &two.paths.config).unwrap();
+        let (pin, _) = crate::app::network::pinned_genesis(&files).unwrap();
+        let conflict = anchor::AnchorRecord {
+            chain_id: files.network.chain_id,
+            genesis_hash: pin.genesis_hash,
+            height: 1,
+            block_id: heartwood_crypto::blocks::BlockId::from_bytes([42; 32]),
+        };
+        anchor::write(&trust, &conflict).unwrap();
+        assert!(try_all().unwrap_err().contains("external finality"));
+        fs::remove_file(&trust).unwrap();
+        assert!(!backup.exists());
+        let record = data.join("signing-record");
+        fs::write(&record, b"latest bound").unwrap();
+        let locks = try_all().unwrap();
+        assert_eq!(locks.len(), 16);
+        for node in &profiles {
+            require_ready(&node.paths.data, 1).unwrap();
+            assert!(signals::is_locked(&node.lock_path()).unwrap());
+            assert!(signals::is_locked(&node.supervisor_lock_path()).unwrap());
+        }
+        assert_eq!(
+            Reader::store_version(&Settings {
+                path: backup.join("blockchain.db")
+            })
+            .unwrap(),
+            4
+        );
+        assert_eq!(
+            Reader::store_version(&Settings {
+                path: backup.join("index.sqlite")
+            })
+            .unwrap(),
+            i64::from(heartwood_database::sealing::INDEX_VERSION)
+        );
+        assert_eq!(
+            Reader::store_version(&Settings {
+                path: crate::app::indexer::index_path(data)
+            })
+            .unwrap(),
+            i64::from(heartwood_database::sealing::SEALED_INDEX_VERSION)
+        );
+        let interrupted = data.parent().unwrap().join(".heartwood-0");
+        fs::write(&interrupted, b"partial").unwrap();
+        let image = stage(&one).unwrap();
+        assert_eq!(fs::read(&interrupted).unwrap(), b"partial");
+        let binary = data.parent().unwrap().join("heartwood");
+        assert!(!binary.exists());
+        image.install().unwrap();
+        assert!(signals::is_locked(&one.lock_path()).unwrap());
+        assert_eq!(
+            binary.metadata().unwrap().len(),
+            fs::metadata("/proc/self/exe").unwrap().len()
+        );
+        assert_eq!(binary.metadata().unwrap().mode() & 0o777, 0o700);
+        drop(locks);
+        assert!(!signals::is_locked(&one.lock_path()).unwrap());
+        fs::write(&trust, b"invalid").unwrap();
+        assert!(try_all().is_err());
+        fs::remove_file(&trust).unwrap();
+        drop(try_all().unwrap());
+        assert_eq!(fs::read(record).unwrap(), b"latest bound");
     }
 
     pub(crate) fn fixture(name: &str) -> (Scratch, Value) {

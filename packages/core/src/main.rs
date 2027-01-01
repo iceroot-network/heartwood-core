@@ -9,7 +9,11 @@ fn main() -> ExitCode {
     // A panic outside the signature dispatch ends the process, as `panic = "abort"` did before
     // the release profile unwound; the roles install it again, last, after their logger.
     heartwood_core::install_abort_hook();
-    match heartwood_core::commands::parse(std::env::args_os().collect()) {
+    let args = std::env::args_os().collect::<Vec<_>>();
+    if let Some(status) = heartwood_core::commands::history_upgrade(&args) {
+        return status;
+    }
+    match heartwood_core::commands::parse(args) {
         Ok(command) => heartwood_core::commands::run(command),
         Err(error) => {
             // clap writes its own help and error text, with its exit status.

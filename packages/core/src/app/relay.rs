@@ -321,6 +321,8 @@ pub struct Prepared {
     pub identity: NodeIdentity,
     /// The store.
     pub store: ChainStore,
+    /// Primary and derived database root resolved under the profile lock.
+    pub(crate) stores: PathBuf,
     /// The state at the store's tip and how it was obtained.
     pub restored: Restored,
     /// The validators the relay hosts, when `validators.json` lists them.
@@ -403,8 +405,9 @@ pub fn prepare_with(
     // No key log, as the profile requires of every start.
     refuse_key_log().map_err(config)?;
     check_stop(stop)?;
+    let stores = super::generation::configured(&relay.paths.data).map_err(component)?;
     if let Some(height) = heartwood_crypto::managers::config::SEALING_HEIGHT {
-        heartwood_database::sealing::require_ready(&relay.paths.data, height).map_err(component)?;
+        heartwood_database::sealing::require_ready(&stores, height).map_err(component)?;
     }
     // The node key, opened once.
     let key = open_node_key(&relay.paths.config, &relay.network, &relay.token, unlock)?;
@@ -412,16 +415,27 @@ pub fn prepare_with(
     let identity = NodeIdentity::new(Arc::clone(&key) as Arc<dyn heartwood_p2p::tls::SeedSource>);
     // The pinned genesis block and the stored chain.
     let (pinned, genesis_bytes) = pinned_genesis(&relay.crypto).map_err(config)?;
-    let rules = NetworkRules::new(&relay.crypto, &pinned);
+    let rules = NetworkRules::for_profile(&relay.crypto, &pinned, &relay.token).map_err(config)?;
     let genesis = (pinned.clone(), genesis_bytes.clone());
     let mut store = heartwood_blockchain::restore::open_for_restore(
-        &Settings::in_data_dir(&relay.paths.data),
+        &Settings::in_data_dir(&stores),
         &rules,
         &pinned,
         &genesis_bytes,
     )
     .map_err(component)?;
     check_stop(stop)?;
+    if stores != relay.paths.data {
+        let db = store.database();
+        super::generation::check_anchor(
+            &relay.paths.data,
+            relay.crypto.network.chain_id,
+            &pinned.genesis_hash,
+            db,
+            db.history_floor().map_err(component)?,
+        )
+        .map_err(component)?;
+    }
     if store.database().activation().is_some()
         && crate::markers::honoured(&relay.replay_marker(), &relay.paths.data)
     {
@@ -457,6 +471,7 @@ pub fn prepare_with(
         p2p,
         identity,
         store,
+        stores,
         restored,
         hosted,
         known,
@@ -1241,6 +1256,7 @@ impl Serving {
             p2p,
             identity,
             store,
+            stores,
             restored,
             hosted,
             known,
@@ -1259,7 +1275,7 @@ impl Serving {
         // or a node told to start a new network. Anywhere else an empty list is a mistake.
         let may_start_alone = heartwood_p2p::devnet::is_devnet_network(&config.crypto.network.name)
             || p2p.network_start;
-        let settings = Settings::in_data_dir(&config.paths.data);
+        let settings = Settings::in_data_dir(&stores);
         let milestones = Arc::new(config.crypto.milestones.clone());
         let network = Arc::new(config.crypto.network.clone());
         let clock: Arc<dyn Clock> = Arc::new(heartwood_kernel::SystemClock);

@@ -130,6 +130,8 @@ pub fn start(forger: ForgerConfig) -> Result<(), ForgerError> {
     super::relay::log_warnings(&base.warnings);
     crate::selftest::at_start(Role::Forger.name())
         .map_err(|error| ForgerError::SelfTest(error.to_string()))?;
+    super::generation::check_signing(&base.paths.data, &forger.crypto, &base.token)
+        .map_err(config)?;
     let _host_locks = take_host_locks(&forger)?;
     let unlock = forger
         .unlock

@@ -33,9 +33,21 @@ pub struct NetworkRules {
     milestones: Milestones,
     genesis_scope: SigningScope,
     chain_scope: SigningScope,
+    pub(crate) refresh: Vec<heartwood_blockchain::sealing::Refresh>,
 }
 
 impl NetworkRules {
+    pub(crate) fn for_profile(
+        files: &CryptoFiles,
+        pin: &PinnedGenesis,
+        token: &str,
+    ) -> Result<Self, String> {
+        let mut rules = Self::new(files, pin);
+        rules.refresh =
+            crate::commands::sealing::refresh::accepted(files, token).map_err(|e| e.to_string())?;
+        Ok(rules)
+    }
+
     /// The rules of `files` for the genesis block `pinned` pins.
     pub fn new(files: &CryptoFiles, pinned: &PinnedGenesis) -> NetworkRules {
         let chain = |genesis_hash| ChainIdentity {
@@ -45,6 +57,7 @@ impl NetworkRules {
         };
         NetworkRules {
             milestones: files.milestones.clone(),
+            refresh: Vec::new(),
             genesis_scope: SigningScope {
                 chain: chain([0; 32]),
                 context: SigningContext::Ceremony(pinned.ceremony_id),
@@ -58,6 +71,10 @@ impl NetworkRules {
 }
 
 impl ChainRules for NetworkRules {
+    fn history_refresh(&self) -> &[heartwood_blockchain::sealing::Refresh] {
+        &self.refresh
+    }
+
     fn history_volume(&self, path: &Path) -> Option<(u64, u64)> {
         use heartwood_cli::doctor::{seams::DoctorFs, sources::fs::HostFs};
         let stats = HostFs::new(Vec::new()).stats(path).ok()?;

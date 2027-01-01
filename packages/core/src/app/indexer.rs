@@ -170,7 +170,8 @@ fn launch(config: RelayConfig, run: &IndexerRun) -> Result<(), IndexerError> {
     let result = (|| {
         let stop = signals.stop_flag();
         check_stop(&stop)?;
-        heartwood_indexer::reader::check_existing(&index_path(&paths.data))?;
+        let stores = super::generation::configured(&paths.data).map_err(IndexerError::Config)?;
+        heartwood_indexer::reader::check_existing(&index_path(&stores))?;
         let unlock = Unlocker::new(run.passphrase_file.clone());
         let prepared = prepare_with(&config, &unlock, &stop)?;
         unlock.release();
@@ -326,7 +327,8 @@ impl Indexing {
         )
         .map_err(|error| IndexerError::Config(error.to_string()))?;
         let pin = chain_pin(config, &prepared.genesis.0);
-        let index = heartwood_indexer::follower::open(&index_path(&config.paths.data), &pin)?;
+        let path = index_path(&prepared.stores);
+        let index = heartwood_indexer::follower::open(&path, &pin)?;
         // A start is the operator's retry: a halt of an earlier run is forgotten and found again
         // if the same block comes.
         index
@@ -384,7 +386,7 @@ impl Indexing {
             None => None,
             Some(settings) => {
                 let address = settings.address;
-                let started = Reader::open(&index_path(&config.paths.data), SERVER_READERS)
+                let started = Reader::open(&path, SERVER_READERS)
                     .map_err(IndexerError::from)
                     .and_then(|reader| {
                         let wake = index
