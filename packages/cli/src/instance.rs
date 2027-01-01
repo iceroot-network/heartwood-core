@@ -256,6 +256,7 @@ pub fn read_config(
             read => read.map_err(|e| invalid(e.to_string()))?,
         };
         let value = heartwood_crypto::utils::json::parse(&text).map_err(invalid)?;
+        heartwood_kernel::config::refuse_sealing_height(&value).map_err(invalid)?;
         if !value.is_object() {
             return Err(invalid("not a JSON object".into()));
         }

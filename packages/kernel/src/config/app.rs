@@ -159,6 +159,7 @@ pub fn parse(text: &str, role: Role) -> Result<AppConfig, AppConfigError> {
         detail,
     };
     let json = heartwood_crypto::utils::json::parse(text).map_err(shape)?;
+    super::refuse_sealing_height(&json).map_err(shape)?;
     let mut chosen = Vec::new();
     for profile in [Role::Core, Role::Relay, Role::Forger].map(Role::profile) {
         let entries = json

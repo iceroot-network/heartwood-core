@@ -25,3 +25,25 @@ pub use self::names::{
 };
 pub use self::peers::{PeerData, PeersError, PeersFile};
 pub use self::schema_id::{KeyProblem, SchemaError};
+
+/// A history height belongs to the compiled chain definition. The otherwise
+/// permissive instance and component option maps must not suggest it took effect.
+pub fn refuse_sealing_height(value: &serde_json::Value) -> Result<(), String> {
+    fn supplied(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(map) => map.iter().any(|(key, child)| {
+                matches!(
+                    key.as_str(),
+                    "sealingHeight" | "sealing_height" | "history.sealingHeight" | "sealing.height"
+                ) || (key == "sealing" && child.get("height").is_some())
+                    || supplied(child)
+            }),
+            serde_json::Value::Array(rows) => rows.iter().any(supplied),
+            _ => false,
+        }
+    }
+    if supplied(value) {
+        return Err("a sealing height cannot be set in configuration".into());
+    }
+    Ok(())
+}

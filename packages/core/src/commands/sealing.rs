@@ -466,6 +466,33 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn instance_and_component_options_cannot_request_a_height() {
+        use heartwood_kernel::config::app;
+        let root = Scratch::new("history-options");
+        let files = [root.path().join("config.json")];
+        let entry = json!({"plugins":[]});
+        for name in ["testnet", "mainnet"] {
+            for options in [
+                json!({"sealingHeight":1}),
+                json!({"sealing":{"height":1}}),
+                json!({"history":{"sealing_height":1}}),
+                json!({"unrelated":1}),
+            ] {
+                let other = options.get("unrelated").is_some();
+                let mut instance = options.clone();
+                instance["network"] = json!(name);
+                fs::write(&files[0], instance.to_string()).unwrap();
+                assert_eq!(heartwood_cli::instance::read_config(&files).is_ok(), other);
+                let text = json!({"relay":{"plugins":[{"package":"heartwood-blockchain","options":options}]},"core":entry,"forger":entry});
+                assert_eq!(
+                    app::parse(&text.to_string(), app::Role::Relay).is_ok(),
+                    other
+                );
+            }
+        }
+    }
+
     fn command(line: &str) -> Command {
         crate::commands::parse(line.split_whitespace().map(Into::into).collect()).unwrap()
     }
