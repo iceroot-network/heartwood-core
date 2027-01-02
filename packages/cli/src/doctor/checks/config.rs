@@ -176,13 +176,29 @@ pub fn run_dir(input: &CheckInput<'_>) -> Vec<Finding> {
     }]
 }
 
-/// Whether the node refuses a sealed key file or `node-key.json` with these facts, as its readers
-/// judge the path itself: a link wherever it leads, and any permission for group or others.
-/// `Some(true)` for a file whose permissions alone are wrong, `Some(false)` for one that is no
-/// regular file, `None` for one that it takes.
-fn refused_key(facts: &FileFacts) -> Option<bool> {
-    let open = facts.own.mode & 0o077 != 0;
-    (facts.own.kind != FileKind::File || open).then_some(facts.own.kind == FileKind::File)
+/// Why the node refuses a sealed key file or `node-key.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusedKey {
+    /// A permission lets group or others read or write the file.
+    Open,
+    /// The file belongs to a different user than the node.
+    OtherUser,
+    /// The path is not a regular file (including a symbolic link).
+    NotFile,
+}
+
+/// Whether the node refuses a key file with these facts. When the doctor's uid is unavailable,
+/// ownership is not judged; the permission and file-kind checks still apply.
+fn refused_key(facts: &FileFacts, uid: Option<u32>) -> Option<RefusedKey> {
+    if facts.own.kind != FileKind::File {
+        Some(RefusedKey::NotFile)
+    } else if facts.own.mode & 0o077 != 0 {
+        Some(RefusedKey::Open)
+    } else if uid.is_some_and(|uid| facts.own.uid != uid) {
+        Some(RefusedKey::OtherUser)
+    } else {
+        None
+    }
 }
 
 /// `keys.file` about `<config>/node-key.json`, which a relay and an indexer do not start without.
@@ -192,9 +208,10 @@ fn node_key(input: &CheckInput<'_>, subject: Subject) -> Finding {
         Err(unknown) => Finding::unknown(input.id(), subject, &unknown),
         Ok(None) => finding(Fail, "node-missing", vec![path(input, NodeFile::NodeKey)]),
         Ok(Some(facts)) => {
-            let (status, key) = match refused_key(&facts) {
-                Some(true) => (Fail, "node-open"),
-                Some(false) => (Fail, "node-not-file"),
+            let (status, key) = match refused_key(&facts, input.view.own_uid().ok()) {
+                Some(RefusedKey::Open) => (Fail, "node-open"),
+                Some(RefusedKey::OtherUser) => (Fail, "node-other-user"),
+                Some(RefusedKey::NotFile) => (Fail, "node-not-file"),
                 None => (Pass, "private"),
             };
             finding(status, key, path_mode(facts.path, facts.own.mode))
@@ -210,8 +227,9 @@ fn sealed_keys(input: &CheckInput<'_>) -> Vec<Finding> {
         Err(unknown) => return vec![Finding::unknown(input.id(), Subject::Host, &unknown)],
         Ok(keys) => keys,
     };
-    let about = |(open, key)| {
-        let mut bad = keys.iter().filter(|key| refused_key(key) == Some(open));
+    let uid = input.view.own_uid().ok();
+    let about = |(reason, key)| {
+        let mut bad = keys.iter().filter(|file| refused_key(file, uid) == Some(reason));
         let first = bad.next()?;
         let mut values = path_mode(first.path.clone(), first.own.mode);
         let more = bad.count().try_into().unwrap_or(i64::MAX);
@@ -219,7 +237,11 @@ fn sealed_keys(input: &CheckInput<'_>) -> Vec<Finding> {
         let row = (Fail, Basis::System);
         Some(found(input, Subject::Host, row, key, values))
     };
-    let kinds = [(true, "sealed-open"), (false, "sealed-not-file")];
+    let kinds = [
+        (RefusedKey::Open, "sealed-open"),
+        (RefusedKey::OtherUser, "sealed-other-user"),
+        (RefusedKey::NotFile, "sealed-not-file"),
+    ];
     kinds.into_iter().filter_map(about).collect()
 }
 
@@ -240,9 +262,9 @@ pub fn keys_file(input: &CheckInput<'_>) -> Vec<Finding> {
         let other_user = input.view.own_uid().is_ok_and(|uid| uid != meta.uid);
         let values = path_mode(facts.path, meta.mode);
         match meta.kind {
+            FileKind::File if facts.own.kind == FileKind::Symlink => finding(Fail, "link", values),
             FileKind::File if meta.mode & 0o077 != 0 => finding(Fail, "open", values),
             FileKind::File if other_user => finding(Fail, "other-user", values),
-            FileKind::File if facts.own.kind == FileKind::Symlink => finding(Warn, "link", values),
             FileKind::File if meta.mode & 0o100 != 0 => finding(Warn, "exec", values),
             FileKind::File => finding(Pass, "private", values),
             _ => finding(Fail, "not-file", values),
@@ -347,6 +369,36 @@ mod tests {
             target: None,
             link_target: None,
         }
+    }
+
+    #[test]
+    fn sealed_key_refusal_checks_kind_permissions_and_owner() {
+        let (me, other) = (1000, 2000);
+        let mut facts = FileFacts {
+            path: PathBuf::from("/nodes/node1/config/node.key"),
+            own: Meta {
+                kind: FileKind::File,
+                mode: 0o600,
+                uid: me,
+                gid: me,
+                size: 64,
+                dev: 1,
+                ino: 8,
+                nlink: 1,
+                modified_ms: 0,
+            },
+            target: None,
+            link_target: None,
+        };
+        assert_eq!(refused_key(&facts, Some(me)), None);
+        assert_eq!(refused_key(&facts, Some(other)), Some(RefusedKey::OtherUser));
+        assert_eq!(refused_key(&facts, None), None);
+
+        facts.own.mode = 0o640;
+        assert_eq!(refused_key(&facts, Some(me)), Some(RefusedKey::Open));
+        facts.own.mode = 0o600;
+        facts.own.kind = FileKind::Symlink;
+        assert_eq!(refused_key(&facts, Some(me)), Some(RefusedKey::NotFile));
     }
 
     #[test]
