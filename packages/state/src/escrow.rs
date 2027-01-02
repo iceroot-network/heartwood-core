@@ -240,4 +240,98 @@ mod tests {
         );
         assert_eq!(escrow, before);
     }
+
+    // ===== proptest fuzz: escrow open/close invariants =====
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn open_close_invariants(
+            amounts in proptest::collection::vec(1u128..1_000_000, 1..15),
+            assets in proptest::collection::vec(any::<u8>(), 1..4),
+        ) {
+            let mut escrow = Escrow::new(7);
+            let slot = EscrowKind::TimeLock { unlock_slot: 9 };
+            let mut opened = Vec::new();
+
+            for (i, amount) in amounts.iter().enumerate() {
+                let id_byte = u8::try_from(i.checked_add(1).expect("index overflow"))
+                    .expect("index fits in u8");
+                let asset_byte = assets[i.checked_rem(assets.len()).expect("assets non-empty")];
+                let asset = AssetId::from_bytes([asset_byte; 32]);
+                let before = escrow.total(&asset);
+                escrow
+                    .open(id(id_byte), entry(asset_byte, *amount, slot))
+                    .expect("open");
+                prop_assert_eq!(
+                    escrow.total(&asset),
+                    before.checked_add(*amount).expect("no overflow"),
+                );
+                escrow.check_totals().expect("totals consistent after open");
+                opened.push((id_byte, asset_byte, *amount));
+            }
+
+            for (id_byte, asset_byte, amount) in opened.into_iter().rev() {
+                let asset = AssetId::from_bytes([asset_byte; 32]);
+                let before = escrow.total(&asset);
+                let closed = escrow.close(&id(id_byte)).expect("close");
+                prop_assert_eq!(closed.amount, amount);
+                prop_assert_eq!(
+                    escrow.total(&asset),
+                    before.checked_sub(amount).expect("no underflow"),
+                );
+                prop_assert!(escrow.get(&id(id_byte)).is_none());
+                escrow.check_totals().expect("totals consistent after close");
+            }
+            prop_assert_eq!(escrow.len(), 0);
+        }
+
+        #[test]
+        fn fifo_close_invariants(
+            amounts in proptest::collection::vec(1u128..1_000_000, 1..15),
+            assets in proptest::collection::vec(1u8..4, 1..15),
+        ) {
+            let mut escrow = Escrow::new(7);
+            let slot = EscrowKind::TimeLock { unlock_slot: 9 };
+            let n = amounts.len().min(assets.len());
+            let mut opened = Vec::new();
+            let mut expected_totals: BTreeMap<u8, u128> = BTreeMap::new();
+
+            for i in 0..n {
+                let id_byte = u8::try_from(i.checked_add(1).expect("index overflow"))
+                    .expect("index fits in u8");
+                let asset = assets[i];
+                escrow
+                    .open(id(id_byte), entry(asset, amounts[i], slot))
+                    .expect("open");
+                opened.push((id_byte, asset, amounts[i]));
+                let sum = expected_totals.entry(asset).or_insert(0);
+                *sum = sum.checked_add(amounts[i]).expect("no overflow");
+            }
+
+            for (id_byte, asset, amount) in opened {
+                let closed = escrow.close(&id(id_byte)).expect("close");
+                prop_assert_eq!(closed.amount, amount);
+                let after = expected_totals[&asset]
+                    .checked_sub(amount)
+                    .expect("no underflow");
+                if after == 0 {
+                    expected_totals.remove(&asset);
+                } else {
+                    expected_totals.insert(asset, after);
+                }
+                escrow.check_totals().expect("totals consistent");
+                for (a, t) in &expected_totals {
+                    prop_assert_eq!(
+                        escrow.total(&AssetId::from_bytes([*a; 32])),
+                        *t,
+                    );
+                }
+            }
+            prop_assert_eq!(escrow.len(), 0);
+            prop_assert_eq!(escrow.totals().count(), 0);
+        }
+    }
 }
