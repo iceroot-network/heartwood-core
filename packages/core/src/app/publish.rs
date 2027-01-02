@@ -25,10 +25,11 @@ use heartwood_crypto::{Milestones, Network};
 use heartwood_database::StoredBlock;
 use heartwood_kernel::Clock;
 use heartwood_kernel::bus::EventBus;
+use heartwood_p2p::activation_record::{ActivationRecord, Announced};
 use heartwood_p2p::chain::ChainBlock;
 use heartwood_p2p::errors::LookupError;
 use heartwood_p2p::node_services::QueueState;
-use heartwood_p2p::view::BlockPing;
+use heartwood_p2p::view::{BlockPing, ChainView};
 use tokio::sync::watch;
 
 use super::chain::{Published, Snapshots, block_bytes, channel};
@@ -160,19 +161,63 @@ pub fn start(
     Ok(channel(first))
 }
 
+/// What `pending` says of an activation this node does not know, when it is due to be logged again:
+/// once for each round, `told` being the round of the last time, and not while the node syncs, when
+/// rounds pass quickly. A round in which `pending` says nothing yet is not told.
+fn reminder(
+    told: &mut u32,
+    round: u32,
+    synced: bool,
+    pending: impl Fn() -> Option<String>,
+) -> Option<String> {
+    if !synced || *told == round {
+        return None;
+    }
+    let line = pending()?;
+    *told = round;
+    Some(line)
+}
+
+/// The line that says again that an activation this node does not know is pending over `chain`:
+/// that of the hold, else the one the most seats announce, as the relay's status names it. None
+/// when no seat announces one, and once the next block is at its height: there the hold's own line
+/// speaks.
+pub(super) fn pending_line(record: &ActivationRecord, chain: &dyn ChainView) -> Option<String> {
+    let (tip, params) = chain.network_tip();
+    let held = record.assess(chain).map(|hold| hold.announced);
+    let found = held.or_else(|| record.leading(chain))?;
+    let left = found.height.checked_sub(tip).filter(|left| *left > 1)?;
+    Some(pending(&found, left, params.block_time))
+}
+
+/// What the node logs of `found`, `left` blocks before its height, with `block_time` seconds
+/// a block: the hours are those of a chain that misses no slot, to a tenth.
+fn pending(found: &Announced, left: u32, block_time: Option<u16>) -> String {
+    let (height, version) = (found.height, found.protocol_version);
+    let (seats, of) = (found.seats, found.of);
+    let tenths = u64::from(left).saturating_mul(block_time.map_or(1, u64::from)) / 360;
+    let (hours, tenth) = (tenths / 10, tenths % 10);
+    format!(
+        "An activation at height {height} to protocol version {version} that this node does not know is {left} blocks away, about {hours}.{tenth} hours ({seats} of {of} seated validators announce it). Run `heartwood update --check` now and upgrade before height {height} if confirmed by the release announcement."
+    )
+}
+
 /// Keep `snapshots` current until `stop` says so: a new snapshot at every commit, at every change
-/// of the queue and every second, and the queue's running state for the server's waits.
+/// of the queue and every second, and the queue's running state for the server's waits. Once a
+/// round, what `pending` says of an activation the node does not know is logged again.
 pub async fn run(
     parts: PublishParts,
     snapshots: watch::Sender<Arc<Published>>,
     queue_state: watch::Sender<QueueState>,
     mut stop: watch::Receiver<bool>,
     monitor: Arc<super::relay::Monitor>,
+    pending: impl Fn() -> Option<String>,
 ) {
     let mut committed = parts.node.subscribe();
     let mut queue = parts.node.queue_status();
     let mut tick = tokio::time::interval(REFRESH);
     let mut upgrade = None;
+    let mut told = 0;
     loop {
         let status = *queue.borrow_and_update();
         queue_state.send_replace(QueueState {
@@ -193,7 +238,11 @@ pub async fn run(
         let before = snapshots.borrow().last_blocks.clone();
         match parts.snapshot(latest, &before, status) {
             Ok(next) => {
+                let (round, synced) = (next.committed.round.number(), next.synced);
                 snapshots.send_replace(Arc::new(next));
+                if let Some(line) = reminder(&mut told, round, synced, &pending) {
+                    heartwood_kernel::error!("{line}");
+                }
             }
             Err(error) => {
                 heartwood_kernel::warning!("The node's view could not be published: {error}");
@@ -260,6 +309,61 @@ mod tests {
         // From the store's rows, the block is converted to the bytes it was made of.
         let made = assemble(committed, &[], QueueStatus::default(), facts()).unwrap();
         assert_eq!(made.tip().unwrap().bytes, genesis.block.bytes);
+    }
+
+    #[test]
+    fn a_pending_activation_is_logged_once_a_round_and_not_while_the_node_syncs() {
+        let line = || Some("pending".to_string());
+        let mut told = 0;
+        assert!(reminder(&mut told, 7, true, line).is_some());
+        assert!(reminder(&mut told, 7, true, line).is_none());
+        // Rounds a syncing node passes are not told, and the one it ends in is.
+        assert!(reminder(&mut told, 8, false, line).is_none());
+        assert!(reminder(&mut told, 9, false, line).is_none());
+        assert!(reminder(&mut told, 9, true, line).is_some());
+        assert!(reminder(&mut told, 9, true, line).is_none());
+    }
+
+    #[test]
+    fn an_activation_first_announced_within_a_round_is_logged_once_in_that_round() {
+        let announced = std::cell::Cell::new(false);
+        let pending = || announced.get().then(|| "pending".to_string());
+        let mut told = 0;
+        let mut logged = Vec::new();
+        for check in 0..6 {
+            // The first checks of the round find nothing; a seat announces it before the third.
+            announced.set(check >= 2);
+            if reminder(&mut told, 7, true, pending).is_some() {
+                logged.push(check);
+            }
+        }
+        assert_eq!(logged, [2]);
+        assert!(reminder(&mut told, 8, true, pending).is_some());
+    }
+
+    #[test]
+    fn the_pending_line_names_the_blocks_and_the_hours_left() {
+        let announced = Announced {
+            height: 36_000,
+            protocol_version: 3,
+            seats: 20,
+            of: 53,
+        };
+        // 9,000 blocks of 8 seconds are 20 hours.
+        let line = pending(&announced, 9_000, Some(8));
+        assert!(
+            line.contains("height 36000 to protocol version 3"),
+            "{line}"
+        );
+        assert!(
+            line.contains("is 9000 blocks away, about 20.0 hours (20 of 53 seated validators"),
+            "{line}"
+        );
+        // Part of an hour is given to a tenth, rounded down.
+        let line = pending(&announced, 700, Some(8));
+        assert!(line.contains("700 blocks away, about 1.5 hours"), "{line}");
+        let line = pending(&announced, 2, Some(8));
+        assert!(line.contains("2 blocks away, about 0.0 hours"), "{line}");
     }
 
     fn driver(booted: bool, synced: bool, downloaded: u64) -> DriverStatus {

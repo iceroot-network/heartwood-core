@@ -2466,6 +2466,8 @@ Upgrade one validator at a time and check sync and finality between upgrades.
    validators announce it, and so do `metadata.unknown_activation` in the relay's
    `/network/status` and the doctor's `sync.state`. A seat counts when its relay's hello
    announces the activation or when its own signed online attestation does, once either way.
+   A relay in sync also logs once a round, until its next block is at H, that the activation is
+   `N blocks away`, with the estimated hours at one block a slot.
    Upgraded forgers announce it on their own; operators change nothing for this, but must install
    the release that counts attestations before a release that schedules a new activation is
    published. While a forger announces an activation, its signed version text may leave out the

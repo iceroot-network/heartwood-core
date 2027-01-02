@@ -14,6 +14,7 @@ use heartwood_p2p::activation_record::Announced;
 use heartwood_p2p::hidden::HiddenEntry;
 
 use crate::app::api_views::{PeerSource, RelayPeers};
+use crate::app::publish::pending_line;
 use crate::app::relay::{Serving, prepare};
 use crate::commands::relay::RelayRun;
 use crate::config::RelayConfig;
@@ -79,6 +80,12 @@ async fn a_relay_without_the_schedule_counts_the_seat_that_announces_it_and_foll
     .await;
     // A schedules the activation itself: nothing it does not know.
     assert_eq!(a.relay.activations.leading(a.view.as_ref()), None);
+    assert_eq!(pending_line(&a.relay.activations, a.view.as_ref()), None);
+    // What B logs once a round while the activation is pending counts down with its tip.
+    let line = (pending_line(&b.relay.activations, b.view.as_ref())).expect("a pending activation");
+    assert!(line.contains("height 1000 to protocol version 2"), "{line}");
+    assert!(line.contains("blocks away, about 1."), "{line}");
+    assert!(line.contains("(1 of 1 seated validators"), "{line}");
 
     // Below AT the announcement changes nothing: B follows A block for block.
     let next = a.handle.committed().tip.height + 2;
@@ -151,6 +158,8 @@ async fn a_relay_holds_below_an_activation_the_seats_announce_keeps_the_hold_and
     // B's forgers would be refused the round at NEAR, and its status says why it is not synced.
     assert!(b.relay.services.forging_held());
     assert!(b.relay.services.holds_after(NEAR - 1));
+    // At the height the hold's own line speaks.
+    assert_eq!(pending_line(&b.relay.activations, b.view.as_ref()), None);
     let status = status_of(&b).expect("the activation is named");
     assert!(status.upgrade_required);
     assert_eq!(
