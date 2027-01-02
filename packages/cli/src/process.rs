@@ -81,6 +81,8 @@ const FOLLOW: Duration = Duration::from_millis(250);
 pub enum RunningForger {
     /// A foreground forger or one under the built-in supervisor.
     Manual,
+    /// A combined core holds the forger lock as part of its own process.
+    Core,
     /// A service-managed forger, with the unit that started it.
     Service(ManagerRecord),
 }
@@ -98,6 +100,13 @@ impl RunningForger {
         if !is_locked(&forger.lock_path())? {
             return Ok(None);
         }
+        let core = Instance {
+            role: Role::Core,
+            ..instance.clone()
+        };
+        if is_locked(&core.lock_path())? {
+            return Ok(Some(Self::Core));
+        }
         let record = ManagerRecord::read(&forger.manager_path()).ok().flatten();
         Ok(Some(record.map_or(Self::Manual, Self::Service)))
     }
@@ -113,8 +122,16 @@ impl RunningForger {
 
     /// A start refusal naming the forger and how to stop it.
     pub fn refusal(&self, instance: &Instance) -> ProcessError {
+        if *self == Self::Core {
+            let core = Instance {
+                role: Role::Core,
+                ..instance.clone()
+            };
+            return ProcessError::AlreadyRunning { name: core.name() };
+        }
         let how = match self {
             Self::Manual => "started by hand".to_owned(),
+            Self::Core => unreachable!("core refusal returned above"),
             Self::Service(record) => format!("run by the service {}", record.unit),
         };
         let stop = Self::stop_command(instance);

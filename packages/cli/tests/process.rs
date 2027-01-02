@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use heartwood_cli::process::{
-    StopMarks, Supervisors, follow_once, given_up, mark_stop, path_env, tail,
+    RunningForger, StopMarks, Supervisors, follow_once, given_up, mark_stop, path_env, tail,
 };
 use heartwood_cli::process_table::{self, render};
 use heartwood_cli::seams::{Instance, Role, StatusRow, SupervisedStatus};
@@ -43,6 +43,20 @@ fn instance(root: &Path, role: Role) -> Instance {
             temp: root.join("temp"),
         },
     }
+}
+
+#[test]
+fn a_forger_started_beside_a_core_names_the_core_as_already_running() {
+    let root = scratch("forger-beside-core");
+    let forger = instance(&root, Role::Forger);
+    let core = instance(&root, Role::Core);
+    run_dir(&core).unwrap();
+    let _forger_lock = take_lock(&forger.lock_path()).unwrap().unwrap();
+    let _core_lock = take_lock(&core.lock_path()).unwrap().unwrap();
+
+    let running = RunningForger::find(&forger).unwrap().unwrap();
+    let refused = running.refusal(&forger);
+    assert_eq!(refused.to_string(), "node1-devnet-core is already running");
 }
 
 #[test]
