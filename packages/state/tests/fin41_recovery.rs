@@ -777,3 +777,128 @@ fn an_applied_record_drops_the_pending_change_and_its_round_start_checks_the_rec
         None
     );
 }
+
+// ===== proptest fuzz: revert invariants =====
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+
+    #[test]
+    fn revert_preserves_tip_agreement(reverts in 1u32..8) {
+        let world = prefix(10);
+        let mut state = world.state.clone();
+        let mut left = reverts.min(state.height().saturating_sub(1));
+        while left > 0 {
+            let before_id = state.tip().id;
+            let before_height = state.height();
+            state.revert_last_block().expect("revert");
+            prop_assert_eq!(state.height(), before_height.saturating_sub(1));
+            prop_assert_ne!(state.tip().id, before_id);
+            if let Some((h, undo)) = state.newest_undo() {
+                prop_assert_eq!(h, state.height());
+                prop_assert_eq!(undo.block, state.tip().id);
+            }
+            left = left.saturating_sub(1);
+        }
+    }
+
+    #[test]
+    fn revert_then_check_never_fails(reverts in 0u32..8) {
+        let world = prefix(10);
+        let mut state = world.state.clone();
+        state.check().expect("initial check");
+        let mut left = reverts.min(state.height().saturating_sub(1));
+        while left > 0 {
+            state.revert_last_block().expect("revert");
+            state.check().expect("check after revert");
+            left = left.saturating_sub(1);
+        }
+    }
+}
+
+// ===== proptest fuzz: undo decoder invariants =====
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+
+    #[test]
+    fn decode_block_undo_never_panics_on_arbitrary_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..2048),
+        height in 2u32..100_000,
+    ) {
+        let world = prefix(10);
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let _ = decode_block_undo(&bytes, height, &forms);
+    }
+
+    #[test]
+    fn decode_block_undo_at_never_panics_on_arbitrary_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..2048),
+        height in 2u32..100_000,
+        round in 0u32..10_000,
+    ) {
+        let world = prefix(10);
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let _ = decode_block_undo_at(&bytes, height, &forms, round);
+    }
+
+    #[test]
+    fn encode_decode_roundtrip_on_valid_undo(height_offset in 0u32..10) {
+        let world = prefix(10);
+        let (height, undo) = world.state.newest_undo().expect("undo");
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let bytes = encode_block_undo(undo).expect("encode");
+        let decoded = decode_block_undo(&bytes, height, &forms).expect("decode");
+        prop_assert_eq!(&decoded, undo);
+        let _ = decode_block_undo(&bytes, height.saturating_add(height_offset), &forms);
+    }
+
+    #[test]
+    fn corrupted_valid_bytes_never_panic(
+        mutations in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..5),
+    ) {
+        let world = prefix(10);
+        let (height, undo) = world.state.newest_undo().expect("undo");
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let bytes = encode_block_undo(undo).expect("encode");
+        if bytes.is_empty() { return Ok(()); }
+        for (idx, byte) in &mutations {
+            let mut mutated = bytes.clone();
+            let i = idx.checked_rem(mutated.len()).unwrap_or(0);
+            mutated[i] = *byte;
+            let _ = decode_block_undo(&mutated, height, &forms);
+            let _ = decode_block_undo_at(&mutated, height, &forms, world.state.round().number());
+        }
+    }
+
+    #[test]
+    fn truncated_valid_bytes_never_panic(keep in 0usize..2048) {
+        let world = prefix(10);
+        let (height, undo) = world.state.newest_undo().expect("undo");
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let bytes = encode_block_undo(undo).expect("encode");
+        let cut = keep.min(bytes.len());
+        let _ = decode_block_undo(&bytes[..cut], height, &forms);
+    }
+
+    #[test]
+    fn decode_with_wrong_round_never_panics(wrong_round in 0u32..10_000) {
+        let world = prefix(10);
+        let (height, undo) = world.state.newest_undo().expect("undo");
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let bytes = encode_block_undo(undo).expect("encode");
+        let _ = decode_block_undo_at(&bytes, height, &forms, wrong_round);
+    }
+
+    #[test]
+    fn reencode_stability_on_valid_bytes(_dummy in 0u8..1) {
+        let world = prefix(10);
+        let (height, undo) = world.state.newest_undo().expect("undo");
+        let forms = StoreForms::of(&world.milestones).expect("forms");
+        let bytes = encode_block_undo(undo).expect("encode");
+        let decoded = decode_block_undo(&bytes, height, &forms).expect("decode");
+        let reencoded = encode_block_undo(&decoded).expect("re-encode");
+        let redecoded = decode_block_undo(&reencoded, height, &forms).expect("re-decode");
+        prop_assert_eq!(&redecoded, &decoded);
+    }
+}
