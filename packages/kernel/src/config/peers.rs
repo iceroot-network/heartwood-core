@@ -1,5 +1,5 @@
 //! `peers.json`: the seed peers and the peer sources: an object of only `list` (required: objects
-//! of only `ip`, an IPv4 or IPv6 address with an optional prefix length, `port`, a port number or
+//! of only `ip`, one IPv4 or IPv6 address without a prefix length, `port`, a port number or
 //! its text, and `nodeId`, optional: the 64 lowercase hexadecimal digits of the peer's node id,
 //! which a node that has one dials pinned to, `wire.md`) and `sources` (URIs). The URI rule is the
 //! reference's in its form (a scheme, then only the characters a URI may hold, with `%` escapes);
@@ -156,24 +156,19 @@ fn node_id(text: &str) -> Option<[u8; 32]> {
     Some(id)
 }
 
-/// Whether `text` is an IPv4 address (octets of at most three digits) with an optional prefix
-/// length of 0 to 32, or an IPv6 address with one of 0 to 128.
+/// Whether `text` is one IPv4 address (octets of at most three digits) or one IPv6 address.
+/// Prefix lengths are refused: seed peers are dialled as single addresses, not networks.
 fn is_ip(text: &str) -> bool {
-    let (address, prefix) = text
-        .split_once('/')
-        .map_or((text, None), |(a, p)| (a, Some(p)));
-    let number = |part: &str, most: usize, max: u16| {
-        let digits = part.bytes().all(|b| b.is_ascii_digit());
-        digits && part.len() <= most && part.parse::<u16>().is_ok_and(|n| n <= max)
-    };
-    let octets: Vec<&str> = address.split('.').collect();
-    if octets.len() == 4 && octets.iter().all(|octet| number(octet, 3, 255)) {
-        // `\d|[1-2]\d|3[0-2]`: no leading zero.
-        return prefix.is_none_or(|p| number(p, 2, 32) && !(p.len() == 2 && p.starts_with('0')));
+    if text.contains('/') {
+        return false;
     }
-    address.contains(':')
-        && address.parse::<Ipv6Addr>().is_ok()
-        && prefix.is_none_or(|p| number(p, 3, 128))
+    let number = |part: &str| {
+        let digits = part.bytes().all(|b| b.is_ascii_digit());
+        digits && part.len() <= 3 && part.parse::<u16>().is_ok_and(|n| n <= 255)
+    };
+    let octets: Vec<&str> = text.split('.').collect();
+    (octets.len() == 4 && octets.iter().all(|octet| number(octet)))
+        || (text.contains(':') && text.parse::<Ipv6Addr>().is_ok())
 }
 
 /// Whether `text` is a URI: a scheme, `:`, then only the characters a URI may hold, each `%`
@@ -206,12 +201,12 @@ mod tests {
     fn the_reference_schema_takes_addresses_ports_and_uris() {
         let file = peers(
             r#"{"list":[{"ip":"192.0.2.1","port":"4002"},{"ip":"2001:db8::1","port":1e3},
-               {"ip":"198.51.100.0/24","port":0},{"ip":"010.1.1.1","port":" 7 "}],
+               {"ip":"010.1.1.1","port":" 7 "}],
                "sources":["http://192.0.2.9/peers","file:///x","https://192.0.2.9/p","x:%41"]}"#,
         )
         .unwrap();
         let ports: Vec<u16> = file.list.iter().map(|peer| peer.port).collect();
-        assert_eq!(ports, [4002, 1000, 0, 7]);
+        assert_eq!(ports, [4002, 1000, 7]);
         assert_eq!(file.list[1].ip, "2001:db8::1");
         assert_eq!(file.sources.len(), 4);
         assert_eq!(peers(r#"{"list":[]}"#).unwrap(), PeersFile::default());
@@ -240,6 +235,22 @@ mod tests {
         }
         let numeric = r#"{"list":[{"ip":"192.0.2.1","port":1,"nodeId":7}]}"#;
         assert!(matches!(peers(numeric), Err(PeersError::Schema { .. })));
+    }
+
+    #[test]
+    fn a_seed_ip_is_one_address_without_a_prefix_length() {
+        for ip in ["192.0.2.1/32", "198.51.100.0/24", "2001:db8::1/64"] {
+            let text = format!(
+                r#"{{"list":[{{"ip":"{ip}","port":27668,"nodeId":"{}"}}]}}"#,
+                "ab".repeat(32)
+            );
+            assert!(
+                matches!(peers(&text), Err(PeersError::Schema { .. })),
+                "{ip}"
+            );
+        }
+        assert!(peers(r#"{"list":[{"ip":"192.0.2.1","port":27668}]}"#).is_ok());
+        assert!(peers(r#"{"list":[{"ip":"2001:db8::1","port":27668}]}"#).is_ok());
     }
 
     #[test]
