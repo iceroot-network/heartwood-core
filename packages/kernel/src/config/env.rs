@@ -127,7 +127,12 @@ pub fn load(
         .map_err(|old| refused(&path, old))?;
     let mut unread: Vec<String> = malformed
         .into_iter()
-        .map(|line| format!("line {line} in {} is not read: malformed .env entry", path.display()))
+        .map(|line| {
+            format!(
+                "line {line} in {} is not read: malformed .env entry",
+                path.display()
+            )
+        })
         .collect();
     for (key, value) in pairs {
         if let Some((name, how)) = names::unread_in_file(&key) {
