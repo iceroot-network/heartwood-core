@@ -106,3 +106,34 @@ fn js_trim(text: &str) -> &str {
         )
     })
 }
+
+/// The 1-based line numbers of non-empty, non-comment lines that cannot name a variable.
+///
+/// The line's contents are deliberately not returned: an invalid line may contain a secret.
+pub fn malformed_lines(text: &str) -> Vec<usize> {
+    text.split('\n')
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let trimmed = js_trim(line);
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            let Some(at) = line.find(['=', ':']) else {
+                return Some(index + 1);
+            };
+            let key = js_trim(&line[..at]);
+            (key.is_empty() || key.chars().any(char::is_whitespace)).then_some(index + 1)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod malformed_tests {
+    use super::malformed_lines;
+
+    #[test]
+    fn reports_only_malformed_non_comment_lines_without_exposing_contents() {
+        let text = "# comment\nHEARTWOOD_P2P_PORT 27700\n\nHEARTWOOD_P2P_PORT=17668\nexport HEARTWOOD_P2P_PORT=27700\n:empty\n";
+        assert_eq!(malformed_lines(text), vec![2, 5, 6]);
+    }
+}
