@@ -380,8 +380,11 @@ pub fn request(
     let path = temp.join(marker.file_name());
     let mut file = OpenOptions::new();
     file.write(true).create(true).truncate(false).mode(0o600);
-    file.custom_flags(OFlag::O_NOFOLLOW.bits());
-    file.open(&path).map_err(io_at(&path))?;
+    file.custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits());
+    let file = file.open(&path).map_err(io_at(&path))?;
+    if !file.metadata().map_err(io_at(&path))?.is_file() {
+        return Err(io_at(&path)(io::Error::other("not a regular file")));
+    }
     match marker_trust(&path, &instance.paths.data) {
         Some(Trust::Untrusted { path, why }) => Err(RecoveryError::Untrusted { path, why }),
         _ => Ok(path),
