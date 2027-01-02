@@ -63,8 +63,11 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut options = OpenOptions::new();
     let options = options.write(true).create(true).truncate(true).mode(0o600);
-    let options = options.custom_flags(OFlag::O_NOFOLLOW.bits());
+    let options = options.custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits());
     let mut file = options.open(path).map_err(io(path))?;
+    if !file.metadata().map_err(io(path))?.is_file() {
+        return Err(io(path)(std::io::Error::other("not a regular file")));
+    }
     let private = file.set_permissions(fs::Permissions::from_mode(0o600));
     private
         .and_then(|()| file.write_all(bytes))

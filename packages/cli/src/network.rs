@@ -440,9 +440,13 @@ fn write_all(out: &Path, files: &[File], force: bool) -> Result<(), NetworkError
             .create(true)
             .truncate(true)
             .mode(mode)
-            .custom_flags(OFlag::O_NOFOLLOW.bits())
+            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
             .open(&path);
         let mut file = file.map_err(failed(&path))?;
+        let metadata = file.metadata().map_err(failed(&path))?;
+        if !metadata.is_file() {
+            return Err(failed(&path)(std::io::Error::other("not a regular file")));
+        }
         // The mode above applies only to a new file.
         let permissions = file.set_permissions(Permissions::from_mode(mode));
         permissions

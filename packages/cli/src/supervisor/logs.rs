@@ -91,11 +91,12 @@ fn append(path: &Path) -> Result<File, ProcessError> {
             .create(true)
             .append(true)
             .mode(0o600)
-            .custom_flags(OFlag::O_NOFOLLOW.bits())
+            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
             .open(path),
     )?;
-    if at(path, file.metadata())?.is_file() {
-        at(path, set_private_mode(&file, 0o600))?;
+    if !at(path, file.metadata())?.is_file() {
+        return at(path, Err(std::io::Error::other("not a regular file")));
     }
+    at(path, set_private_mode(&file, 0o600))?;
     Ok(file)
 }
