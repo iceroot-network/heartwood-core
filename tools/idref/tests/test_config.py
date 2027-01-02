@@ -338,6 +338,16 @@ class MilestoneLoader(unittest.TestCase):
                 C.parse_milestones(text)
             self.assertEqual(str(caught.exception), want)
 
+    def test_duplicate_names_are_refused_at_every_depth(self):
+        cases = (
+            '{"milestones": [], "milestones": [{"height": 1}]}',
+            '{"milestones": [{"height": 1, "height": 2}]}',
+            '{"milestones": [{"height": 1, "he\\u0069ght": 2}]}',
+            '{"milestones": [{"height": 1, "dynamicFees.addonBytes": {"transfer": 1, "transfer": 2}}]}',
+        )
+        for text in cases:
+            self.assertEqual(code(C.parse_milestones, text), "bad_json", text)
+
     def test_the_example_loads(self):
         entries = C.parse_milestones(milestones(ENTRY))
         self.assertEqual(entries[0]["donations"], [(bytes(range(0x60, 0x80)), 500)])
@@ -609,6 +619,17 @@ class NetworkFile(unittest.TestCase):
         for doc, want in cases:
             self.assertEqual(code(C.parse_network, json.dumps(doc)), want, doc)
         self.assertEqual(code(C.parse_network, "[]"), "bad_json")
+
+    def test_duplicate_names_are_refused_at_every_depth(self):
+        cases = (
+            '{"name":"test","chainId":1,"chainId":2,"hrp":"tice","epoch":"2026-01-01T00:00:00Z"}',
+            '{"name":"test","chainId":1,"hrp":"tice","epoch":"2026-01-01T00:00:00Z",'
+            '"ports":{"p2p":1,"p2p":2,"api":3,"indexer":4}}',
+            '{"name":"test","chainId":1,"hrp":"tice","epoch":"2026-01-01T00:00:00Z",'
+            '"chain\\u0049d":2}',
+        )
+        for text in cases:
+            self.assertEqual(code(C.parse_network, text), "bad_json", text)
 
     def test_epoch_edges(self):
         self.assertEqual(C.epoch_seconds("1970-01-01T00:00:00Z"), 0)

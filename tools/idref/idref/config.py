@@ -60,6 +60,16 @@ U32 = 2 ** 32 - 1
 U64 = 2 ** 64 - 1
 
 
+def _unique_object(pairs):
+    """Build a JSON object, refusing names repeated after JSON escape decoding."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate object key: %s" % key)
+        out[key] = value
+    return out
+
+
 def _int(v: Any, lo: int, hi: int, key: str) -> int:
     if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
         raise Refusal("bad_value", "%s: %r" % (key, v))
@@ -257,7 +267,7 @@ def check_entry(entry: Any, hrp: str = "tice", inherited: Dict[str, Any] = None)
 def parse_milestones(text: str, hrp: str = "tice") -> List[Dict[str, Any]]:
     """milestones.json: {"milestones": [entry, ...]} with strictly increasing heights from 1."""
     try:
-        doc = json.loads(text)
+        doc = json.loads(text, object_pairs_hook=_unique_object)
     except ValueError as exc:
         raise Refusal("bad_json", str(exc)) from None
     if not isinstance(doc, dict) or set(doc) != {"milestones"} or not isinstance(doc["milestones"], list) \
@@ -437,7 +447,7 @@ def epoch_seconds(text: str):
 
 def parse_network(text: str) -> Dict[str, Any]:
     try:
-        doc = json.loads(text)
+        doc = json.loads(text, object_pairs_hook=_unique_object)
     except ValueError as exc:
         raise Refusal("bad_json", str(exc)) from None
     if not isinstance(doc, dict):
