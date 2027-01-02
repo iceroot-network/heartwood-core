@@ -120,10 +120,15 @@ pub fn load(
         };
         fail(format!("cannot be read: {error}. {hint}"))
     })?;
-    let pairs = dot_env::parse(&String::from_utf8_lossy(&text));
+    let text = String::from_utf8_lossy(&text);
+    let malformed = dot_env::malformed_lines(&text);
+    let pairs = dot_env::parse(&text);
     names::check_file_names(pairs.iter().map(|(key, _)| key.as_str()))
         .map_err(|old| refused(&path, old))?;
-    let mut unread = Vec::new();
+    let mut unread: Vec<String> = malformed
+        .into_iter()
+        .map(|line| format!("line {line} in {} is not read: malformed .env entry", path.display()))
+        .collect();
     for (key, value) in pairs {
         if let Some((name, how)) = names::unread_in_file(&key) {
             unread.push(format!("{name} in {} is not read{how}", path.display()));
