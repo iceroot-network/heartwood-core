@@ -1252,19 +1252,20 @@ A milestone entry, compiled into a release:
   sequence plus 2 while a set change elected at or below the anchor height is pending (recorded,
   not yet in effect; see "Set id bound" below); `round` no earlier than the local finalized round
   (the round of the node's block at its finalized height); the anchor block present at the anchor
-  height with the stated id; the anchor height no lower than the local finalized height unless the
-  chain's block at the anchor height is the anchor: such a record is void at its round (see "A
-  record overtaken by finality"; a node's finalized height is never lowered), so the node installs
-  it without its other checks and logs that it will change nothing. Round and anchor are compared
-  with the local finality only: the release's finalized height (the release checkpoint's, section
-  14.1) is not read at installation. These are installation checks only, asked at every start
-  before the record's round. A node is synced for a record when its tip is at or above the anchor
-  height. On a node whose tip is below the anchor, the shape, the round and the anchor height
-  against the local finalized height are judged at the start; the check of the anchor block, the
-  checks of the set id and the check that every listed account is a registered validator are not:
-  the node logs that the record waits for its anchor, a later start judges them once the node's tip
-  has reached the anchor, and the block that would apply the record is judged as "A record
-  overtaken by finality" says. Such a node must not forge through an unvalidated transition.
+  height with the stated id; no listed account that is not a registered validator; the anchor
+  height no lower than the local finalized height unless the chain's block at the anchor height
+  is the anchor: such a record is void at its round (see "A record overtaken by finality"; a
+  node's finalized height is never lowered), so the node installs it without its other checks and
+  logs that it will change nothing. Round and anchor are compared with the local finality only: the
+  release's finalized height (the release checkpoint's, section 14.1) is not read at installation.
+  These are installation checks only, asked at every start before the record's round. A node is
+  synced for a record when its tip is at or above the anchor height. On a node whose tip is below
+  the anchor, the shape, the round and the anchor height against the local finalized height are
+  judged at the start; the check of the anchor block, the checks of the set id and the check that
+  every listed account is a registered validator are not: the node logs that the record waits for
+  its anchor, a later start judges them once the node's tip has reached the anchor, and the block
+  that would apply the record is judged as "A record overtaken by finality" says. Such a node must
+  not forge through an unvalidated transition.
 * **Applying.** A record becomes due at the first produced block whose round is at or past its
   `round`, so a missed first slot or an empty round does not discard it. Records have distinct
   `(round, set_id)` identities. Each due, unapplied record is applied once, in ascending

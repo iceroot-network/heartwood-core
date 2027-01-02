@@ -206,7 +206,7 @@ violation stops, naming the asset and the height (`conservation_violation`). The
 the node, not a property of block bytes.
 
 **Supply.** `S = issued(ROOT) − burned(ROOT)` is the supply that the vote threshold reads
-(`state.md`). Units in locks still count in `S`.
+(`votes.md`, sections 2 to 4). Units in locks still count in `S`.
 
 ### Example: the counters over one block
 
