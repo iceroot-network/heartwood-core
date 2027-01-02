@@ -108,6 +108,14 @@ Layouts B and C combine: the forger links to the private relay and to a second r
 The options are in the `heartwood-p2p` entry of `app.json`. They are node-local and change nothing about
 what makes a block valid. Keys not named here keep the defaults of the operating guide.
 
+**Private addresses need an explicit setting on both sides.** On the private relay and on every sentry,
+set `HEARTWOOD_P2P_ALLOW_PRIVATE_IP_RANGES` to a non-empty value in that host's `.env`. Without it,
+each node refuses peers at private, link-local or unique-local addresses, so the private relay cannot
+reach its sentries and the sentries cannot reach the private relay. Set this only on the private relay
+and its sentries, and only on networks you control: the setting permits private address ranges generally,
+not just the addresses listed in `sentries` or `hiddenPeers`. Loopback and the node's own addresses remain
+unacceptable as peer addresses. See [Operating Heartwood Core](operating.md) for the setting's full rules.
+
 1. **Make the sentries.** Two or three public relays on hosts of their own, each with its own node key
    (sealed, operating guide section 8). They hold no `validators.json` and host no validator. Give each
    `relayRole: "sentry"` and a `hiddenPeers` list naming the private relay: its address, an address with
