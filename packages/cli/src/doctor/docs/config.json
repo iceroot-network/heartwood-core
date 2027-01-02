@@ -21,7 +21,7 @@
         "skipped": "The role does not run on this host."
       },
       "advice": {
-        "loads": "The {role}'s configuration loads with no warning.",
+        "loads": "The {role}'s runtime configuration loads with no warning. This check does not inspect key files (including validators.json); see keys.file for those checks.",
         "warnings": "The {role}'s start warns about {count} settings it does not read or honour (listed as untrusted text). Correct or remove them, or make sure the {role} does what you expect without them.",
         "refused": "The {role}'s configuration is refused, so the {role} will not start. Run `heartwood {role} run` in a terminal to read the loader's message, fix the file it names, then start the {role}.",
         "refused-file": "The {role}'s configuration is refused at {path}, so the {role} will not start. An option of app.json can also be set in .env. To read the loader's message, run `heartwood {role} run` in a terminal; while the {role} runs, that command only says so. Fix the file, then start the {role}."
